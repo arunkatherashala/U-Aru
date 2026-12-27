@@ -63,6 +63,14 @@ name = "killer-core"
 version = "0.1.0"
 
 [[package]]
+name = "killer-pipeline"
+version = "0.1.0"
+dependencies = [
+ "killer-core",
+ "killer-render",
+]
+
+[[package]]
 name = "killer-render"
 version = "0.1.0"
 dependencies = [

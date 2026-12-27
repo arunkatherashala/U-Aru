@@ -1,11 +1,33 @@
 [workspace]
 resolver = "2"
-members = ["crates/*"]
+members = [
+    "crates/killer-core",
+    "crates/killer-vm",
+    "crates/studio-audio",
+    "crates/studio-characters",
+    "crates/studio-cli",
+    "crates/studio-core",
+    "crates/studio-crowds",
+    "crates/studio-import",
+    "crates/studio-killer",
+    "crates/studio-media",
+    "crates/studio-physics",
+    "crates/studio-project",
+    "crates/studio-render",
+    "crates/studio-rig",
+    "crates/studio-world",
+    "crates/studio-app",
+]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+
+[workspace.dependencies]
+glam = "0.34"
+serde = { version = "1.0", features = ["derive"] }
+thiserror = "1"
 
 [profile.release]
 opt-level = 3

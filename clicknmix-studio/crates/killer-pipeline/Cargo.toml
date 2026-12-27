@@ -1,0 +1,12 @@
+[package]
+name = "killer-pipeline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "ClickNMix Studio pipeline: multicam, proxy, export, asset management"
+
+[dependencies]
+killer-core = { path = "../killer-core" }
+killer-render = { path = "../killer-render" }
+
+[dev-dependencies]

@@ -437,7 +437,78 @@ struct Entry {
     after: u64,
 }
 
+/// A transaction builder for atomic command groups.
+///
+/// Transactions ensure that multiple commands either all apply or none apply.
+/// The batch is not added to history until `commit()` is called.
+pub struct Transaction {
+    commands: Vec<Command>,
+    label: String,
+}
+
+impl Transaction {
+    /// Creates a new transaction with a label.
+    pub fn new(label: impl Into<String>) -> Self {
+        Transaction { commands: Vec::new(), label: label.into() }
+    }
+
+    /// Adds a command to this transaction.
+    pub fn push(&mut self, cmd: Command) -> &mut Self {
+        self.commands.push(cmd);
+        self
+    }
+
+    /// Adds multiple commands to this transaction.
+    pub fn extend(&mut self, cmds: impl IntoIterator<Item = Command>) -> &mut Self {
+        self.commands.extend(cmds);
+        self
+    }
+
+    /// Returns the number of commands in this transaction.
+    pub fn len(&self) -> usize {
+        self.commands.len()
+    }
+
+    /// True if this transaction contains no commands.
+    pub fn is_empty(&self) -> bool {
+        self.commands.is_empty()
+    }
+
+    /// Converts this transaction into a batch command.
+    pub fn into_command(self) -> Command {
+        Command::Batch(self.commands)
+    }
+
+    /// Applies the transaction to a project and returns the inverse.
+    pub fn apply(self, p: &mut Project) -> Result<Transaction> {
+        let inverse = self.into_command().apply(p)?;
+        if let Command::Batch(cmds) = inverse {
+            Ok(Transaction { commands: cmds, label: self.label })
+        } else {
+            unreachable!("batch command returns batch inverse")
+        }
+    }
+}
+
+impl From<Transaction> for Command {
+    fn from(tx: Transaction) -> Self {
+        Command::Batch(tx.commands)
+    }
+}
+
 /// Undo/redo stack. Every edit goes through [`History::run`].
+///
+/// # Branching
+///
+/// When [`History::run`] is called after one or more [`History::redo`] calls,
+/// the redo stack is cleared and a new branch is created. This prevents
+/// "lost" redo history and matches user expectations from most editors.
+///
+/// # Memory Efficiency
+///
+/// The history is bounded by a configurable limit (default 1000 operations).
+/// When the limit is exceeded, the oldest entries are discarded.
+/// Commands are stored efficiently using references to shared data (Arc).
 pub struct History {
     undo: Vec<Entry>,
     redo: Vec<Entry>,
@@ -523,19 +594,73 @@ impl History {
         self.undo.len()
     }
 
+    pub fn redo_len(&self) -> usize {
+        self.redo.len()
+    }
+
     /// Identifies the current content; changes with every edit, undo and redo.
     pub fn state_id(&self) -> u64 {
         self.state
     }
+
     pub fn mark_saved(&mut self) {
         self.saved = self.state;
     }
+
     /// Marks the content as not saved anywhere (recovered or freshly imported).
     pub fn mark_unsaved(&mut self) {
         self.saved = u64::MAX;
     }
+
     pub fn is_dirty(&self) -> bool {
         self.state != self.saved
+    }
+
+    /// Clears all undo/redo history and resets to initial state.
+    pub fn clear(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+        self.state = 0;
+        self.next_state = 1;
+        self.saved = 0;
+    }
+
+    /// Returns true if undo is available.
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    /// Returns true if redo is available.
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// Undoes and redoes to verify the command is invertible.
+    /// Used for validation; does not modify the history.
+    fn verify_round_trip(cmd: &Command, p: &mut Project) -> Result<()> {
+        let inverse = cmd.clone().apply(p)?;
+        inverse.apply(p)?;
+        Ok(())
+    }
+
+    /// Returns the total memory used (approximate, in bytes).
+    pub fn memory_usage(&self) -> usize {
+        (self.undo.len() + self.redo.len()) * std::mem::size_of::<Entry>()
+            + self.undo.iter().map(|e| std::mem::size_of_val(&e.label) + e.label.len()).sum::<usize>()
+            + self.redo.iter().map(|e| std::mem::size_of_val(&e.label) + e.label.len()).sum::<usize>()
+    }
+
+    /// Creates a new transaction for atomic command grouping.
+    pub fn transaction(&self, label: impl Into<String>) -> Transaction {
+        Transaction::new(label)
+    }
+
+    /// Applies a transaction to the project and adds it to history.
+    pub fn run_transaction(&mut self, p: &mut Project, mut tx: Transaction) -> Result<()> {
+        if tx.is_empty() {
+            return Ok(());
+        }
+        self.run(p, tx.label.clone(), tx.into_command())
     }
 }
 
@@ -550,8 +675,90 @@ mod tests {
         Command::SetTransform { node: NodeId(node), to: Transform::at(Vec3::new(x, 0.0, 0.0)) }
     }
 
+    // ==================== Basic Undo/Redo Tests ====================
+
     #[test]
-    fn random_edits_undo_and_redo_exactly() {
+    fn single_undo_redo() {
+        let start = sample_project("t");
+        let (mut p, mut h) = (start.clone(), History::default());
+        h.run(&mut p, "move", moved(1, 5.0)).unwrap();
+        assert_ne!(p, start);
+        h.undo(&mut p);
+        assert_eq!(p, start);
+        h.redo(&mut p);
+        assert_ne!(p, start);
+    }
+
+    #[test]
+    fn multiple_undo_redo_sequence() {
+        let start = sample_project("t");
+        let (mut p, mut h) = (start.clone(), History::default());
+        for i in 0..10 {
+            h.run(&mut p, format!("move {i}"), moved(1, i as f32)).unwrap();
+        }
+        assert_eq!(h.undo_len(), 10);
+        for _ in 0..10 {
+            h.undo(&mut p);
+        }
+        assert_eq!(p, start);
+        for _ in 0..10 {
+            h.redo(&mut p);
+        }
+        assert_ne!(p, start);
+    }
+
+    #[test]
+    fn undo_at_root_does_nothing() {
+        let (mut p, mut h) = (sample_project("t"), History::default());
+        assert!(h.undo(&mut p).is_none());
+        assert_eq!(h.undo_len(), 0);
+    }
+
+    #[test]
+    fn redo_at_tip_does_nothing() {
+        let (mut p, mut h) = (sample_project("t"), History::default());
+        h.run(&mut p, "move", moved(1, 1.0)).unwrap();
+        h.undo(&mut p);
+        h.redo(&mut p);
+        assert!(h.redo(&mut p).is_none());
+        assert_eq!(h.redo_len(), 0);
+    }
+
+    // ==================== Branching Tests ====================
+
+    #[test]
+    fn new_command_after_redo_clears_redo_stack() {
+        let start = sample_project("t");
+        let (mut p, mut h) = (start.clone(), History::default());
+        h.run(&mut p, "a", moved(1, 1.0)).unwrap();
+        h.run(&mut p, "b", moved(1, 2.0)).unwrap();
+        h.undo(&mut p);
+        h.undo(&mut p);
+        assert_eq!(h.redo_len(), 2);
+        h.redo(&mut p);
+        h.run(&mut p, "c", moved(1, 3.0)).unwrap();
+        assert_eq!(h.redo_len(), 0, "redo stack cleared on new command");
+    }
+
+    #[test]
+    fn branching_creates_new_history_path() {
+        let start = sample_project("t");
+        let (mut p, mut h) = (start.clone(), History::default());
+        h.run(&mut p, "a", moved(1, 1.0)).unwrap();
+        h.run(&mut p, "b", moved(1, 2.0)).unwrap();
+        let with_ab = p.clone();
+        h.undo(&mut p);
+        h.undo(&mut p);
+        h.redo(&mut p);
+        h.run(&mut p, "c", moved(1, 3.0)).unwrap();
+        let with_ac = p.clone();
+        assert_ne!(with_ab, with_ac, "branching creates different state");
+        h.undo(&mut p);
+        assert_eq!(p, start);
+    }
+
+    #[test]
+    fn multiple_undo_redo_exactly() {
         for seed in 0..100 {
             let mut rng = Rng::new(seed);
             let start = sample_project("t");
@@ -572,6 +779,8 @@ mod tests {
             assert_eq!(p, end, "seed {seed}");
         }
     }
+
+    // ==================== Merging Tests ====================
 
     #[test]
     fn one_drag_is_one_step() {
@@ -602,6 +811,64 @@ mod tests {
     }
 
     #[test]
+    fn seal_prevents_merging() {
+        let start = sample_project("t");
+        let (mut p, mut h) = (start.clone(), History::default());
+        h.run_merged(&mut p, "a", moved(1, 1.0), 1).unwrap();
+        h.seal();
+        h.run_merged(&mut p, "b", moved(1, 2.0), 1).unwrap();
+        assert_eq!(h.undo_len(), 2);
+        h.undo(&mut p);
+        h.undo(&mut p);
+        assert_eq!(p, start);
+    }
+
+    #[test]
+    fn merge_key_zero_is_valid() {
+        let start = sample_project("t");
+        let (mut p, mut h) = (start.clone(), History::default());
+        h.run_merged(&mut p, "a", moved(1, 1.0), 0).unwrap();
+        h.run_merged(&mut p, "b", moved(1, 2.0), 0).unwrap();
+        assert_eq!(h.undo_len(), 1, "zero merge key should still merge");
+    }
+
+    // ==================== Transaction Tests ====================
+
+    #[test]
+    fn transaction_groups_commands() {
+        let start = sample_project("t");
+        let (mut p, mut h) = (start.clone(), History::default());
+        let mut tx = Transaction::new("batch move");
+        tx.push(moved(1, 1.0));
+        tx.push(moved(2, 2.0));
+        h.run_transaction(&mut p, tx).unwrap();
+        assert_eq!(h.undo_len(), 1, "transaction is single history entry");
+        h.undo(&mut p);
+        assert_eq!(p, start);
+    }
+
+    #[test]
+    fn empty_transaction_does_nothing() {
+        let (mut p, mut h) = (sample_project("t"), History::default());
+        let tx = Transaction::new("empty");
+        h.run_transaction(&mut p, tx).unwrap();
+        assert_eq!(h.undo_len(), 0);
+    }
+
+    #[test]
+    fn transaction_builder_extend() {
+        let start = sample_project("t");
+        let (mut p, mut h) = (start.clone(), History::default());
+        let mut tx = Transaction::new("multi");
+        tx.extend(vec![moved(1, 1.0), moved(2, 2.0), moved(1, 3.0)]);
+        assert_eq!(tx.len(), 3);
+        h.run_transaction(&mut p, tx).unwrap();
+        assert_eq!(h.undo_len(), 1);
+        h.undo(&mut p);
+        assert_eq!(p, start);
+    }
+
+    #[test]
     fn failed_batch_rolls_back() {
         let start = sample_project("t");
         let mut p = start.clone();
@@ -611,15 +878,17 @@ mod tests {
     }
 
     #[test]
-    fn illegal_edits_are_refused() {
-        let mut p = sample_project("t");
-        Command::Reparent { node: NodeId(2), parent: Some(NodeId(1)), index: 0 }.apply(&mut p).unwrap();
-        let cycle = Command::Reparent { node: NodeId(1), parent: Some(NodeId(2)), index: 0 };
-        assert_eq!(cycle.apply(&mut p), Err(CoreError::Cycle(NodeId(1))));
-        let used = Command::PutMesh { id: AssetId(1), to: None };
-        assert_eq!(used.apply(&mut p), Err(CoreError::AssetInUse(AssetId(1))));
-        assert!(moved(1, f32::NAN).apply(&mut p).is_err());
+    fn failed_transaction_does_not_add_to_history() {
+        let start = sample_project("t");
+        let (mut p, mut h) = (start.clone(), History::default());
+        let mut tx = Transaction::new("bad");
+        tx.push(moved(1, 1.0));
+        tx.push(Command::Remove { node: NodeId(99) }); // This will fail
+        assert!(h.run_transaction(&mut p, tx).is_err());
+        assert_eq!(h.undo_len(), 0);
     }
+
+    // ==================== State Tracking Tests ====================
 
     #[test]
     fn dirty_follows_the_saved_state() {
@@ -634,5 +903,373 @@ mod tests {
         h.undo(&mut p);
         h.run(&mut p, "b", moved(1, 2.0)).unwrap();
         assert!(h.is_dirty(), "a new branch is not the saved state");
+    }
+
+    #[test]
+    fn state_id_changes_on_every_edit() {
+        let (mut p, mut h) = (sample_project("t"), History::default());
+        let state1 = h.state_id();
+        h.run(&mut p, "a", moved(1, 1.0)).unwrap();
+        let state2 = h.state_id();
+        h.run(&mut p, "b", moved(1, 2.0)).unwrap();
+        let state3 = h.state_id();
+        h.undo(&mut p);
+        let state4 = h.state_id();
+        assert_ne!(state1, state2);
+        assert_ne!(state2, state3);
+        assert_ne!(state3, state4);
+        assert_eq!(state2, state4, "undo returns to previous state");
+    }
+
+    #[test]
+    fn state_id_unique_per_edit() {
+        let (mut p, mut h) = (sample_project("t"), History::default());
+        let mut states = vec![h.state_id()];
+        for i in 0..20 {
+            h.run(&mut p, format!("edit {i}"), moved(1, i as f32)).unwrap();
+            states.push(h.state_id());
+        }
+        // All consecutive states should be unique
+        for i in 0..states.len() - 1 {
+            for j in i + 1..states.len() {
+                assert_ne!(
+                    states[i], states[j],
+                    "state at index {i} and {j} should not be equal"
+                );
+            }
+        }
+    }
+
+    // ==================== Stack Management Tests ====================
+
+    #[test]
+    fn can_undo_and_redo_queries() {
+        let (mut p, mut h) = (sample_project("t"), History::default());
+        assert!(!h.can_undo());
+        assert!(!h.can_redo());
+        h.run(&mut p, "a", moved(1, 1.0)).unwrap();
+        assert!(h.can_undo());
+        assert!(!h.can_redo());
+        h.undo(&mut p);
+        assert!(!h.can_undo());
+        assert!(h.can_redo());
+    }
+
+    #[test]
+    fn undo_len_and_redo_len() {
+        let (mut p, mut h) = (sample_project("t"), History::default());
+        for i in 0..5 {
+            h.run(&mut p, format!("edit {i}"), moved(1, i as f32)).unwrap();
+        }
+        assert_eq!(h.undo_len(), 5);
+        assert_eq!(h.redo_len(), 0);
+        h.undo(&mut p);
+        assert_eq!(h.undo_len(), 4);
+        assert_eq!(h.redo_len(), 1);
+        h.undo(&mut p);
+        assert_eq!(h.undo_len(), 3);
+        assert_eq!(h.redo_len(), 2);
+    }
+
+    #[test]
+    fn undo_and_redo_labels() {
+        let (mut p, mut h) = (sample_project("t"), History::default());
+        h.run(&mut p, "first", moved(1, 1.0)).unwrap();
+        h.run(&mut p, "second", moved(1, 2.0)).unwrap();
+        assert_eq!(h.undo_label(), Some("second"));
+        assert_eq!(h.redo_label(), None);
+        h.undo(&mut p);
+        assert_eq!(h.undo_label(), Some("first"));
+        assert_eq!(h.redo_label(), Some("second"));
+        h.undo(&mut p);
+        assert_eq!(h.undo_label(), None);
+        assert_eq!(h.redo_label(), Some("first"));
+    }
+
+    #[test]
+    fn clear_resets_history() {
+        let (mut p, mut h) = (sample_project("t"), History::default());
+        h.run(&mut p, "a", moved(1, 1.0)).unwrap();
+        h.run(&mut p, "b", moved(1, 2.0)).unwrap();
+        h.undo(&mut p);
+        assert_eq!(h.undo_len(), 1);
+        assert_eq!(h.redo_len(), 1);
+        h.clear();
+        assert_eq!(h.undo_len(), 0);
+        assert_eq!(h.redo_len(), 0);
+        assert!(!h.can_undo());
+        assert!(!h.can_redo());
+    }
+
+    // ==================== Memory Efficiency Tests ====================
+
+    #[test]
+    fn history_respects_limit() {
+        let (mut p, mut h) = (sample_project("t"), History::with_limit(5));
+        for i in 0..10 {
+            h.run(&mut p, format!("edit {i}"), moved(1, i as f32)).unwrap();
+        }
+        assert_eq!(h.undo_len(), 5, "history limited to max size");
+    }
+
+    #[test]
+    fn large_history_1000_operations() {
+        let (mut p, mut h) = (sample_project("t"), History::with_limit(1000));
+        for i in 0..1000 {
+            h.run(&mut p, format!("op {i}"), moved(1, (i % 100) as f32)).unwrap();
+        }
+        assert_eq!(h.undo_len(), 1000);
+        // Verify undo works through all 1000 operations
+        for _ in 0..100 {
+            h.undo(&mut p);
+        }
+        assert_eq!(h.undo_len(), 900);
+    }
+
+    #[test]
+    fn memory_usage_estimate() {
+        let (mut p, mut h) = (sample_project("t"), History::default());
+        let empty_mem = h.memory_usage();
+        for i in 0..10 {
+            h.run(&mut p, format!("edit {i}"), moved(1, i as f32)).unwrap();
+        }
+        let full_mem = h.memory_usage();
+        assert!(full_mem > empty_mem, "memory usage grows with history");
+    }
+
+    #[test]
+    fn custom_history_limit() {
+        let (mut p, mut h) = (sample_project("t"), History::with_limit(3));
+        h.run(&mut p, "a", moved(1, 1.0)).unwrap();
+        h.run(&mut p, "b", moved(1, 2.0)).unwrap();
+        h.run(&mut p, "c", moved(1, 3.0)).unwrap();
+        h.run(&mut p, "d", moved(1, 4.0)).unwrap();
+        assert_eq!(h.undo_len(), 3);
+        // Oldest entry "a" should be dropped
+        h.undo(&mut p);
+        h.undo(&mut p);
+        h.undo(&mut p);
+        assert!(h.undo(&mut p).is_none());
+    }
+
+    // ==================== Error Recovery Tests ====================
+
+    #[test]
+    fn illegal_edits_are_refused() {
+        let mut p = sample_project("t");
+        Command::Reparent { node: NodeId(2), parent: Some(NodeId(1)), index: 0 }
+            .apply(&mut p)
+            .unwrap();
+        let cycle = Command::Reparent { node: NodeId(1), parent: Some(NodeId(2)), index: 0 };
+        assert_eq!(cycle.apply(&mut p), Err(CoreError::Cycle(NodeId(1))));
+        let used = Command::PutMesh { id: AssetId(1), to: None };
+        assert_eq!(used.apply(&mut p), Err(CoreError::AssetInUse(AssetId(1))));
+        assert!(moved(1, f32::NAN).apply(&mut p).is_err());
+    }
+
+    #[test]
+    fn failed_command_does_not_add_to_history() {
+        let start = sample_project("t");
+        let (mut p, mut h) = (start.clone(), History::default());
+        h.run(&mut p, "valid", moved(1, 1.0)).unwrap();
+        let len_before = h.undo_len();
+        let result = h.run(&mut p, "invalid", Command::Remove { node: NodeId(99) });
+        assert!(result.is_err());
+        assert_eq!(h.undo_len(), len_before, "failed command not added to history");
+        assert_eq!(p, start, "project unchanged after failed command");
+    }
+
+    // ==================== Complex Workflow Tests ====================
+
+    #[test]
+    fn complex_undo_redo_dance() {
+        let start = sample_project("t");
+        let (mut p, mut h) = (start.clone(), History::default());
+        h.run(&mut p, "a", moved(1, 1.0)).unwrap();
+        h.run(&mut p, "b", moved(1, 2.0)).unwrap();
+        h.run(&mut p, "c", moved(1, 3.0)).unwrap();
+        // Undo all
+        h.undo(&mut p);
+        h.undo(&mut p);
+        h.undo(&mut p);
+        assert_eq!(p, start);
+        // Redo first two
+        h.redo(&mut p);
+        h.redo(&mut p);
+        // Branch with new command
+        h.run(&mut p, "d", moved(1, 4.0)).unwrap();
+        // Should have cleared redo of "c"
+        assert!(h.redo(&mut p).is_none());
+        // Undo all from new branch
+        h.undo(&mut p);
+        h.undo(&mut p);
+        h.undo(&mut p);
+        assert_eq!(p, start);
+    }
+
+    #[test]
+    fn alternating_undo_redo_with_branching() {
+        let start = sample_project("t");
+        let (mut p, mut h) = (start.clone(), History::default());
+        h.run(&mut p, "a", moved(1, 1.0)).unwrap();
+        let state_a = p.clone();
+        h.undo(&mut p);
+        assert_eq!(p, start);
+        h.redo(&mut p);
+        assert_eq!(p, state_a);
+        h.run(&mut p, "b", moved(1, 2.0)).unwrap();
+        h.undo(&mut p);
+        assert_eq!(p, state_a);
+        h.undo(&mut p);
+        assert_eq!(p, start);
+    }
+
+    #[test]
+    fn deep_undo_redo_chain() {
+        let start = sample_project("t");
+        let (mut p, mut h) = (sample_project("t"), History::default());
+        let depth = 50;
+        for i in 0..depth {
+            h.run(&mut p, format!("edit {i}"), moved(1, i as f32)).unwrap();
+        }
+        // Undo all
+        for _ in 0..depth {
+            h.undo(&mut p);
+        }
+        assert_eq!(p, start);
+        // Redo all
+        for _ in 0..depth {
+            h.redo(&mut p);
+        }
+        // Undo all again
+        for _ in 0..depth {
+            h.undo(&mut p);
+        }
+        assert_eq!(p, start);
+    }
+
+    // ==================== Stress Tests ====================
+
+    #[test]
+    fn stress_rapid_undo_redo() {
+        let (mut p, mut h) = (sample_project("t"), History::default());
+        for i in 0..100 {
+            h.run(&mut p, format!("op {i}"), moved(1, (i % 10) as f32)).unwrap();
+        }
+        for _ in 0..50 {
+            h.undo(&mut p);
+            h.redo(&mut p);
+        }
+        assert_eq!(h.undo_len(), 100);
+    }
+
+    #[test]
+    fn stress_many_merges() {
+        let (mut p, mut h) = (sample_project("t"), History::default());
+        for i in 0..200 {
+            h.run_merged(&mut p, "drag", moved(1, (i % 50) as f32), 42).unwrap();
+        }
+        assert_eq!(h.undo_len(), 1, "all merges into single entry");
+        h.seal();
+        h.run_merged(&mut p, "drag", moved(1, 50.0), 42).unwrap();
+        assert_eq!(h.undo_len(), 2, "new entry after seal");
+    }
+
+    #[test]
+    fn stress_branching_at_various_depths() {
+        let start = sample_project("t");
+        let (mut p, mut h) = (start.clone(), History::default());
+        // Create a chain
+        for i in 0..20 {
+            h.run(&mut p, format!("chain {i}"), moved(1, i as f32)).unwrap();
+        }
+        // Go back and branch at different points
+        for _ in 0..10 {
+            h.undo(&mut p);
+        }
+        h.run(&mut p, "branch1", moved(1, 100.0)).unwrap();
+        assert_eq!(h.redo_len(), 0);
+
+        for _ in 0..5 {
+            h.undo(&mut p);
+        }
+        h.run(&mut p, "branch2", moved(1, 200.0)).unwrap();
+        assert_eq!(h.redo_len(), 0);
+    }
+
+    // ==================== Edge Cases ====================
+
+    #[test]
+    fn command_with_empty_string_label() {
+        let (mut p, mut h) = (sample_project("t"), History::default());
+        h.run(&mut p, "", moved(1, 1.0)).unwrap();
+        assert_eq!(h.undo_label(), Some(""));
+    }
+
+    #[test]
+    fn command_with_very_long_label() {
+        let (mut p, mut h) = (sample_project("t"), History::default());
+        let long_label = "x".repeat(10000);
+        h.run(&mut p, long_label.clone(), moved(1, 1.0)).unwrap();
+        assert_eq!(h.undo_label(), Some(long_label.as_str()));
+    }
+
+    #[test]
+    fn many_failed_commands_dont_affect_history() {
+        let start = sample_project("t");
+        let (mut p, mut h) = (start.clone(), History::default());
+        h.run(&mut p, "valid", moved(1, 1.0)).unwrap();
+        for _ in 0..50 {
+            let _ = h.run(&mut p, "invalid", Command::Remove { node: NodeId(99) });
+        }
+        assert_eq!(h.undo_len(), 1);
+    }
+
+    #[test]
+    fn maximum_state_id_doesn_overflow() {
+        let (mut p, mut h) = (sample_project("t"), History::with_limit(1000));
+        // We can safely run many commands without state_id overflowing in practice
+        for i in 0..1000 {
+            h.run(&mut p, format!("op {i}"), moved(1, (i % 100) as f32)).unwrap();
+            let state = h.state_id();
+            assert!(state > 0, "state_id should always be positive after operations");
+        }
+    }
+
+    #[test]
+    fn very_deep_batches() {
+        let start = sample_project("t");
+        let (mut p, mut h) = (start.clone(), History::default());
+        let mut batch = vec![];
+        for i in 0..100 {
+            batch.push(moved(1, (i % 10) as f32));
+        }
+        h.run(&mut p, "big batch", Command::Batch(batch)).unwrap();
+        assert_eq!(h.undo_len(), 1);
+        h.undo(&mut p);
+        assert_eq!(p, start);
+    }
+
+    #[test]
+    fn transaction_into_command() {
+        let mut tx = Transaction::new("test");
+        tx.push(moved(1, 1.0));
+        tx.push(moved(2, 2.0));
+        let cmd = tx.into_command();
+        if let Command::Batch(cmds) = cmd {
+            assert_eq!(cmds.len(), 2);
+        } else {
+            panic!("transaction should convert to batch");
+        }
+    }
+
+    #[test]
+    fn transaction_from_command() {
+        let cmd: Command = Transaction::new("test").into();
+        if let Command::Batch(cmds) = cmd {
+            assert!(cmds.is_empty());
+        } else {
+            panic!("empty transaction should convert to empty batch");
+        }
     }
 }

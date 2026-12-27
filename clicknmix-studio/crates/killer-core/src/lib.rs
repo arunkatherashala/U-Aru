@@ -14,6 +14,7 @@ pub mod math;
 pub mod rig;
 pub mod scene;
 pub mod validate;
+pub mod dynamics;
 
 pub use animation::{capture_rest, clip_library, find_clip, foot_slide_metric, world_position, AnimState, Clip, StateMachine};
 pub use character::watermelon_superhero;

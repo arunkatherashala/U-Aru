@@ -1,0 +1,9 @@
+[package]
+name = "studio-modeling"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+glam.workspace = true
+studio-core = { path = "../studio-core" }

@@ -1,0 +1,28 @@
+[package]
+name = "studio-compositor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+studio-core = { path = "../studio-core" }
+studio-render = { path = "../studio-render" }
+studio-pathtrace = { path = "../studio-pathtrace" }
+wgpu = "30"
+egui = "0.30"
+glam = { version = "0.28", features = ["bytemuck"] }
+bytemuck = { version = "1", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"], optional = true }
+serde_json = { version = "1.0", optional = true }
+log = "0.4"
+
+[dev-dependencies]
+studio-killer = { path = "../studio-killer" }
+
+[features]
+default = ["serialization"]
+serialization = ["serde", "serde_json"]
+
+[lib]
+name = "studio_compositor"
+path = "src/lib.rs"
