@@ -371,8 +371,10 @@ impl Flight {
                 v = [speed[0] * along, up, speed[2] * along];
             }
         }
-        let end = std::array::from_fn(|i| p[i] + self.way(i, v[i], t));
-        (end, std::array::from_fn(|i| self.speed(i, v[i], t)))
+        // The factors are the same for all axes.
+        let (e, g, w, left) = self.factors(t);
+        let end = std::array::from_fn(|i| p[i] + v[i] * e + self.pull[i] * g + self.wind[i] * w);
+        (end, std::array::from_fn(|i| v[i] * left + self.pull[i] * e + self.wind[i] * (1.0 - left)))
     }
 }
 
@@ -406,7 +408,8 @@ fn alive(l: &Layer, t: f32, seconds: f32, strength: f32) -> (u64, std::ops::Rang
     (burst, first.min(last)..last)
 }
 
-fn particle(l: &Layer, birth: f32, mut d: Dice, t: f32, place: &Place) -> Option<Sprite> {
+/// `colors`: the layer's colours, linear.
+fn particle(l: &Layer, colors: &[[f32; 3]], birth: f32, mut d: Dice, t: f32, place: &Place) -> Option<Sprite> {
     let age = t - l.delay - birth;
     let life = d.between(l.life);
     if !(0.0..life).contains(&age) {
@@ -455,7 +458,7 @@ fn particle(l: &Layer, birth: f32, mut d: Dice, t: f32, place: &Place) -> Option
     let line = |a: f32, b: f32, u: f32| a + (b - a) * u;
     let size = curve(&l.size, u, line) * (1.0 + (d.unit() * 2.0 - 1.0) * l.vary) * s;
     let alpha = curve(&l.alpha, u, line);
-    let color = curve(&l.color, u, |a, b, u| std::array::from_fn(|i| line(a[i], b[i], u))).map(|c| to_linear(c) * l.glow);
+    let color = curve(colors, u, |a, b, u| std::array::from_fn(|i| line(a[i], b[i], u))).map(|c| c * l.glow);
     let turn = d.unit() * TAU + l.spin.to_radians() * age * if d.unit() < 0.5 { -1.0 } else { 1.0 };
     let half = scaled(v, l.stretch * 0.5);
     let look = LOOK_NAMES.iter().position(|(_, k)| *k == l.look).unwrap_or(0) as f32;
@@ -473,13 +476,14 @@ pub fn emit(layers: &[Layer], seed: u64, t: f32, seconds: f32, place: &Place, ou
     for (n, l) in layers.iter().enumerate() {
         let (burst, stream) = alive(l, t, seconds, place.strength);
         let rate = f64::from(l.rate * place.strength);
+        let colors: Vec<[f32; 3]> = l.color.iter().map(|c| c.map(to_linear)).collect();
         let one = |i: u64| {
             if i < burst {
                 // Streamed particles have even numbers, those of a burst odd ones.
-                particle(l, 0.0, Dice::new(seed, n, i * 2 + 1), t, place)
+                particle(l, &colors, 0.0, Dice::new(seed, n, i * 2 + 1), t, place)
             } else {
                 let k = stream.start + (i - burst);
-                particle(l, (k as f64 / rate) as f32, Dice::new(seed, n, k * 2), t, place)
+                particle(l, &colors, (k as f64 / rate) as f32, Dice::new(seed, n, k * 2), t, place)
             }
         };
         let count = burst + (stream.end - stream.start);
