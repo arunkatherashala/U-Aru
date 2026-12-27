@@ -39,7 +39,7 @@ use killer_core::timeline::*;
 use std::fmt::Write;
 
 /// Words that may open a block.
-pub(crate) const BLOCKS: [&str; 4] = ["clip", "track", "shot", "movie"];
+pub(crate) const BLOCKS: [&str; 8] = ["clip", "track", "shot", "movie", "rig", "weights", "pose", "cycle"];
 
 /// One line inside a timeline block, or a whole block.
 #[derive(Clone, Debug, PartialEq)]
@@ -62,7 +62,7 @@ pub(crate) enum Open {
 impl Open {
     fn words(&self) -> (&'static str, &'static [&'static str]) {
         match self {
-            Open::Clip(_) => ("a clip", &["duration", "track"]),
+            Open::Clip(_) => ("a clip", &["duration", "track", "pose"]),
             Open::Track(..) => ("a track", &["key"]),
             Open::Shot(_) => ("a shot", &["camera", "duration", "play", "backdrop", "world_light"]),
             Open::Movie { .. } => ("a movie", &["frame_rate", "duration", "shot", "cut", "dissolve"]),
@@ -71,7 +71,7 @@ impl Open {
 }
 
 /// Every word, for hints.
-pub(crate) const WORDS: [&str; 13] = [
+pub(crate) const WORDS: [&str; 19] = [
     "clip",
     "track",
     "shot",
@@ -85,6 +85,12 @@ pub(crate) const WORDS: [&str; 13] = [
     "frame_rate",
     "cut",
     "dissolve",
+    "rig",
+    "bone",
+    "weights",
+    "ik",
+    "pose",
+    "cycle",
 ];
 
 fn fail<T>(text: impl Into<String>) -> Result<T> {
@@ -92,7 +98,11 @@ fn fail<T>(text: impl Into<String>) -> Result<T> {
 }
 
 pub(crate) fn run(i: &mut Interpreter, w: &Word) -> Result<()> {
-    let (place, allowed) = i.api.stage.open.last().map_or(("the script", &["clip", "shot", "movie"][..]), Open::words);
+    if crate::rigging::takes(i, &w.word) {
+        return crate::rigging::run(i, w);
+    }
+    const TOP: &[&str] = &["clip", "shot", "movie", "rig", "cycle"];
+    let (place, allowed) = i.api.stage.open.last().map_or(("the script", TOP), Open::words);
     let word = w.word.as_str();
     if !allowed.contains(&word) {
         let hint = suggest(word, allowed.iter().copied());
@@ -211,6 +221,7 @@ fn close(i: &mut Interpreter, open: Open, name: String) -> Result<()> {
             }
         }
         Open::Clip(mut clip) => {
+            crate::rigging::finish_clip(stage, &mut clip)?;
             if clip.seconds == 0.0 {
                 // Without a duration a clip ends at its last key.
                 clip.seconds = clip.tracks.values().flatten().map(|k| k.time).fold(0.0, f32::max);
@@ -308,7 +319,7 @@ fn key(i: &mut Interpreter, args: &[Expr]) -> Result<()> {
     Ok(())
 }
 
-fn wanted(p: Property) -> &'static str {
+pub(crate) fn wanted(p: Property) -> &'static str {
     match p {
         Property::Rotation => "three angles in degrees (or a quaternion of 4 numbers)",
         Property::Scale => "a number or a list of 3 numbers",
@@ -319,7 +330,7 @@ fn wanted(p: Property) -> &'static str {
     }
 }
 
-fn key_value(p: Property, v: &Value) -> Option<[f32; 4]> {
+pub(crate) fn key_value(p: Property, v: &Value) -> Option<[f32; 4]> {
     let finite = |n: &f64| Some(*n as f32).filter(|v| v.is_finite());
     let list = |items: &[Value]| -> Option<Vec<f32>> {
         items.iter().map(|v| if let Value::Num(n) = v { finite(n) } else { None }).collect()
@@ -344,7 +355,7 @@ fn key_value(p: Property, v: &Value) -> Option<[f32; 4]> {
     }
 }
 
-fn ease(i: &mut Interpreter, e: &Expr) -> Result<Ease> {
+pub(crate) fn ease(i: &mut Interpreter, e: &Expr) -> Result<Ease> {
     match e {
         Expr::Var(name) => match EASES.iter().find(|(n, _)| n == name) {
             Some((_, e)) => Ok(*e),

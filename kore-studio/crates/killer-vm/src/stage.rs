@@ -12,12 +12,14 @@
 //! Every call returns the id of what it made. The studio saves projects in this
 //! form: [`StageDef::to_killer`] writes text that gives back an equal stage.
 
+use crate::rigging;
 use crate::timeline::Open;
 use crate::{color_named, suggest, Result, ScriptError, Value};
 use killer_core::math::{Quat, Vec3};
+use killer_core::skeleton::{Capsules, Place, Rig};
 pub use killer_core::timeline::{Backdrop as StageBackdrop, WorldLight as StageWorldLight};
 use killer_core::timeline::{Effect, EffectKind, NodeType, Timeline};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
 
 /// Methods of `studio` handled here.
@@ -33,6 +35,11 @@ pub(crate) const METHODS: &[&str] = &[
     "light",
     "stage_camera",
     "effect",
+    "rig_node",
+    "setting",
+    "cycle_seconds",
+    "turn_key",
+    "move_key",
 ];
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -49,6 +56,10 @@ pub struct StageDef {
     pub nodes: Vec<StageNode>,
     /// Clips, shots, the movie and simulated effects (see [`crate::timeline`]).
     pub timeline: Timeline,
+    /// Characters (see [`crate::rigging`]).
+    pub rigs: BTreeMap<String, Rig>,
+    /// Bodies of the meshes with the shape [`StageShape::Capsules`].
+    pub capsules: BTreeMap<u64, Capsules>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,6 +89,8 @@ const WORLD_LIGHT: StageWorldLight = StageWorldLight {
 pub enum StageShape {
     /// The triangles are stored next to the script (imported models).
     Stored,
+    /// Generated from [`StageDef::capsules`].
+    Capsules,
     Cube {
         size: f32,
     },
@@ -183,10 +196,11 @@ const CAMERA: (f32, f32) = (37.8, 0.1);
 
 /// Arguments of one call; every argument must be used.
 pub(crate) struct Args<'a> {
-    method: &'a str,
+    pub(crate) method: &'a str,
     pub(crate) positional: std::slice::Iter<'a, Value>,
     named: Vec<(&'a str, &'a Value)>,
     asked: Vec<&'static str>,
+    given: Vec<&'static str>,
 }
 
 impl<'a> Args<'a> {
@@ -203,7 +217,7 @@ impl<'a> Args<'a> {
             }
             named.push((name, value));
         }
-        Ok(Args { method, positional: positional.iter(), named, asked: Vec::new() })
+        Ok(Args { method, positional: positional.iter(), named, asked: Vec::new(), given: Vec::new() })
     }
 
     fn fail<T>(&self, name: &str, want: &str, got: &Value) -> Result<T> {
@@ -217,9 +231,15 @@ impl<'a> Args<'a> {
         }
     }
 
-    fn get(&mut self, name: &'static str) -> Option<&'a Value> {
+    /// Whether a setting that was asked for had a value.
+    pub(crate) fn was_given(&self, name: &str) -> bool {
+        self.given.contains(&name)
+    }
+
+    pub(crate) fn get(&mut self, name: &'static str) -> Option<&'a Value> {
         self.asked.push(name);
         let i = self.named.iter().position(|(n, _)| *n == name)?;
+        self.given.push(name);
         Some(self.named.remove(i).1)
     }
 
@@ -256,7 +276,7 @@ impl<'a> Args<'a> {
         }
     }
 
-    fn id(&mut self, name: &'static str) -> Result<Option<u64>> {
+    pub(crate) fn id(&mut self, name: &'static str) -> Result<Option<u64>> {
         match self.get(name) {
             None => Ok(None),
             Some(Value::Num(n)) if is_id(*n) => Ok(Some(*n as u64)),
@@ -277,7 +297,7 @@ impl<'a> Args<'a> {
         self.as_vector(name, v).map(Some)
     }
 
-    fn as_vector<const N: usize>(&self, name: &str, v: &Value) -> Result<[f32; N]> {
+    pub(crate) fn as_vector<const N: usize>(&self, name: &str, v: &Value) -> Result<[f32; N]> {
         let mut out = [0.0; N];
         if let Value::List(items) = v {
             if items.len() == N {
@@ -335,6 +355,7 @@ pub(crate) struct Builder {
     pub stage: StageDef,
     /// Timeline blocks that are open while their lines run.
     pub open: Vec<Open>,
+    pub rigging: rigging::State,
     nodes: HashMap<u64, NodeType>,
     meshes: HashSet<u64>,
     materials: HashSet<u64>,
@@ -344,6 +365,9 @@ pub(crate) struct Builder {
 
 impl Builder {
     pub(crate) fn call(&mut self, method: &str, args: &[Value]) -> Result<Value> {
+        if rigging::METHODS.contains(&method) {
+            return rigging::call(self, method, args);
+        }
         let mut a = Args::new(method, args)?;
         let made = match method {
             "picture" => {
@@ -382,6 +406,9 @@ impl Builder {
                 let shape = shape(&mut a)?.ok_or_else(|| {
                     ScriptError("mesh: shape = \"cube\", \"sphere\", \"plane\" or \"stored\" is missing".into())
                 })?;
+                if shape == StageShape::Capsules {
+                    self.stage.capsules.insert(id, rigging::capsules(&mut a)?);
+                }
                 self.add_mesh(StageMesh { id, name, shape });
                 Some(id)
             }
@@ -447,7 +474,21 @@ impl Builder {
         Ok(e)
     }
 
-    fn add_mesh(&mut self, m: StageMesh) {
+    /// A node with a new id.
+    pub(crate) fn add_node(&mut self, name: &str, parent: Option<u64>, p: &Place, kind: StageKind) -> u64 {
+        let (id, name) = (self.last_node + 1, name.to_string());
+        self.last_node = id;
+        self.nodes.insert(id, node_type(&kind));
+        let (position, rotation, scale) = (p.at, p.turn, p.scale);
+        self.stage.nodes.push(StageNode { id, name, parent, position, rotation, scale, visible: true, kind });
+        id
+    }
+
+    pub(crate) fn next_asset(&self) -> u64 {
+        self.last_asset + 1
+    }
+
+    pub(crate) fn add_mesh(&mut self, m: StageMesh) {
         self.meshes.insert(m.id);
         self.last_asset = self.last_asset.max(m.id);
         self.stage.meshes.push(m);
@@ -513,13 +554,7 @@ impl Builder {
             }
             _ => StageKind::Camera { fov: a.number("fov", CAMERA.0)?, near: a.number("near", CAMERA.1)? },
         };
-        let node_type = match kind {
-            StageKind::Group => NodeType::Group,
-            StageKind::Object { .. } => NodeType::Object,
-            StageKind::Light(_) => NodeType::Light,
-            StageKind::Camera { .. } => NodeType::Camera,
-        };
-        self.nodes.insert(id, node_type);
+        self.nodes.insert(id, node_type(&kind));
         self.last_node = self.last_node.max(id);
         self.stage.nodes.push(StageNode { id, name, parent, position, rotation, scale, visible, kind });
         Ok(id)
@@ -532,24 +567,39 @@ impl Builder {
             Some(id) if self.meshes.contains(&id) => id,
             Some(id) => return Err(ScriptError(format!("object: mesh {id} does not exist"))),
             None => {
-                let shape =
-                    shape(a)?.ok_or_else(|| ScriptError("object: give mesh = ... or shape = \"cube\"".into()))?;
+                let shape = shape(a)?
+                    .filter(|s| *s != StageShape::Capsules)
+                    .ok_or_else(|| ScriptError("object: give mesh = ... or shape = \"cube\"".into()))?;
                 let id = self.last_asset + 1;
                 self.add_mesh(StageMesh { id, name: name.into(), shape });
                 id
             }
         };
-        let material = match a.id("material")? {
-            Some(id) if self.materials.contains(&id) => id,
-            Some(id) => return Err(ScriptError(format!("object: material {id} does not exist"))),
+        let material = self.material_of(name, "object", a)?;
+        Ok(StageKind::Object { mesh, material })
+    }
+
+    /// The material named by `material =`, or a new one from the surface settings.
+    pub(crate) fn material_of(&mut self, name: &str, word: &str, a: &mut Args) -> Result<u64> {
+        match a.id("material")? {
+            Some(id) if self.materials.contains(&id) => Ok(id),
+            Some(id) => Err(ScriptError(format!("{word}: material {id} does not exist"))),
             None => {
                 let id = self.last_asset + 1;
                 let m = surface(id, name.into(), a)?;
                 self.add_material(m);
-                id
+                Ok(id)
             }
-        };
-        Ok(StageKind::Object { mesh, material })
+        }
+    }
+}
+
+fn node_type(kind: &StageKind) -> NodeType {
+    match kind {
+        StageKind::Group => NodeType::Group,
+        StageKind::Object { .. } => NodeType::Object,
+        StageKind::Light(_) => NodeType::Light,
+        StageKind::Camera { .. } => NodeType::Camera,
     }
 }
 
@@ -578,6 +628,7 @@ fn shape(a: &mut Args) -> Result<Option<StageShape>> {
     Ok(Some(match a.text("shape")? {
         None => return Ok(None),
         Some("stored") => StageShape::Stored,
+        Some("capsules") => StageShape::Capsules,
         Some("cube") => StageShape::Cube { size: a.number("size", 1.0)? },
         Some("sphere") => StageShape::Sphere {
             radius: a.number("size", 0.5)?,
@@ -586,7 +637,7 @@ fn shape(a: &mut Args) -> Result<Option<StageShape>> {
         },
         Some("plane") => StageShape::Plane { size: a.number("size", 10.0)?, subdivisions: a.count("subdivisions", 1)? },
         Some(s) => {
-            let hint = suggest(s, ["cube", "sphere", "plane", "stored"].into_iter());
+            let hint = suggest(s, ["cube", "sphere", "plane", "capsules", "stored"].into_iter());
             return Err(ScriptError(format!("{}: unknown shape {s:?}{hint}", a.method)));
         }
     }))
@@ -602,7 +653,7 @@ fn surface(id: u64, name: String, a: &mut Args) -> Result<StageMaterial> {
 }
 
 /// `turn` (quaternion), `rotate` (degrees; Y, then X, then Z) or `look_at`.
-fn rotation(a: &mut Args, position: [f32; 3]) -> Result<[f32; 4]> {
+pub(crate) fn rotation(a: &mut Args, position: [f32; 3]) -> Result<[f32; 4]> {
     let (turn, rotate, look) = (a.vector::<4>("turn")?, a.vector::<3>("rotate")?, a.vector::<3>("look_at")?);
     let (x, y) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
     let q = match (turn, rotate, look) {
@@ -674,6 +725,13 @@ impl StageDef {
             let mut c = Line::new("mesh", &m.name, m.id);
             match m.shape {
                 StageShape::Stored => c.set("shape", "\"stored\""),
+                StageShape::Capsules => {
+                    c.set("shape", "\"capsules\"");
+                    if let Some(s) = self.capsules.get(&m.id) {
+                        c.set("segments", &s.segments.to_string());
+                        c.set("parts", &rigging::capsules_text(s));
+                    }
+                }
                 StageShape::Cube { size } => {
                     c.set("shape", "\"cube\"");
                     c.set("size", &number(size));
@@ -743,6 +801,7 @@ impl StageDef {
         for e in &self.timeline.effects {
             effect_line(e).end(&mut o, 0);
         }
+        rigging::write(&mut o, &self.rigs);
         crate::timeline::write(&mut o, &self.timeline);
         o
     }

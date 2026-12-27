@@ -15,6 +15,7 @@
 
 pub mod content;
 mod parts;
+pub mod rigging;
 pub mod stage;
 pub mod timeline;
 
@@ -546,7 +547,7 @@ impl Parser {
         let (Some(Token::Ident(word)), next) = (self.peek(), self.tokens.get(self.pos + 1)) else { return false };
         if self.blocks == 0 {
             return match next {
-                Some(Token::Str(_)) => word == "clip" || word == "shot",
+                Some(Token::Str(_)) => ["clip", "shot", "rig", "cycle"].contains(&word.as_str()),
                 Some(Token::LBrace) => word == "movie",
                 _ => false,
             };

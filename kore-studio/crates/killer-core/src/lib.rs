@@ -11,6 +11,7 @@ pub mod framework;
 pub mod vfx;
 pub mod math;
 pub mod rig;
+pub mod skeleton;
 pub mod timeline;
 pub mod scene;
 pub mod validate;

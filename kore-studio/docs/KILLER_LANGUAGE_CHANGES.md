@@ -80,3 +80,18 @@ full plan and scene with digests recorded from the unmodified crates.
 - **Removed from killer-core:** `clip_library`, `find_clip`, `standard_clips`, `standard_rig`, `build_character`,
   `watermelon_superhero`, `Scene::studio`, `magic_forest`, `dark_castle`, `Emitter::preset` (now in
   `killer_vm::content`). `build_vfx_node` takes an emitter instead of a name.
+
+## 7. Rigs: bones, IK, weights, poses and cycles
+
+- **What:** blocks `rig "name" { root, bone, ik, body, weights, pose }` and `cycle "name" { rig "..." kind "walk" stride 1.1 }`,
+  the line `pose time, "Rig", "Pose", curve` inside a clip, `studio.rig_node("Rig", "bone or IK chain")`, and meshes with
+  `shape = "capsules", parts = [...]` (module `killer-vm/src/rigging.rs`, with an example at its top; model in
+  `killer-core/src/skeleton.rs`). Bones, IK targets and poles are nodes, so all tracks work on them. `weights` without
+  a block are worked out from the bones; with a block they are written vertex by vertex. `StageDef::to_killer()`
+  writes all of it. A pose line and a cycle become plain keys. Walk, run and jump are `killer/animations/cycle_*.killer`
+  (they use `studio.setting`, `cycle_seconds`, `move_key`, `turn_key`); a new kind is a new file. The test character is
+  `killer/rigs/biped.killer`.
+- **Why:** Killer-first rule: skeletons, skin weights, IK chains, poses and cycles are text.
+- **Tests:** `tests/rigs.rs` (nodes and keys, write-back, 37 error texts, cut and shuffled input), `skeleton::tests`.
+- **Compatibility:** the words have a meaning only inside such blocks and in `rig "x"` / `cycle "x"` at the start of a
+  line, where every script failed before. Variables named `rig`, `bone`, `pose`, ... still work.
