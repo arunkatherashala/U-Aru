@@ -13,6 +13,8 @@
 //! as a crate, it registers the same native functions (`studio.*`,
 //! `hero.*`) and produces the same `MoviePlan` — scripts do not change.
 
+pub mod stage;
+
 use std::collections::HashMap;
 use std::fmt;
 
@@ -111,6 +113,8 @@ pub struct MoviePlan {
     /// Default lens for segments without a camera path.
     pub lens_mm: f32,
     pub aperture: f32,
+    /// Nodes, lights and cameras placed one by one (see [`stage`]).
+    pub stage: stage::StageDef,
 }
 
 /// Destruction debris burst on the timeline (physics engine).
@@ -190,6 +194,7 @@ impl Default for MoviePlan {
             composite: CompositeDef::default(),
             lens_mm: 35.0,
             aperture: 0.35,
+            stage: stage::StageDef::default(),
         }
     }
 }
@@ -832,6 +837,7 @@ pub fn backdrop_scene(name: &str) -> Scene {
 
 struct PlanBuilder {
     plan: MoviePlan,
+    stage: stage::Builder,
     lod: u32,
     camera_angle: f32,
     camera_radius: f32,
@@ -848,6 +854,7 @@ impl StudioApi for PlanBuilder {
         match (object, method) {
             ("studio", "title") => {
                 self.plan.title = args.first().ok_or_else(|| ScriptError("title(text)".into()))?.as_str()?;
+                self.stage.stage.title = Some(self.plan.title.clone());
                 Ok(Value::None)
             }
             ("studio", "environment") => {
@@ -1504,9 +1511,13 @@ impl StudioApi for PlanBuilder {
                 Ok(Value::None)
             }
             (obj, "cape") if obj.starts_with("hero:") => Ok(Value::None),
+            ("studio", m) if stage::METHODS.contains(&m) => self.stage.call(m, args),
             (obj, m) => {
-                let known = if obj == "studio" { STUDIO_METHODS } else { HERO_METHODS };
-                let hint = suggest(m, known.iter().copied());
+                let hint = if obj == "studio" {
+                    suggest(m, STUDIO_METHODS.iter().chain(stage::METHODS).copied())
+                } else {
+                    suggest(m, HERO_METHODS.iter().copied())
+                };
                 Err(ScriptError(format!("unknown Studio call {obj}.{m}(){hint}")))
             }
         }
@@ -1553,6 +1564,8 @@ struct Interpreter {
     vars: HashMap<String, Value>,
     api: PlanBuilder,
     base_dir: std::path::PathBuf,
+    /// False for text that must not read other files (saved projects).
+    may_include: bool,
     /// Name of the included file being run; empty for the main script.
     file: String,
     /// The error on its way up already names its line.
@@ -1675,6 +1688,9 @@ impl Interpreter {
                         Ok(Value::Num(y))
                     }
                     Expr::Var(name) if name == "include" => {
+                        if !self.may_include {
+                            return Err(ScriptError("include is not allowed here".into()));
+                        }
                         // include("killer/characters/watermelon_hero.killer")
                         let rel = arg_values.first().ok_or_else(|| ScriptError("include(path)".into()))?.as_str()?;
                         let path = self.base_dir.join(&rel);
@@ -1716,21 +1732,34 @@ pub fn run_killer_script(source: &str) -> Result<MoviePlan> {
 
 /// Runs a Killer script; `include(...)` paths resolve from `base_dir`.
 pub fn run_killer_script_in(source: &str, base_dir: &std::path::Path) -> Result<MoviePlan> {
-    let program = Parser::new(source)?.parse_program()?;
-    let mut interp = Interpreter {
-        vars: HashMap::new(),
-        api: PlanBuilder { plan: MoviePlan::default(), lod: 2, camera_angle: 0.0, camera_radius: 7.5, camera_target: (0.0, 1.6), background: "magic_forest".into() },
-        base_dir: base_dir.to_path_buf(),
-        file: String::new(),
-        located: false,
-    };
-    interp.run(&program)?;
-    if interp.api.plan.segments.is_empty() {
+    let plan = run_plan(source, Some(base_dir))?;
+    if plan.segments.is_empty() && plan.stage.is_empty() {
         return Err(ScriptError(
             "script has no studio.play(...) segments — nothing to render".into(),
         ));
     }
-    Ok(interp.api.plan)
+    Ok(plan)
+}
+
+/// Runs a script that only describes a [`stage`]. It cannot include files.
+pub fn run_killer_stage(source: &str) -> Result<stage::StageDef> {
+    Ok(run_plan(source, None)?.stage)
+}
+
+fn run_plan(source: &str, base_dir: Option<&std::path::Path>) -> Result<MoviePlan> {
+    let program = Parser::new(source)?.parse_program()?;
+    let mut interp = Interpreter {
+        vars: HashMap::new(),
+        api: PlanBuilder { plan: MoviePlan::default(), stage: Default::default(), lod: 2, camera_angle: 0.0, camera_radius: 7.5, camera_target: (0.0, 1.6), background: "magic_forest".into() },
+        base_dir: base_dir.map(|d| d.to_path_buf()).unwrap_or_default(),
+        may_include: base_dir.is_some(),
+        file: String::new(),
+        located: false,
+    };
+    interp.run(&program)?;
+    let mut plan = interp.api.plan;
+    plan.stage = interp.api.stage.stage;
+    Ok(plan)
 }
 
 #[cfg(test)]
