@@ -309,6 +309,7 @@ impl StudioApp {
                 if item(ui, true, "Lamp", None) {
                     self.editor.add_light(LightKind::Point);
                 }
+                crate::light_panel::add_menu(ui, &mut self.editor);
                 if item(ui, true, "Camera from this view", None) {
                     self.editor.add_camera();
                 }

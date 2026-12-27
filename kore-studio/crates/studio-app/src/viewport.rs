@@ -346,7 +346,7 @@ fn draw_markers(painter: &egui::Painter, e: &Editor, view: &View, picture: Rect)
                     let d = egui::Vec2::angled(k as f32 * std::f32::consts::FRAC_PI_4);
                     painter.line_segment([p + d * 6.5, p + d * 9.0], line);
                 }
-                if l.kind == LightKind::Directional {
+                if l.kind != LightKind::Point {
                     let from = scene.world(id).w_axis.truncate();
                     if let Some(uv) = view.project(from + forward.normalize_or_zero() * 1.5) {
                         let to = picture.min + egui::vec2(uv.x * picture.width(), uv.y * picture.height());

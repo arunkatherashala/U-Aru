@@ -729,6 +729,7 @@ impl Editor {
         let (name, light) = match kind {
             LightKind::Directional => ("Sun", Light::default()),
             LightKind::Point => ("Lamp", Light { kind, intensity: 3.0, casts_shadow: false, ..Light::default() }),
+            LightKind::Spot | LightKind::Area => crate::light_panel::new_lamp(kind),
         };
         let transform = Transform::looking_at(t + Vec3::new(2.0, 4.0, 2.0), t);
         self.add(Node::new(name, NodeKind::Light(light)).with_transform(transform), Vec::new());
@@ -851,7 +852,12 @@ impl Editor {
     pub fn view(&self, aspect: f32) -> View {
         match self.posed().render_camera() {
             Some((id, c)) if self.through_camera => View::new(self.posed().scene().world(id), c, aspect),
-            _ => self.camera.view(aspect),
+            // The free view shows the brightness of the film, but not its blur.
+            film => {
+                let mut view = self.camera.view(aspect);
+                view.lens.exposure = film.map_or(0.0, |(_, c)| c.lens.exposure);
+                view
+            }
         }
     }
 

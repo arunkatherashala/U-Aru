@@ -6,6 +6,7 @@
 pub mod app;
 pub mod editor;
 pub mod handles;
+pub mod light_panel;
 pub mod log_file;
 mod panels;
 mod theme;
