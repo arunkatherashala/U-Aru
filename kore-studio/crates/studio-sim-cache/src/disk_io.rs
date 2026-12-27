@@ -40,17 +40,13 @@ struct IoStats {
 
 impl DiskIo {
     pub fn new(config: IoConfig) -> Self {
-        Self {
-            config,
-            stats: Arc::new(RwLock::new(IoStats::default())),
-        }
+        Self { config, stats: Arc::new(RwLock::new(IoStats::default())) }
     }
 
     pub fn read_file(&self, path: &Path) -> Result<Vec<u8>> {
         let start = Instant::now();
 
-        let data = std::fs::read(path)
-            .map_err(|e| CacheError::Io(format!("Failed to read: {}", e)))?;
+        let data = std::fs::read(path).map_err(|e| CacheError::Io(format!("Failed to read: {}", e)))?;
 
         let elapsed = start.elapsed().as_secs_f64() * 1000.0;
         let mut stats = self.stats.write();
@@ -72,8 +68,7 @@ impl DiskIo {
             }
         }
 
-        std::fs::write(path, data)
-            .map_err(|e| CacheError::Io(format!("Failed to write: {}", e)))?;
+        std::fs::write(path, data).map_err(|e| CacheError::Io(format!("Failed to write: {}", e)))?;
 
         let elapsed = start.elapsed().as_secs_f64() * 1000.0;
         let mut stats = self.stats.write();
@@ -89,8 +84,7 @@ impl DiskIo {
         let mut result = Vec::new();
 
         let start = Instant::now();
-        let mut file = std::fs::File::open(path)
-            .map_err(|e| CacheError::Io(format!("Failed to open: {}", e)))?;
+        let mut file = std::fs::File::open(path).map_err(|e| CacheError::Io(format!("Failed to open: {}", e)))?;
 
         use std::io::Read;
         loop {
@@ -115,14 +109,11 @@ impl DiskIo {
     }
 
     pub fn delete_file(&self, path: &Path) -> Result<()> {
-        std::fs::remove_file(path)
-            .map_err(|e| CacheError::Io(format!("Failed to delete: {}", e)))
+        std::fs::remove_file(path).map_err(|e| CacheError::Io(format!("Failed to delete: {}", e)))
     }
 
     pub fn get_file_size(&self, path: &Path) -> Result<u64> {
-        std::fs::metadata(path)
-            .map(|m| m.len())
-            .map_err(|e| CacheError::Io(format!("Failed to get metadata: {}", e)))
+        std::fs::metadata(path).map(|m| m.len()).map_err(|e| CacheError::Io(format!("Failed to get metadata: {}", e)))
     }
 
     pub fn list_directory(&self, path: &Path) -> Result<Vec<PathBuf>> {
@@ -152,8 +143,7 @@ impl DiskIo {
     }
 
     pub fn copy_file(&self, src: &Path, dst: &Path) -> Result<()> {
-        std::fs::copy(src, dst)
-            .map_err(|e| CacheError::Io(format!("Failed to copy: {}", e)))?;
+        std::fs::copy(src, dst).map_err(|e| CacheError::Io(format!("Failed to copy: {}", e)))?;
         Ok(())
     }
 }
@@ -335,11 +325,7 @@ mod tests {
 
     #[test]
     fn test_custom_buffer_size() {
-        let config = IoConfig {
-            buffer_size: 4096,
-            use_mmap: false,
-            parallel_threads: 2,
-        };
+        let config = IoConfig { buffer_size: 4096, use_mmap: false, parallel_threads: 2 };
         let io = DiskIo::new(config);
         assert_eq!(io.config.buffer_size, 4096);
         assert!(!io.config.use_mmap);
@@ -378,8 +364,7 @@ mod tests {
 
         for i in 0..5 {
             let path = temp_dir.path().join(format!("file{}.bin", i));
-            io.write_file(&path, format!("data{}", i).as_bytes())
-                .unwrap();
+            io.write_file(&path, format!("data{}", i).as_bytes()).unwrap();
         }
 
         let (writes, _, _) = io.get_write_stats();

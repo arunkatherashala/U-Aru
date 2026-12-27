@@ -512,4 +512,10 @@ mod tests {
             // All styles should maintain distance during orbit
             let final_distance = camera.distance();
             assert!(
-                (ini
+                (initial_distance - final_distance).abs() < 0.001,
+                "Style {:?} changed distance during orbit",
+                style
+            );
+        }
+    }
+}

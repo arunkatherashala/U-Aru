@@ -159,7 +159,7 @@ impl FCurve {
                 let range = keyframes[keyframes.len() - 1].time - keyframes[0].time;
                 if range > 0.0 {
                     let offset = (first_time - time) % range;
-                    self.evaluate(first_time - offset)
+                    self.track.evaluate(first_time - offset)
                 } else {
                     first_value
                 }
@@ -168,14 +168,13 @@ impl FCurve {
                 let keyframes = self.track.keyframes();
                 let range = keyframes[keyframes.len() - 1].time - keyframes[0].time;
                 if range > 0.0 {
-                    let last_value = keyframes[keyframes.len() - 1].value;
                     let distance = (first_time - time) % (2.0 * range);
                     let reflected_time = if distance < range {
                         first_time - distance
                     } else {
                         keyframes[keyframes.len() - 1].time - (distance - range)
                     };
-                    self.evaluate(reflected_time.clamp(first_time, keyframes[keyframes.len() - 1].time))
+                    self.track.evaluate(reflected_time.clamp(first_time, keyframes[keyframes.len() - 1].time))
                 } else {
                     first_value
                 }
@@ -220,7 +219,7 @@ impl FCurve {
                     } else {
                         first_time + (distance - range)
                     };
-                    self.evaluate(reflected_time.clamp(first_time, last_time))
+                    self.track.evaluate(reflected_time.clamp(first_time, last_time))
                 } else {
                     last_value
                 }

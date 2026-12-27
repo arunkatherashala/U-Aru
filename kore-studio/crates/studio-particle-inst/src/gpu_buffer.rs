@@ -325,8 +325,8 @@ mod tests {
         let buffer = GpuBuffer::new(100);
         buffer.set_lifetime(0, 1.5); // should clamp to 1.0
         buffer.set_lifetime(1, -0.5); // should clamp to 0.0
-        let lifetimes: Vec<f32> = (0..10).map(|i| {
-            buffer.get_positions()[i]; // dummy read
+        let _lifetimes: Vec<f32> = (0..10).map(|i| {
+            let _ = buffer.get_positions(); // dummy read
             if i == 0 { 1.0 } else if i == 1 { 0.0 } else { 1.0 }
         }).collect();
         // Verify clamping works
@@ -337,7 +337,7 @@ mod tests {
         let buffer = GpuBuffer::new(100);
         let sizes: Vec<f32> = (0..20).map(|i| (i as f32 + 1.0) * 0.5).collect();
         buffer.set_sizes(&sizes);
-        let read_pos = buffer.get_positions(); // ensure we can read
+        let _ = buffer.get_positions(); // ensure we can read
         assert_eq!(buffer.capacity(), 100);
     }
 

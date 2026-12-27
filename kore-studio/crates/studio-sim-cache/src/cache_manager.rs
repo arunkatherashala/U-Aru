@@ -28,11 +28,7 @@ pub struct CacheConfig {
 
 impl Default for CacheConfig {
     fn default() -> Self {
-        Self {
-            max_entries: 1000,
-            compress: true,
-            verify_checksum: true,
-        }
+        Self { max_entries: 1000, compress: true, verify_checksum: true }
     }
 }
 
@@ -44,11 +40,7 @@ pub struct CacheManager {
 
 impl CacheManager {
     pub fn new(config: CacheConfig) -> Self {
-        Self {
-            entries: Arc::new(RwLock::new(HashMap::new())),
-            config,
-            access_count: Arc::new(RwLock::new(0)),
-        }
+        Self { entries: Arc::new(RwLock::new(HashMap::new())), config, access_count: Arc::new(RwLock::new(0)) }
     }
 
     pub fn register(&self, id: String, frame_count: u32, fps: f32) -> Result<()> {
@@ -77,11 +69,7 @@ impl CacheManager {
         let mut access_count = self.access_count.write();
         *access_count += 1;
 
-        self.entries
-            .read()
-            .get(id)
-            .cloned()
-            .ok_or_else(|| CacheError::NotFound(id.to_string()))
+        self.entries.read().get(id).cloned().ok_or_else(|| CacheError::NotFound(id.to_string()))
     }
 
     pub fn update_size(&self, id: &str, size: u64) -> Result<()> {
@@ -104,9 +92,7 @@ impl CacheManager {
 
     pub fn remove(&self, id: &str) -> Result<()> {
         let mut entries = self.entries.write();
-        entries
-            .remove(id)
-            .ok_or_else(|| CacheError::NotFound(id.to_string()))?;
+        entries.remove(id).ok_or_else(|| CacheError::NotFound(id.to_string()))?;
         Ok(())
     }
 
@@ -120,20 +106,13 @@ impl CacheManager {
     }
 
     pub fn total_size(&self) -> u64 {
-        self.entries
-            .read()
-            .values()
-            .map(|e| e.entry_size)
-            .sum()
+        self.entries.read().values().map(|e| e.entry_size).sum()
     }
 
     pub fn validate_version(&self, id: &str) -> Result<()> {
         let entry = self.get(id)?;
         if entry.version != CACHE_VERSION {
-            return Err(CacheError::VersionMismatch {
-                expected: CACHE_VERSION,
-                found: entry.version,
-            });
+            return Err(CacheError::VersionMismatch { expected: CACHE_VERSION, found: entry.version });
         }
         Ok(())
     }
@@ -241,10 +220,7 @@ mod tests {
 
     #[test]
     fn test_max_entries_limit() {
-        let config = CacheConfig {
-            max_entries: 2,
-            ..Default::default()
-        };
+        let config = CacheConfig { max_entries: 2, ..Default::default() };
         let manager = CacheManager::new(config);
         manager.register("cache1".into(), 100, 24.0).unwrap();
         manager.register("cache2".into(), 200, 30.0).unwrap();
@@ -285,10 +261,7 @@ mod tests {
 
     #[test]
     fn test_config_compression_flag() {
-        let config = CacheConfig {
-            compress: true,
-            ..Default::default()
-        };
+        let config = CacheConfig { compress: true, ..Default::default() };
         let manager = CacheManager::new(config);
         manager.register("test".into(), 100, 24.0).unwrap();
         let entry = manager.get("test").unwrap();

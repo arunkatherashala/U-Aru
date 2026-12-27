@@ -47,11 +47,7 @@ impl PlaybackCache {
             return Err(CacheError::Io("Frame already exists".into()));
         }
 
-        frames.push(FrameData {
-            frame,
-            data,
-            timestamp,
-        });
+        frames.push(FrameData { frame, data, timestamp });
 
         // Keep frames sorted by frame number
         frames.sort_by_key(|f| f.frame);
@@ -110,12 +106,7 @@ impl PlaybackCache {
                     return Err(CacheError::CorruptedData);
                 }
 
-                let interpolated: Vec<f32> = f
-                    .data
-                    .iter()
-                    .zip(n.data.iter())
-                    .map(|(a, b)| a + (b - a) * t)
-                    .collect();
+                let interpolated: Vec<f32> = f.data.iter().zip(n.data.iter()).map(|(a, b)| a + (b - a) * t).collect();
 
                 Ok(interpolated)
             }
@@ -149,12 +140,8 @@ impl PlaybackCache {
 
                 // Catmull-Rom-like smoothing
                 let smooth_t = t * t * (3.0 - 2.0 * t);
-                let interpolated: Vec<f32> = f
-                    .data
-                    .iter()
-                    .zip(n.data.iter())
-                    .map(|(a, b)| a + (b - a) * smooth_t)
-                    .collect();
+                let interpolated: Vec<f32> =
+                    f.data.iter().zip(n.data.iter()).map(|(a, b)| a + (b - a) * smooth_t).collect();
 
                 Ok(interpolated)
             }

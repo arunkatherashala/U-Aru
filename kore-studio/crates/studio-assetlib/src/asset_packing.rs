@@ -316,8 +316,10 @@ impl AssetPacker {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
-            .as_millis();
-        format!("pkg_{:x}", now)
+            .as_nanos();
+        // Add counter to ensure uniqueness
+        let counter = self.packages.len();
+        format!("pkg_{}_{}", now, counter)
     }
 
     fn calculate_file_size(&self, _asset_ids: &[String]) -> u64 {

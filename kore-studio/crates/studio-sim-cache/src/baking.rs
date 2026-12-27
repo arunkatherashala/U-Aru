@@ -25,12 +25,7 @@ pub struct BakeTask {
 
 impl BakeTask {
     pub fn new(id: String, total_frames: u32, thread_count: usize) -> Self {
-        Self {
-            id,
-            total_frames,
-            thread_count,
-            deterministic: true,
-        }
+        Self { id, total_frames, thread_count, deterministic: true }
     }
 }
 

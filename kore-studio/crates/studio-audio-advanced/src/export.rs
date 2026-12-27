@@ -208,7 +208,7 @@ impl AudioExporter {
         if self.should_dither() {
             let dither_amount = 1.0 / (2_i32.pow(self.config.bit_depth - 1) as f32);
             for sample in &mut processed {
-                *sample += (rand_simple() * dither_amount - dither_amount / 2.0);
+                *sample += rand_simple() * dither_amount - dither_amount / 2.0;
             }
         }
 

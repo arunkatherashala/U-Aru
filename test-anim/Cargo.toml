@@ -1,0 +1,13 @@
+[package]
+name = "test-anim"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+
+[[bin]]
+name = "test-anim"
+path = "src/main.rs"
+
+[lib]
+path = "../kore-studio/crates/studio-anim-tools/src/lib.rs"

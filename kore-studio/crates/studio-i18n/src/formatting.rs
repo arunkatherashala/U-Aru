@@ -77,18 +77,22 @@ impl NumberFormat {
         let decimal_part = abs_value - integer_part as f64;
         let decimal_places = (decimal_part * 10_f64.powi(self.max_decimal_places as i32)).round() as i64;
 
-        let decimal_str = format!("{:0width$}", decimal_places, width = self.max_decimal_places);
-        let trimmed_decimal = decimal_str.trim_end_matches('0');
-        let final_decimal = if trimmed_decimal.len() < self.min_decimal_places {
-            format!("{:0width$}", decimal_places, width = self.min_decimal_places)
-        } else {
-            trimmed_decimal.to_string()
-        };
-
-        if final_decimal.is_empty() || final_decimal == "0" {
+        if decimal_places == 0 {
             formatted_int
         } else {
-            format!("{}{}{}", formatted_int, self.decimal_separator, final_decimal)
+            let decimal_str = format!("{:0width$}", decimal_places, width = self.max_decimal_places);
+            let trimmed_decimal = decimal_str.trim_end_matches('0');
+            let final_decimal = if trimmed_decimal.len() < self.min_decimal_places {
+                format!("{:0width$}", decimal_places, width = self.min_decimal_places)
+            } else {
+                trimmed_decimal.to_string()
+            };
+
+            if final_decimal.is_empty() || final_decimal.parse::<i64>().unwrap_or(0) == 0 {
+                formatted_int
+            } else {
+                format!("{}{}{}", formatted_int, self.decimal_separator, final_decimal)
+            }
         }
     }
 

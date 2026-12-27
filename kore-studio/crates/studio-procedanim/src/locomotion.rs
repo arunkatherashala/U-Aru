@@ -110,7 +110,7 @@ impl FootPlacement {
     }
 
     /// Adapt foot placement for terrain.
-    pub fn adapt_to_terrain(&mut self, terrain: &TerrainSurface, cycle_phase: f32) {
+    pub fn adapt_to_terrain(&mut self, terrain: &TerrainSurface, _cycle_phase: f32) {
         // Uphill: place feet more forward for purchase
         if terrain.slope_type() == TerrainSlope::Uphill {
             self.adapted_position = self.base_position * 1.1;
@@ -230,7 +230,7 @@ impl BalanceControl {
     }
 
     /// Update balance for given terrain and movement phase.
-    pub fn update_for_terrain(&mut self, terrain: &TerrainSurface, cycle_phase: f32) {
+    pub fn update_for_terrain(&mut self, terrain: &TerrainSurface, _cycle_phase: f32) {
         // Uphill: lean forward more
         self.forward_lean = match terrain.slope_type() {
             TerrainSlope::Flat => 0.0,

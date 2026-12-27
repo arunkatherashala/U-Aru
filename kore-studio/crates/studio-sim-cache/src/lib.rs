@@ -3,15 +3,15 @@
 //! High-performance, deterministic simulation caching with sub-millisecond frame access.
 //! Supports frame-accurate seeking, interpolation, and multi-threaded cache baking.
 
-pub mod cache_manager;
 pub mod baking;
-pub mod playback_cache;
+pub mod cache_manager;
 pub mod disk_io;
+pub mod playback_cache;
 
-pub use cache_manager::{CacheManager, CacheConfig, CacheEntry};
-pub use baking::{BakingSystem, BakeTask, BakeProgress};
-pub use playback_cache::{PlaybackCache, InterpolationMode};
+pub use baking::{BakeProgress, BakeTask, BakingSystem};
+pub use cache_manager::{CacheConfig, CacheEntry, CacheManager};
 pub use disk_io::{DiskIo, IoConfig};
+pub use playback_cache::{InterpolationMode, PlaybackCache};
 
 use thiserror::Error;
 

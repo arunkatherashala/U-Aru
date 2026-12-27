@@ -32,7 +32,7 @@ impl Version {
     }
 
     pub fn is_compatible(&self, other: &Version) -> bool {
-        self.major == other.major && self.minor == other.minor
+        self.major == other.major
     }
 
     pub fn is_newer_than(&self, other: &Version) -> bool {

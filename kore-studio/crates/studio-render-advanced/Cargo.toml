@@ -3,8 +3,9 @@ name = "studio-render-advanced"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+publish = false
 
 [dependencies]
-glam = { version = "0.24", features = ["fast-math"] }
+glam = "0.24"
 
 [dev-dependencies]
