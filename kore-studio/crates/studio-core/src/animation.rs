@@ -309,14 +309,9 @@ pub fn set_ease(t: &Timeline, name: &str, chosen: &KeyRefs, ease: Ease) -> Resul
     change_keys(t, name, chosen, |k| Some(Key { ease, ..k }))
 }
 
-/// Sets one number of the chosen keys.
-pub fn set_component(t: &Timeline, name: &str, chosen: &KeyRefs, lane: usize, v: f32) -> Result<Command> {
-    change_keys(t, name, chosen, |mut k| {
-        if let Some(slot) = k.value.get_mut(lane) {
-            *slot = v;
-        }
-        Some(k)
-    })
+/// Puts another key in the place of one.
+pub fn replace_key(t: &Timeline, name: &str, id: TrackId, time: f32, new: Key) -> Result<Command> {
+    change_keys(t, name, &[(id, time)], |_| Some(new))
 }
 
 /// Stretches a whole clip to a new length.
@@ -339,11 +334,16 @@ pub fn free_name(taken: impl Fn(&str) -> bool, wanted: &str) -> String {
     (2..).map(|i| format!("{wanted} {i}")).find(|n| !taken(n)).expect("some number is free")
 }
 
+/// Name of the clip that holds the keys set by hand in a shot.
+pub fn keys_clip(shot: &str) -> String {
+    format!("{shot} keys")
+}
+
 /// Gives a project without a movie one shot with an empty clip.
 pub fn first_shot(p: &Project) -> Command {
     let t = &p.timeline;
-    let clip_name = free_name(|n| t.clips.contains_key(n), "Animation");
     let shot_name = free_name(|n| t.shots.contains_key(n), "Shot 1");
+    let clip_name = free_name(|n| t.clips.contains_key(n), &keys_clip(&shot_name));
     let seconds = film_seconds(p);
     let mut shot = Shot::new(seconds);
     shot.camera = p.render_camera().map(|(id, _)| id.0);

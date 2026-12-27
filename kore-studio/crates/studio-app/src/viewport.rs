@@ -7,8 +7,9 @@ use eframe::egui::{self, Align2, Color32, FontId, PointerButton, Pos2, Rect, Sen
 use eframe::egui_wgpu::RenderState;
 use studio_core::gizmo::{self, Drag, Handle, Mode};
 use studio_core::glam::{Vec2, Vec3};
+use studio_core::timeline::Property;
 use studio_core::view::View;
-use studio_core::{pick, Command, LightKind, NodeId, NodeKind};
+use studio_core::{pick, LightKind, NodeId, NodeKind, Project};
 use studio_render::{Overlay, Renderer, Stats, Target};
 
 /// Everything the picture depends on. Equal keys need no new picture.
@@ -17,15 +18,41 @@ struct Key {
     size: (u32, u32),
     view: View,
     content: (u64, u64),
+    time: u32,
     grid: bool,
     selection: Vec<NodeId>,
 }
 
-struct Gpu {
-    renderer: Renderer,
+struct Picture {
     target: Target,
     texture: egui::TextureId,
+}
+
+struct Gpu {
+    renderer: Renderer,
+    first: Picture,
+    /// The coming shot during a dissolve.
+    second: Option<Picture>,
     key: Option<Key>,
+}
+
+impl Picture {
+    fn new(state: &RenderState, size: (u32, u32)) -> Result<Picture, String> {
+        let target = Target::new(&state.device, size).map_err(|e| e.to_string())?;
+        let filter = studio_render::wgpu::FilterMode::Linear;
+        let texture = state.renderer.write().register_native_texture(&state.device, target.view(), filter);
+        Ok(Picture { target, texture })
+    }
+
+    fn resize(&mut self, state: &RenderState, size: (u32, u32)) -> Result<(), String> {
+        if self.target.size() != size {
+            self.target = Target::new(&state.device, size).map_err(|e| e.to_string())?;
+            let filter = studio_render::wgpu::FilterMode::Linear;
+            let (view, mut renderer) = (self.target.view(), state.renderer.write());
+            renderer.update_egui_texture_from_wgpu_texture(&state.device, view, filter, self.texture);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -64,9 +91,12 @@ impl Viewport {
         painter.rect_filled(area, 0.0, Color32::from_gray(18));
         match gpu {
             Some(state) => match self.draw(ui, e, state, view, picture, generation) {
-                Ok(texture) => {
+                Ok((texture, over)) => {
                     let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
                     painter.image(texture, picture, uv, Color32::WHITE);
+                    if let Some((texture, amount)) = over {
+                        painter.image(texture, picture, uv, Color32::WHITE.gamma_multiply(amount));
+                    }
                 }
                 Err(error) => {
                     painter.text(picture.center(), Align2::CENTER_CENTER, error, FontId::proportional(14.0), MUTED);
@@ -93,44 +123,51 @@ impl Viewport {
         view: View,
         picture: Rect,
         generation: u64,
-    ) -> Result<egui::TextureId, String> {
+    ) -> Result<(egui::TextureId, Option<(egui::TextureId, f32)>), String> {
         let scale = ui.ctx().pixels_per_point();
         let limit = state.device.limits().max_texture_dimension_2d;
         let pixels = |v: f32| ((v * scale).round() as u32).clamp(1, limit);
         let size = (pixels(picture.width()), pixels(picture.height()));
         if self.gpu.is_none() {
-            let target = Target::new(&state.device, size).map_err(|e| e.to_string())?;
-            let texture = state.renderer.write().register_native_texture(
-                &state.device,
-                target.view(),
-                studio_render::wgpu::FilterMode::Linear,
-            );
-            self.gpu = Some(Gpu { renderer: Renderer::new(&state.device), target, texture, key: None });
+            let (renderer, first) = (Renderer::new(&state.device), Picture::new(state, size)?);
+            self.gpu = Some(Gpu { renderer, first, second: None, key: None });
         }
         let gpu = self.gpu.as_mut().expect("made above");
-        if gpu.target.size() != size {
-            gpu.target = Target::new(&state.device, size).map_err(|e| e.to_string())?;
-            state.renderer.write().update_egui_texture_from_wgpu_texture(
-                &state.device,
-                gpu.target.view(),
-                studio_render::wgpu::FilterMode::Linear,
-                gpu.texture,
-            );
+        gpu.first.resize(state, size)?;
+        // Only the film view shows dissolves; the free view shows one shot.
+        let over = e.film_frame().second.as_ref().filter(|_| e.through_camera);
+        if over.is_some() {
+            match &mut gpu.second {
+                Some(p) => p.resize(state, size)?,
+                None => gpu.second = Some(Picture::new(state, size)?),
+            }
         }
         let key = Key {
             size,
             view,
             content: (generation, e.history().state_id()),
+            time: e.time().to_bits(),
             grid: e.grid && !e.through_camera,
             selection: e.selection.clone(),
         };
         if gpu.key.as_ref() != Some(&key) {
             let overlay = Overlay { grid: key.grid, selected: key.selection.clone() };
-            self.stats =
-                gpu.renderer.render(&state.device, &state.queue, e.project(), &key.view, &gpu.target, &overlay);
+            let mut draw = |p: &Project, view: &View, to: &Picture| {
+                gpu.renderer.render(&state.device, &state.queue, p, view, &to.target, &overlay)
+            };
+            let first = if over.is_some() { &e.film_frame().first } else { e.posed() };
+            let aspect = picture.width() / picture.height();
+            let film_view =
+                |p: &Project| p.render_camera().map_or(key.view, |(id, c)| View::new(p.scene().world(id), c, aspect));
+            let view = if over.is_some() { film_view(first) } else { key.view };
+            self.stats = draw(first, &view, &gpu.first);
+            if let (Some((p, _)), Some(to)) = (over, &gpu.second) {
+                draw(p, &film_view(p), to);
+            }
             gpu.key = Some(key);
         }
-        Ok(gpu.texture)
+        let over = over.and_then(|(_, amount)| Some((gpu.second.as_ref()?.texture, *amount)));
+        Ok((gpu.first.texture, over))
     }
 
     fn navigate(&mut self, ui: &egui::Ui, r: &egui::Response, e: &mut Editor, size: Vec2) {
@@ -156,7 +193,7 @@ impl Viewport {
     }
 
     pub(crate) fn handles(e: &Editor, view: &View, picture: Rect) -> Option<Handles> {
-        let scene = e.project().scene();
+        let scene = e.posed().scene();
         let ids = gizmo::top_level(scene, &e.selection);
         let (origin, axes) = gizmo::frame(scene, &ids, e.local_axes || e.mode == Mode::Scale)?;
         Some(Handles::new(e.mode, origin, axes, *view, vec2(picture.size())))
@@ -171,7 +208,7 @@ impl Viewport {
             let from = ui.input(|i| i.pointer.press_origin());
             if let (Some(p), Some(h)) = (from, Self::handles(e, view, picture)) {
                 if let Some(handle) = h.hit(vec2(p - picture.min)) {
-                    let scene = e.project().scene();
+                    let scene = e.posed().scene();
                     self.drag = Drag::begin(scene, &e.selection, e.mode, handle, e.local_axes, h.size, ray(p));
                     self.drags += 1;
                 }
@@ -184,8 +221,15 @@ impl Viewport {
                     Mode::Rotate => "Rotate",
                     Mode::Scale => "Scale",
                 };
-                let commands = moved.into_iter().map(|(node, to)| Command::SetTransform { node, to }).collect();
-                e.run_merged(label, Command::Batch(commands), self.drags);
+                // One node turns and grows around itself; several also move.
+                let properties: &[Property] = match (e.mode, moved.len()) {
+                    (Mode::Move, _) => &[Property::Position],
+                    (Mode::Rotate, 1) => &[Property::Rotation],
+                    (Mode::Rotate, _) => &[Property::Rotation, Property::Position],
+                    (Mode::Scale, 1) => &[Property::Scale],
+                    (Mode::Scale, _) => &[Property::Scale, Property::Position],
+                };
+                e.edit_transforms(label, &moved, properties, self.drags);
             }
         }
         if self.drag.is_some() && !r.dragged_by(PointerButton::Primary) {
@@ -197,9 +241,10 @@ impl Viewport {
                 let over_handle = Self::handles(e, view, picture).and_then(|h| h.hit(vec2(p - picture.min)));
                 if over_handle.is_none() {
                     let marker = if e.through_camera { None } else { marker_at(e, view, picture, p) };
-                    let hit = marker.or_else(|| pick::pick(e.project(), ray(p)).map(|h| h.node));
+                    let hit = marker.or_else(|| pick::pick(e.posed(), ray(p)).map(|h| h.node));
                     let add = modifiers.ctrl || modifiers.shift;
-                    e.select(hit, add);
+                    // Particles and debris are not in the scene.
+                    e.select(hit.filter(|id| e.project().scene().contains(*id)), add);
                 }
             }
         }
@@ -266,7 +311,7 @@ fn film_frame(area: Rect, e: &Editor) -> Rect {
 
 /// Lights and cameras have no surface: they are shown as symbols.
 fn markers(e: &Editor, view: &View, picture: Rect) -> Vec<(NodeId, NodeKind, Pos2, Vec3)> {
-    let scene = e.project().scene();
+    let scene = e.posed().scene();
     scene
         .walk()
         .into_iter()
@@ -288,7 +333,7 @@ fn marker_at(e: &Editor, view: &View, picture: Rect, p: Pos2) -> Option<NodeId> 
 }
 
 fn draw_markers(painter: &egui::Painter, e: &Editor, view: &View, picture: Rect) {
-    let scene = e.project().scene();
+    let scene = e.posed().scene();
     for (id, kind, p, forward) in markers(e, view, picture) {
         let selected = e.selection.contains(&id);
         let color = if selected { ACCENT } else { Color32::from_gray(215) };

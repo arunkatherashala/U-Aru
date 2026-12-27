@@ -58,6 +58,9 @@ fn parse(args: impl Iterator<Item = String>) -> Result<(Options, PathBuf), Strin
             "--select" => o.select = Some(value()?),
             "--script" => o.script_tab = true,
             "--film-camera" => o.through_camera = true,
+            "--time" => o.time = Some(value()?.parse().map_err(|_| "--time needs seconds".to_string())?),
+            "--play" => o.play = true,
+            "--curves" => o.curves = true,
             "--data" => data = value()?.into(),
             "--screenshot" => o.screenshot = Some(value()?.into()),
             "--exit-after" => {

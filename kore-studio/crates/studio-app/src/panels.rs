@@ -4,9 +4,12 @@ use crate::editor::Editor;
 use crate::theme::{ACCENT, AXES, ERROR, MUTED};
 use eframe::egui::{self, Align2, Color32, DragValue, FontId, RichText, Sense, Slider, Stroke};
 use std::sync::Arc;
+use studio_core::animation::{self, on_material, on_node};
 use studio_core::glam::Vec3;
+use studio_core::timeline::{number, Property};
 use studio_core::{
-    AssetId, Background, Command, LightKind, MeshAsset, MeshSource, NodeId, NodeKind, Primitive, RenderSettings,
+    AssetId, Background, CameraData, Command, Light, LightKind, Material, MeshAsset, MeshSource, NodeId, NodeKind,
+    Primitive, RenderSettings,
 };
 
 // ------------------------------------------------------------ outliner
@@ -173,7 +176,7 @@ pub fn inspector(ui: &mut egui::Ui, e: &mut Editor) {
 }
 
 fn node_section(ui: &mut egui::Ui, e: &mut Editor, id: NodeId) {
-    let Some(n) = e.project().scene().get(id).cloned() else { return };
+    let Some(n) = e.posed().scene().get(id).cloned() else { return };
     ui.horizontal(|ui| {
         ui.strong(n.kind.label());
         if e.selection.len() > 1 {
@@ -191,13 +194,13 @@ fn node_section(ui: &mut egui::Ui, e: &mut Editor, id: NodeId) {
     let mut degrees = e.euler(id, &t);
     egui::Grid::new("transform").num_columns(4).spacing([4.0, 4.0]).show(ui, |ui| {
         if vector(ui, "Position", &mut t.translation, 0.02, "") {
-            e.run_merged("Move", Command::SetTransform { node: id, to: t }, key("position", id.0));
+            e.edit_transforms("Move", &[(id, t)], &[Property::Position], key("position", id.0));
         }
         if vector(ui, "Rotation", &mut degrees, 0.5, "°") {
             e.set_euler(id, degrees, key("rotation", id.0));
         }
         if vector(ui, "Scale", &mut t.scale, 0.01, "") {
-            e.run_merged("Scale", Command::SetTransform { node: id, to: t }, key("scale", id.0));
+            e.edit_transforms("Scale", &[(id, t)], &[Property::Scale], key("scale", id.0));
         }
     });
     ui.separator();
@@ -218,33 +221,50 @@ fn node_section(ui: &mut egui::Ui, e: &mut Editor, id: NodeId) {
             });
             fields(ui, "light", |ui| {
                 color(ui, "Colour", &mut l.color);
-                number(ui, "Intensity", &mut l.intensity, 0.0..=20.0);
-                number(ui, "Size", &mut l.radius, 0.0..=1.0);
+                slider(ui, "Intensity", &mut l.intensity, 0.0..=20.0);
+                slider(ui, "Size", &mut l.radius, 0.0..=1.0);
             });
             ui.checkbox(&mut l.specular, "Highlights");
             ui.add_enabled(l.kind == LightKind::Directional, egui::Checkbox::new(&mut l.casts_shadow, "Shadow"))
                 .on_hover_text("The first sun with this option casts the shadow");
-            if l != before {
-                e.run_merged("Edit light", Command::SetKind { node: id, to: NodeKind::Light(l) }, key("light", id.0));
+            let values: Vec<_> =
+                animation::light_changes(&before, &l).into_iter().map(|(p, v)| (on_node(id, p), v)).collect();
+            e.edit_values("Edit light", &values, key("light", id.0));
+            // What cannot be animated goes into the scene.
+            let Some(NodeKind::Light(own)) = e.project().scene().get(id).map(|n| n.kind) else { return };
+            let to = Light { kind: l.kind, specular: l.specular, casts_shadow: l.casts_shadow, ..own };
+            if to != own {
+                e.run_merged(
+                    "Edit light",
+                    Command::SetKind { node: id, to: NodeKind::Light(to) },
+                    key("light kind", id.0),
+                );
             }
         }
         NodeKind::Camera(mut c) => {
             let before = c;
             fields(ui, "camera", |ui| {
-                number(ui, "View angle", &mut c.fov_y_degrees, 5.0..=120.0);
-                number(ui, "Near limit", &mut c.near, 0.01..=5.0);
+                slider(ui, "View angle", &mut c.fov_y_degrees, 5.0..=120.0);
+                slider(ui, "Near limit", &mut c.near, 0.01..=5.0);
             });
             // 24 mm sensor height, as in the Killer lens presets.
             let lens = 12.0 / (c.fov_y_degrees.to_radians() * 0.5).tan();
             ui.label(RichText::new(format!("{lens:.0} mm lens")).color(MUTED));
-            if c != before {
-                e.run_merged(
-                    "Edit camera",
-                    Command::SetKind { node: id, to: NodeKind::Camera(c) },
-                    key("camera", id.0),
-                );
+            if c.fov_y_degrees != before.fov_y_degrees {
+                let lens = on_node(id, Property::Lens);
+                let value = if e.is_animated(lens) {
+                    (lens, number(animation::lens_of_fov(c.fov_y_degrees)))
+                } else {
+                    (on_node(id, Property::Fov), number(c.fov_y_degrees))
+                };
+                e.edit_values("Edit camera", &[value], key("camera", id.0));
             }
-            let active = e.project().render_camera().is_some_and(|(a, _)| a == id);
+            if c.near != before.near {
+                let Some(NodeKind::Camera(own)) = e.project().scene().get(id).map(|n| n.kind) else { return };
+                let to = NodeKind::Camera(CameraData { near: c.near, ..own });
+                e.run_merged("Edit camera", Command::SetKind { node: id, to }, key("camera near", id.0));
+            }
+            let active = e.posed().render_camera().is_some_and(|(a, _)| a == id);
             if ui.add_enabled(!active, egui::Button::new("Use for the film")).clicked() {
                 let s = RenderSettings { active_camera: Some(id), ..*e.project().settings() };
                 e.run("Set film camera", Command::SetSettings(s));
@@ -269,14 +289,14 @@ fn mesh_section(ui: &mut egui::Ui, e: &mut Editor, id: AssetId) {
     };
     let mut p = before;
     fields(ui, "shape", |ui| match &mut p {
-        Primitive::Cube { size } => number(ui, "Size", size, 0.01..=50.0),
+        Primitive::Cube { size } => slider(ui, "Size", size, 0.01..=50.0),
         Primitive::Sphere { radius, segments, rings } => {
-            number(ui, "Radius", radius, 0.01..=50.0);
+            slider(ui, "Radius", radius, 0.01..=50.0);
             count(ui, "Segments", segments, 3..=256);
             count(ui, "Rings", rings, 2..=128);
         }
         Primitive::Plane { size, subdivisions } => {
-            number(ui, "Size", size, 0.01..=500.0);
+            slider(ui, "Size", size, 0.01..=500.0);
             count(ui, "Divisions", subdivisions, 1..=256);
         }
     });
@@ -287,26 +307,31 @@ fn mesh_section(ui: &mut egui::Ui, e: &mut Editor, id: AssetId) {
 }
 
 fn material_section(ui: &mut egui::Ui, e: &mut Editor, id: AssetId) {
-    let Some(before) = e.project().materials().get(&id).cloned() else { return };
+    let Some(before) = e.posed().materials().get(&id).cloned() else { return };
     let mut m = before.clone();
     ui.strong("Material");
     ui.add(egui::TextEdit::singleline(&mut m.name).desired_width(f32::INFINITY));
     fields(ui, "material", |ui| {
         color(ui, "Colour", &mut m.color);
         color(ui, "Glow", &mut m.emissive);
-        number(ui, "Roughness", &mut m.roughness, 0.0..=1.0);
-        number(ui, "Metal", &mut m.metallic, 0.0..=1.0);
-        number(ui, "Specular", &mut m.specular, 0.0..=1.0);
-        number(ui, "Clear coat", &mut m.clearcoat, 0.0..=1.0);
-        number(ui, "Subsurface", &mut m.subsurface, 0.0..=1.0);
-        number(ui, "Occlusion", &mut m.ao, 0.0..=1.0);
-        number(ui, "Bumps", &mut m.normal_strength, 0.0..=2.0);
-        number(ui, "Variation", &mut m.variation, 0.0..=1.0);
-        number(ui, "Grain size", &mut m.noise_scale, 0.5..=40.0);
+        slider(ui, "Roughness", &mut m.roughness, 0.0..=1.0);
+        slider(ui, "Metal", &mut m.metallic, 0.0..=1.0);
+        slider(ui, "Specular", &mut m.specular, 0.0..=1.0);
+        slider(ui, "Clear coat", &mut m.clearcoat, 0.0..=1.0);
+        slider(ui, "Subsurface", &mut m.subsurface, 0.0..=1.0);
+        slider(ui, "Occlusion", &mut m.ao, 0.0..=1.0);
+        slider(ui, "Bumps", &mut m.normal_strength, 0.0..=2.0);
+        slider(ui, "Variation", &mut m.variation, 0.0..=1.0);
+        slider(ui, "Grain size", &mut m.noise_scale, 0.5..=40.0);
     });
-    if m != before {
-        e.run_merged("Edit material", Command::PutMaterial { id, to: Some(m) }, key("material", id.0));
+    if m.name != before.name {
+        let Some(own) = e.project().materials().get(&id).cloned() else { return };
+        let to = Some(Material { name: m.name.clone(), ..own });
+        e.run_merged("Rename material", Command::PutMaterial { id, to }, key("material name", id.0));
     }
+    let values: Vec<_> =
+        animation::material_changes(&before, &m).into_iter().map(|(p, v)| (on_material(id, p), v)).collect();
+    e.edit_values("Edit material", &values, key("material", id.0));
 }
 
 fn settings_section(ui: &mut egui::Ui, e: &mut Editor) {
@@ -321,8 +346,8 @@ fn settings_section(ui: &mut egui::Ui, e: &mut Editor) {
         count(ui, "Height", &mut s.height, 16..=4320);
         count(ui, "Frames/s", &mut s.fps, 1..=120);
         count(ui, "Frames", &mut s.frames, 1..=1_000_000);
-        number(ui, "Ambient", &mut s.ambient, 0.0..=2.0);
-        number(ui, "Reflections", &mut s.env_intensity, 0.0..=2.0);
+        slider(ui, "Ambient", &mut s.ambient, 0.0..=2.0);
+        slider(ui, "Reflections", &mut s.env_intensity, 0.0..=2.0);
         color(ui, "Sky light", &mut s.env_top);
         color(ui, "Horizon light", &mut s.env_horizon);
         color(ui, "Ground light", &mut s.env_bottom);
@@ -346,7 +371,7 @@ fn fields(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {
     egui::Grid::new(id).num_columns(2).spacing([8.0, 4.0]).show(ui, add);
 }
 
-fn number(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>) {
+fn slider(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>) {
     ui.label(label);
     // Values outside the slider stay as they are until they are moved.
     ui.add(Slider::new(v, range).clamping(egui::SliderClamping::Edits));
@@ -441,38 +466,5 @@ impl ScriptPanel {
                 self.error = None;
             }
         });
-    }
-}
-
-/// Placeholder: shows the film length. Keyframes come with work package P3.
-pub fn timeline(ui: &mut egui::Ui, e: &Editor) {
-    let s = e.project().settings();
-    let seconds = s.frames as f32 / s.fps as f32;
-    ui.horizontal(|ui| {
-        ui.label(format!("{} frames, {seconds:.1} s at {} fps", s.frames, s.fps));
-        ui.label(RichText::new("Keyframes are not here yet (work package P3).").color(MUTED));
-    });
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.0), Sense::hover());
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 3.0, Color32::from_gray(26));
-    let step = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600]
-        .into_iter()
-        .find(|step| rect.width() / (seconds / *step as f32).max(1.0) > 46.0)
-        .unwrap_or(3600);
-    let mut t = 0u32;
-    while t as f32 <= seconds {
-        let x = rect.left() + 8.0 + (rect.width() - 16.0) * t as f32 / seconds.max(1e-3);
-        painter.line_segment(
-            [egui::pos2(x, rect.top() + 20.0), egui::pos2(x, rect.bottom())],
-            Stroke::new(1.0, Color32::from_gray(58)),
-        );
-        painter.text(
-            egui::pos2(x, rect.top() + 9.0),
-            Align2::CENTER_CENTER,
-            format!("{t}s"),
-            FontId::proportional(11.0),
-            MUTED,
-        );
-        t += step;
     }
 }

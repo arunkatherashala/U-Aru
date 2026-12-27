@@ -9,4 +9,5 @@ pub mod handles;
 pub mod log_file;
 mod panels;
 mod theme;
+mod timeline;
 mod viewport;

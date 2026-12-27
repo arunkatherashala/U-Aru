@@ -3,6 +3,7 @@
 use crate::editor::Editor;
 use crate::panels::{self, ScriptPanel, Tab};
 use crate::theme::{self, ERROR, MUTED};
+use crate::timeline::TimelinePanel;
 use crate::viewport::Viewport;
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
 use eframe::egui_wgpu::RenderState;
@@ -19,6 +20,11 @@ pub struct Options {
     pub select: Option<String>,
     pub script_tab: bool,
     pub through_camera: bool,
+    /// Playhead at the start, in seconds.
+    pub time: Option<f32>,
+    pub play: bool,
+    /// Shows the curve editor.
+    pub curves: bool,
     /// Writes a picture of the window, then closes after `exit_after`.
     pub screenshot: Option<PathBuf>,
     pub exit_after: Option<Duration>,
@@ -36,6 +42,7 @@ pub struct StudioApp {
     pub editor: Editor,
     viewport: Viewport,
     script: ScriptPanel,
+    timeline: TimelinePanel,
     tab: Tab,
     filter: String,
     /// Counts loaded projects.
@@ -74,10 +81,13 @@ impl StudioApp {
             editor.select(Some(id), false);
         }
         editor.through_camera = options.through_camera;
+        editor.scrub(options.time.unwrap_or(0.0));
+        editor.playing = options.play;
         StudioApp {
             editor,
             viewport: Viewport::default(),
             script: ScriptPanel::default(),
+            timeline: TimelinePanel::with_curves(options.curves),
             tab: if options.script_tab { Tab::Script } else { Tab::Timeline },
             filter: String::new(),
             generation: 0,
@@ -111,6 +121,7 @@ impl StudioApp {
         }
         self.generation += 1;
         self.script = ScriptPanel::default();
+        self.timeline = TimelinePanel::default();
     }
 
     fn choose_and_open(&mut self, ctx: &egui::Context) {
@@ -179,7 +190,11 @@ impl StudioApp {
             self.editor.duplicate_selected();
         }
         if pressed(&DELETE) {
-            self.editor.delete_selected();
+            if self.editor.keys.keys.is_empty() {
+                self.editor.delete_selected();
+            } else {
+                self.editor.delete_keys();
+            }
         }
         if pressed(&FRAME) {
             let selected = !self.editor.selection.is_empty();
@@ -193,6 +208,23 @@ impl StudioApp {
         }
         if key(Key::C) {
             self.editor.through_camera ^= true;
+        }
+        if key(Key::Space) {
+            self.editor.play_or_pause();
+        }
+        if key(Key::K) {
+            self.editor.key_selection();
+        }
+        let frame = 1.0 / self.editor.fps() as f32;
+        for (k, t) in [
+            (Key::ArrowLeft, self.editor.time() - frame),
+            (Key::ArrowRight, self.editor.time() + frame),
+            (Key::Home, 0.0),
+            (Key::End, self.editor.film_seconds()),
+        ] {
+            if key(k) {
+                self.editor.scrub(t);
+            }
         }
         // Front, side and top view.
         for (k, yaw, pitch) in [(Key::Num1, 0.0, 0.0), (Key::Num3, 90.0f32, 0.0), (Key::Num7, 0.0, 89.0f32)] {
@@ -397,23 +429,29 @@ impl StudioApp {
     /// Everything on screen. Works without a graphics device, for tests.
     pub fn draw(&mut self, ui: &mut egui::Ui, gpu: Option<&RenderState>) {
         let ctx = ui.ctx().clone();
+        if self.editor.playing {
+            self.editor.tick(ctx.input(|i| i.stable_dt).min(0.25));
+            ctx.request_repaint();
+        }
         let open_dialog = self.asking.is_some() || self.editor.recovery.is_some();
         if !open_dialog {
             self.shortcuts(&ctx);
         }
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
-        egui::Panel::bottom("bottom").resizable(true).default_size(132.0).show(ui, |ui| {
+        egui::Panel::bottom("bottom").resizable(true).default_size(250.0).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.tab, Tab::Timeline, "Timeline");
                 ui.selectable_value(&mut self.tab, Tab::Script, "Killer script");
             });
             match self.tab {
-                Tab::Timeline => panels::timeline(ui, &self.editor),
+                Tab::Timeline => self.timeline.show(ui, &mut self.editor),
                 Tab::Script => self.script.show(ui, &mut self.editor, self.generation),
             }
             // Fills the panel, so that it keeps the height the user gave it.
-            ui.allocate_space(ui.available_size());
+            if ui.available_height() > 0.0 {
+                ui.allocate_space(ui.available_size());
+            }
         });
         egui::Panel::left("outliner").resizable(true).default_size(230.0).show(ui, |ui| {
             panels::outliner(ui, &mut self.editor, &mut self.filter);
@@ -609,5 +647,262 @@ mod tests {
         w.pointer(at, Some(false));
         w.frame(Vec::new());
         assert_eq!(w.app.editor.selection, vec![sphere]);
+    }
+    use studio_core::animation::{self, on_node};
+    use studio_core::timeline::{Ease, Property};
+    use studio_core::{NodeId, Transform};
+
+    impl Window {
+        fn drag(&mut self, from: egui::Pos2, by: egui::Vec2) {
+            self.pointer(from, None);
+            self.pointer(from, Some(true));
+            for i in 1..=10 {
+                self.pointer(from + by * (i as f32 / 10.0), None);
+            }
+            self.pointer(from + by, Some(false));
+            self.frame(Vec::new());
+        }
+
+        /// Cube with keys at 0 s and 2 s, one metre apart; the playhead is at 2 s.
+        fn with_keys(name: &str) -> (Window, NodeId) {
+            let mut w = Window::new(name);
+            let cube = w.app.editor.project().scene().find_by_name("Cube").unwrap();
+            let e = &mut w.app.editor;
+            e.select(Some(cube), false);
+            e.key_selection();
+            e.scrub(2.0);
+            e.toggle_auto_key();
+            let mut t = e.posed().scene().get(cube).unwrap().transform;
+            t.translation.x += 1.0;
+            e.edit_transforms("Move", &[(cube, t)], &[Property::Position], 1);
+            e.end_drag();
+            e.toggle_auto_key();
+            w.frame(Vec::new());
+            (w, cube)
+        }
+
+        fn place(&self, id: NodeId, t: f32) -> Transform {
+            animation::frame_at(self.app.editor.project(), t).first.scene().get(id).unwrap().transform
+        }
+    }
+
+    #[test]
+    fn the_bottom_panel_keeps_its_height() {
+        let (mut w, _) = Window::with_keys("height");
+        for (tab, curves) in [(Tab::Timeline, false), (Tab::Timeline, true), (Tab::Script, false)] {
+            (w.app.tab, w.app.timeline.curves) = (tab, curves);
+            (0..3).for_each(|_| w.frame(Vec::new()));
+            let before = w.app.viewport.last_picture;
+            (0..20).for_each(|_| w.frame(Vec::new()));
+            assert_eq!(w.app.viewport.last_picture, before);
+        }
+    }
+
+    #[test]
+    fn c8_scrub_play_pause_and_loop() {
+        let (mut w, cube) = Window::with_keys("scrub");
+        let ruler = w.app.timeline.ruler.unwrap();
+        let at = |t: f32| egui::pos2(ruler.left() + 240.0 + (ruler.width() - 250.0) * t / 10.0, ruler.center().y);
+        w.drag(at(0.5), at(1.0) - at(0.5));
+        assert!((w.app.editor.time() - 1.0).abs() < 0.05, "{}", w.app.editor.time());
+        assert_eq!((w.app.editor.time() * 30.0).fract(), 0.0, "on a frame");
+        let x = |w: &Window| w.app.editor.posed().scene().get(cube).unwrap().transform.translation.x;
+        let (start, middle) = (w.place(cube, 0.0).translation.x, x(&w));
+        assert!((middle - start - 0.5).abs() < 0.03, "half way: {start} {middle}");
+        w.pointer(at(0.2), None);
+        w.pointer(at(0.2), Some(true));
+        w.pointer(at(0.2), Some(false));
+        assert!((w.app.editor.time() - 0.2).abs() < 0.05, "a click jumps");
+
+        w.press(Key::Space, Modifiers::NONE);
+        assert!(w.app.editor.playing);
+        let before = w.app.editor.time();
+        (0..30).for_each(|_| w.frame(Vec::new()));
+        assert!(w.app.editor.time() > before + 0.3, "{before} {}", w.app.editor.time());
+        w.press(Key::Space, Modifiers::NONE);
+        let still = w.app.editor.time();
+        (0..5).for_each(|_| w.frame(Vec::new()));
+        assert_eq!(w.app.editor.time(), still);
+
+        w.press(Key::End, Modifiers::NONE);
+        assert_eq!(w.app.editor.time(), 10.0);
+        w.app.editor.playing = true;
+        (0..10).for_each(|_| w.frame(Vec::new()));
+        assert!(w.app.editor.playing && w.app.editor.time() < 1.0, "loops");
+        (w.app.editor.looping, w.app.editor.playing) = (false, false);
+        w.press(Key::End, Modifiers::NONE);
+        w.app.editor.set_time(9.99);
+        w.app.editor.playing = true;
+        (0..10).for_each(|_| w.frame(Vec::new()));
+        assert!(!w.app.editor.playing && w.app.editor.time() == 10.0, "stops at the end");
+        w.press(Key::Home, Modifiers::NONE);
+        w.press(Key::ArrowRight, Modifiers::NONE);
+        assert!((w.app.editor.time() - 1.0 / 30.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn c8_dragging_a_key_is_one_undo_step() {
+        let (mut w, cube) = Window::with_keys("keys");
+        let before = w.app.editor.project().clone();
+        let steps = w.app.editor.history().undo_len();
+        let id = on_node(cube, Property::Position);
+        let mark = w.app.timeline.marks.iter().find(|m| m.id == id && m.time == 2.0).unwrap().clone();
+        let other = w.app.timeline.marks.iter().find(|m| m.id == id && m.time == 0.0).unwrap().at;
+        let second = (mark.at.x - other.x) / 2.0;
+        w.drag(mark.at, egui::vec2(second * 1.5, 0.0));
+        let times = |w: &Window| -> Vec<f32> {
+            w.app.editor.project().timeline().clips[&mark.clip].tracks[&id].iter().map(|k| k.time).collect()
+        };
+        assert_eq!(times(&w), [0.0, 3.5]);
+        assert_eq!(w.app.editor.history().undo_len(), steps + 1);
+        assert_eq!(w.app.editor.keys.keys, vec![(id, 3.5)], "it stays chosen");
+        // The curve of the chosen key, then delete it; the cube itself stays.
+        w.app.editor.set_ease(Ease::Step);
+        w.press(Key::Delete, Modifiers::NONE);
+        assert_eq!(times(&w), [0.0]);
+        assert!(w.app.editor.project().scene().contains(cube));
+        (0..3).for_each(|_| w.press(Key::Z, Modifiers::COMMAND));
+        assert_eq!(*w.app.editor.project(), before);
+        // A click beside the keys lets go of them.
+        w.pointer(mark.at + egui::vec2(60.0, 0.0), Some(true));
+        w.pointer(mark.at + egui::vec2(60.0, 0.0), Some(false));
+        w.frame(Vec::new());
+        assert!(w.app.editor.keys.keys.is_empty());
+        assert_eq!(w.app.editor.track, Some((mark.clip, id)));
+    }
+
+    #[test]
+    fn c8_a_gizmo_drag_with_auto_key_sets_a_key() {
+        let mut w = Window::new("autokey");
+        let cube = w.app.editor.project().scene().find_by_name("Cube").unwrap();
+        let home = w.place(cube, 0.0);
+        w.app.editor.select(Some(cube), false);
+        w.app.editor.toggle_auto_key();
+        let gizmo = |w: &mut Window| {
+            w.frame(Vec::new());
+            let picture = w.app.viewport.last_picture.unwrap();
+            let view = w.app.editor.view(picture.width() / picture.height());
+            let [a, b] = Viewport::handles(&w.app.editor, &view, picture).unwrap().arm(1).unwrap();
+            let p = a.lerp(b, 0.8);
+            picture.min + egui::vec2(p.x, p.y)
+        };
+        let steps = w.app.editor.history().undo_len();
+        let at = gizmo(&mut w);
+        w.drag(at, egui::vec2(0.0, -40.0));
+        assert_eq!(w.app.editor.history().undo_len(), steps + 1, "clip, play and key in one step");
+        w.app.editor.scrub(4.0);
+        let at = gizmo(&mut w);
+        w.drag(at, egui::vec2(0.0, -40.0));
+        assert_eq!(w.app.editor.history().undo_len(), steps + 2);
+        let (first, second) = (w.place(cube, 0.0).translation, w.place(cube, 4.0).translation);
+        assert!(first.y > home.translation.y + 0.2 && second.y > first.y + 0.2, "{first} {second}");
+        assert!((w.place(cube, 2.0).translation.y - (first.y + second.y) / 2.0).abs() < 1e-3);
+        let own = w.app.editor.project().scene().get(cube).unwrap().transform;
+        assert_eq!(own, home, "the scene itself is not changed");
+        let clip = &w.app.editor.project().timeline().clips["Shot 1 keys"];
+        assert_eq!(clip.tracks.len(), 1, "only the place was moved");
+        // Without auto-key an animated value is not changed behind the user's back.
+        w.app.editor.toggle_auto_key();
+        let at = gizmo(&mut w);
+        w.drag(at, egui::vec2(0.0, -40.0));
+        assert_eq!(w.app.editor.history().undo_len(), steps + 2);
+        assert!(w.app.editor.message.as_ref().unwrap().text.contains("Auto-key"));
+    }
+
+    #[test]
+    fn c8_dragging_a_curve_point_changes_its_value() {
+        let (mut w, cube) = Window::with_keys("curve");
+        let id = on_node(cube, Property::Position);
+        let mark = w.app.timeline.marks.iter().find(|m| m.id == id).unwrap().at;
+        w.pointer(mark + egui::vec2(20.0, 0.0), Some(true));
+        w.pointer(mark + egui::vec2(20.0, 0.0), Some(false));
+        w.app.timeline.curves = true;
+        w.frame(Vec::new());
+        let steps = w.app.editor.history().undo_len();
+        let before = w.place(cube, 2.0).translation;
+        let point = w.app.timeline.points.iter().find(|p| p.time == 2.0 && p.lane == 0).unwrap().at;
+        w.drag(point, egui::vec2(0.0, -30.0));
+        let after = w.place(cube, 2.0).translation;
+        assert!(after.x > before.x + 0.1, "{before} {after}");
+        assert_eq!((after.y, after.z), (before.y, before.z), "other lanes stay");
+        assert_eq!(w.app.editor.history().undo_len(), steps + 1);
+        // Handles of a bezier curve.
+        w.app.editor.keys.keys = vec![(id, 0.0)];
+        w.app.editor.set_ease(Ease::Bezier([0.4, 0.0, 0.6, 1.0]));
+        w.frame(Vec::new());
+        let ease = |w: &Window| {
+            let t = w.app.editor.project().timeline();
+            t.clips["Shot 1 keys"].tracks[&id][0].ease
+        };
+        let lane = |t: f32| w.app.timeline.points.iter().find(|p| p.time == t && p.lane == 0).unwrap().at;
+        let (a, b) = (lane(0.0), lane(2.0));
+        let handle = egui::pos2(a.x + (b.x - a.x) * 0.4, a.y);
+        w.drag(handle, egui::vec2(0.0, (b.y - a.y) * 0.5));
+        let Ease::Bezier(c) = ease(&w) else { panic!("{:?}", ease(&w)) };
+        assert!((c[0] - 0.4).abs() < 0.05 && (c[1] - 0.5).abs() < 0.1 && c[2] == 0.6, "{c:?}");
+    }
+
+    #[test]
+    fn c8_the_shot_strip_selects_and_retimes_shots() {
+        let (mut w, _) = Window::with_keys("shots");
+        w.app.editor.add_camera();
+        w.app.editor.add_shot();
+        w.frame(Vec::new());
+        assert_eq!(w.app.editor.here().unwrap().cut, 1, "the new shot is shown");
+        let shots = w.app.timeline.shots.clone();
+        assert_eq!(shots.len(), 2);
+        let click = |w: &mut Window, at: egui::Pos2| {
+            w.pointer(at, None);
+            w.pointer(at, Some(true));
+            w.pointer(at, Some(false));
+            w.frame(Vec::new());
+        };
+        click(&mut w, shots[0].center());
+        assert_eq!((w.app.editor.here().unwrap().cut, w.app.editor.time()), (0, 0.0));
+        click(&mut w, shots[1].center());
+        assert_eq!((w.app.editor.here().unwrap().cut, w.app.editor.time()), (1, 10.0));
+        let steps = w.app.editor.history().undo_len();
+        let per_second = shots[0].width() / 10.0;
+        w.drag(shots[0].right_center() - egui::vec2(3.0, 0.0), egui::vec2(-per_second * 4.0, 0.0));
+        let e = &w.app.editor;
+        let long = e.project().timeline().shots["Shot 1"].seconds;
+        assert!(long < 9.0 && long > 1.0, "{long}");
+        assert_eq!(e.history().undo_len(), steps + 1);
+        w.app.editor.remove_shot(1);
+        assert_eq!(w.app.editor.project().timeline().cuts.len(), 1);
+    }
+
+    #[test]
+    fn an_imported_movie_plays_and_its_camera_can_be_keyed() {
+        let mut w = Window::new("movie");
+        let battle = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/fruit_wars_battle10s.killer");
+        w.app.editor.import(&battle);
+        w.frame(Vec::new());
+        assert_eq!(w.app.timeline.shots.len(), 6);
+        let e = &mut w.app.editor;
+        e.scrub(3.2);
+        let (camera, _) = e.posed().render_camera().unwrap();
+        let before = e.posed().scene().get(camera).unwrap().transform;
+        e.toggle_auto_key();
+        let mut t = before;
+        t.translation.y += 1.0;
+        e.edit_transforms("Move", &[(camera, t)], &[Property::Position], 5);
+        let after = e.posed().scene().get(camera).unwrap().transform;
+        // The hand-held clip lies on top and must not be counted twice.
+        assert!((after.translation - t.translation).length() < 1e-3, "{} {}", after.translation, t.translation);
+        e.end_drag();
+        // Turning moves the aim of the camera.
+        let mut t = after;
+        t.rotation = studio_core::glam::Quat::from_rotation_y(0.1) * t.rotation;
+        e.edit_transforms("Rotate", &[(camera, t)], &[Property::Rotation], 6);
+        let turned = e.posed().scene().get(camera).unwrap().transform.rotation;
+        assert!(turned.angle_between(t.rotation) < 0.05, "{}", turned.angle_between(t.rotation));
+        e.end_drag();
+        // Removing the hero also removes what the timeline said about it.
+        let hero = e.project().scene().find_by_name("AppleKing2").unwrap();
+        e.select(Some(hero), false);
+        e.delete_selected();
+        assert!(!e.project().scene().contains(hero), "{}", e.message.as_ref().unwrap().text);
+        w.frame(Vec::new());
     }
 }

@@ -1,17 +1,20 @@
 //! Editor state and actions.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use studio_core::animation::{self, on_node, Frame};
 use studio_core::gizmo::{top_level, Mode};
 use studio_core::glam::{Quat, Vec3};
 use studio_core::pick::pick;
+use studio_core::timeline::{self, Clip, Ease, Key, Play, Property, Shot, Timeline, TrackId};
 use studio_core::view::{OrbitCamera, Ray, View};
 use studio_core::{
     AssetId, CameraData, Command, History, Light, LightKind, Material, MeshAsset, MeshSource, Node, NodeId, NodeKind,
     Primitive, Project, Subtree, Transform,
 };
+use studio_killer::film;
 use studio_project::{Autosaver, ContainerStore, ProjectStore};
 
 const AUTOSAVE_EVERY: Duration = Duration::from_secs(10);
@@ -21,8 +24,42 @@ pub struct Message {
     pub is_error: bool,
 }
 
+/// Chosen keys, all in one clip.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KeySelection {
+    pub clip: String,
+    pub keys: Vec<(TrackId, f32)>,
+}
+
+/// The shot under the playhead.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Here {
+    pub cut: usize,
+    pub name: String,
+    /// Seconds since its start.
+    pub local: f32,
+}
+
+/// What a drag started from. Every step is worked out from here.
+struct DragStart {
+    key: u64,
+    timeline: Arc<Timeline>,
+    posed: Project,
+}
+
 pub struct Editor {
     project: Project,
+    /// The film at `time`: what the viewport and the inspector show.
+    frame: Frame,
+    time: f32,
+    pub playing: bool,
+    pub looping: bool,
+    /// Changes become keys at the playhead.
+    pub auto_key: bool,
+    pub keys: KeySelection,
+    /// Track in the curve editor.
+    pub track: Option<(String, TrackId)>,
+    drag: Option<DragStart>,
     history: History,
     pub selection: Vec<NodeId>,
     /// Groups shown closed in the outliner.
@@ -54,6 +91,14 @@ impl Editor {
         let unsaved_dir = data.join("unsaved");
         let mut e = Editor {
             project: Project::new("Untitled"),
+            frame: Frame { first: Project::new(""), second: None },
+            time: 0.0,
+            playing: false,
+            looping: true,
+            auto_key: false,
+            keys: KeySelection::default(),
+            track: None,
+            drag: None,
             history: History::default(),
             selection: Vec::new(),
             closed: BTreeSet::new(),
@@ -80,6 +125,17 @@ impl Editor {
     pub fn project(&self) -> &Project {
         &self.project
     }
+    /// The project as it is at the playhead. In a dissolve: the shot that is seen more.
+    pub fn posed(&self) -> &Project {
+        match &self.frame.second {
+            Some((p, amount)) if *amount >= 0.5 => p,
+            _ => &self.frame.first,
+        }
+    }
+    /// Both shots at the playhead, as the film shows them.
+    pub fn film_frame(&self) -> &Frame {
+        &self.frame
+    }
     pub fn history(&self) -> &History {
         &self.history
     }
@@ -103,6 +159,11 @@ impl Editor {
 
     fn replace(&mut self, project: Project, dir: Option<PathBuf>) {
         self.project = project;
+        (self.time, self.playing) = (0.0, false);
+        self.keys = KeySelection::default();
+        self.track = None;
+        self.drag = None;
+        self.refresh();
         self.history = History::default();
         self.selection.clear();
         self.euler = None;
@@ -244,7 +305,7 @@ impl Editor {
     pub fn run(&mut self, label: &str, cmd: Command) -> bool {
         match self.history.run(&mut self.project, label, cmd) {
             Ok(()) => {
-                self.prune_selection();
+                self.changed();
                 true
             }
             Err(e) => {
@@ -260,28 +321,359 @@ impl Editor {
         if let Err(e) = self.history.run_merged(&mut self.project, label, cmd, key) {
             self.fail(format!("{label}: {e}"));
         }
+        self.changed();
     }
 
     pub fn end_drag(&mut self) {
+        self.drag = None;
         self.history.seal();
     }
 
     pub fn undo(&mut self) {
         if let Some(l) = self.history.undo(&mut self.project) {
-            self.prune_selection();
+            self.changed();
             self.say(format!("Undo: {l}"));
         }
     }
 
     pub fn redo(&mut self) {
         if let Some(l) = self.history.redo(&mut self.project) {
-            self.prune_selection();
+            self.changed();
             self.say(format!("Redo: {l}"));
         }
     }
 
-    fn prune_selection(&mut self) {
+    /// Call after every change of the project.
+    fn changed(&mut self) {
         self.selection.retain(|id| self.project.scene().contains(*id));
+        let t = self.project.timeline();
+        let clip = t.clips.get(&self.keys.clip);
+        let there = |(id, time): &(TrackId, f32)| {
+            clip.and_then(|c| c.tracks.get(id)).is_some_and(|keys| keys.iter().any(|k| k.time == *time))
+        };
+        self.keys.keys.retain(there);
+        self.track.take_if(|(c, id)| t.clips.get(c).is_none_or(|c| !c.tracks.contains_key(id)));
+        self.refresh();
+    }
+
+    fn refresh(&mut self) {
+        self.time = self.time.clamp(0.0, self.film_seconds());
+        self.frame = film::frame_at(&self.project, self.time);
+    }
+
+    // ------------------------------------------------------------ time
+
+    pub fn time(&self) -> f32 {
+        self.time
+    }
+
+    pub fn film_seconds(&self) -> f32 {
+        animation::film_seconds(&self.project)
+    }
+
+    pub fn fps(&self) -> u32 {
+        self.project.settings().fps
+    }
+
+    pub fn set_time(&mut self, t: f32) {
+        if t != self.time {
+            self.time = t;
+            self.refresh();
+        }
+    }
+
+    /// Moves the playhead to the nearest frame.
+    pub fn scrub(&mut self, t: f32) {
+        self.playing = false;
+        self.set_time(animation::moved_time(t, 0.0, Some(self.fps())).min(self.film_seconds()));
+    }
+
+    pub fn play_or_pause(&mut self) {
+        self.playing ^= true;
+        if self.playing && !self.looping && self.time >= self.film_seconds() - 1e-3 {
+            self.set_time(0.0);
+        }
+        if !self.playing {
+            self.scrub(self.time);
+        }
+    }
+
+    /// Call every frame with the seconds since the last one.
+    pub fn tick(&mut self, dt: f32) {
+        if !self.playing {
+            return;
+        }
+        let (end, t) = (self.film_seconds(), self.time + dt);
+        if t < end {
+            self.set_time(t);
+        } else if self.looping {
+            self.set_time(t % end.max(1e-3));
+        } else {
+            self.playing = false;
+            self.set_time(end);
+        }
+    }
+
+    pub fn here(&self) -> Option<Here> {
+        let t = self.project.timeline();
+        let m = t.locate(self.time)?;
+        let (cut, local) = match m.next {
+            Some((cut, local, amount)) if amount >= 0.5 => (cut, local),
+            _ => (m.cut, m.local),
+        };
+        Some(Here { cut, name: t.cuts.get(cut)?.shot.clone(), local })
+    }
+
+    pub fn shot(&self, name: &str) -> Option<&Shot> {
+        self.project.timeline().shots.get(name)
+    }
+
+    // ------------------------------------------------------------ keys
+
+    /// The topmost clip at the playhead that moves this value, and the time in it.
+    fn animated_by(&self, t: &Timeline, id: TrackId) -> Option<(String, f32)> {
+        let here = self.here()?;
+        let shot = t.shots.get(&here.name)?;
+        shot.plays.iter().rev().filter(|p| !p.add).find_map(|p| {
+            let c = t.clips.get(&p.clip)?;
+            let (time, _) = p.clip_time(here.local, shot.seconds, c.seconds)?;
+            c.tracks.contains_key(&id).then(|| (p.clip.clone(), time))
+        })
+    }
+
+    pub fn is_animated(&self, id: TrackId) -> bool {
+        self.animated_by(self.project.timeline(), id).is_some()
+    }
+
+    /// Gives the project a first shot, which auto-key needs.
+    pub fn need_a_shot(&mut self) {
+        if self.project.timeline().cuts.is_empty() {
+            self.run("Add shot", animation::first_shot(&self.project));
+        }
+    }
+
+    pub fn toggle_auto_key(&mut self) {
+        self.auto_key ^= true;
+        if self.auto_key {
+            self.need_a_shot();
+        }
+    }
+
+    /// Changes values that can be animated: with auto-key as keys at the
+    /// playhead, without it in the scene itself. Calls with one `key` join into
+    /// one undo step; they must name the same values.
+    pub fn edit_values(&mut self, label: &str, values: &[(TrackId, [f32; 4])], key: u64) {
+        if values.is_empty() {
+            return;
+        }
+        self.playing = false;
+        if self.drag.as_ref().is_none_or(|d| d.key != key) {
+            self.drag = Some(DragStart { key, timeline: self.project.shared_timeline(), posed: self.posed().clone() });
+        }
+        let result = if self.auto_key { self.values_as_keys(values) } else { self.values_as_scene(values) };
+        match result {
+            Ok(c) => self.run_merged(label, c, key),
+            Err(e) => self.fail(e),
+        }
+    }
+
+    fn values_as_scene(&self, values: &[(TrackId, [f32; 4])]) -> Result<Command, String> {
+        let mut p = self.project.clone();
+        for (id, v) in values {
+            if self.animated_by(self.project.timeline(), *id).is_some() {
+                return Err("This is animated here. Turn on Auto-key to change it at this time.".into());
+            }
+            animation::write(&mut p, *id, *v);
+        }
+        let mut out = Vec::new();
+        let targets: BTreeSet<_> = values.iter().map(|(id, _)| id.target).collect();
+        for t in targets {
+            match t {
+                timeline::Target::Node(n) => {
+                    let Some(node) = p.scene().get(NodeId(n)) else { continue };
+                    out.push(Command::SetTransform { node: NodeId(n), to: node.transform });
+                    out.push(Command::SetKind { node: NodeId(n), to: node.kind });
+                }
+                timeline::Target::Material(m) => {
+                    let to = p.materials().get(&AssetId(m)).cloned();
+                    out.push(Command::PutMaterial { id: AssetId(m), to });
+                }
+            }
+        }
+        Ok(Command::Batch(out))
+    }
+
+    fn values_as_keys(&self, values: &[(TrackId, [f32; 4])]) -> Result<Command, String> {
+        let (Some(here), Some(start)) = (self.here(), &self.drag) else { return Err("There is no shot here.".into()) };
+        let t = &*start.timeline;
+        // By clip and time; "" stands for the shot's own clip.
+        let mut groups: BTreeMap<String, (f32, Vec<(TrackId, [f32; 4])>)> = BTreeMap::new();
+        let own = animation::keys_clip(&here.name);
+        for (id, v) in values {
+            let (clip, time) = self.animated_by(t, *id).unwrap_or((own.clone(), here.local));
+            let mut v = *v;
+            // Clips above (hand-held camera, for one) add to this one: take their part out again.
+            let below = t.clips.get(&clip).and_then(|c| timeline::sample(id.property, c.tracks.get(id)?, time));
+            if let (Some(below), Some(seen)) = (below, animation::read(&start.posed, *id)) {
+                if below != seen && !matches!(id.property, Property::Rotation | Property::LookAt | Property::Scale) {
+                    (0..4).for_each(|i| v[i] -= seen[i] - below[i]);
+                }
+            }
+            groups.entry(clip).or_insert((time, Vec::new())).1.push((*id, v));
+        }
+        let mut out = Vec::new();
+        for (clip, (time, values)) in groups {
+            if t.clips.contains_key(&clip) && self.plays_clip(t, &here.name, &clip) {
+                let c = animation::insert_keys(t, &clip, time, &values, Ease::InOut).map_err(|e| e.to_string())?;
+                out.push(c);
+                continue;
+            }
+            let mut shot = t.shots.get(&here.name).cloned().ok_or("the shot is gone")?;
+            let name = animation::free_name(|n| t.clips.contains_key(n), &clip);
+            let tracks = values.iter().map(|(id, v)| (*id, vec![Key { time, value: *v, ease: Ease::InOut }])).collect();
+            shot.plays.push(Play::new(&name));
+            let clip = Clip { seconds: shot.seconds, tracks };
+            out.push(Command::PutClip { name, to: Some(Box::new(clip)) });
+            out.push(Command::PutShot { name: here.name.clone(), to: Some(Box::new(shot)) });
+        }
+        Ok(Command::Batch(out))
+    }
+
+    fn plays_clip(&self, t: &Timeline, shot: &str, clip: &str) -> bool {
+        t.shots.get(shot).is_some_and(|s| s.plays.iter().any(|p| p.clip == clip))
+    }
+
+    /// Moves nodes. `properties` are the ones the tool changes.
+    pub fn edit_transforms(&mut self, label: &str, moved: &[(NodeId, Transform)], properties: &[Property], key: u64) {
+        let mut values = Vec::new();
+        for (node, to) in moved {
+            for p in properties {
+                let aim = on_node(*node, Property::LookAt);
+                if *p == Property::Rotation && self.animated_by(self.project.timeline(), aim).is_some() {
+                    // The node follows an aim: move the aim, at the distance it had.
+                    let from = self.drag.as_ref().filter(|d| d.key == key).map_or(self.posed(), |d| &d.posed);
+                    let distance = self.aim_distance(from, *node);
+                    let v = to.translation + to.rotation * Vec3::NEG_Z * distance;
+                    values.push((aim, timeline::vector(v.to_array())));
+                    continue;
+                }
+                let v = match p {
+                    Property::Position => timeline::vector(to.translation.to_array()),
+                    Property::Rotation => to.rotation.to_array(),
+                    _ => timeline::vector(to.scale.to_array()),
+                };
+                values.push((on_node(*node, *p), v));
+            }
+        }
+        self.edit_values(label, &values, key);
+    }
+
+    /// Distance from a node to what its aim track points at.
+    fn aim_distance(&self, posed: &Project, node: NodeId) -> f32 {
+        let id = on_node(node, Property::LookAt);
+        let t = self.project.timeline();
+        let place = posed.scene().get(node).map_or(Vec3::ZERO, |n| n.transform.translation);
+        self.animated_by(t, id)
+            .and_then(|(clip, time)| timeline::sample(id.property, t.clips.get(&clip)?.tracks.get(&id)?, time))
+            .map_or(5.0, |v| (Vec3::new(v[0], v[1], v[2]) - place).length())
+            .max(0.1)
+    }
+
+    /// Sets keys for place, turn and size of the selection (and the lens of a camera).
+    pub fn key_selection(&mut self) {
+        self.need_a_shot();
+        let mut values = Vec::new();
+        for id in &self.selection {
+            let Some(n) = self.posed().scene().get(*id) else { continue };
+            for p in [Property::Position, Property::Rotation, Property::Scale] {
+                let aimed = self.animated_by(self.project.timeline(), on_node(*id, Property::LookAt)).is_some();
+                if !(aimed && p == Property::Rotation) {
+                    values.extend(animation::read(self.posed(), on_node(*id, p)).map(|v| (on_node(*id, p), v)));
+                }
+            }
+            if matches!(n.kind, NodeKind::Camera(_)) {
+                let lens = on_node(*id, Property::Lens);
+                values.extend(animation::read(self.posed(), lens).map(|v| (lens, v)));
+            }
+        }
+        if values.is_empty() {
+            return self.say("Select something first, then set keys for it.");
+        }
+        let auto = std::mem::replace(&mut self.auto_key, true);
+        self.end_drag();
+        self.edit_values("Set keys", &values, u64::MAX);
+        self.end_drag();
+        self.auto_key = auto;
+    }
+
+    pub fn delete_keys(&mut self) {
+        let c = animation::delete_keys(self.project.timeline(), &self.keys.clip, &self.keys.keys);
+        match c {
+            Ok(c) => drop(self.run("Delete keys", c)),
+            Err(e) => self.fail(e.to_string()),
+        }
+    }
+
+    pub fn set_ease(&mut self, ease: Ease) {
+        match animation::set_ease(self.project.timeline(), &self.keys.clip, &self.keys.keys, ease) {
+            Ok(c) => drop(self.run("Change curve", c)),
+            Err(e) => self.fail(e.to_string()),
+        }
+    }
+
+    // ------------------------------------------------------------ shots
+
+    pub fn put_shot(&mut self, label: &str, name: &str, shot: Shot, key: u64) {
+        self.run_merged(label, Command::PutShot { name: name.into(), to: Some(Box::new(shot)) }, key);
+    }
+
+    /// A copy of the current shot's camera and length after it, with no clips.
+    pub fn add_shot(&mut self) {
+        let Some(here) = self.here() else { return self.need_a_shot() };
+        let t = self.project.timeline();
+        let name = animation::free_name(|n| t.shots.contains_key(n), &format!("Shot {}", t.cuts.len() + 1));
+        let mut shot = Shot::new(2.0);
+        shot.camera = self.shot(&here.name).and_then(|s| s.camera);
+        let mut cuts = t.cuts.clone();
+        cuts.insert(here.cut + 1, timeline::Cut { shot: name.clone(), dissolve: 0.0 });
+        let put = Command::PutShot { name, to: Some(Box::new(shot)) };
+        if self.run("Add shot", Command::Batch(vec![put, Command::SetCuts(cuts)])) {
+            let start = self.project.timeline().starts()[here.cut + 1];
+            self.scrub(start);
+        }
+    }
+
+    /// Takes the shot out of the film. Its clips stay in the project.
+    pub fn remove_shot(&mut self, cut: usize) {
+        let t = self.project.timeline();
+        let mut cuts = t.cuts.clone();
+        if cut >= cuts.len() {
+            return;
+        }
+        let name = cuts.remove(cut).shot;
+        if let Some(first) = cuts.first_mut() {
+            first.dissolve = 0.0;
+        }
+        let mut all = Vec::new();
+        let last = !cuts.iter().any(|c| c.shot == name);
+        all.push(Command::SetCuts(cuts));
+        if last {
+            all.push(Command::PutShot { name, to: None });
+        }
+        self.run("Remove shot", Command::Batch(all));
+    }
+
+    pub fn rename_shot(&mut self, from: &str, to: &str, key: u64) {
+        let t = self.project.timeline();
+        let Some(shot) = t.shots.get(from).filter(|_| !t.shots.contains_key(to)) else { return };
+        let mut cuts = t.cuts.clone();
+        cuts.iter_mut().filter(|c| c.shot == from).for_each(|c| c.shot = to.into());
+        let all = vec![
+            Command::PutShot { name: to.into(), to: Some(Box::new(shot.clone())) },
+            Command::SetCuts(cuts),
+            Command::PutShot { name: from.into(), to: None },
+        ];
+        self.run_merged("Rename shot", Command::Batch(all), key);
     }
 
     /// `add` keeps the current selection and toggles `id`.
@@ -353,7 +745,12 @@ impl Editor {
     pub fn delete_selected(&mut self) {
         let ids = top_level(self.project.scene(), &self.selection);
         if !ids.is_empty() {
-            self.run("Delete", Command::Batch(ids.into_iter().map(|node| Command::Remove { node }).collect()));
+            let scene = self.project.scene();
+            let all: Vec<NodeId> = ids.iter().flat_map(|id| scene.descendants(*id)).collect();
+            // Their tracks, shots' cameras and effects go first.
+            let mut commands = animation::forget_nodes(&self.project, &all);
+            commands.extend(ids.into_iter().map(|node| Command::Remove { node }));
+            self.run("Delete", Command::Batch(commands));
         }
     }
 
@@ -413,11 +810,11 @@ impl Editor {
     /// Frames the selection, or everything.
     pub fn frame(&mut self, selected: bool) {
         let ids = if selected { self.selection.clone() } else { Vec::new() };
-        let mut b = self.project.bounds(&ids);
+        let mut b = self.posed().bounds(&ids);
         if b.is_empty() {
             // Lights and cameras have no size: show a metre around them.
             for id in &ids {
-                let at = self.project.scene().world(*id).w_axis.truncate();
+                let at = self.posed().scene().world(*id).w_axis.truncate();
                 b.include(at - Vec3::splat(0.5));
                 b.include(at + Vec3::splat(0.5));
             }
@@ -429,14 +826,15 @@ impl Editor {
     /// Puts the editor camera where the film camera is, turning around what
     /// that one looks at; without a film camera, shows everything.
     fn look_from_film_camera(&mut self) {
-        let bounds = self.project.bounds(&[]);
-        let Some((id, c)) = self.project.render_camera().filter(|_| !bounds.is_empty()) else {
+        let posed = self.posed();
+        let bounds = posed.bounds(&[]);
+        let Some((id, c)) = posed.render_camera().filter(|_| !bounds.is_empty()) else {
             return self.frame(false);
         };
-        let world = self.project.scene().world(id);
+        let world = posed.scene().world(id);
         let (eye, back) = (world.w_axis.truncate(), world.z_axis.truncate().normalize_or(Vec3::Z));
         let ray = Ray { origin: eye, dir: -back };
-        let distance = pick(&self.project, ray).map_or_else(|| (bounds.center() - eye).length(), |h| h.distance);
+        let distance = pick(posed, ray).map_or_else(|| (bounds.center() - eye).length(), |h| h.distance);
         self.camera = OrbitCamera {
             target: ray.at(distance),
             yaw: back.x.atan2(back.z),
@@ -448,8 +846,8 @@ impl Editor {
 
     /// Current viewport camera for a picture of the given aspect.
     pub fn view(&self, aspect: f32) -> View {
-        match self.project.render_camera() {
-            Some((id, c)) if self.through_camera => View::new(self.project.scene().world(id), c, aspect),
+        match self.posed().render_camera() {
+            Some((id, c)) if self.through_camera => View::new(self.posed().scene().world(id), c, aspect),
             _ => self.camera.view(aspect),
         }
     }
@@ -463,11 +861,11 @@ impl Editor {
     }
 
     pub fn set_euler(&mut self, id: NodeId, degrees: Vec3, key: u64) {
-        let Some(n) = self.project.scene().get(id) else { return };
+        let Some(n) = self.posed().scene().get(id) else { return };
         let mut to = n.transform;
         to.set_euler_degrees(degrees);
         self.euler = Some((id, to.rotation, degrees));
-        self.run_merged("Rotate", Command::SetTransform { node: id, to }, key);
+        self.edit_transforms("Rotate", &[(id, to)], &[Property::Rotation], key);
     }
 }
 
