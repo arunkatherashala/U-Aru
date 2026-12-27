@@ -112,7 +112,7 @@ fn r2_one_leg_never_pulls_at_the_other() {
     let mut r = Rng::new(1);
     let skin: Vec<[f32; 3]> = (0..500)
         .map(|_| {
-            let (sin, cos) = r.range(0.0, 6.28).sin_cos();
+            let (sin, cos) = r.range(0.0, std::f32::consts::TAU).sin_cos();
             [0.06 + 0.055 * cos, r.range(0.1, 0.9), 0.055 * sin]
         })
         .collect();
