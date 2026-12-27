@@ -80,3 +80,25 @@ full plan and scene with digests recorded from the unmodified crates.
 - **Removed from killer-core:** `clip_library`, `find_clip`, `standard_clips`, `standard_rig`, `build_character`,
   `watermelon_superhero`, `Scene::studio`, `magic_forest`, `dark_castle`, `Emitter::preset` (now in
   `killer_vm::content`). `build_vfx_node` takes an emitter instead of a name.
+
+## 7. Lamps, lenses, exposure and the film look
+
+- **What:** `light(kind = "sun" | "point" | "spot" | "area", lumens = , lux = , kelvin = , range = , cone = , soft = ,
+  size = [w, h], cascades = )`; `stage_camera(lens = mm, sensor = mm, fstop = , focus = metres or [x, y, z], shutter = ,
+  vignette = , exposure = stops)`; `studio.film_look(bloom = , threshold = , sky_light = true)`. New tracks: `fstop`,
+  `focus`, `exposure` of a camera, `kelvin`, `cone` of a light. Data, limits and formulas: `killer-core/src/optics.rs`.
+- **Why:** Killer-first rule: light, lens and focus pulls of a shot are text.
+- **Tests:** `optics::tests`, `lamps_lenses_and_the_look_are_text`, `mistakes_with_lamps_and_lenses_are_explained`.
+- **Compatibility:** only new named settings, all left out of written text at their default. `intensity` lights are
+  unchanged; `lumens` / `lux` switch a light to physical units. `StageLight::point` became `StageLight::kind`.
+
+## 8. Particle recipes: `emitter`
+
+- **What:** `studio.emitter("recipe", "layer", rate = , burst = , from = , life = , size = [...], color = [...], ...)`
+  adds a layer to a recipe; `studio.effect("Fire", emitter = "recipe", at = , start = , for = , seed = , scale = ,
+  strength = )` places it. Modules `killer-vm/src/emitter.rs` and `killer-core/src/particles.rs`; ready recipes (fire,
+  smoke, sparks, magic_burst, dust, rain, explosion) in `killer/studio/particles.killer`.
+- **Why:** effects are content. Every particle is a formula of seed and time, so scrubbing needs no simulation from the
+  start.
+- **Tests:** `particles::tests`, `emitter::tests`.
+- **Compatibility:** new method and new setting only; `particles = "preset"` effects are unchanged.

@@ -5,6 +5,7 @@
 //! Collections are sorted maps, so equal timelines always give equal text.
 
 use crate::math::Quat;
+use crate::particles::Layer;
 use std::collections::BTreeMap;
 
 /// How a value moves from one key to the next.
@@ -108,11 +109,18 @@ pub enum Property {
     Radius,
     /// Vertical field of view in degrees.
     Fov,
-    /// Focal length in mm on a 24 mm high sensor. Wins over `Fov`.
+    /// Focal length in mm on the camera's sensor. Wins over `Fov`.
     Lens,
     Emissive,
     /// Index into [`SURFACE_NAMES`].
     Surface(u8),
+    /// Of a camera: aperture, distance of the sharp plane, stops.
+    FStop,
+    Focus,
+    Exposure,
+    /// Of a light: colour temperature, angle of a spot.
+    Kelvin,
+    Cone,
 }
 
 /// Number settings of a material.
@@ -130,7 +138,7 @@ pub const SURFACE_NAMES: [&str; 11] = [
     "seed",
 ];
 
-const NODE_PROPERTIES: [(&str, Property); 10] = [
+const NODE_PROPERTIES: [(&str, Property); 15] = [
     ("position", Property::Position),
     ("rotation", Property::Rotation),
     ("scale", Property::Scale),
@@ -141,6 +149,11 @@ const NODE_PROPERTIES: [(&str, Property); 10] = [
     ("radius", Property::Radius),
     ("fov", Property::Fov),
     ("lens", Property::Lens),
+    ("fstop", Property::FStop),
+    ("focus", Property::Focus),
+    ("exposure", Property::Exposure),
+    ("kelvin", Property::Kelvin),
+    ("cone", Property::Cone),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -192,8 +205,12 @@ impl Property {
     /// Whether a node of this type has the property.
     pub fn fits(self, node: NodeType) -> bool {
         match self {
-            Property::Color | Property::Intensity | Property::Radius => node == NodeType::Light,
-            Property::Fov | Property::Lens => node == NodeType::Camera,
+            Property::Color | Property::Intensity | Property::Radius | Property::Kelvin | Property::Cone => {
+                node == NodeType::Light
+            }
+            Property::Fov | Property::Lens | Property::FStop | Property::Focus | Property::Exposure => {
+                node == NodeType::Camera
+            }
             Property::Emissive | Property::Surface(_) => false,
             _ => true,
         }
@@ -406,6 +423,14 @@ pub enum EffectKind {
         gravity: f32,
         color: [f32; 3],
     },
+    /// A particle recipe: one of the timeline's own, else of
+    /// `killer/studio/particles.killer`. `scale` is for all lengths, `strength`
+    /// for the number of particles.
+    Emitter {
+        recipe: String,
+        scale: f32,
+        strength: f32,
+    },
     /// Hanging cloth. `hides` is the stiff cape it replaces.
     Cape {
         size: [f32; 2],
@@ -423,6 +448,8 @@ pub struct Timeline {
     /// The movie.
     pub cuts: Vec<Cut>,
     pub effects: Vec<Effect>,
+    /// Particle recipes made for this film.
+    pub recipes: BTreeMap<String, Vec<Layer>>,
 }
 
 /// What the movie shows at one time.
@@ -437,7 +464,11 @@ pub struct Moment {
 
 impl Timeline {
     pub fn is_empty(&self) -> bool {
-        self.clips.is_empty() && self.shots.is_empty() && self.cuts.is_empty() && self.effects.is_empty()
+        self.clips.is_empty()
+            && self.shots.is_empty()
+            && self.cuts.is_empty()
+            && self.effects.is_empty()
+            && self.recipes.is_empty()
     }
 
     fn cut_seconds(&self, i: usize) -> f32 {
@@ -478,6 +509,9 @@ impl Timeline {
             check_clip(c).map_err(|e| format!("clip {name:?}: {e}"))?;
         }
         self.check_shots()?;
+        for (name, layers) in &self.recipes {
+            check_recipe(layers).map_err(|e| format!("emitter {name:?}: {e}"))?;
+        }
         self.effects.iter().try_for_each(|e| check_effect(e).map_err(|m| format!("effect {:?}: {m}", e.name)))
     }
 
@@ -545,11 +579,26 @@ pub fn check_clip(c: &Clip) -> Result<(), String> {
     c.tracks.iter().try_for_each(|(id, keys)| check_keys(id.property, keys))
 }
 
+pub fn check_recipe(layers: &[Layer]) -> Result<(), String> {
+    if layers.is_empty() {
+        return Err("it has no layers".into());
+    }
+    if let Some(l) = layers.iter().enumerate().find(|(i, l)| layers[..*i].iter().any(|o| o.name == l.name)) {
+        return Err(format!("{:?} is given twice", l.1.name));
+    }
+    layers.iter().try_for_each(Layer::check)
+}
+
 pub fn check_effect(e: &Effect) -> Result<(), String> {
     let mut numbers = vec![e.start, e.seconds];
     numbers.extend(e.at);
     match &e.kind {
         EffectKind::Particles { .. } => {}
+        EffectKind::Emitter { scale, strength, .. } => {
+            if !((1e-3..=1e3).contains(scale) && (0.0..=100.0).contains(strength)) {
+                return Err("scale must be 0.001 to 1000 and strength 0 to 100".into());
+            }
+        }
         EffectKind::Debris { count, power, gravity, color } => {
             if !(1..=400).contains(count) {
                 return Err("count must be 1 to 400".into());

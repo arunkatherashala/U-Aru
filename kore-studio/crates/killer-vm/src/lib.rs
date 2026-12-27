@@ -14,6 +14,7 @@
 //! `hero.*`) and produces the same `MoviePlan` — scripts do not change.
 
 pub mod content;
+mod emitter;
 mod parts;
 pub mod stage;
 pub mod timeline;
