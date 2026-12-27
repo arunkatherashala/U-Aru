@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClickNMix Animator</title>
+<style>
+  body { font: 16px system-ui; max-width: 420px; margin: auto; padding: 8px; background: #15161a; color: #eee; }
+  canvas { width: 100%; aspect-ratio: 9/16; border-radius: 10px; }
+  input, button { font: inherit; padding: 10px; }
+  form { display: flex; gap: 6px; } input { flex: 1; min-width: 0; }
+  a { color: #9cf; } select { font: inherit; padding: 8px; }
+  label { display: flex; gap: 8px; align-items: center; } label input { flex: 1; }
+</style>
+<canvas id="view"></canvas>
+<form id="form"><input id="ask" value="jump, punch, kick, smash" aria-label="Instruction"><button>Animate</button></form>
+<p><button id="save">Record video</button> <a id="download" hidden>Download video</a></p>
+<p><label>3D model (.glb) <input id="model" type="file" accept=".glb"></label></p>
+<p id="note" role="status"></p>
+<p><label>Frame <span id="num">0</span> <input id="frame" type="range" min="0" max="119" value="0"></label></p>
+<p><select id="part" aria-label="Part"></select> <button id="play">Play / pause</button></p>
+<p id="sliders"></p>
+<p><button id="key">Set keyframe</button> <button id="unkey">Delete keyframe</button></p>
+<script src="node_modules/three/build/three.min.js"></script>
+<script src="node_modules/three/examples/js/loaders/GLTFLoader.js"></script>
+<script type="module" src="src/app.js"></script>

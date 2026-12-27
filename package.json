@@ -1,0 +1,22 @@
+{
+  "name": "clicknmix",
+  "version": "0.1.0",
+  "description": "ClickNMix 3D Animator",
+  "author": "ClickNMix",
+  "type": "module",
+  "main": "main.js",
+  "scripts": {
+    "test": "node --test",
+    "start": "electron .",
+    "dist": "electron-builder"
+  },
+  "dependencies": { "three": "0.128.0" },
+  "devDependencies": { "electron": "^39.0.0", "electron-builder": "^26.0.0" },
+  "build": {
+    "appId": "com.clicknmix.animator",
+    "productName": "ClickNMix Animator",
+    "files": ["main.js", "index.html", "src/**", "package.json"],
+    "win": { "target": "nsis" },
+    "mac": { "target": "dmg" }
+  }
+}
