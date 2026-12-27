@@ -29,6 +29,9 @@ struct Picture {
     texture: egui::TextureId,
 }
 
+/// Picture, project state and time.
+type Small = (Picture, (u64, u64), u32);
+
 struct Gpu {
     renderer: Renderer,
     first: Picture,
@@ -36,7 +39,7 @@ struct Gpu {
     second: Option<Picture>,
     key: Option<Key>,
     /// Small pictures of the shots, with what they were made from.
-    small: Vec<Option<(Picture, (u64, u64), u32)>>,
+    small: Vec<Option<Small>>,
 }
 
 impl Picture {

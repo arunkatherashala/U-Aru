@@ -176,8 +176,8 @@ impl KillerScene {
     pub(crate) fn import_stage(&self, project: &Project) -> Result<Import> {
         let stage = &self.plan.stage;
         let mut b = Builder::new(project, stage.title.as_deref().unwrap_or("Killer scene"));
-        let (mut settings, nodes, assets) = add_stage(&mut b, stage, project, *project.settings())?;
-        crate::stage_timeline::add(&mut b, &stage.timeline, project, &nodes, &assets);
+        let (mut settings, ids) = add_stage(&mut b, stage, project, *project.settings())?;
+        crate::stage_timeline::add(&mut b, &stage.timeline, project, &ids);
         if !stage.timeline.cuts.is_empty() {
             let seconds = project.timeline().seconds() + stage.timeline.seconds();
             settings.frames = ((seconds * settings.fps as f32).round() as u32).max(1);
@@ -248,13 +248,19 @@ impl KillerScene {
     }
 }
 
+/// Ids of the script to ids of the project.
+pub(crate) struct Ids {
+    pub nodes: HashMap<u64, NodeId>,
+    pub assets: HashMap<AssetId, AssetId>,
+}
+
 /// Adds what the script placed with stage calls (`studio.object`, `light`, ...).
 pub(crate) fn add_stage(
     b: &mut Builder,
     stage: &StageDef,
     project: &Project,
     base: RenderSettings,
-) -> Result<(RenderSettings, HashMap<u64, NodeId>, HashMap<AssetId, AssetId>)> {
+) -> Result<(RenderSettings, Ids)> {
     let fail = |e: studio_killer::Error| ImportError::Parse(e.0);
     // Script ids to project ids.
     let mut assets: HashMap<AssetId, AssetId> = HashMap::new();
@@ -286,7 +292,7 @@ pub(crate) fn add_stage(
         Some(c) => nodes.get(&c).copied(),
         None => base.active_camera,
     };
-    Ok((settings, nodes, assets))
+    Ok((settings, Ids { nodes, assets }))
 }
 
 pub(crate) fn mesh_kind(b: &mut Builder, node: &KNode) -> Result<NodeKind> {

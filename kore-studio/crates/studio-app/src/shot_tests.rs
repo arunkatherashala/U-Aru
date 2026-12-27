@@ -33,9 +33,11 @@ fn node(e: &Editor, name: &str) -> NodeId {
     e.project().scene().find_by_name(name).unwrap()
 }
 
+type Edit = Box<dyn Fn(&mut Editor)>;
+
 /// Every kind of edit of the new panels, one undo step each.
-fn all_edits() -> Vec<(&'static str, Box<dyn Fn(&mut Editor)>)> {
-    fn b(f: impl Fn(&mut Editor) + 'static) -> Box<dyn Fn(&mut Editor)> {
+fn all_edits() -> Vec<(&'static str, Edit)> {
+    fn b(f: impl Fn(&mut Editor) + 'static) -> Edit {
         Box::new(f)
     }
     vec![

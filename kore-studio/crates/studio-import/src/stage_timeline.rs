@@ -1,25 +1,20 @@
 //! The timeline of a scene script, moved over to the ids and names of a project.
 
+use crate::killer::Ids;
 use crate::Builder;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use studio_core::animation::free_name;
 use studio_core::timeline::{Effect, EffectKind, Shot, Target, Timeline, TrackId};
-use studio_core::{AssetId, Command, NodeId, Project};
+use studio_core::{AssetId, Command, Project};
 
 /// Clips, shots and effects of the script; its film goes after the project's.
-pub(crate) fn add(
-    b: &mut Builder,
-    t: &Timeline,
-    project: &Project,
-    nodes: &HashMap<u64, NodeId>,
-    assets: &HashMap<AssetId, AssetId>,
-) {
+pub(crate) fn add(b: &mut Builder, t: &Timeline, project: &Project, ids: &Ids) {
     if t.is_empty() {
         return;
     }
     let old = project.timeline();
     // The script was checked: everything it names is in the maps.
-    let node = |n: u64| nodes.get(&n).map_or(n, |n| n.0);
+    let node = |n: u64| ids.nodes.get(&n).map_or(n, |n| n.0);
     let effect = |e: &Effect, start: f32| {
         let mut e = Effect { start: e.start + start, follow: e.follow.map(node), ..e.clone() };
         if let EffectKind::Cape { hides: Some(h), .. } = &mut e.kind {
@@ -37,7 +32,7 @@ pub(crate) fn add(
             .map(|(id, keys)| {
                 let target = match id.target {
                     Target::Node(n) => Target::Node(node(n)),
-                    Target::Material(m) => Target::Material(assets.get(&AssetId(m)).map_or(m, |a| a.0)),
+                    Target::Material(m) => Target::Material(ids.assets.get(&AssetId(m)).map_or(m, |a| a.0)),
                 };
                 (TrackId { target, ..id }, keys)
             })
