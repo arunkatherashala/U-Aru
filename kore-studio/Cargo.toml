@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/studio-core",
+    "crates/studio-modeling",
+]
+exclude = [
+    "crates/studio-app",
+    "crates/studio-compositor",
+    "crates/studio-import",
+    "crates/studio-pathtrace",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+glam = "0.34"
