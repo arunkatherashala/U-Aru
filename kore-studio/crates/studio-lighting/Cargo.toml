@@ -1,0 +1,11 @@
+[package]
+name = "studio-lighting"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+studio-core = { path = "../studio-core" }
+studio-render = { path = "../studio-render" }
+glam = "0.34"
+log = "0.4"
