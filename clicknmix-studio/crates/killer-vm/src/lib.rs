@@ -1,0 +1,1452 @@
+//! Killer language integration for ClickNMix Studio.
+//!
+//! Sai's dream: Studio is built *with his own language, Killer* — and
+//! Killer grows stronger because Studio needs it. No compromise: where
+//! Killer needs new features, we fix Killer (see README "Killer
+//! improvement list") instead of designing around limitations.
+//!
+//! This crate defines the Studio API in Killer syntax and executes it.
+//! Today it contains a focused interpreter for the Killer-syntax subset
+//! Studio scripts use (variables, strings, numbers, function/method
+//! calls, brace blocks, comments). The integration boundary is the
+//! [`StudioApi`] trait + [`MoviePlan`]: when the real Killer VM is linked
+//! as a crate, it registers the same native functions (`studio.*`,
+//! `hero.*`) and produces the same `MoviePlan` — scripts do not change.
+
+use std::collections::HashMap;
+use std::fmt;
+
+use killer_core::animation::{find_clip, Clip, Key, Track};
+use killer_core::math::{Quat, Vec3};
+use killer_core::rig::Rig;
+use killer_core::scene::{Color, Material, Mesh, Node, Scene};
+use killer_core::watermelon_superhero;
+
+// ---------------------------------------------------------------- plan
+
+/// One shot in the movie timeline, produced by a Killer script.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Segment {
+    /// Character performing the main clip.
+    pub hero: String,
+    pub clip: String,
+    /// Extra simultaneous performances (team poses): (hero, clip).
+    pub also: Vec<(String, String)>,
+    /// Camera look-at target (x, y) for cinematic focus.
+    pub camera_target: (f32, f32),
+    pub seconds: f32,
+    /// Camera orbit angle (radians) at segment start / end.
+    pub camera_from: f32,
+    pub camera_to: f32,
+    pub camera_radius: f32,
+    pub caption: Option<String>,
+    /// Studio backdrop for this shot ("purple"/"green"/"yellow"/"red"/
+    /// "team"/"magic_forest").
+    pub background: String,
+}
+
+/// A hero poster rendered after the movie: one hero (or the whole team
+/// when `hero` is None), posed in a clip, on a studio backdrop.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PosterDef {
+    pub file: String,
+    pub hero: Option<String>,
+    pub clip: String,
+    /// Extra posed characters (face-off posters): (hero, clip).
+    pub also: Vec<(String, String)>,
+    pub background: String,
+    /// Parts hidden for this poster (e.g. sunglasses off).
+    pub hidden: Vec<String>,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// A character defined in Killer code, with its own animation clips.
+#[derive(Clone, Debug)]
+pub struct CharacterDef {
+    pub name: String,
+    pub node: Node,
+    pub clips: HashMap<String, Clip>,
+    /// Killer 2.0 skeletal rig (bones + skin bindings).
+    pub rig: Rig,
+    pub expression: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct MoviePlan {
+    pub title: String,
+    pub environment: String,
+    pub hero: String,
+    pub segments: Vec<Segment>,
+    pub output_dir: String,
+    pub frames: u32,
+    /// All characters defined in Killer code (killer/characters/*.killer).
+    pub characters: Vec<CharacterDef>,
+    /// Legacy poster frame: (file name, time in seconds).
+    pub poster: Option<(String, f32)>,
+    /// Hero posters via studio.hero_poster(...) / studio.team_poster(...).
+    pub posters: Vec<PosterDef>,
+}
+
+impl Default for MoviePlan {
+    fn default() -> Self {
+        Self {
+            title: "ClickNMix Movie".into(),
+            environment: "magic_forest".into(),
+            hero: "watermelon".into(),
+            segments: Vec::new(),
+            output_dir: "output".into(),
+            frames: 90,
+            characters: Vec::new(),
+            poster: None,
+            posters: Vec::new(),
+        }
+    }
+}
+
+impl MoviePlan {
+    pub fn total_seconds(&self) -> f32 {
+        self.segments.iter().map(|s| s.seconds).sum()
+    }
+
+    /// Builds the scene for this plan (environment + hero).
+    pub fn build_scene(&self) -> Scene {
+        self.build_scene_on(&self.environment)
+    }
+
+    /// Scene on a named backdrop: studio gradients for hero shots,
+    /// magic forest for story scenes.
+    pub fn build_scene_on(&self, background: &str) -> Scene {
+        let mut scene = backdrop_scene(background);
+        if self.characters.is_empty() {
+            if self.hero == "watermelon" {
+                scene.root.children.push(watermelon_superhero());
+            }
+        } else {
+            for character in &self.characters {
+                scene.root.children.push(character.node.clone());
+            }
+        }
+        scene
+    }
+
+    pub fn character(&self, name: &str) -> Option<&CharacterDef> {
+        self.characters.iter().find(|c| c.name == name)
+    }
+    pub fn character_mut(&mut self, name: &str) -> Option<&mut CharacterDef> {
+        self.characters.iter_mut().find(|c| c.name == name)
+    }
+
+    /// Clip for one character: Killer-defined first, stdlib second.
+    pub fn clip_for(&self, hero: &str, name: &str) -> Option<Clip> {
+        let key = name.to_lowercase().replace([' ', '-'], "_");
+        self.character(hero)
+            .and_then(|c| c.clips.get(&key).cloned())
+            .or_else(|| find_clip(&key))
+    }
+
+    /// Any character's clip with this name, else stdlib.
+    pub fn clip(&self, name: &str) -> Option<Clip> {
+        let key = name.to_lowercase().replace([' ', '-'], "_");
+        self.characters
+            .iter()
+            .find_map(|c| c.clips.get(&key).cloned())
+            .or_else(|| find_clip(&key))
+    }
+
+    /// (segment index, local clip time 0..duration) for a global time.
+    pub fn locate(&self, global_t: f32) -> Option<(usize, f32)> {
+        let mut acc = 0.0;
+        for (i, seg) in self.segments.iter().enumerate() {
+            if global_t < acc + seg.seconds || i + 1 == self.segments.len() {
+                let clip_dur = self.clip_for(&seg.hero, &seg.clip).map(|c| c.duration).unwrap_or(1.0);
+                let local = (global_t - acc).max(0.0);
+                // Loop the clip inside a longer segment.
+                return Some((i, local % clip_dur));
+            }
+            acc += seg.seconds;
+        }
+        None
+    }
+}
+
+// ---------------------------------------------------------------- errors
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScriptError(pub String);
+
+impl fmt::Display for ScriptError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Killer script error: {}", self.0)
+    }
+}
+impl std::error::Error for ScriptError {}
+
+type Result<T> = std::result::Result<T, ScriptError>;
+
+// ---------------------------------------------------------------- lexer
+
+#[derive(Clone, Debug, PartialEq)]
+enum Token {
+    Ident(String),
+    Str(String),
+    Num(f64),
+    LParen,
+    RParen,
+    LBrace,
+    RBrace,
+    Comma,
+    Dot,
+    Equals,
+    Semicolon,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+}
+
+fn lex(src: &str) -> Result<Vec<Token>> {
+    let chars: Vec<char> = src.chars().collect();
+    let mut i = 0;
+    let mut tokens = Vec::new();
+    while i < chars.len() {
+        let c = chars[i];
+        match c {
+            c if c.is_whitespace() => i += 1,
+            '/' if i + 1 < chars.len() && chars[i + 1] == '/' => {
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+            }
+            '#' => {
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+            }
+            '(' => { tokens.push(Token::LParen); i += 1; }
+            ')' => { tokens.push(Token::RParen); i += 1; }
+            '{' => { tokens.push(Token::LBrace); i += 1; }
+            '}' => { tokens.push(Token::RBrace); i += 1; }
+            ',' => { tokens.push(Token::Comma); i += 1; }
+            '.' => { tokens.push(Token::Dot); i += 1; }
+            '=' => { tokens.push(Token::Equals); i += 1; }
+            ';' => { tokens.push(Token::Semicolon); i += 1; }
+            '+' => { tokens.push(Token::Plus); i += 1; }
+            '*' => { tokens.push(Token::Star); i += 1; }
+            '%' => { tokens.push(Token::Percent); i += 1; }
+            '/' => { tokens.push(Token::Slash); i += 1; }
+            '-' => { tokens.push(Token::Minus); i += 1; }
+            '"' | '\'' => {
+                let quote = c;
+                i += 1;
+                let mut s = String::new();
+                while i < chars.len() && chars[i] != quote {
+                    if chars[i] == '\\' && i + 1 < chars.len() {
+                        i += 1;
+                        s.push(match chars[i] { 'n' => '\n', 't' => '\t', other => other });
+                    } else {
+                        s.push(chars[i]);
+                    }
+                    i += 1;
+                }
+                if i >= chars.len() {
+                    return Err(ScriptError("unterminated string".into()));
+                }
+                i += 1;
+                tokens.push(Token::Str(s));
+            }
+            c if c.is_ascii_digit() => {
+                let start = i;
+                while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
+                    i += 1;
+                }
+                let text: String = chars[start..i].iter().collect();
+                let n: f64 = text.parse().map_err(|_| ScriptError(format!("bad number {text}")))?;
+                tokens.push(Token::Num(n));
+            }
+            c if c.is_alphabetic() || c == '_' => {
+                let start = i;
+                while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                    i += 1;
+                }
+                tokens.push(Token::Ident(chars[start..i].iter().collect()));
+            }
+            other => return Err(ScriptError(format!("unexpected character '{other}'"))),
+        }
+    }
+    Ok(tokens)
+}
+
+// ---------------------------------------------------------------- parser
+
+#[derive(Clone, Debug, PartialEq)]
+enum Expr {
+    Str(String),
+    Num(f64),
+    Var(String),
+    Call { callee: Box<Expr>, args: Vec<Expr> },
+    Member { object: Box<Expr>, name: String },
+    Binary { op: String, left: Box<Expr>, right: Box<Expr> },
+    Neg(Box<Expr>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Stmt {
+    Let { name: String, value: Expr },
+    Assign { name: String, value: Expr },
+    Expr(Expr),
+    Block(Vec<Stmt>),
+    For { name: String, iterable: Expr, body: Vec<Stmt> },
+}
+
+struct Parser {
+    tokens: Vec<Token>,
+    pos: usize,
+}
+
+impl Parser {
+    fn peek(&self) -> Option<&Token> {
+        self.tokens.get(self.pos)
+    }
+    fn next(&mut self) -> Option<Token> {
+        let t = self.tokens.get(self.pos).cloned();
+        if t.is_some() {
+            self.pos += 1;
+        }
+        t
+    }
+    fn expect(&mut self, t: &Token) -> Result<()> {
+        if self.peek() == Some(t) {
+            self.pos += 1;
+            Ok(())
+        } else {
+            Err(ScriptError(format!("expected {t:?}, found {:?}", self.peek())))
+        }
+    }
+
+    fn parse_program(&mut self) -> Result<Vec<Stmt>> {
+        let mut stmts = Vec::new();
+        while self.peek().is_some() {
+            if self.peek() == Some(&Token::Semicolon) {
+                self.next();
+                continue;
+            }
+            stmts.push(self.parse_stmt()?);
+        }
+        Ok(stmts)
+    }
+
+    fn parse_stmt(&mut self) -> Result<Stmt> {
+        match self.peek().cloned() {
+            Some(Token::LBrace) => {
+                self.next();
+                let mut inner = Vec::new();
+                while self.peek() != Some(&Token::RBrace) {
+                    if self.peek().is_none() {
+                        return Err(ScriptError("unterminated block".into()));
+                    }
+                    if self.peek() == Some(&Token::Semicolon) {
+                        self.next();
+                        continue;
+                    }
+                    inner.push(self.parse_stmt()?);
+                }
+                self.next();
+                Ok(Stmt::Block(inner))
+            }
+            Some(Token::Ident(kw)) if kw == "let" || kw == "var" => {
+                self.next();
+                let name = match self.next() {
+                    Some(Token::Ident(n)) => n,
+                    other => return Err(ScriptError(format!("expected variable name, found {other:?}"))),
+                };
+                self.expect(&Token::Equals)?;
+                let value = self.parse_expr()?;
+                Ok(Stmt::Let { name, value })
+            }
+            Some(Token::Ident(kw)) if kw == "for" => {
+                self.next();
+                let name = match self.next() {
+                    Some(Token::Ident(n)) => n,
+                    other => return Err(ScriptError(format!("expected loop variable, found {other:?}"))),
+                };
+                match self.next() {
+                    Some(Token::Ident(kw)) if kw == "in" => {}
+                    other => return Err(ScriptError(format!("expected 'in' in for loop, found {other:?}"))),
+                }
+                let iterable = self.parse_expr()?;
+                let body = match self.parse_stmt()? {
+                    Stmt::Block(inner) => inner,
+                    single => vec![single],
+                };
+                Ok(Stmt::For { name, iterable, body })
+            }
+            _ => {
+                // Assignment lookahead: Ident '=' (but not a call/member).
+                if let (Some(Token::Ident(name)), Some(Token::Equals)) =
+                    (self.tokens.get(self.pos).cloned(), self.tokens.get(self.pos + 1).cloned())
+                {
+                    self.pos += 2;
+                    let value = self.parse_expr()?;
+                    return Ok(Stmt::Assign { name, value });
+                }
+                Ok(Stmt::Expr(self.parse_expr()?))
+            }
+        }
+    }
+
+    fn parse_expr(&mut self) -> Result<Expr> {
+        // Additive level: a + b, a - b (Killer arithmetic).
+        let mut expr = self.parse_term()?;
+        loop {
+            let op = match self.peek() {
+                Some(Token::Plus) => "+",
+                Some(Token::Minus) => "-",
+                _ => break,
+            };
+            self.next();
+            let right = self.parse_term()?;
+            expr = Expr::Binary { op: op.into(), left: Box::new(expr), right: Box::new(right) };
+        }
+        Ok(expr)
+    }
+
+    fn parse_term(&mut self) -> Result<Expr> {
+        let mut expr = self.parse_unary()?;
+        loop {
+            let op = match self.peek() {
+                Some(Token::Star) => "*",
+                Some(Token::Slash) => "/",
+                Some(Token::Percent) => "%",
+                _ => break,
+            };
+            self.next();
+            let right = self.parse_unary()?;
+            expr = Expr::Binary { op: op.into(), left: Box::new(expr), right: Box::new(right) };
+        }
+        Ok(expr)
+    }
+
+    fn parse_unary(&mut self) -> Result<Expr> {
+        if self.peek() == Some(&Token::Minus) {
+            self.next();
+            return Ok(Expr::Neg(Box::new(self.parse_unary()?)));
+        }
+        self.parse_postfix()
+    }
+
+    fn parse_postfix(&mut self) -> Result<Expr> {
+        let mut expr = self.parse_primary()?;
+        loop {
+            match self.peek() {
+                Some(Token::Dot) => {
+                    self.next();
+                    let name = match self.next() {
+                        Some(Token::Ident(n)) => n,
+                        other => return Err(ScriptError(format!("expected member name, found {other:?}"))),
+                    };
+                    expr = Expr::Member { object: Box::new(expr), name };
+                }
+                Some(Token::LParen) => {
+                    self.next();
+                    let mut args = Vec::new();
+                    if self.peek() != Some(&Token::RParen) {
+                        loop {
+                            args.push(self.parse_expr()?);
+                            if self.peek() == Some(&Token::Comma) {
+                                self.next();
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    self.expect(&Token::RParen)?;
+                    expr = Expr::Call { callee: Box::new(expr), args };
+                }
+                _ => break,
+            }
+        }
+        Ok(expr)
+    }
+
+    fn parse_primary(&mut self) -> Result<Expr> {
+        match self.next() {
+            Some(Token::Str(s)) => Ok(Expr::Str(s)),
+            Some(Token::Num(n)) => Ok(Expr::Num(n)),
+            Some(Token::Ident(name)) => Ok(Expr::Var(name)),
+            Some(Token::LParen) => {
+                let e = self.parse_expr()?;
+                self.expect(&Token::RParen)?;
+                Ok(e)
+            }
+            other => Err(ScriptError(format!("expected expression, found {other:?}"))),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- runtime
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    Str(String),
+    Num(f64),
+    /// Studio objects: "studio", "hero:watermelon", ...
+    Object(String),
+    List(Vec<Value>),
+    None,
+}
+
+impl Value {
+    fn as_str(&self) -> Result<String> {
+        match self {
+            Value::Str(s) => Ok(s.clone()),
+            other => Err(ScriptError(format!("expected string, got {other:?}"))),
+        }
+    }
+    fn as_f32(&self) -> Result<f32> {
+        match self {
+            Value::Num(n) => Ok(*n as f32),
+            other => Err(ScriptError(format!("expected number, got {other:?}"))),
+        }
+    }
+}
+
+/// The native API surface Killer scripts call. The real Killer VM will
+/// register these same functions; see README "Killer improvement list".
+pub trait StudioApi {
+    fn call(&mut self, object: &str, method: &str, args: &[Value]) -> Result<Value>;
+}
+
+
+fn fmt_num(n: f64) -> String {
+    if n.fract() == 0.0 { format!("{}", n as i64) } else { format!("{n}") }
+}
+
+fn color_named(name: &str) -> Color {
+    match name {
+        "green" => Color::rgb(0.12, 0.62, 0.25),
+        "dark_green" => Color::rgb(0.05, 0.38, 0.16),
+        "red" => Color::rgb(0.92, 0.16, 0.22),
+        "skin" => Color::rgb(0.55, 0.85, 0.45),
+        "white" => Color::rgb(1.0, 1.0, 1.0),
+        "black" => Color::rgb(0.05, 0.05, 0.08),
+        "gold" => Color::rgb(1.0, 0.78, 0.15),
+        "pink" => Color::rgb(1.0, 0.62, 0.68),
+        "orange" => Color::rgb(1.0, 0.55, 0.10),
+        "yellow" => Color::rgb(1.0, 0.85, 0.20),
+        "purple" => Color::rgb(0.55, 0.30, 0.90),
+        "blue" => Color::rgb(0.20, 0.45, 1.0),
+        "brown" => Color::rgb(0.45, 0.28, 0.15),
+        // Advanced fruit-hero palette (Sai's reference style).
+        "grape" => Color::rgb(0.48, 0.16, 0.85),
+        "grape_dark" => Color::rgb(0.34, 0.08, 0.65),
+        "grape_light" => Color::rgb(0.62, 0.30, 0.98),
+        "leaf" => Color::rgb(0.35, 0.85, 0.20),
+        "melon" => Color::rgb(0.25, 0.80, 0.28),
+        "melon_dark" => Color::rgb(0.06, 0.52, 0.18),
+        "banana" => Color::rgb(1.0, 0.80, 0.12),
+        "banana_dark" => Color::rgb(0.92, 0.62, 0.05),
+        "strawberry" => Color::rgb(0.98, 0.14, 0.20),
+        "strawberry_dark" => Color::rgb(0.82, 0.06, 0.14),
+        "cream" => Color::rgb(1.0, 0.96, 0.86),
+        "ninja" => Color::rgb(0.10, 0.10, 0.13),
+        "glove" => Color::rgb(1.0, 1.0, 1.0),
+        "tongue" => Color::rgb(1.0, 0.45, 0.45),
+        // FRUIT WARS palette: Apple King solar gold vs Dark King void.
+        "apple" => Color::rgb(0.92, 0.10, 0.16),
+        "apple_dark" => Color::rgb(0.68, 0.05, 0.12),
+        "apple_light" => Color::rgb(1.0, 0.32, 0.30),
+        "armor_red" => Color::rgb(0.78, 0.08, 0.14),
+        "armor_gold" => Color::rgb(1.0, 0.72, 0.18),
+        "solar" => Color::rgb(1.0, 0.82, 0.25),
+        "solar_core" => Color::rgb(1.0, 0.96, 0.72),
+        "cape_red" => Color::rgb(0.72, 0.05, 0.16),
+        "dragon" => Color::rgb(0.86, 0.14, 0.52),
+        "dragon_dark" => Color::rgb(0.52, 0.05, 0.36),
+        "dragon_pink" => Color::rgb(1.0, 0.42, 0.72),
+        "scale" => Color::rgb(0.24, 0.82, 0.38),
+        "scale_dark" => Color::rgb(0.10, 0.55, 0.24),
+        "void" => Color::rgb(0.62, 0.22, 1.0),
+        "void_core" => Color::rgb(0.88, 0.62, 1.0),
+        "dark_armor" => Color::rgb(0.16, 0.13, 0.24),
+        "dark_steel" => Color::rgb(0.34, 0.34, 0.44),
+        "cape_dark" => Color::rgb(0.20, 0.06, 0.34),
+        "stone" => Color::rgb(0.36, 0.36, 0.46),
+        "leather" => Color::rgb(0.42, 0.24, 0.12),
+        "iris_gold" => Color::rgb(0.95, 0.55, 0.08),
+        "iris_violet" => Color::rgb(0.55, 0.20, 0.95),
+        _ => Color::rgb(0.8, 0.8, 0.8),
+    }
+}
+
+fn mesh_named(shape: &str, size: f32) -> Mesh { mesh_named_lod(shape, size, 2) }
+
+/// Tessellation budget by part size (performance phase): a part's
+/// silhouette error is ~size*(1-cos(pi/seg)); keeping seg proportional
+/// to size holds the same screen-space error for every part instead
+/// of spending 56x42 subdivided spheres (~18k faces) on a 4cm eye
+/// shine. Smooth interpolated normals hide interior facets; only the
+/// silhouette needs segments. `lod` scales the whole budget.
+fn seg_budget(size: f32, lod: u32) -> u32 {
+    let base = if size >= 1.6 { 56 } else if size >= 1.0 { 48 }
+        else if size >= 0.65 { 40 } else if size >= 0.42 { 34 }
+        else if size >= 0.28 { 28 } else if size >= 0.18 { 22 }
+        else if size >= 0.10 { 16 } else { 12 };
+    match lod.min(2) { 0 => (base / 2).max(8), 1 => (base * 3 / 4).max(10), _ => base }
+}
+
+fn mesh_named_lod(shape: &str, size: f32, lod: u32) -> Mesh {
+    let seg = seg_budget(size, lod);
+    let rings = (seg * 3 / 4).max(6);
+    match shape {
+        "box" => Mesh::box_mesh(Vec3::new(size, size, size)),
+        // Rounded box = squashed sphere: soft costume/pillow shapes.
+        "rounded" => Mesh::rounded_box_lod(Vec3::new(size*1.24, size*1.24, size*1.24), 0.55, seg, rings),
+        "stripe" => Mesh::capsule(0.085, 1.72, 14),
+        "belt" => Mesh::torus(size, size * 0.13, seg.max(28), 12),
+        "capsule" => Mesh::capsule(size * 0.35, size, seg),
+        "cone" => Mesh::cone(size * 0.6, size, seg),
+        "disc" => Mesh::disc(size, seg.max(24)),
+        "torus" => Mesh::torus(size, size * 0.22, seg.max(28), (seg / 2).max(10)),
+        "band" => Mesh::torus(size, size * 0.38, seg.max(28), (seg / 2).max(10)),
+        // FRUIT WARS weapon/armor shapes.
+        "blade" => Mesh::cone(size * 0.16, size, seg.min(20)),
+        "spike" => Mesh::cone(size * 0.42, size, seg.min(20)),
+        "cylinder" => Mesh::cylinder(size * 0.5, size, seg),
+        "orb" => Mesh::sphere(size, seg, rings),
+        "ring" => Mesh::torus(size, size * 0.055, (seg * 3 / 2).max(36), 10),
+        // Hero body spheres: budget segments, no blanket subdivision
+        // (subdivision x4 faces bought no silhouette at these sizes;
+        // it stays available via Mesh::subdivided for sculpt work).
+        _ => Mesh::sphere(size, seg, rings),
+    }
+}
+
+/// Reference-style studio backdrops (Sai's hero images: clean radial
+/// gradient in the hero's signature color).
+pub fn backdrop_scene(name: &str) -> Scene {
+    match name {
+        "purple" => Scene::studio(
+            Color::rgb(0.72, 0.38, 1.0), Color::rgb(0.34, 0.06, 0.68), Color::rgb(0.44, 0.14, 0.80)),
+        "green" => Scene::studio(
+            Color::rgb(0.55, 0.98, 0.35), Color::rgb(0.10, 0.62, 0.12), Color::rgb(0.22, 0.78, 0.20)),
+        "yellow" => Scene::studio(
+            Color::rgb(1.0, 0.82, 0.25), Color::rgb(0.96, 0.55, 0.04), Color::rgb(0.98, 0.66, 0.10)),
+        "red" => Scene::studio(
+            Color::rgb(1.0, 0.42, 0.38), Color::rgb(0.78, 0.05, 0.10), Color::rgb(0.88, 0.16, 0.18)),
+        "team" => Scene::studio(
+            Color::rgb(0.42, 0.30, 0.95), Color::rgb(0.10, 0.06, 0.42), Color::rgb(0.20, 0.14, 0.58)),
+        // FRUIT WARS: solar red-gold vs void magenta-dark, and the
+        // dark castle battlefield environment.
+        "apple_king" => Scene::studio(
+            Color::rgb(1.0, 0.52, 0.28), Color::rgb(0.55, 0.04, 0.14), Color::rgb(0.72, 0.12, 0.16)),
+        "dark_king" => Scene::studio(
+            Color::rgb(0.55, 0.18, 0.72), Color::rgb(0.10, 0.02, 0.24), Color::rgb(0.24, 0.06, 0.40)),
+        "dark_castle" => Scene::dark_castle(),
+        _ => Scene::magic_forest(),
+    }
+}
+
+struct PlanBuilder {
+    plan: MoviePlan,
+    lod: u32,
+    camera_angle: f32,
+    camera_radius: f32,
+    camera_target: (f32, f32),
+    background: String,
+}
+
+fn hero_name(object: &str) -> String {
+    object.strip_prefix("hero:").unwrap_or(object).to_string()
+}
+
+impl StudioApi for PlanBuilder {
+    fn call(&mut self, object: &str, method: &str, args: &[Value]) -> Result<Value> {
+        match (object, method) {
+            ("studio", "title") => {
+                self.plan.title = args.first().ok_or_else(|| ScriptError("title(text)".into()))?.as_str()?;
+                Ok(Value::None)
+            }
+            ("studio", "environment") => {
+                self.plan.environment = args.first().ok_or_else(|| ScriptError("environment(name)".into()))?.as_str()?;
+                self.background = self.plan.environment.clone();
+                Ok(Value::None)
+            }
+            ("studio", "background") => {
+                // background("purple") — studio gradient for next shots.
+                self.background = args.first().ok_or_else(|| ScriptError("background(name)".into()))?.as_str()?;
+                Ok(Value::None)
+            }
+            ("studio", "hero_poster") => {
+                // hero_poster("poster_grapes.png", grapes, "thumbs_up", "purple")
+                let file = args.first().ok_or_else(|| ScriptError("hero_poster(file, hero, clip, background)".into()))?.as_str()?;
+                let hero = match args.get(1) {
+                    Some(Value::Object(o)) => hero_name(o),
+                    _ => return Err(ScriptError("hero_poster(file, hero, clip, background)".into())),
+                };
+                let clip = args.get(2).map(|v| v.as_str()).transpose()?.unwrap_or_else(|| "idle".into());
+                let background = args.get(3).map(|v| v.as_str()).transpose()?.unwrap_or_else(|| "team".into());
+                let option = args.get(4).map(|v| v.as_str()).transpose()?.unwrap_or_default();
+                let hidden = if option == "no_sunglasses" {
+                    vec!["LensLeft".into(), "LensRight".into(), "Bridge".into(),
+                         "TempleLeft".into(), "TempleRight".into(), "LensShineL".into(), "LensShineR".into()]
+                } else { Vec::new() };
+                self.plan.posters.push(PosterDef {
+                    file, hero: Some(hero),
+                    clip: clip.to_lowercase().replace([' ', '-'], "_"),
+                    background, hidden, width: 1080, height: 1350, also: Vec::new(),
+                });
+                Ok(Value::None)
+            }
+            ("studio", "team_poster") => {
+                // team_poster("fruit_heroes.png", "team")
+                let file = args.first().ok_or_else(|| ScriptError("team_poster(file, background)".into()))?.as_str()?;
+                let background = args.get(1).map(|v| v.as_str()).transpose()?.unwrap_or_else(|| "team".into());
+                self.plan.posters.push(PosterDef {
+                    file, hero: None, clip: "idle".into(), background, hidden: Vec::new(),
+                    width: 1080, height: 1350, also: Vec::new(),
+                });
+                Ok(Value::None)
+            }
+            ("studio", "faceoff_poster") => {
+                // faceoff_poster(file, heroA, clipA, heroB, clipB, background)
+                let file = args.first().ok_or_else(|| ScriptError("faceoff_poster(file, heroA, clipA, heroB, clipB, background)".into()))?.as_str()?;
+                let hero_of = |i: usize| match args.get(i) {
+                    Some(Value::Object(o)) => Ok(hero_name(o)),
+                    _ => Err(ScriptError("faceoff_poster(file, heroA, clipA, heroB, clipB, background)".into())),
+                };
+                let norm = |v: String| v.to_lowercase().replace([' ', '-'], "_");
+                let hero = hero_of(1)?;
+                let clip = norm(args.get(2).map(|v| v.as_str()).transpose()?.unwrap_or_else(|| "idle".into()));
+                let rival = hero_of(3)?;
+                let rival_clip = norm(args.get(4).map(|v| v.as_str()).transpose()?.unwrap_or_else(|| "idle".into()));
+                let background = args.get(5).map(|v| v.as_str()).transpose()?.unwrap_or_else(|| "dark_castle".into());
+                self.plan.posters.push(PosterDef {
+                    file, hero: Some(hero), clip, background, hidden: Vec::new(),
+                    width: 1080, height: 1350, also: vec![(rival, rival_clip)],
+                });
+                Ok(Value::None)
+            }
+            ("studio", "lod") => {
+                // lod(0|1|2) — tessellation level for following parts.
+                self.lod = args.first().map(|v| v.as_f32()).transpose()?.unwrap_or(2.0) as u32;
+                Ok(Value::None)
+            }
+            ("studio", "watermelon_hero") => {
+                self.plan.hero = "watermelon".into();
+                Ok(Value::Object("hero:watermelon".into()))
+            }
+            ("studio", "camera") => {
+                // camera("cinematic", radius) or camera(angle_degrees, radius)
+                if let Some(a) = args.first() {
+                    if let Value::Num(deg) = a {
+                        self.camera_angle = (*deg as f32).to_radians();
+                    }
+                }
+                if let Some(r) = args.get(1) {
+                    self.camera_radius = r.as_f32()?;
+                }
+                Ok(Value::None)
+            }
+            ("studio", "orbit") => {
+                // orbit(degrees) — camera sweep for the next segment.
+                let deg = args.first().ok_or_else(|| ScriptError("orbit(degrees)".into()))?.as_f32()?;
+                self.camera_angle += deg.to_radians();
+                Ok(Value::None)
+            }
+            ("studio", "focus") => {
+                // focus(hero) — cinematic camera looks at that hero.
+                let hero = match args.first() {
+                    Some(Value::Object(o)) => hero_name(o),
+                    _ => return Err(ScriptError("focus(hero)".into())),
+                };
+                let pos = self.plan.character(&hero).map(|c| c.node.transform.position)
+                    .ok_or_else(|| ScriptError(format!("unknown character '{hero}'")))?;
+                self.camera_target = (pos.x, pos.y + 1.6);
+                Ok(Value::None)
+            }
+            ("studio", "focus_at") => {
+                self.camera_target = (args[0].as_f32()?, args[1].as_f32()?);
+                Ok(Value::None)
+            }
+            ("studio", "poster") => {
+                // poster("fruit_heroes.png", at_seconds)
+                let file = args.first().ok_or_else(|| ScriptError("poster(file, seconds)".into()))?.as_str()?;
+                let at = args.get(1).map(|v| v.as_f32()).transpose()?.unwrap_or(0.0);
+                self.plan.poster = Some((file, at));
+                Ok(Value::None)
+            }
+            ("studio", "play") => {
+                // play(hero, "flying_kick", seconds [, "caption"])
+                let hero = match args.first() {
+                    Some(Value::Object(o)) => hero_name(o),
+                    _ => self.plan.hero.clone(),
+                };
+                let clip = args.get(1).ok_or_else(|| ScriptError("play(hero, clip, seconds)".into()))?.as_str()?;
+                if self.plan.clip_for(&hero, &clip).is_none() {
+                    return Err(ScriptError(format!(
+                        "unknown animation clip '{clip}' for {hero}"
+                    )));
+                }
+                let seconds = args.get(2).map(|v| v.as_f32()).transpose()?.unwrap_or(1.0);
+                let caption = args.get(3).map(|v| v.as_str()).transpose()?;
+                let from = self.plan.segments.last().map(|s: &Segment| s.camera_to).unwrap_or(0.0);
+                self.plan.segments.push(Segment {
+                    hero,
+                    clip: clip.to_lowercase().replace([' ', '-'], "_"),
+                    also: Vec::new(),
+                    camera_target: self.camera_target,
+                    seconds,
+                    camera_from: from,
+                    camera_to: self.camera_angle,
+                    camera_radius: self.camera_radius,
+                    caption,
+                    background: self.background.clone(),
+                });
+                Ok(Value::None)
+            }
+            ("studio", "also") => {
+                // also(hero, "flex") — simultaneous team performance in
+                // the current shot.
+                let hero = match args.first() {
+                    Some(Value::Object(o)) => hero_name(o),
+                    _ => return Err(ScriptError("also(hero, clip)".into())),
+                };
+                let clip = args.get(1).ok_or_else(|| ScriptError("also(hero, clip)".into()))?.as_str()?;
+                if self.plan.clip_for(&hero, &clip).is_none() {
+                    return Err(ScriptError(format!("unknown animation clip '{clip}' for {hero}")));
+                }
+                let seg = self.plan.segments.last_mut()
+                    .ok_or_else(|| ScriptError("studio.also(...) needs a studio.play(...) shot first".into()))?;
+                seg.also.push((hero, clip.to_lowercase().replace([' ', '-'], "_")));
+                Ok(Value::None)
+            }
+            ("studio", "render_movie") => {
+                if let Some(dir) = args.first() {
+                    self.plan.output_dir = dir.as_str()?;
+                }
+                if let Some(frames) = args.get(1) {
+                    self.plan.frames = frames.as_f32()? as u32;
+                }
+                Ok(Value::None)
+            }
+            ("studio", "character") => {
+                // character("GrapesHero") — begin a character defined
+                // entirely in Killer code; many heroes can share a scene.
+                let name = args.first().ok_or_else(|| ScriptError("character(name)".into()))?.as_str()?;
+                if self.plan.characters.is_empty() {
+                    self.plan.hero = name.clone();
+                }
+                if let Some(existing) = self.plan.character_mut(&name) {
+                    existing.node = Node::new(&name);
+                    existing.clips.clear();
+                    existing.rig = Rig::default();
+                } else {
+                    self.plan.characters.push(CharacterDef {
+                        name: name.clone(),
+                        node: Node::new(&name),
+                        clips: HashMap::new(),
+                        rig: Rig::default(),
+                        expression: "happy".into(),
+                    });
+                }
+                Ok(Value::Object(format!("hero:{name}")))
+            }
+            (obj, "place") if obj.starts_with("hero:") => {
+                // hero.place(x, z) or hero.place(x, y, z) — stage position.
+                let name = hero_name(obj);
+                let (x, y, z) = if args.len() >= 3 {
+                    (args[0].as_f32()?, args[1].as_f32()?, args[2].as_f32()?)
+                } else {
+                    (args[0].as_f32()?, 0.0, args[1].as_f32()?)
+                };
+                let c = self.plan.character_mut(&name)
+                    .ok_or_else(|| ScriptError(format!("unknown character '{name}'")))?;
+                c.node.transform.position = Vec3::new(x, y, z);
+                Ok(Value::None)
+            }
+            (obj, "scale") if obj.starts_with("hero:") => {
+                let name = hero_name(obj);
+                let s = args.first().ok_or_else(|| ScriptError("scale(s)".into()))?.as_f32()?;
+                let c = self.plan.character_mut(&name)
+                    .ok_or_else(|| ScriptError(format!("unknown character '{name}'")))?;
+                c.node.transform.scale = Vec3::new(s, s, s);
+                Ok(Value::None)
+            }
+            (obj, "part") if obj.starts_with("hero:") => {
+                // hero.part(parent, name, shape, size, color, x, y, z)
+                let get_s = |i: usize| args.get(i).ok_or_else(|| ScriptError("part(parent,name,shape,size,color,x,y,z)".into()))?.as_str();
+                let get_n = |i: usize| args.get(i).ok_or_else(|| ScriptError("part(parent,name,shape,size,color,x,y,z)".into()))?.as_f32();
+                let (parent, name, shape) = (get_s(0)?, get_s(1)?, get_s(2)?);
+                let (size, color) = (get_n(3)?, get_s(4)?);
+                let pos = Vec3::new(get_n(5)?, get_n(6)?, get_n(7)?);
+                let material = if color == "gold" {
+                    Material::glowing(color_named(&color), Color::rgb(0.18, 0.10, 0.0))
+                } else {
+                    Material::shiny(color_named(&color))
+                };
+                let node = Node::new(&name).with_mesh(mesh_named_lod(&shape, size, self.lod), material).at(pos);
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError("call studio.character(name) before hero.part(...)".into()))?.node;
+                if parent == hero.name {
+                    hero.children.push(node);
+                } else {
+                    let p = hero.find_mut(&parent).ok_or_else(|| ScriptError(format!("unknown parent part '{parent}'")))?;
+                    p.children.push(node);
+                }
+                Ok(Value::None)
+            }
+            (obj, "part_scale") if obj.starts_with("hero:") => {
+                let name = args.first().ok_or_else(|| ScriptError("part_scale(name,sx,sy,sz)".into()))?.as_str()?;
+                let scale = Vec3::new(args[1].as_f32()?, args[2].as_f32()?, args[3].as_f32()?);
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError("no character defined".into()))?.node;
+                let node = hero.find_mut(&name).ok_or_else(|| ScriptError(format!("unknown part '{name}'")))?;
+                node.transform.scale = scale;
+                Ok(Value::None)
+            }
+            (obj, "part_rot") if obj.starts_with("hero:") => {
+                let name = args.first().ok_or_else(|| ScriptError("part_rot(name,rx,ry,rz)".into()))?.as_str()?;
+                let rot = Quat::from_euler(args[1].as_f32()?, args[2].as_f32()?, args[3].as_f32()?);
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError("no character defined".into()))?.node;
+                let node = hero.find_mut(&name).ok_or_else(|| ScriptError(format!("unknown part '{name}'")))?;
+                node.transform.rotation = rot;
+                Ok(Value::None)
+            }
+            (obj, "part_finish") if obj.starts_with("hero:") => {
+                // part_finish(name, "glossy"|"matte"|"glow") — costume shine.
+                let name = args.first().ok_or_else(|| ScriptError("part_finish(name, finish)".into()))?.as_str()?;
+                let finish = args.get(1).ok_or_else(|| ScriptError("part_finish(name, finish)".into()))?.as_str()?;
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError("no character defined".into()))?.node;
+                let node = hero.find_mut(&name).ok_or_else(|| ScriptError(format!("unknown part '{name}'")))?;
+                if let Some(m) = &mut node.material {
+                    match finish.as_str() {
+                        "glossy" => { m.shininess = 1.0; m.clearcoat = 1.0; }
+                        "matte" => { m.shininess = 0.12; m.clearcoat = 0.05; }
+                        "glow" => { m.shininess = 0.6; m.emissive = m.color.scaled(0.35); }
+                        "energy" => { m.shininess = 0.9; m.clearcoat = 1.0; m.emissive = m.color.scaled(0.85); }
+                        "metal" => { m.shininess = 1.0; m.clearcoat = 1.0; m.subsurface = 0.0; }
+                        other => return Err(ScriptError(format!("unknown finish '{other}'"))),
+                    }
+                }
+                Ok(Value::None)
+            }
+            (obj, "clip") if obj.starts_with("hero:") => {
+                // hero.clip("jump", 1.0) — animation defined in Killer,
+                // owned by this character.
+                let name = args.first().ok_or_else(|| ScriptError("clip(name,seconds)".into()))?.as_str()?;
+                let duration = args.get(1).map(|v| v.as_f32()).transpose()?.unwrap_or(1.0);
+                let key = name.to_lowercase().replace([' ', '-'], "_");
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!("unknown character '{cname}'")))?;
+                c.clips.insert(key.clone(), Clip { name: key, duration, tracks: Vec::new() });
+                Ok(Value::None)
+            }
+            (obj, "key") if obj.starts_with("hero:") => {
+                // hero.key(clip, node, time, x,y,z, rx,ry,rz)
+                let clip_name = args.first().ok_or_else(|| ScriptError("key(clip,node,time,x,y,z,rx,ry,rz)".into()))?.as_str()?;
+                let node_name = args[1].as_str()?;
+                let n = |i: usize| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(0.0));
+                let key = Key::new(n(2)?, Vec3::new(n(3)?, n(4)?, n(5)?), Vec3::new(n(6)?, n(7)?, n(8)?));
+                let clip_key = clip_name.to_lowercase().replace([' ', '-'], "_");
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!("unknown character '{cname}'")))?;
+                let clip = c.clips.get_mut(&clip_key)
+                    .ok_or_else(|| ScriptError(format!("define hero.clip(\"{clip_name}\", seconds) before hero.key(...)")))?;
+                if let Some(track) = clip.tracks.iter_mut().find(|t| t.node == node_name) {
+                    track.keys.push(key);
+                    track.keys.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap());
+                } else {
+                    clip.tracks.push(Track { node: node_name, keys: vec![key] });
+                }
+                Ok(Value::None)
+            }
+            (obj, "key_scale") if obj.starts_with("hero:") => {
+                // hero.key_scale(clip, node, time, sx, sy, sz) — energy
+                // effects grow/shrink: auras, portals, shockwaves.
+                let clip_name = args.first().ok_or_else(|| ScriptError("key_scale(clip,node,time,sx,sy,sz)".into()))?.as_str()?;
+                let node_name = args[1].as_str()?;
+                let n = |i: usize| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(1.0));
+                let key = Key::scale_key(n(2)?, n(3)?, n(4)?, n(5)?);
+                let clip_key = clip_name.to_lowercase().replace([' ', '-'], "_");
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!("unknown character '{cname}'")))?;
+                let clip = c.clips.get_mut(&clip_key)
+                    .ok_or_else(|| ScriptError(format!("define hero.clip(\"{clip_name}\", seconds) before hero.key_scale(...)")))?;
+                // Scale keys merge into the node's track: keep any
+                // position/rotation key at the same time.
+                if let Some(track) = clip.tracks.iter_mut().find(|t| t.node == node_name) {
+                    if let Some(existing) = track.keys.iter_mut().find(|k| (k.time - key.time).abs() < 1e-4) {
+                        existing.scale = key.scale;
+                    } else {
+                        track.keys.push(key);
+                        track.keys.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap());
+                    }
+                } else {
+                    clip.tracks.push(Track { node: node_name, keys: vec![key] });
+                }
+                Ok(Value::None)
+            }
+            (obj, "material") if obj.starts_with("hero:") => {
+                // hero.material(part, "grape_skin") — PBR preset.
+                let name = args.first().ok_or_else(|| ScriptError("material(part, preset)".into()))?.as_str()?;
+                let preset = args.get(1).ok_or_else(|| ScriptError("material(part, preset)".into()))?.as_str()?;
+                let seed = args.get(2).map(|v| v.as_f32()).transpose()?.unwrap_or(0.0);
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname).ok_or_else(|| ScriptError("no character".into()))?.node;
+                // Apply to exact part, or every part whose name starts
+                // with the given prefix (e.g. "Grape" -> whole cluster).
+                fn apply(node: &mut Node, name: &str, preset: &str, seed: f32, count: &mut usize) {
+                    if node.name == name || node.name.starts_with(name) {
+                        if let Some(m) = &mut node.material {
+                            let color = m.color;
+                            *m = Material::preset(preset, color);
+                            m.seed = seed + *count as f32 * 1.37;
+                            *count += 1;
+                        }
+                    }
+                    for c in &mut node.children { apply(c, name, preset, seed, count); }
+                }
+                let mut count = 0usize;
+                apply(hero, &name, &preset, seed, &mut count);
+                if count == 0 { return Err(ScriptError(format!("unknown part '{name}'"))); }
+                Ok(Value::None)
+            }
+            (obj, "pbr") if obj.starts_with("hero:") => {
+                // hero.pbr(part, roughness, metallic, specular, subsurface, clearcoat)
+                let name = args.first().ok_or_else(|| ScriptError("pbr(part,rough,metal,spec,sss,coat)".into()))?.as_str()?;
+                let n = |i: usize| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(0.0));
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname).ok_or_else(|| ScriptError("no character".into()))?.node;
+                let node = hero.find_mut(&name).ok_or_else(|| ScriptError(format!("unknown part '{name}'")))?;
+                if let Some(m) = &mut node.material {
+                    *m = Material::pbr(m.color, n(1)?, n(2)?, n(3)?, n(4)?, n(5)?);
+                }
+                Ok(Value::None)
+            }
+            (obj, "bone") if obj.starts_with("hero:") => {
+                // hero.bone(name, parent, x, y, z) — skeletal rig bone
+                // (a scene node; parts parented to it follow FK posing).
+                let name = args.first().ok_or_else(|| ScriptError("bone(name,parent,x,y,z)".into()))?.as_str()?;
+                let parent = args.get(1).ok_or_else(|| ScriptError("bone(name,parent,x,y,z)".into()))?.as_str()?;
+                let pos = Vec3::new(args[2].as_f32()?, args[3].as_f32()?, args[4].as_f32()?);
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname).ok_or_else(|| ScriptError("no character".into()))?;
+                let parent_opt = if parent == cname { None } else { Some(parent.as_str()) };
+                c.rig.add_bone(&name, parent_opt, pos).map_err(ScriptError)?;
+                let node = Node::new(&name).at(pos);
+                if parent == cname {
+                    c.node.children.push(node);
+                } else {
+                    let p = c.node.find_mut(&parent).ok_or_else(|| ScriptError(format!("unknown bone parent '{parent}'")))?;
+                    p.children.push(node);
+                }
+                Ok(Value::None)
+            }
+            (obj, "bind") if obj.starts_with("hero:") => {
+                // hero.bind(part, bone, weight) — skinning weight record.
+                let part = args.first().ok_or_else(|| ScriptError("bind(part,bone,weight)".into()))?.as_str()?;
+                let bone = args.get(1).ok_or_else(|| ScriptError("bind(part,bone,weight)".into()))?.as_str()?;
+                let weight = args.get(2).map(|v| v.as_f32()).transpose()?.unwrap_or(1.0);
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname).ok_or_else(|| ScriptError("no character".into()))?;
+                c.rig.bind(&part, &bone, weight).map_err(ScriptError)?;
+                Ok(Value::None)
+            }
+            (obj, "expression") if obj.starts_with("hero:") => {
+                // hero.expression("happy"|"determined"|"surprised"|"laugh")
+                let name = args.first().ok_or_else(|| ScriptError("expression(name)".into()))?.as_str()?;
+                if !["happy","determined","surprised","laugh","sad","angry","shocked","smirk","battle"].contains(&name.as_str()) {
+                    return Err(ScriptError(format!("unknown expression '{name}'")));
+                }
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname).ok_or_else(|| ScriptError("no character".into()))?;
+                c.expression = name;
+                Ok(Value::None)
+            }
+            (obj, "visible") if obj.starts_with("hero:") => {
+                let name = args.first().ok_or_else(|| ScriptError("visible(part, 0|1)".into()))?.as_str()?;
+                let on = args.get(1).map(|v| v.as_f32()).transpose()?.unwrap_or(1.0) > 0.5;
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname).ok_or_else(|| ScriptError("no character".into()))?.node;
+                let node = hero.find_mut(&name).ok_or_else(|| ScriptError(format!("unknown part '{name}'")))?;
+                node.visible = on;
+                Ok(Value::None)
+            }
+            (obj, "cape") if obj.starts_with("hero:") => Ok(Value::None),
+            (obj, m) => Err(ScriptError(format!("unknown Studio call {obj}.{m}()"))),
+        }
+    }
+}
+
+struct Interpreter {
+    vars: HashMap<String, Value>,
+    api: PlanBuilder,
+    base_dir: std::path::PathBuf,
+}
+
+impl Interpreter {
+    fn run(&mut self, stmts: &[Stmt]) -> Result<()> {
+        for stmt in stmts {
+            self.stmt(stmt)?;
+        }
+        Ok(())
+    }
+    fn stmt(&mut self, stmt: &Stmt) -> Result<()> {
+        match stmt {
+            Stmt::Let { name, value } | Stmt::Assign { name, value } => {
+                let v = self.expr(value)?;
+                self.vars.insert(name.clone(), v);
+                Ok(())
+            }
+            Stmt::Expr(e) => {
+                self.expr(e)?;
+                Ok(())
+            }
+            Stmt::Block(inner) => self.run(inner),
+            Stmt::For { name, iterable, body } => {
+                // for i in range(0, 12) { ... } — Killer loops build
+                // grape clusters, strawberry seeds, stripes, teams.
+                let items = match self.expr(iterable)? {
+                    Value::List(items) => items,
+                    other => return Err(ScriptError(format!("for loop needs a list/range, got {other:?}"))),
+                };
+                for item in items {
+                    self.vars.insert(name.clone(), item);
+                    self.run(body)?;
+                }
+                Ok(())
+            }
+        }
+    }
+    fn expr(&mut self, expr: &Expr) -> Result<Value> {
+        match expr {
+            Expr::Str(s) => Ok(Value::Str(s.clone())),
+            Expr::Num(n) => Ok(Value::Num(*n)),
+            Expr::Var(name) => {
+                if name == "studio" {
+                    return Ok(Value::Object("studio".into()));
+                }
+                self.vars
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| ScriptError(format!("unknown variable '{name}'")))
+            }
+            Expr::Member { .. } => Err(ScriptError("member access must be a call, e.g. studio.play(...)".into())),
+            Expr::Neg(inner) => match self.expr(inner)? {
+                Value::Num(n) => Ok(Value::Num(-n)),
+                other => Err(ScriptError(format!("cannot negate {other:?}"))),
+            },
+            Expr::Binary { op, left, right } => {
+                let l = self.expr(left)?;
+                let r = self.expr(right)?;
+                match (op.as_str(), l, r) {
+                    ("+", Value::Str(a), Value::Str(b)) => Ok(Value::Str(a + &b)),
+                    ("+", Value::Str(a), Value::Num(b)) => Ok(Value::Str(format!("{a}{}", fmt_num(b)))),
+                    ("+", Value::Num(a), Value::Str(b)) => Ok(Value::Str(format!("{}{b}", fmt_num(a)))),
+                    ("+", Value::Num(a), Value::Num(b)) => Ok(Value::Num(a + b)),
+                    ("-", Value::Num(a), Value::Num(b)) => Ok(Value::Num(a - b)),
+                    ("*", Value::Num(a), Value::Num(b)) => Ok(Value::Num(a * b)),
+                    ("/", Value::Num(a), Value::Num(b)) => Ok(Value::Num(a / b)),
+                    ("%", Value::Num(a), Value::Num(b)) => Ok(Value::Num(a % b)),
+                    (op, l, r) => Err(ScriptError(format!("bad operands for '{op}': {l:?} and {r:?}"))),
+                }
+            }
+            Expr::Call { callee, args } => {
+                let arg_values: Vec<Value> = args.iter().map(|a| self.expr(a)).collect::<Result<_>>()?;
+                match &**callee {
+                    Expr::Var(name) if name == "ClickNMixStudio" || name == "Studio" => {
+                        Ok(Value::Object("studio".into()))
+                    }
+                    Expr::Var(name) if name == "range" => {
+                        let (start, end) = match arg_values.len() {
+                            1 => (0.0, arg_values[0].as_f32()?),
+                            _ => (arg_values[0].as_f32()?, arg_values[1].as_f32()?),
+                        };
+                        let mut items = Vec::new();
+                        let mut v = start;
+                        while v < end {
+                            items.push(Value::Num(v as f64));
+                            v += 1.0;
+                        }
+                        Ok(Value::List(items))
+                    }
+                    Expr::Var(name) if ["sin", "cos", "abs", "sqrt"].contains(&name.as_str()) => {
+                        let x = arg_values.first().ok_or_else(|| ScriptError(format!("{name}(x)")))?.as_f32()? as f64;
+                        let y = match name.as_str() {
+                            "sin" => x.sin(),
+                            "cos" => x.cos(),
+                            "abs" => x.abs(),
+                            _ => x.sqrt(),
+                        };
+                        Ok(Value::Num(y))
+                    }
+                    Expr::Var(name) if name == "include" => {
+                        // include("killer/characters/watermelon_hero.killer")
+                        let rel = arg_values.first().ok_or_else(|| ScriptError("include(path)".into()))?.as_str()?;
+                        let path = self.base_dir.join(&rel);
+                        let source = std::fs::read_to_string(&path)
+                            .map_err(|e| ScriptError(format!("include {rel}: {e}")))?;
+                        let tokens = lex(&source)?;
+                        let mut parser = Parser { tokens, pos: 0 };
+                        let program = parser.parse_program()?;
+                        let saved = self.base_dir.clone();
+                        if let Some(parent) = path.parent() {
+                            self.base_dir = parent.to_path_buf();
+                        }
+                        let result = self.run(&program);
+                        self.base_dir = saved;
+                        result?;
+                        Ok(Value::None)
+                    }
+                    Expr::Member { object, name } => {
+                        let obj = self.expr(object)?;
+                        match obj {
+                            Value::Object(kind) => self.api.call(&kind, name, &arg_values),
+                            other => Err(ScriptError(format!("cannot call method on {other:?}"))),
+                        }
+                    }
+                    other => Err(ScriptError(format!("unsupported call: {other:?}"))),
+                }
+            }
+        }
+    }
+}
+
+/// Runs a Killer Studio script and returns the movie plan it describes.
+pub fn run_killer_script(source: &str) -> Result<MoviePlan> {
+    run_killer_script_in(source, std::path::Path::new("."))
+}
+
+/// Runs a Killer script; `include(...)` paths resolve from `base_dir`.
+pub fn run_killer_script_in(source: &str, base_dir: &std::path::Path) -> Result<MoviePlan> {
+    let tokens = lex(source)?;
+    let mut parser = Parser { tokens, pos: 0 };
+    let program = parser.parse_program()?;
+    let mut interp = Interpreter {
+        vars: HashMap::new(),
+        api: PlanBuilder { plan: MoviePlan::default(), lod: 2, camera_angle: 0.0, camera_radius: 7.5, camera_target: (0.0, 1.6), background: "magic_forest".into() },
+        base_dir: base_dir.to_path_buf(),
+    };
+    interp.run(&program)?;
+    if interp.api.plan.segments.is_empty() {
+        return Err(ScriptError(
+            "script has no studio.play(...) segments — nothing to render".into(),
+        ));
+    }
+    Ok(interp.api.plan)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DEMO: &str = r#"
+        // Watermelon superhero movie, written in Killer.
+        let studio = ClickNMixStudio()
+        studio.title("Watermelon Superhero")
+        studio.environment("magic_forest")
+        let hero = studio.watermelon_hero()
+        hero.cape("red")
+        studio.camera("cinematic", 7.5)
+        studio.play(hero, "idle", 1.0, "I am Watermelon Hero!")
+        studio.orbit(35)
+        studio.play(hero, "jump", 1.0)
+        studio.play(hero, "flying_kick", 1.2, "Flying kick!")
+        studio.orbit(-35)
+        studio.play(hero, "superhero_landing", 1.4)
+        studio.play(hero, "dance", 2.0, "Yummy yummy!")
+        studio.render_movie("output", 90)
+    "#;
+
+    #[test]
+    fn parses_and_builds_plan() {
+        let plan = run_killer_script(DEMO).unwrap();
+        assert_eq!(plan.title, "Watermelon Superhero");
+        assert_eq!(plan.segments.len(), 5);
+        assert_eq!(plan.frames, 90);
+        assert!((plan.total_seconds() - 6.6).abs() < 0.01);
+        assert_eq!(plan.segments[2].clip, "flying_kick");
+        assert!(plan.segments[1].camera_to > 0.5);
+    }
+
+    #[test]
+    fn locate_maps_time_to_segment() {
+        let plan = run_killer_script(DEMO).unwrap();
+        let (seg, _local) = plan.locate(2.5).unwrap();
+        assert_eq!(seg, 2);
+    }
+
+    #[test]
+    fn errors_are_clear() {
+        assert!(run_killer_script("studio.play(hero, \"nope\", 1.0)").is_err());
+        assert!(run_killer_script("let x = ").is_err());
+        assert!(run_killer_script("studio.title(\"x\")").is_err()); // no segments
+    }
+
+    #[test]
+    fn character_and_clips_defined_in_killer() {
+        let src = r#"
+            let studio = ClickNMixStudio()
+            let hero = studio.character("WatermelonHero")
+            hero.part("WatermelonHero", "Body", "sphere", 1.05, "green", 0, 1.75, 0)
+            hero.part("WatermelonHero", "Cape", "box", 1.5, "red", 0, 1.55, -0.78)
+            hero.clip("jump", 1.0)
+            hero.key("jump", "Body", 0.0, 0, 0, 0, 0, 0, 0)
+            hero.key("jump", "Body", 0.55, 0, 1.55, 0, 0, 0, 0)
+            studio.play(hero, "jump", 1.0)
+            studio.render_movie("output", 30)
+        "#;
+        let plan = run_killer_script(src).unwrap();
+        assert_eq!(plan.hero, "WatermelonHero");
+        assert!(plan.character("WatermelonHero").unwrap().node.find("Body").is_some());
+        assert!(plan.clip("jump").is_some());
+        let scene = plan.build_scene();
+        assert!(scene.root.find("WatermelonHero").is_some());
+    }
+
+    #[test]
+    fn killer_loops_and_arithmetic() {
+        let src = r#"
+            let studio = ClickNMixStudio()
+            let hero = studio.character("Cluster")
+            hero.part("Cluster", "Body", "sphere", 0.01, "grape", 0, 1.8, 0)
+            for row in range(0, 3) {
+                for col in range(0, 4) {
+                    hero.part("Body", "Grape" + row + "_" + col, "sphere", 0.3,
+                              "grape", (col - 1.5) * 0.5, 0.6 - row * 0.45, 0.3)
+                }
+            }
+            hero.clip("idle", 1.0)
+            studio.play(hero, "idle", 1.0)
+        "#;
+        let plan = run_killer_script(src).unwrap();
+        let body = plan.character("Cluster").unwrap().node.find("Body").unwrap();
+        assert_eq!(body.children.len(), 12);
+    }
+
+    #[test]
+    fn advanced_fruit_heroes_team() {
+        // The real Killer character files + team movie script.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let script = std::fs::read_to_string(root.join("examples/fruit_heroes.killer")).unwrap();
+        let plan = run_killer_script_in(&script, &root.join("examples")).unwrap();
+        let names: Vec<&str> = plan.characters.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["GrapesHero", "WatermelonFighter", "BananaNinja", "StrawberryHero"]);
+        // Signature costume parts per hero.
+        let parts = |hero: &str| {
+            let node = &plan.character(hero).unwrap().node;
+            ["Body", "LeftArm", "RightArm", "LeftLeg", "RightLeg"]
+                .iter().all(|p| node.find(p).is_some())
+        };
+        for hero in names.iter() {
+            assert!(parts(hero), "{hero} rig");
+            assert!(plan.character(hero).unwrap().node.count_nodes() > 35, "{hero} detail");
+        }
+        assert!(plan.character("GrapesHero").unwrap().node.find("LensLeft").is_some());
+        assert!(plan.character("GrapesHero").unwrap().node.find("LeftThumb").is_some());
+        assert!(plan.character("WatermelonFighter").unwrap().node.find("LeftWristband").is_some());
+        assert!(plan.character("WatermelonFighter").unwrap().node.find("SashTail0").is_some());
+        assert!(plan.character("BananaNinja").unwrap().node.find("Headband").is_some());
+        assert!(plan.character("BananaNinja").unwrap().node.find("BandTail0").is_some());
+        assert!(plan.character("StrawberryHero").unwrap().node.find("Cape").is_some());
+        assert!(plan.character("StrawberryHero").unwrap().node.find("Seed0_0").is_some());
+        // Hero clips + team finale with simultaneous poses.
+        for (hero, clip) in [
+            ("GrapesHero", "thumbs_up"),
+            ("WatermelonFighter", "flex"),
+            ("BananaNinja", "ninja_stance"),
+            ("BananaNinja", "ninja_kick"),
+            ("StrawberryHero", "cape_landing"),
+        ] {
+            assert!(plan.clip_for(hero, clip).is_some(), "{hero} {clip}");
+        }
+        let finale = plan.segments.last().unwrap();
+        assert_eq!(finale.also.len(), 3);
+        // Quality pass: studio backdrops per shot + hero/team posters.
+        assert_eq!(plan.segments[0].background, "purple");
+        assert_eq!(finale.background, "team");
+        assert_eq!(plan.posters.len(), 5);
+        assert_eq!(plan.posters[0].file, "poster_grapes.png");
+        assert_eq!(plan.posters[0].background, "purple");
+        assert_eq!((plan.posters[0].width, plan.posters[0].height), (1080, 1350));
+        assert!(plan.posters[4].hero.is_none());
+        assert!(backdrop_scene("purple").studio_backdrop);
+        let scene = plan.build_scene();
+        for hero in names {
+            assert!(scene.root.find(hero).is_some());
+        }
+    }
+
+    #[test]
+    fn fruit_wars_milestone_01() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let script = std::fs::read_to_string(root.join("examples/fruit_wars_ep01.killer")).unwrap();
+        let plan = run_killer_script_in(&script, &root.join("examples")).unwrap();
+        let names: Vec<&str> = plan.characters.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["AppleKing", "DarkKing"]);
+        let apple = &plan.character("AppleKing").unwrap().node;
+        for part in ["Body", "Crown", "SolarBlade", "BladeGlow", "Cape", "ChestArmor", "SolarAura"] {
+            assert!(apple.find(part).is_some(), "AppleKing {part}");
+        }
+        let dark = &plan.character("DarkKing").unwrap().node;
+        for part in ["Body", "VoidStaff", "VoidOrb", "Portal", "Cape", "ChestArmor", "VoidAura"] {
+            assert!(dark.find(part).is_some(), "DarkKing {part}");
+        }
+        assert!(apple.count_nodes() > 60 && dark.count_nodes() > 60);
+        for (hero, clip) in [
+            ("AppleKing", "hero_stance"), ("AppleKing", "skyfall_strike"),
+            ("AppleKing", "solar_explosion"), ("DarkKing", "portal_emerge"),
+            ("DarkKing", "void_storm"), ("DarkKing", "shadow_devastation"),
+        ] {
+            assert!(plan.clip_for(hero, clip).is_some(), "{hero} {clip}");
+        }
+        // Storyboard: castle reveal -> tower -> portal -> face-off ->
+        // energy attack -> skyfall leap.
+        assert_eq!(plan.segments.len(), 6);
+        assert!(plan.segments.iter().all(|s| s.background == "dark_castle"));
+        assert_eq!(plan.posters.len(), 3);
+        assert_eq!(plan.posters[0].file, "poster_apple_king.png");
+        assert_eq!(plan.posters[1].file, "poster_dark_king.png");
+        assert_eq!(plan.posters[2].file, "fruit_wars_faceoff.png");
+        assert_eq!(plan.posters[2].also.len(), 1);
+        assert!(backdrop_scene("dark_castle").root.find("DarkCastle").is_some());
+    }
+
+    #[test]
+    fn scene_builds_with_hero() {
+        let plan = run_killer_script(DEMO).unwrap();
+        let scene = plan.build_scene();
+        assert!(scene.root.find("WatermelonHero").is_some());
+    }
+    #[test]
+    fn grape2_benchmark_rig_pbr_expressions() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let script = std::fs::read_to_string(root.join("examples/grape2_benchmark.killer")).unwrap();
+        let plan = run_killer_script_in(&script, &root.join("examples")).unwrap();
+        let grape = plan.character("Grape2").unwrap();
+        assert!(grape.rig.is_humanoid(), "bones: {:?}", grape.rig.bones.iter().map(|b| &b.name).collect::<Vec<_>>());
+        assert!((grape.rig.weight_of("Grape4_1") - 1.0).abs() < 1e-4);
+        for part in ["LeftIris","LeftPupil","LeftCornea","LeftLid","LeftBrow","LensLeft","Mouth","Leaf0"] {
+            assert!(grape.node.find(part).is_some(), "{part}");
+        }
+        let skin = grape.node.find("Grape2_1").unwrap().material.unwrap();
+        assert!(skin.variation > 0.12 && skin.normal_strength > 0.2 && skin.subsurface > 0.4);
+        for clip in ["walk","jump","poster","expr_happy","expr_determined","expr_surprised","expr_laugh"] {
+            assert!(plan.clip_for("Grape2", clip).is_some(), "{clip}");
+        }
+        assert_eq!(plan.posters[0].file, "grape2_benchmark.png");
+        assert!(plan.posters[0].hidden.contains(&"LensLeft".to_string()));
+        assert!(plan.posters[1].hidden.is_empty());
+    }
+}
