@@ -202,3 +202,28 @@ designs. Key references Sai shared:
 
 Note: reference images live in chat history; this doc records what each
 reference is for so future phases benchmark against the right target.
+
+## Physics + rendering phase notes (2026-12-27)
+
+- Maya comparison table lives in README ("Maya vs Killer Studio
+  today"): viewport 1/10 and editor 2/10 are the biggest gaps;
+  materials/lighting 6, physics/VFX/animation/rigging 5, rendering 5.
+  Closure order: GPU viewport -> sculpted geometry -> skinning ->
+  editor -> fluids/volumetrics.
+- Physics v1 done: rigid sphere/capsule/bbox + constraints + cloth
+  cape + debris, fixed-step deterministic. Killer API studio.physics
+  / studio.debris / hero.cloth (language changes for Killer repo:
+  these three + studio.lens/aperture/camera_key/shake/composite).
+- Renderer: GGX PBR, SSS transmission, area-light approx, env probe
+  reflections, motion blur, beauty/depth/normal/emission passes,
+  compositor (bloom/glare/fog/grade/grain/vignette), lens presets
+  24/35/50/85 + DOF focus tracking + shake + camera paths.
+- 10s battle integration rendered: 120 frames output/battle10s/,
+  contact sheet output/battle_10s_sheet.png, ~526ms/frame 640x360
+  CPU. Debris pile jitter fixed (resting-contact damping): climax
+  burst 44/44 settled <0.3 u/s 4s after blast. Cloth max stretch
+  1.006 at 5s.
+- Honest remaining: no GPU viewport/editor/sculpt/skinning/fluids/
+  volumetrics/audio yet; VFX rings still dominate close-ups; caption
+  text bar only (no font engine); hero VFX origin follows placement,
+  not animated hand.
