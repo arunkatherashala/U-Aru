@@ -1,6 +1,7 @@
 //! Project model: scene + assets + render settings.
 
 use crate::{Aabb, AssetId, CameraData, CoreError, Material, MeshAsset, NodeId, NodeKind, Result, Scene};
+use killer_core::timeline::{Backdrop, EffectKind, Target, Timeline, TrackId};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -9,6 +10,25 @@ use std::sync::Arc;
 pub enum Background {
     Vertical { top: [f32; 3], bottom: [f32; 3] },
     Radial { center: [f32; 3], edge: [f32; 3] },
+}
+
+impl From<Backdrop> for Background {
+    fn from(b: Backdrop) -> Self {
+        if b.radial {
+            Background::Radial { center: b.from, edge: b.to }
+        } else {
+            Background::Vertical { top: b.from, bottom: b.to }
+        }
+    }
+}
+
+impl From<Background> for Backdrop {
+    fn from(b: Background) -> Self {
+        match b {
+            Background::Vertical { top, bottom } => Backdrop { radial: false, from: top, to: bottom },
+            Background::Radial { center, edge } => Backdrop { radial: true, from: center, to: edge },
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -74,6 +94,8 @@ pub struct Project {
     pub(crate) meshes: BTreeMap<AssetId, Arc<MeshAsset>>,
     pub(crate) materials: BTreeMap<AssetId, Material>,
     pub(crate) settings: RenderSettings,
+    /// Shared, because every shown frame is a posed copy of the project.
+    pub(crate) timeline: Arc<Timeline>,
 }
 
 impl Project {
@@ -84,6 +106,7 @@ impl Project {
             meshes: BTreeMap::new(),
             materials: BTreeMap::new(),
             settings: RenderSettings::default(),
+            timeline: Arc::default(),
         }
     }
 
@@ -94,8 +117,9 @@ impl Project {
         meshes: BTreeMap<AssetId, Arc<MeshAsset>>,
         materials: BTreeMap<AssetId, Material>,
         settings: RenderSettings,
+        timeline: Timeline,
     ) -> Result<Self> {
-        let p = Project { name, scene, meshes, materials, settings };
+        let p = Project { name, scene, meshes, materials, settings, timeline: Arc::new(timeline) };
         p.settings.validate()?;
         for (id, n) in p.scene.iter() {
             p.check_kind(&n.kind).map_err(|e| CoreError::Invalid(format!("node {}: {e}", id.0)))?;
@@ -106,6 +130,8 @@ impl Project {
         if let Some(id) = p.materials.keys().find(|id| p.meshes.contains_key(id)) {
             return Err(CoreError::Invalid(format!("asset id {} is used twice", id.0)));
         }
+        p.timeline.check().map_err(CoreError::Invalid)?;
+        p.check_timeline_links()?;
         Ok(p)
     }
 
@@ -123,6 +149,51 @@ impl Project {
     }
     pub fn settings(&self) -> &RenderSettings {
         &self.settings
+    }
+    pub fn timeline(&self) -> &Timeline {
+        &self.timeline
+    }
+    /// For drags that need the timeline as it was at their start.
+    pub fn shared_timeline(&self) -> Arc<Timeline> {
+        self.timeline.clone()
+    }
+
+    /// The track's target exists and has the property.
+    pub(crate) fn check_track(&self, id: &TrackId) -> Result<()> {
+        let fits = match id.target {
+            Target::Node(n) => id.property.fits(crate::animation::node_type(&self.scene.node(NodeId(n))?.kind)),
+            Target::Material(m) => {
+                if !self.materials.contains_key(&AssetId(m)) {
+                    return Err(CoreError::MissingAsset(AssetId(m)));
+                }
+                crate::animation::read(self, *id).is_some()
+            }
+        };
+        if fits {
+            Ok(())
+        } else {
+            Err(CoreError::Invalid(format!("{:?} has no {}", id.target, id.property.name())))
+        }
+    }
+
+    /// Everything the timeline names is in the project.
+    pub(crate) fn check_timeline_links(&self) -> Result<()> {
+        let t = &self.timeline;
+        t.clips.values().flat_map(|c| c.tracks.keys()).try_for_each(|id| self.check_track(id))?;
+        self.check_shot_links()
+    }
+
+    pub(crate) fn check_shot_links(&self) -> Result<()> {
+        for c in self.timeline.shots.values().filter_map(|s| s.camera) {
+            if !matches!(self.scene.node(NodeId(c))?.kind, NodeKind::Camera(_)) {
+                return Err(CoreError::Invalid(format!("node {c} is not a camera")));
+            }
+        }
+        for e in &self.timeline.effects {
+            let hides = if let EffectKind::Cape { hides, .. } = e.kind { hides } else { None };
+            [e.follow, hides].into_iter().flatten().try_for_each(|n| self.scene.node(NodeId(n)).map(drop))?;
+        }
+        Ok(())
     }
 
     /// Next unused id for a mesh or material (they share one id space).
@@ -196,9 +267,15 @@ mod tests {
     #[test]
     fn sample_is_valid_and_has_a_camera() {
         let p = sample_project("s");
-        let again =
-            Project::from_parts(p.name.clone(), p.scene.clone(), p.meshes.clone(), p.materials.clone(), p.settings)
-                .unwrap();
+        let again = Project::from_parts(
+            p.name.clone(),
+            p.scene.clone(),
+            p.meshes.clone(),
+            p.materials.clone(),
+            p.settings,
+            Timeline::default(),
+        )
+        .unwrap();
         assert_eq!(p, again);
         assert_eq!(p.render_camera().unwrap().0, NodeId(5));
         assert_eq!(p.visible_triangles(), 2 + 12 + 48 * 2 * 23);
@@ -207,7 +284,7 @@ mod tests {
     #[test]
     fn dangling_asset_is_refused() {
         let p = sample_project("s");
-        let r = Project::from_parts(p.name, p.scene, p.meshes, BTreeMap::new(), p.settings);
+        let r = Project::from_parts(p.name, p.scene, p.meshes, BTreeMap::new(), p.settings, Timeline::default());
         assert!(r.is_err());
     }
 }

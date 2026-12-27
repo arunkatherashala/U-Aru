@@ -5,15 +5,14 @@
 //! [`build`] makes a project from one.
 
 use killer_vm::stage::{
-    StageBackdrop, StageDef, StageKind, StageLight, StageMaterial, StageMesh, StageNode, StagePicture, StageShape,
-    StageWorldLight,
+    StageDef, StageKind, StageLight, StageMaterial, StageMesh, StageNode, StagePicture, StageShape, StageWorldLight,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use studio_core::glam::{Quat, Vec3};
 use studio_core::{
-    AssetId, Background, CameraData, Light, LightKind, Material, MeshAsset, MeshData, MeshSource, Node, NodeId,
-    NodeKind, Primitive, Project, RenderSettings, Scene, Transform,
+    AssetId, CameraData, Light, LightKind, Material, MeshAsset, MeshData, MeshSource, Node, NodeId, NodeKind,
+    Primitive, Project, RenderSettings, Scene, Transform,
 };
 
 /// The scene of a new project.
@@ -52,14 +51,10 @@ pub fn to_killer(p: &Project) -> String {
 
 pub fn describe(p: &Project) -> StageDef {
     let s = p.settings();
-    let (radial, from, to) = match s.background {
-        Background::Vertical { top, bottom } => (false, top, bottom),
-        Background::Radial { center, edge } => (true, center, edge),
-    };
     StageDef {
         title: Some(p.name().into()),
         picture: Some(StagePicture { width: s.width, height: s.height, fps: s.fps, frames: s.frames }),
-        backdrop: Some(StageBackdrop { radial, from, to }),
+        backdrop: Some(s.background.into()),
         world_light: Some(StageWorldLight {
             ambient: s.ambient,
             top: s.env_top,
@@ -97,6 +92,7 @@ pub fn describe(p: &Project) -> StageDef {
                 surface: m.scalars(),
             })
             .collect(),
+        timeline: p.timeline().clone(),
         nodes: p.scene().walk().iter().filter_map(|v| p.scene().get(v.id).map(|n| describe_node(v.id, n))).collect(),
     }
 }
@@ -155,7 +151,14 @@ pub fn build(stage: &StageDef, mut stored: BTreeMap<u64, MeshData>) -> Result<Pr
     }
     let name = stage.title.clone().unwrap_or_else(|| "Untitled".into());
     let settings = settings(stage, RenderSettings::default());
-    Ok(Project::from_parts(name, Scene::from_parts(nodes, roots)?, meshes, materials, settings)?)
+    Ok(Project::from_parts(
+        name,
+        Scene::from_parts(nodes, roots)?,
+        meshes,
+        materials,
+        settings,
+        stage.timeline.clone(),
+    )?)
 }
 
 /// `base` with everything the stage sets.
@@ -165,11 +168,7 @@ pub fn settings(stage: &StageDef, base: RenderSettings) -> RenderSettings {
         (s.width, s.height, s.fps, s.frames) = (p.width, p.height, p.fps, p.frames);
     }
     if let Some(b) = stage.backdrop {
-        s.background = if b.radial {
-            Background::Radial { center: b.from, edge: b.to }
-        } else {
-            Background::Vertical { top: b.from, bottom: b.to }
-        };
+        s.background = b.into();
     }
     if let Some(w) = stage.world_light {
         s.ambient = w.ambient;
@@ -253,7 +252,8 @@ mod tests {
 
     #[test]
     fn project_to_killer_and_back() {
-        for seed in 0..60 {
+        let mut animated = 0;
+        for seed in 0..200 {
             let p = random_project(seed);
             let stored = p
                 .meshes()
@@ -261,8 +261,12 @@ mod tests {
                 .filter(|(_, m)| m.source == MeshSource::Imported)
                 .map(|(id, m)| (id.0, m.data.clone()))
                 .collect();
-            let stage = killer_vm::run_killer_stage(&to_killer(&p)).unwrap();
+            let text = to_killer(&p);
+            let stage = killer_vm::run_killer_stage(&text).unwrap();
+            assert_eq!(stage.to_killer(), text, "C2, seed {seed}");
             assert_eq!(build(&stage, stored).unwrap(), p, "seed {seed}");
+            animated += usize::from(!p.timeline().cuts.is_empty());
         }
+        assert!(animated > 20, "{animated}");
     }
 }

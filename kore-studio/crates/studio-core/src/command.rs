@@ -4,8 +4,10 @@
 //! command that fails leaves the project untouched, also inside a batch.
 
 use crate::{
-    AssetId, CoreError, Material, MeshAsset, Node, NodeId, NodeKind, Project, RenderSettings, Result, Transform,
+    animation, AssetId, CoreError, Material, MeshAsset, Node, NodeId, NodeKind, Project, RenderSettings, Result,
+    Transform,
 };
+use killer_core::timeline::{check_clip, check_effect, check_keys, Clip, Cut, Effect, Key, Shot, TrackId};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -67,6 +69,29 @@ pub enum Command {
         id: AssetId,
         to: Option<Material>,
     },
+    /// `None` removes the clip (refused while a shot plays it).
+    PutClip {
+        name: String,
+        to: Option<Box<Clip>>,
+    },
+    SetClipSeconds {
+        clip: String,
+        to: f32,
+    },
+    /// All keys of one track; `None` removes the track.
+    PutKeys {
+        clip: String,
+        track: TrackId,
+        to: Option<Vec<Key>>,
+    },
+    /// `None` removes the shot (refused while the movie shows it).
+    PutShot {
+        name: String,
+        to: Option<Box<Shot>>,
+    },
+    /// The movie: which shots, in which order.
+    SetCuts(Vec<Cut>),
+    SetEffects(Vec<Effect>),
     Batch(Vec<Command>),
 }
 
@@ -98,7 +123,14 @@ impl Command {
             }
             Command::SetKind { node, to } => {
                 p.check_kind(&to)?;
-                Command::SetKind { node, to: std::mem::replace(&mut p.scene.node_mut(node)?.kind, to) }
+                let old = std::mem::replace(&mut p.scene.node_mut(node)?.kind, to);
+                if animation::node_type(&old) != animation::node_type(&to) {
+                    if let Err(e) = p.check_timeline_links() {
+                        p.scene.node_mut(node)?.kind = old;
+                        return Err(e);
+                    }
+                }
+                Command::SetKind { node, to: old }
             }
             Command::Insert { parent, index, tree } => insert(p, parent, index, tree)?,
             Command::Remove { node } => remove(p, node)?,
@@ -129,11 +161,84 @@ impl Command {
                 if to.as_ref().is_some_and(|m| !m.is_finite()) {
                     return Err(CoreError::Invalid("material holds a non-finite number".into()));
                 }
+                let removed = to.is_none();
                 let old = match to {
                     Some(m) => p.materials.insert(id, m),
                     None => p.materials.remove(&id),
                 };
+                if let (true, Some(m)) = (removed, &old) {
+                    if let Err(e) = p.check_timeline_links() {
+                        p.materials.insert(id, m.clone());
+                        return Err(e);
+                    }
+                }
                 Command::PutMaterial { id, to: old }
+            }
+            Command::PutClip { name, to } => {
+                if let Some(c) = &to {
+                    check_clip(c).map_err(CoreError::Invalid)?;
+                    c.tracks.keys().try_for_each(|id| p.check_track(id))?;
+                } else if p.timeline.shots.values().flat_map(|s| &s.plays).any(|play| play.clip == name) {
+                    return Err(CoreError::Invalid(format!("clip {name:?} is still played by a shot")));
+                }
+                let clips = &mut Arc::make_mut(&mut p.timeline).clips;
+                let old = match to {
+                    Some(c) => clips.insert(name.clone(), *c),
+                    None => clips.remove(&name),
+                };
+                Command::PutClip { name, to: old.map(Box::new) }
+            }
+            Command::SetClipSeconds { clip, to } => {
+                if !(to.is_finite() && to > 0.0) {
+                    return Err(CoreError::Invalid("a clip must be longer than 0 s".into()));
+                }
+                let old = std::mem::replace(&mut clip_mut(p, &clip)?.seconds, to);
+                Command::SetClipSeconds { clip, to: old }
+            }
+            Command::PutKeys { clip, track, to } => {
+                if let Some(keys) = &to {
+                    check_keys(track.property, keys).map_err(CoreError::Invalid)?;
+                    p.check_track(&track)?;
+                }
+                let tracks = &mut clip_mut(p, &clip)?.tracks;
+                let old = match to {
+                    Some(k) => tracks.insert(track, k),
+                    None => tracks.remove(&track),
+                };
+                Command::PutKeys { clip, track, to: old }
+            }
+            Command::PutShot { name, to } => {
+                let swap = |p: &mut Project, to: Option<Box<Shot>>| {
+                    let shots = &mut Arc::make_mut(&mut p.timeline).shots;
+                    match to {
+                        Some(s) => shots.insert(name.clone(), *s),
+                        None => shots.remove(&name),
+                    }
+                    .map(Box::new)
+                };
+                let old = swap(p, to);
+                if let Err(e) = check_shots(p) {
+                    swap(p, old);
+                    return Err(e);
+                }
+                Command::PutShot { name, to: old }
+            }
+            Command::SetCuts(to) => {
+                let old = std::mem::replace(&mut Arc::make_mut(&mut p.timeline).cuts, to);
+                if let Err(e) = check_shots(p) {
+                    Arc::make_mut(&mut p.timeline).cuts = old;
+                    return Err(e);
+                }
+                Command::SetCuts(old)
+            }
+            Command::SetEffects(to) => {
+                to.iter().try_for_each(check_effect).map_err(CoreError::Invalid)?;
+                let old = std::mem::replace(&mut Arc::make_mut(&mut p.timeline).effects, to);
+                if let Err(e) = p.check_shot_links() {
+                    Arc::make_mut(&mut p.timeline).effects = old;
+                    return Err(e);
+                }
+                Command::SetEffects(old)
             }
             Command::Batch(cmds) => {
                 let mut inverse = Vec::with_capacity(cmds.len());
@@ -169,6 +274,11 @@ impl Command {
             (PutMesh { id: a, .. }, PutMesh { id: b, .. }) | (PutMaterial { id: a, .. }, PutMaterial { id: b, .. }) => {
                 a == b
             }
+            (PutClip { name: a, .. }, PutClip { name: b, .. })
+            | (PutShot { name: a, .. }, PutShot { name: b, .. })
+            | (SetClipSeconds { clip: a, .. }, SetClipSeconds { clip: b, .. }) => a == b,
+            (PutKeys { clip: a, track: s, .. }, PutKeys { clip: b, track: t, .. }) => a == b && s == t,
+            (SetCuts(_), SetCuts(_)) | (SetEffects(_), SetEffects(_)) => true,
             (Batch(a), Batch(b)) => {
                 // An inverse batch is reversed, so compare as sets.
                 a.len() == b.len() && a.iter().all(|x| b.iter().any(|y| x.same_target(y)))
@@ -176,6 +286,18 @@ impl Command {
             _ => false,
         }
     }
+}
+
+fn clip_mut<'a>(p: &'a mut Project, name: &str) -> Result<&'a mut Clip> {
+    if !p.timeline.clips.contains_key(name) {
+        return Err(CoreError::Invalid(format!("clip {name:?} does not exist")));
+    }
+    Ok(Arc::make_mut(&mut p.timeline).clips.get_mut(name).expect("checked above"))
+}
+
+fn check_shots(p: &Project) -> Result<()> {
+    p.timeline.check_shots().map_err(CoreError::Invalid)?;
+    p.check_shot_links()
 }
 
 fn insert(p: &mut Project, parent: Option<NodeId>, index: usize, tree: Subtree) -> Result<Command> {
@@ -202,6 +324,9 @@ fn remove(p: &mut Project, node: NodeId) -> Result<Command> {
     let parent = p.scene.node(node)?.parent;
     let index = position(p, parent, node)?;
     let ids = p.scene.descendants(node);
+    if !animation::forget_nodes(p, &ids).is_empty() {
+        return Err(CoreError::Invalid("the timeline still uses this node".into()));
+    }
     p.scene.siblings_mut(parent)?.remove(index);
     let nodes = ids.into_iter().filter_map(|id| p.scene.nodes.remove(&id).map(|n| (id, n))).collect();
     Ok(Command::Insert { parent, index, tree: Subtree { root: node, nodes } })

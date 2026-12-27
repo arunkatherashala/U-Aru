@@ -6,3 +6,4 @@ license.workspace = true
 
 [dependencies]
 glam = "0.34"
+killer-core = { path = "../killer-core" }

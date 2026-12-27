@@ -2,6 +2,9 @@
 
 use crate::*;
 use glam::{Quat, Vec3};
+use killer_core::timeline::{
+    Clip, Cut, Ease, Effect, EffectKind, Key, Play, Property, Shot, Target, Timeline, TrackId, EASES,
+};
 use std::sync::Arc;
 
 /// SplitMix64.
@@ -95,6 +98,9 @@ pub fn random_command(p: &Project, r: &mut Rng) -> Command {
     let node = random_node(p, r).unwrap_or(NodeId(1));
     let parent = if r.below(3) == 0 { None } else { random_node(p, r) };
     let room = p.scene().siblings(parent).map_or(0, |s| s.len());
+    if r.below(3) == 0 {
+        return random_timeline_command(p, r);
+    }
     match r.below(14) {
         0 | 1 => Command::SetTransform { node, to: random_transform(r) },
         2 => Command::SetName { node, to: name },
@@ -129,6 +135,135 @@ pub fn random_command(p: &Project, r: &mut Rng) -> Command {
             Command::Reparent { node, parent, index: 0 },
         ]),
     }
+}
+
+fn random_track(p: &Project, r: &mut Rng) -> Option<TrackId> {
+    let materials: Vec<_> = p.materials().keys().copied().collect();
+    let on_material = !materials.is_empty() && r.below(4) == 0;
+    let names = Property::names(on_material);
+    let name = names[r.below(names.len())];
+    if on_material {
+        let target = Target::Material(materials[r.below(materials.len())].0);
+        return Some(TrackId { target, property: Property::of_material(name)? });
+    }
+    let node = random_node(p, r)?;
+    let property = Property::of_node(name)?;
+    let fits = property.fits(animation::node_type(&p.scene().get(node)?.kind));
+    // Now and then one that does not fit, to see it refused.
+    (fits || r.below(20) == 0).then_some(TrackId { target: Target::Node(node.0), property })
+}
+
+fn random_value(property: Property, r: &mut Rng) -> [f32; 4] {
+    match property.width() {
+        4 => random_transform(r).rotation.to_array(),
+        3 => killer_core::timeline::vector(r.vec3(3.0).to_array()),
+        _ => killer_core::timeline::number(r.range(0.0, 60.0)),
+    }
+}
+
+fn random_ease(r: &mut Rng) -> Ease {
+    match r.below(EASES.len() + 1) {
+        i if i < EASES.len() => EASES[i].1,
+        _ => Ease::Bezier([r.unit(), r.range(-1.0, 2.0), r.unit(), r.range(-1.0, 2.0)]),
+    }
+}
+
+fn random_clip(p: &Project, r: &mut Rng) -> Clip {
+    let mut c = Clip { seconds: r.range(0.5, 5.0), ..Clip::default() };
+    for _ in 0..r.below(6) {
+        let Some(id) = random_track(p, r) else { continue };
+        let mut time = 0.0;
+        let keys = (0..1 + r.below(5)).map(|_| {
+            time += r.range(0.01, 1.0);
+            Key { time, value: random_value(id.property, r), ease: random_ease(r) }
+        });
+        let keys = keys.collect();
+        c.tracks.insert(id, keys);
+    }
+    c
+}
+
+fn pick<T: Clone>(items: impl Iterator<Item = T>, r: &mut Rng) -> Option<T> {
+    let all: Vec<T> = items.collect();
+    (!all.is_empty()).then(|| all[r.below(all.len())].clone())
+}
+
+/// Timeline edits; some are refused.
+fn random_timeline_command(p: &Project, r: &mut Rng) -> Command {
+    const CLIPS: [&str; 3] = ["Walk", "wave \"2\"\n", "దూకు"];
+    const SHOTS: [&str; 3] = ["Opening", "Close", ""];
+    let t: &Timeline = p.timeline();
+    let name = CLIPS[r.below(3)].to_string();
+    let keys: Vec<(TrackId, f32)> = t.clips.get(&name).map_or(Vec::new(), |c| {
+        c.tracks.iter().flat_map(|(id, k)| k.iter().map(|k| (*id, k.time))).filter(|_| r.below(3) == 0).collect()
+    });
+    let by = r.range(-1.0, 1.0);
+    let edit = match r.below(12) {
+        0 | 1 => Ok(Command::PutClip { name, to: Some(Box::new(random_clip(p, r))) }),
+        2 => Ok(Command::PutClip { name, to: None }),
+        3 | 4 => {
+            let mut s = Shot::new(r.range(0.5, 6.0));
+            let cameras = p.scene().iter().filter(|(_, n)| matches!(n.kind, NodeKind::Camera(_))).map(|(id, _)| id.0);
+            s.camera = pick(cameras, r).filter(|_| r.below(2) == 0);
+            s.backdrop = (r.below(3) == 0).then(|| Background::Radial { center: r.color(), edge: r.color() }.into());
+            for _ in 0..r.below(4) {
+                let Some(clip) = pick(t.clips.keys(), r) else { break };
+                s.plays.push(Play {
+                    at: r.unit(),
+                    from: r.unit(),
+                    seconds: (r.below(2) == 0).then(|| r.range(0.1, 3.0)),
+                    speed: r.range(0.2, 3.0),
+                    looped: r.below(2) == 0,
+                    weight: r.unit(),
+                    fade_in: r.unit() * r.below(2) as f32,
+                    fade_out: r.unit() * r.below(2) as f32,
+                    add: r.below(3) == 0,
+                    ..Play::new(clip)
+                });
+            }
+            Ok(Command::PutShot { name: SHOTS[r.below(3)].into(), to: Some(Box::new(s)) })
+        }
+        5 => Ok(Command::PutShot { name: SHOTS[r.below(3)].into(), to: None }),
+        6 => Ok(Command::SetCuts(
+            (0..r.below(4))
+                .filter_map(|i| {
+                    let dissolve = if i > 0 && r.below(2) == 0 { r.range(0.0, 0.8) } else { 0.0 };
+                    Some(Cut { shot: pick(t.shots.keys(), r)?.clone(), dissolve })
+                })
+                .collect(),
+        )),
+        7 => {
+            let values: Vec<_> =
+                (0..3).filter_map(|_| random_track(p, r).map(|id| (id, random_value(id.property, r)))).collect();
+            animation::insert_keys(t, &name, r.range(0.0, 6.0), &values, random_ease(r))
+        }
+        8 => animation::move_keys(t, &name, &keys, by, (r.below(2) == 0).then_some(30)),
+        9 => animation::delete_keys(t, &name, &keys),
+        10 => match r.below(2) {
+            0 => animation::set_ease(t, &name, &keys, random_ease(r)),
+            _ => animation::retime_clip(t, &name, r.range(0.2, 8.0)),
+        },
+        _ => {
+            let follow = random_node(p, r).map(|n| n.0);
+            let kind = match r.below(3) {
+                0 => EffectKind::Particles { preset: "shockwave".into() },
+                1 => {
+                    EffectKind::Debris { count: 1 + r.below(9) as u32, power: r.unit(), gravity: 9.8, color: r.color() }
+                }
+                _ => EffectKind::Cape {
+                    size: [1.0, 2.0],
+                    grid: [3, 4],
+                    wind: r.color(),
+                    color: r.color(),
+                    hides: follow,
+                },
+            };
+            let at = r.color();
+            let e = Effect { name: "fx \"1\"".into(), start: r.unit(), seconds: 1.0, seed: 7, at, follow, kind };
+            Ok(Command::SetEffects(vec![e; r.below(3)]))
+        }
+    };
+    edit.unwrap_or(Command::SetCuts(t.cuts.clone()))
 }
 
 pub fn random_project(seed: u64) -> Project {

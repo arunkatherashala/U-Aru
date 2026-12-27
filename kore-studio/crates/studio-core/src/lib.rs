@@ -3,9 +3,11 @@
 //! * [`Project`] owns the scene graph, assets and render settings.
 //! * [`Command`] is the only way editors change a project; every command
 //!   yields its exact inverse, which gives [`History`] undo and redo.
+//! * [`animation`] gives the project as it is at one moment of the film.
 //! * [`view`], [`pick`] and [`gizmo`] hold the viewport maths, free of any UI
 //!   or GPU code so they can be unit-tested.
 
+pub mod animation;
 pub mod asset;
 pub mod command;
 pub mod gizmo;
@@ -19,6 +21,7 @@ pub mod view;
 pub use asset::{Aabb, Material, MeshAsset, MeshData, MeshSource, Primitive};
 pub use command::{Command, History, Subtree};
 pub use glam;
+pub use killer_core::timeline;
 pub use project::{Background, Project, RenderSettings};
 pub use scene::{AssetId, CameraData, Light, LightKind, Node, NodeId, NodeKind, Scene, Transform};
 
