@@ -1,1 +1,0 @@
-C:\Users\skathera\Downloads\U-Aru\kore-studio\crates\studio-lighting-opt\target\debug\libstudio_lighting_opt.rlib: C:\Users\skathera\Downloads\U-Aru\kore-studio\crates\studio-lighting-opt\src\lib.rs C:\Users\skathera\Downloads\U-Aru\kore-studio\crates\studio-lighting-opt\src\light_lod.rs C:\Users\skathera\Downloads\U-Aru\kore-studio\crates\studio-lighting-opt\src\shadow_cache.rs

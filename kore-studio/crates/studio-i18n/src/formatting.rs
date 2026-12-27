@@ -38,14 +38,11 @@ impl NumberFormat {
     pub fn format_integer(&self, value: i64) -> String {
         let abs_value = value.abs();
         let is_negative = value < 0;
-
         let str_value = abs_value.to_string();
         let mut result = String::new();
-
         if self.use_thousands_separator {
             let mut chars: Vec<char> = str_value.chars().collect();
             chars.reverse();
-
             for (i, ch) in chars.iter().enumerate() {
                 if i > 0 && i % 3 == 0 {
                     result.insert(0, self.thousands_separator);
@@ -55,28 +52,23 @@ impl NumberFormat {
         } else {
             result = str_value;
         }
-
         if is_negative {
             result.insert(0, '-');
         }
-
         result
     }
 
     pub fn format_float(&self, value: f64) -> String {
         let is_negative = value < 0.0;
         let abs_value = value.abs();
-
         let integer_part = abs_value.floor() as i64;
         let formatted_int = self.format_integer(if is_negative {
             -integer_part
         } else {
             integer_part
         });
-
         let decimal_part = abs_value - integer_part as f64;
         let decimal_places = (decimal_part * 10_f64.powi(self.max_decimal_places as i32)).round() as i64;
-
         if decimal_places == 0 {
             formatted_int
         } else {
@@ -87,7 +79,6 @@ impl NumberFormat {
             } else {
                 trimmed_decimal.to_string()
             };
-
             if final_decimal.is_empty() || final_decimal.parse::<i64>().unwrap_or(0) == 0 {
                 formatted_int
             } else {
@@ -168,134 +159,53 @@ impl DateFormatter {
 
     fn month_name_en(month: u8) -> &'static str {
         match month {
-            1 => "January",
-            2 => "February",
-            3 => "March",
-            4 => "April",
-            5 => "May",
-            6 => "June",
-            7 => "July",
-            8 => "August",
-            9 => "September",
-            10 => "October",
-            11 => "November",
-            12 => "December",
+            1 => "January", 2 => "February", 3 => "March", 4 => "April",
+            5 => "May", 6 => "June", 7 => "July", 8 => "August",
+            9 => "September", 10 => "October", 11 => "November", 12 => "December",
             _ => "Invalid",
         }
     }
 
     fn month_name_de(month: u8) -> &'static str {
         match month {
-            1 => "Januar",
-            2 => "Februar",
-            3 => "MÃ¤rz",
-            4 => "April",
-            5 => "Mai",
-            6 => "Juni",
-            7 => "Juli",
-            8 => "August",
-            9 => "September",
-            10 => "Oktober",
-            11 => "November",
-            12 => "Dezember",
-            _ => "UngÃ¼ltig",
+            1 => "Januar", 2 => "Februar", 3 => "März", 4 => "April",
+            5 => "Mai", 6 => "Juni", 7 => "Juli", 8 => "August",
+            9 => "September", 10 => "Oktober", 11 => "November", 12 => "Dezember",
+            _ => "Ungültig",
         }
     }
 
     fn month_name_fr(month: u8) -> &'static str {
         match month {
-            1 => "janvier",
-            2 => "fÃ©vrier",
-            3 => "mars",
-            4 => "avril",
-            5 => "mai",
-            6 => "juin",
-            7 => "juillet",
-            8 => "aoÃ»t",
-            9 => "septembre",
-            10 => "octobre",
-            11 => "novembre",
-            12 => "dÃ©cembre",
+            1 => "janvier", 2 => "février", 3 => "mars", 4 => "avril",
+            5 => "mai", 6 => "juin", 7 => "juillet", 8 => "août",
+            9 => "septembre", 10 => "octobre", 11 => "novembre", 12 => "décembre",
             _ => "invalide",
         }
     }
 
     fn weekday_name_en(day: u8) -> &'static str {
-        match day {
-            1 => "Mon",
-            2 => "Tue",
-            3 => "Wed",
-            4 => "Thu",
-            5 => "Fri",
-            6 => "Sat",
-            7 => "Sun",
-            _ => "Invalid",
-        }
+        match day { 1 => "Mon", 2 => "Tue", 3 => "Wed", 4 => "Thu", 5 => "Fri", 6 => "Sat", 7 => "Sun", _ => "Invalid", }
     }
 
     fn weekday_name_full_en(day: u8) -> &'static str {
-        match day {
-            1 => "Monday",
-            2 => "Tuesday",
-            3 => "Wednesday",
-            4 => "Thursday",
-            5 => "Friday",
-            6 => "Saturday",
-            7 => "Sunday",
-            _ => "Invalid",
-        }
+        match day { 1 => "Monday", 2 => "Tuesday", 3 => "Wednesday", 4 => "Thursday", 5 => "Friday", 6 => "Saturday", 7 => "Sunday", _ => "Invalid", }
     }
 
     fn weekday_name_de(day: u8) -> &'static str {
-        match day {
-            1 => "Mo",
-            2 => "Di",
-            3 => "Mi",
-            4 => "Do",
-            5 => "Fr",
-            6 => "Sa",
-            7 => "So",
-            _ => "UngÃ¼ltig",
-        }
+        match day { 1 => "Mo", 2 => "Di", 3 => "Mi", 4 => "Do", 5 => "Fr", 6 => "Sa", 7 => "So", _ => "Ungültig", }
     }
 
     fn weekday_name_full_de(day: u8) -> &'static str {
-        match day {
-            1 => "Montag",
-            2 => "Dienstag",
-            3 => "Mittwoch",
-            4 => "Donnerstag",
-            5 => "Freitag",
-            6 => "Samstag",
-            7 => "Sonntag",
-            _ => "UngÃ¼ltig",
-        }
+        match day { 1 => "Montag", 2 => "Dienstag", 3 => "Mittwoch", 4 => "Donnerstag", 5 => "Freitag", 6 => "Samstag", 7 => "Sonntag", _ => "Ungültig", }
     }
 
     fn weekday_name_fr(day: u8) -> &'static str {
-        match day {
-            1 => "lun",
-            2 => "mar",
-            3 => "mer",
-            4 => "jeu",
-            5 => "ven",
-            6 => "sam",
-            7 => "dim",
-            _ => "invalide",
-        }
+        match day { 1 => "lun", 2 => "mar", 3 => "mer", 4 => "jeu", 5 => "ven", 6 => "sam", 7 => "dim", _ => "invalide", }
     }
 
     fn weekday_name_full_fr(day: u8) -> &'static str {
-        match day {
-            1 => "lundi",
-            2 => "mardi",
-            3 => "mercredi",
-            4 => "jeudi",
-            5 => "vendredi",
-            6 => "samedi",
-            7 => "dimanche",
-            _ => "invalide",
-        }
+        match day { 1 => "lundi", 2 => "mardi", 3 => "mercredi", 4 => "jeudi", 5 => "vendredi", 6 => "samedi", 7 => "dimanche", _ => "invalide", }
     }
 }
 
@@ -430,7 +340,7 @@ mod tests {
     fn test_all_months_de() {
         for month in 1..=12 {
             let result = DateFormatter::format_date(LanguageCode::De, DateFormat::MediumDate, 2026, month, 1);
-            assert!(!result.contains("UngÃ¼ltig"));
+            assert!(!result.contains("Ungültig"));
         }
     }
 
