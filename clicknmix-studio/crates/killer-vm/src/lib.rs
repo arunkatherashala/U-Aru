@@ -24,6 +24,7 @@ use killer_core::rig::{ik_pose, Rig};
 use killer_core::framework::{build_character, standard_clips, CharacterConfig};
 use killer_core::scene::{Color, Material, Mesh, Node, Scene};
 use killer_core::vfx::build_vfx_node;
+use killer_core::camera::{CameraKey, CameraPath};
 use killer_core::watermelon_superhero;
 
 // ---------------------------------------------------------------- plan
@@ -98,6 +99,63 @@ pub struct MoviePlan {
     pub posters: Vec<PosterDef>,
     /// Timeline VFX (studio.vfx / hero.vfx): rendered in frames/posters.
     pub vfx: Vec<VfxDef>,
+    /// Physics: gravity scale (studio.physics(gravity)).
+    pub gravity: f32,
+    pub debris: Vec<DebrisDef>,
+    pub cloths: Vec<ClothDef>,
+    /// Cinematic camera path (studio.camera_key(...)); overrides
+    /// per-segment orbit when present.
+    pub camera_path: Option<CameraPath>,
+    pub shakes: Vec<ShakeDef>,
+    pub composite: CompositeDef,
+    /// Default lens for segments without a camera path.
+    pub lens_mm: f32,
+    pub aperture: f32,
+}
+
+/// Destruction debris burst on the timeline (physics engine).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DebrisDef {
+    pub origin: Vec3,
+    pub count: usize,
+    pub seed: u64,
+    pub power: f32,
+    pub start: f32,
+    pub color: String,
+}
+
+/// Cloth cape simulation for one hero (physics engine).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClothDef {
+    pub hero: String,
+    pub wind: Vec3,
+    pub color: String,
+}
+
+/// Camera shake event (impact) on the timeline.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShakeDef {
+    pub time: f32,
+    pub amplitude: f32,
+    pub seed: u64,
+}
+
+/// Compositor settings from Killer (studio.composite(...)).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CompositeDef {
+    pub bloom: f32,
+    pub glare: f32,
+    pub fog: f32,
+    pub grain: f32,
+    pub temperature: f32,
+    pub saturation: f32,
+}
+
+impl Default for CompositeDef {
+    fn default() -> Self {
+        Self { bloom: 0.55, glare: 0.25, fog: 0.0, grain: 0.0,
+               temperature: 0.05, saturation: 1.0 }
+    }
 }
 
 /// One particle-VFX instance on the timeline.
@@ -124,6 +182,14 @@ impl Default for MoviePlan {
             poster: None,
             posters: Vec::new(),
             vfx: Vec::new(),
+            gravity: 9.8,
+            debris: Vec::new(),
+            cloths: Vec::new(),
+            camera_path: None,
+            shakes: Vec::new(),
+            composite: CompositeDef::default(),
+            lens_mm: 35.0,
+            aperture: 0.35,
         }
     }
 }
@@ -561,7 +627,7 @@ fn fmt_num(n: f64) -> String {
     if n.fract() == 0.0 { format!("{}", n as i64) } else { format!("{n}") }
 }
 
-fn color_named(name: &str) -> Color {
+pub fn color_named(name: &str) -> Color {
     match name {
         "green" => Color::rgb(0.12, 0.62, 0.25),
         "dark_green" => Color::rgb(0.05, 0.38, 0.16),
@@ -1194,6 +1260,91 @@ impl StudioApi for PlanBuilder {
                 Ok(Value::None)
             }
 
+            ("studio", "physics") => {
+                // studio.physics(gravity) — physics world gravity.
+                self.plan.gravity = args.first().map(|v| v.as_f32()).transpose()?.unwrap_or(9.8);
+                if !(0.0..=30.0).contains(&self.plan.gravity) {
+                    return Err(ScriptError("physics gravity must be 0..30".into()));
+                }
+                Ok(Value::None)
+            }
+            ("studio", "debris") => {
+                // studio.debris(x, y, z, count, seed, power, start [, color])
+                let n = |i: usize, d: f32| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                let count = n(3, 24.0)? as usize;
+                if count == 0 || count > 400 {
+                    return Err(ScriptError("debris count must be 1..400".into()));
+                }
+                self.plan.debris.push(DebrisDef {
+                    origin: Vec3::new(n(0,0.0)?, n(1,0.3)?, n(2,0.0)?),
+                    count, seed: n(4,42.0)? as u64, power: n(5,3.0)?,
+                    start: n(6,0.0)?,
+                    color: args.get(7).map(|v| v.as_str()).transpose()?
+                        .unwrap_or_else(|| "stone".into()),
+                });
+                Ok(Value::None)
+            }
+            (obj, "cloth") if obj.starts_with("hero:") => {
+                // hero.cloth(wind_x, wind_z [, color]) — simulated cape.
+                let n = |i: usize, d: f32| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                self.plan.cloths.push(ClothDef {
+                    hero: hero_name(obj),
+                    wind: Vec3::new(n(0,0.6)?, 0.0, n(1,-2.2)?),
+                    color: args.get(2).map(|v| v.as_str()).transpose()?
+                        .unwrap_or_else(|| "cape_red".into()),
+                });
+                Ok(Value::None)
+            }
+            ("studio", "lens") => {
+                // studio.lens(50) — 24/35/50/85mm presets (any 8..300).
+                let mm = args.first().ok_or_else(|| ScriptError("lens(mm)".into()))?.as_f32()?;
+                if !(8.0..=300.0).contains(&mm) {
+                    return Err(ScriptError("lens must be 8..300mm".into()));
+                }
+                self.plan.lens_mm = mm;
+                Ok(Value::None)
+            }
+            ("studio", "aperture") => {
+                // studio.aperture(0.6) — DOF strength 0..1.
+                let a = args.first().ok_or_else(|| ScriptError("aperture(0..1)".into()))?.as_f32()?;
+                self.plan.aperture = a.clamp(0.0, 1.0);
+                Ok(Value::None)
+            }
+            ("studio", "camera_key") => {
+                // studio.camera_key(time, x,y,z, tx,ty,tz, lens_mm)
+                let n = |i: usize, d: f32| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                let key = CameraKey {
+                    time: n(0,0.0)?,
+                    position: Vec3::new(n(1,0.0)?, n(2,2.2)?, n(3,9.0)?),
+                    target: Vec3::new(n(4,0.0)?, n(5,1.9)?, n(6,0.0)?),
+                    lens_mm: n(7,35.0)?,
+                };
+                match &mut self.plan.camera_path {
+                    Some(path) => {
+                        path.keys.push(key);
+                        path.keys.sort_by(|a,b| a.time.partial_cmp(&b.time).unwrap());
+                    }
+                    None => self.plan.camera_path = Some(CameraPath::new(vec![key])),
+                }
+                Ok(Value::None)
+            }
+            ("studio", "shake") => {
+                // studio.shake(time, amplitude [, seed]) — impact shake.
+                let n = |i: usize, d: f32| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                self.plan.shakes.push(ShakeDef {
+                    time: n(0,0.0)?, amplitude: n(1,0.15)?, seed: n(2,7.0)? as u64,
+                });
+                Ok(Value::None)
+            }
+            ("studio", "composite") => {
+                // studio.composite(bloom, glare, fog, grain, temperature, saturation)
+                let n = |i: usize, d: f32| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                let c = &mut self.plan.composite;
+                c.bloom = n(0, c.bloom)?; c.glare = n(1, c.glare)?;
+                c.fog = n(2, c.fog)?; c.grain = n(3, c.grain)?;
+                c.temperature = n(4, c.temperature)?; c.saturation = n(5, c.saturation)?;
+                Ok(Value::None)
+            }
             ("studio", "vfx") => {
                 // studio.vfx("void_portal", x, y, z, seed, start, duration)
                 let preset = args.first().ok_or_else(|| ScriptError("vfx(preset,x,y,z,seed,start,duration)".into()))?.as_str()?;
@@ -1649,6 +1800,31 @@ mod tests {
         assert!(run_killer_script(bad).is_err());
         let bad2 = "let h = studio.character(\"X\")\nh.vfx(\"nope\", 1, 0, 1.0)\nstudio.play(h, \"idle\", 1.0)";
         assert!(run_killer_script(bad2).is_err());
+    }
+
+    #[test]
+    fn battle10s_physics_camera_composite_api() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let script = std::fs::read_to_string(
+            root.join("examples/fruit_wars_battle10s.killer")).unwrap();
+        let plan = run_killer_script_in(&script, &root.join("examples")).unwrap();
+        assert!((plan.total_seconds() - 10.0).abs() < 0.01,
+                "10s battle: {}", plan.total_seconds());
+        assert_eq!(plan.cloths.len(), 2);
+        assert_eq!(plan.debris.len(), 3);
+        assert_eq!(plan.shakes.len(), 3);
+        assert!(plan.vfx.len() >= 10, "vfx timeline {}", plan.vfx.len());
+        let path = plan.camera_path.as_ref().expect("camera path");
+        assert_eq!(path.keys.len(), 6);
+        assert!((path.sample(0.0).unwrap().lens_mm - 24.0).abs() < 0.1);
+        assert!(path.sample(5.6).unwrap().lens_mm > 70.0, "85mm close-up");
+        assert!(plan.composite.fog > 0.0 && plan.composite.grain > 0.0);
+        assert!(plan.segments.iter().all(|s| s.caption.is_some()));
+        // Clear errors for bad physics/lens values.
+        assert!(run_killer_script(
+            "studio.physics(99)\nstudio.play(studio.watermelon_hero(), \"idle\", 1.0)").is_err());
+        assert!(run_killer_script(
+            "studio.lens(4)\nstudio.play(studio.watermelon_hero(), \"idle\", 1.0)").is_err());
     }
 
     #[test]
