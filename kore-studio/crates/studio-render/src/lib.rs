@@ -5,8 +5,12 @@
 
 mod gpu;
 mod image;
+mod lights;
+mod particles;
 mod pipelines;
+mod post_dof;
 mod renderer;
+mod shadows;
 
 pub use gpu::{AdapterChoice, Gpu};
 pub use image::{sha256_hex, Image};
@@ -68,6 +72,21 @@ impl Offscreen {
     ) -> Result<Image> {
         self.draw(project, view, (width, height), overlay)?;
         self.target.as_ref().expect("draw made the target").read(&self.gpu)
+    }
+
+    /// The picture before exposure and tone curve: linear light and, as fourth
+    /// number, the distance. Rows from the top.
+    pub fn render_linear(
+        &mut self,
+        project: &Project,
+        view: &studio_core::view::View,
+        size: (u32, u32),
+    ) -> Result<Vec<[f32; 4]>> {
+        self.renderer.always_linear = true;
+        let drawn = self.draw(project, view, size, &Overlay::default());
+        self.renderer.always_linear = false;
+        drawn?;
+        self.renderer.read_linear(&self.gpu)
     }
 
     /// Renders and waits for the GPU, without reading the picture back.

@@ -2160,6 +2160,7 @@ dependencies = [
  "png",
  "pollster",
  "studio-core",
+ "studio-killer",
  "wgpu",
 ]
 

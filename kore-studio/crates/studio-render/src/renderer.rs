@@ -1,6 +1,9 @@
 //! Draws a project into a [`Target`].
 
+use crate::lights::{choose, plan, Chosen, Film, MAX_LIGHTS};
 use crate::pipelines::{Instance, Pipelines, Vertex, COLOR, DEPTH, MASK, SAMPLES};
+use crate::post_dof::{Pass, Post};
+use crate::shadows::{reaches, LOCAL_LAYERS, LOCAL_SIZE, TILE};
 use crate::{Gpu, Image, RenderError, Result};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -10,7 +13,6 @@ use studio_core::{AssetId, Background, LightKind, MeshAsset, NodeId, NodeKind, P
 use wgpu::util::DeviceExt;
 
 const SHADOW_SIZE: u32 = 4096;
-const MAX_LIGHTS: usize = 8;
 
 /// Editor-only drawing. The default draws nothing extra.
 #[derive(Clone, Debug, Default)]
@@ -27,6 +29,9 @@ pub struct Stats {
     pub instances: usize,
     /// Lights beyond the limit of 8.
     pub lights_dropped: usize,
+    /// Lamps that should cast a shadow but found no free shadow map.
+    pub shadows_dropped: usize,
+    pub particles: usize,
 }
 
 #[repr(C)]
@@ -103,37 +108,43 @@ impl Target {
 
     pub fn read(&self, gpu: &Gpu) -> Result<Image> {
         let (width, height) = self.size;
-        let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("readback"),
-            size: row as u64 * height as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        encoder.copy_texture_to_buffer(
-            self.color.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
-            },
-            self.color.size(),
-        );
-        gpu.queue.submit([encoder.finish()]);
-        let (tx, rx) = std::sync::mpsc::channel();
-        buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        gpu.wait()?;
-        let fail = |e: String| RenderError::Readback(e);
-        rx.recv().map_err(|e| fail(e.to_string()))?.map_err(|e| fail(e.to_string()))?;
-        let data = buffer.slice(..).get_mapped_range().map_err(|e| fail(e.to_string()))?;
-        let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
-        for line in data.chunks_exact(row as usize) {
-            rgba.extend_from_slice(&line[..width as usize * 4]);
-        }
-        Ok(Image::from_rgba(width, height, &rgba))
+        Ok(Image::from_rgba(width, height, &read_texture(gpu, &self.color, self.size, 4)?))
     }
+}
+
+/// Bytes of a texture with `pixel` bytes per pixel, rows from the top.
+pub(crate) fn read_texture(gpu: &Gpu, texture: &wgpu::Texture, size: (u32, u32), pixel: u32) -> Result<Vec<u8>> {
+    let (width, height) = size;
+    let row = (width * pixel).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("readback"),
+        size: row as u64 * height as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
+        },
+        texture.size(),
+    );
+    gpu.queue.submit([encoder.finish()]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx.send(r);
+    });
+    gpu.wait()?;
+    let fail = |e: String| RenderError::Readback(e);
+    rx.recv().map_err(|e| fail(e.to_string()))?.map_err(|e| fail(e.to_string()))?;
+    let data = buffer.slice(..).get_mapped_range().map_err(|e| fail(e.to_string()))?;
+    let mut rgba = Vec::with_capacity(width as usize * height as usize * pixel as usize);
+    for line in data.chunks_exact(row as usize) {
+        rgba.extend_from_slice(&line[..(width * pixel) as usize]);
+    }
+    Ok(rgba)
 }
 
 fn texture_2d(
@@ -161,7 +172,16 @@ pub struct Renderer {
     globals: wgpu::Buffer,
     globals_group: wgpu::BindGroup,
     shadow_view: wgpu::TextureView,
+    shadow_sampler: wgpu::Sampler,
     shadow_group: wgpu::BindGroup,
+    /// Shadow maps of lamps; one small layer until a lamp needs them.
+    local_maps: wgpu::Texture,
+    /// `Globals` with the matrix of one shadow map each.
+    shadow_globals: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+    film: wgpu::Buffer,
+    post: Post,
+    /// Renders through the linear buffers even where nothing needs them.
+    pub(crate) always_linear: bool,
     meshes: HashMap<AssetId, GpuMesh>,
     instances: wgpu::Buffer,
     instance_capacity: u64,
@@ -206,18 +226,24 @@ impl Renderer {
             compare: Some(wgpu::CompareFunction::LessEqual),
             ..Default::default()
         });
-        let shadow_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("shadow"),
-            layout: &pipelines.shadow_input,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&shadow_view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
-            ],
+        let film = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("film"),
+            size: size_of::<Film>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
+        let local_maps = local_maps(device, 1, 1);
+        let shadow_group = shadow_group(device, &pipelines, &shadow_view, &sampler, &local_maps, &film);
         let instance_capacity = 256;
         Renderer {
             instances: instance_buffer(device, instance_capacity),
+            post: Post::new(device, &pipelines.shader, &pipelines.globals),
             pipelines,
+            shadow_sampler: sampler,
+            local_maps,
+            shadow_globals: Vec::new(),
+            film,
+            always_linear: false,
             globals,
             globals_group,
             shadow_view,
@@ -238,24 +264,32 @@ impl Renderer {
         overlay: &Overlay,
     ) -> Stats {
         self.sync_meshes(device, project);
-        let (instances, draws, mut stats) = self.collect(project, overlay);
+        let (instances, draws, balls, mut stats) = self.collect(project, overlay);
         if instances.len() as u64 > self.instance_capacity {
             self.instance_capacity = (instances.len() as u64).next_power_of_two();
             self.instances = instance_buffer(device, self.instance_capacity);
         }
         queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&instances));
-        let (globals, dropped) = globals(project, view);
-        stats.lights_dropped = dropped;
+        let chosen = choose(project);
+        let plan = plan(project, view, target.size, &chosen);
+        let linear = plan.linear || self.always_linear;
+        let globals = globals(project, view, &chosen);
+        stats.lights_dropped = chosen.dropped;
+        stats.shadows_dropped = plan.shadows_dropped;
+        stats.particles = project.shown.sprites.len();
+        queue.write_buffer(&self.film, 0, bytemuck::bytes_of(&plan.film));
+        if !plan.locals.is_empty() && self.local_maps.depth_or_array_layers() == 1 {
+            self.local_maps = local_maps(device, LOCAL_SIZE, LOCAL_LAYERS as u32);
+            let (view, sampler) = (&self.shadow_view, &self.shadow_sampler);
+            self.shadow_group = shadow_group(device, &self.pipelines, view, sampler, &self.local_maps, &self.film);
+        }
+        let cascades = if globals.params[3] > 0.5 { plan.cascades } else { 0 };
+        let maps = plan.film.cascade_proj[..cascades].iter().copied();
+        let maps: Vec<_> = maps.map(|m| Mat4::from_cols_array_2d(&m)).chain(plan.locals.iter().copied()).collect();
+        self.write_shadow_globals(device, queue, &globals, &maps);
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
 
         let mut encoder = device.create_command_encoder(&Default::default());
-        let clear_depth = |view, value, store| {
-            Some(wgpu::RenderPassDepthStencilAttachment {
-                view,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(value), store }),
-                stencil_ops: None,
-            })
-        };
         {
             // Always cleared, so a removed light leaves no old shadow.
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -265,38 +299,70 @@ impl Renderer {
             });
             if globals.params[3] > 0.5 {
                 pass.set_pipeline(&self.pipelines.shadow);
-                self.draw_meshes(&mut pass, &draws, |d| d.all.clone());
+                if cascades == 0 {
+                    self.draw_meshes(&mut pass, &self.globals_group, &draws, |d| d.all.clone());
+                }
+                for (i, ((_, group), map)) in self.shadow_globals.iter().zip(&maps).take(cascades).enumerate() {
+                    let (x, y, size) = ((i as u32 & 1) * TILE, (i as u32 >> 1) * TILE, TILE);
+                    pass.set_viewport(x as f32, y as f32, size as f32, size as f32, 0.0, 1.0);
+                    pass.set_scissor_rect(x, y, size, size);
+                    self.draw_shadow(&mut pass, group, &draws, &balls, map);
+                }
             }
         }
-        let color = |view, resolve_target, load| {
-            Some(wgpu::RenderPassColorAttachment {
-                view,
-                depth_slice: None,
-                resolve_target,
-                ops: wgpu::Operations {
-                    load,
-                    store: if resolve_target.is_some() { wgpu::StoreOp::Discard } else { wgpu::StoreOp::Store },
-                },
-            })
-        };
+        for (i, ((_, group), map)) in self.shadow_globals.iter().zip(&maps).skip(cascades).enumerate() {
+            let layer = self.local_maps.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_array_layer: i as u32,
+                array_layer_count: Some(1),
+                ..Default::default()
+            });
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("lamp shadow"),
+                depth_stencil_attachment: clear_depth(&layer, 1.0, wgpu::StoreOp::Store),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.pipelines.shadow);
+            self.draw_shadow(&mut pass, group, &draws, &balls, map);
+        }
         let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
         {
+            if linear {
+                self.post.buffers(device, target.size);
+            }
+            let (colors, depth) = match self.post.made().filter(|_| linear) {
+                Some(b) => {
+                    (color(&b.samples_color, None, clear), clear_depth(&b.samples_depth, 0.0, wgpu::StoreOp::Store))
+                }
+                None => (
+                    color(&target.multisampled, Some(&target.color_view), clear),
+                    clear_depth(&target.depth, 0.0, wgpu::StoreOp::Discard),
+                ),
+            };
+            let p = &self.pipelines;
+            let (backdrop, mesh, grid) =
+                if linear { (&p.backdrop_film, &p.mesh_film, &p.grid_film) } else { (&p.backdrop, &p.mesh, &p.grid) };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("main"),
-                color_attachments: &[color(&target.multisampled, Some(&target.color_view), clear)],
-                depth_stencil_attachment: clear_depth(&target.depth, 0.0, wgpu::StoreOp::Discard),
+                color_attachments: &[colors],
+                depth_stencil_attachment: depth,
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.globals_group, &[]);
-            pass.set_pipeline(&self.pipelines.backdrop);
-            pass.draw(0..3, 0..1);
-            pass.set_pipeline(&self.pipelines.mesh);
             pass.set_bind_group(1, &self.shadow_group, &[]);
-            self.draw_meshes(&mut pass, &draws, |d| d.all.clone());
+            pass.set_pipeline(backdrop);
+            pass.draw(0..3, 0..1);
+            pass.set_pipeline(mesh);
+            self.draw_meshes(&mut pass, &self.globals_group, &draws, |d| d.all.clone());
             if overlay.grid {
-                pass.set_pipeline(&self.pipelines.grid);
+                pass.set_pipeline(grid);
                 pass.draw(0..6, 0..1);
             }
+        }
+        if linear {
+            let shared = Pass { device, queue, globals: &self.globals_group, film: &self.film };
+            let sprites = &project.shown.sprites;
+            self.post.run(&shared, &mut encoder, &plan, sprites, view, &target.color_view);
         }
         if draws.iter().any(|d| !d.selected.is_empty()) {
             {
@@ -306,7 +372,7 @@ impl Renderer {
                     ..Default::default()
                 });
                 pass.set_pipeline(&self.pipelines.mask);
-                self.draw_meshes(&mut pass, &draws, |d| d.selected.clone());
+                self.draw_meshes(&mut pass, &self.globals_group, &draws, |d| d.selected.clone());
             }
             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("selection"),
@@ -330,13 +396,67 @@ impl Renderer {
         stats
     }
 
+    pub(crate) fn read_linear(&self, gpu: &Gpu) -> Result<Vec<[f32; 4]>> {
+        self.post.read(gpu)
+    }
+
+    fn write_shadow_globals(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, globals: &Globals, maps: &[Mat4]) {
+        while self.shadow_globals.len() < maps.len() {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("shadow globals"),
+                size: size_of::<Globals>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("shadow globals"),
+                layout: &self.pipelines.globals,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
+            });
+            self.shadow_globals.push((buffer, group));
+        }
+        for (m, (buffer, _)) in maps.iter().zip(&self.shadow_globals) {
+            queue.write_buffer(
+                buffer,
+                0,
+                bytemuck::bytes_of(&Globals { shadow_proj: m.to_cols_array_2d(), ..*globals }),
+            );
+        }
+    }
+
+    /// Draws the instances that one shadow map can see.
+    fn draw_shadow(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        globals: &wgpu::BindGroup,
+        draws: &[Draw],
+        balls: &[(Vec3, f32)],
+        map: &Mat4,
+    ) {
+        let mut seen = Vec::new();
+        for d in draws {
+            for i in d.all.clone() {
+                let (center, radius) = balls[i as usize];
+                if !reaches(map, center, radius) {
+                    continue;
+                }
+                match seen.last_mut() {
+                    Some(Draw { mesh, all, .. }) if *mesh == d.mesh && all.end == i => all.end = i + 1,
+                    _ => seen.push(Draw { mesh: d.mesh, all: i..i + 1, selected: 0..0 }),
+                }
+            }
+        }
+        self.draw_meshes(pass, globals, &seen, |d| d.all.clone());
+    }
+
     fn draw_meshes(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
+        globals: &wgpu::BindGroup,
         draws: &[Draw],
         range: impl Fn(&Draw) -> std::ops::Range<u32>,
     ) {
-        pass.set_bind_group(0, &self.globals_group, &[]);
+        pass.set_bind_group(0, globals, &[]);
         pass.set_vertex_buffer(1, self.instances.slice(..));
         for d in draws {
             let r = range(d);
@@ -378,10 +498,11 @@ impl Renderer {
         }
     }
 
-    fn collect(&self, project: &Project, overlay: &Overlay) -> (Vec<Instance>, Vec<Draw>, Stats) {
+    /// The third part: a ball around each instance.
+    fn collect(&self, project: &Project, overlay: &Overlay) -> (Vec<Instance>, Vec<Draw>, Vec<(Vec3, f32)>, Stats) {
         let scene = project.scene();
         // Per mesh: selected instances, then the others.
-        let mut by_mesh: BTreeMap<AssetId, [Vec<Instance>; 2]> = BTreeMap::new();
+        let mut by_mesh: BTreeMap<AssetId, [Vec<(Instance, (Vec3, f32))>; 2]> = BTreeMap::new();
         // Depth of the selected node we are below, if any.
         let mut inside: Option<usize> = None;
         for v in scene.walk() {
@@ -393,24 +514,92 @@ impl Renderer {
             }
             let Some(NodeKind::Mesh { mesh, material }) = scene.get(v.id).map(|n| n.kind) else { continue };
             if v.visible && self.meshes.contains_key(&mesh) {
+                let b = project.meshes()[&mesh].aabb.transformed(&v.world);
+                let ball = if b.is_empty() { (Vec3::ZERO, 0.0) } else { (b.center(), b.radius()) };
                 let i = instance(&v.world, &project.materials()[&material]);
-                by_mesh.entry(mesh).or_default()[usize::from(inside.is_none())].push(i);
+                by_mesh.entry(mesh).or_default()[usize::from(inside.is_none())].push((i, ball));
             }
         }
-        let (mut instances, mut draws, mut stats) = (Vec::new(), Vec::new(), Stats::default());
+        let (mut instances, mut draws, mut balls) = (Vec::new(), Vec::new(), Vec::new());
+        let mut stats = Stats::default();
         for (mesh, [selected, others]) in by_mesh {
             let start = instances.len() as u32;
             let split = start + selected.len() as u32;
-            instances.extend(selected);
-            instances.extend(others);
+            for (i, ball) in selected.into_iter().chain(others) {
+                instances.push(i);
+                balls.push(ball);
+            }
             let end = instances.len() as u32;
             stats.triangles += (end - start) as usize * self.meshes[&mesh].count as usize / 3;
             draws.push(Draw { mesh, all: start..end, selected: start..split });
         }
         stats.draws = draws.len();
         stats.instances = instances.len();
-        (instances, draws, stats)
+        (instances, draws, balls, stats)
     }
+}
+
+fn clear_depth(
+    view: &wgpu::TextureView,
+    value: f32,
+    store: wgpu::StoreOp,
+) -> Option<wgpu::RenderPassDepthStencilAttachment<'_>> {
+    Some(wgpu::RenderPassDepthStencilAttachment {
+        view,
+        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(value), store }),
+        stencil_ops: None,
+    })
+}
+
+fn color<'a>(
+    view: &'a wgpu::TextureView,
+    resolve_target: Option<&'a wgpu::TextureView>,
+    load: wgpu::LoadOp<wgpu::Color>,
+) -> Option<wgpu::RenderPassColorAttachment<'a>> {
+    let store = if resolve_target.is_some() { wgpu::StoreOp::Discard } else { wgpu::StoreOp::Store };
+    Some(wgpu::RenderPassColorAttachment {
+        view,
+        depth_slice: None,
+        resolve_target,
+        ops: wgpu::Operations { load, store },
+    })
+}
+
+fn local_maps(device: &wgpu::Device, size: u32, layers: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("lamp shadow maps"),
+        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: layers },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: DEPTH,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    })
+}
+
+fn shadow_group(
+    device: &wgpu::Device,
+    pipelines: &Pipelines,
+    sun: &wgpu::TextureView,
+    sampler: &wgpu::Sampler,
+    lamps: &wgpu::Texture,
+    film: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    let lamps = lamps.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("shadow"),
+        layout: &pipelines.shadow_input,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(sun) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&lamps) },
+            wgpu::BindGroupEntry { binding: 3, resource: film.as_entire_binding() },
+        ],
+    })
 }
 
 fn instance_buffer(device: &wgpu::Device, capacity: u64) -> wgpu::Buffer {
@@ -446,7 +635,7 @@ fn srgb_to_linear(v: f32) -> f32 {
     }
 }
 
-fn globals(project: &Project, view: &View) -> (Globals, usize) {
+fn globals(project: &Project, view: &View, chosen: &Chosen) -> Globals {
     let s = project.settings();
     let linear = |c: [f32; 3], a: f32| {
         let [r, g, b] = c.map(srgb_to_linear);
@@ -456,14 +645,15 @@ fn globals(project: &Project, view: &View) -> (Globals, usize) {
         Background::Vertical { top, bottom } => (linear(top, 0.0), linear(bottom, 0.0)),
         Background::Radial { center, edge } => (linear(center, 1.0), linear(edge, 0.0)),
     };
-    let (mut lights, mut shadow) = (Vec::new(), None);
-    for v in project.scene().walk().into_iter().filter(|v| v.visible) {
-        let Some(NodeKind::Light(l)) = project.scene().get(v.id).map(|n| n.kind) else { continue };
-        let travel = -v.world.z_axis.truncate().try_normalize().unwrap_or(Vec3::Y);
-        let key = shadow.is_none() && l.casts_shadow && l.kind == LightKind::Directional;
+    let shadow = chosen.sun.map(|s| s.travel());
+    let mut lights = Vec::new();
+    // Lamps in physical units are in `Film`.
+    for v in chosen.all.iter().filter(|v| !v.light.lamp.physical) {
+        let (l, travel) = (v.light, v.travel());
+        let key = chosen.sun.is_some_and(|s| s.id == v.id);
         let place = match l.kind {
             LightKind::Directional => travel.extend(0.0),
-            LightKind::Point => v.world.w_axis.truncate().extend(1.0),
+            _ => v.world.w_axis.truncate().extend(1.0),
         };
         let light = GpuLight {
             place: place.to_array(),
@@ -471,15 +661,11 @@ fn globals(project: &Project, view: &View) -> (Globals, usize) {
             params: [l.radius, l.specular as u8 as f32, key as u8 as f32, 0.0],
         };
         if key {
-            shadow = Some(travel);
-            // First, so that the limit never drops it.
             lights.insert(0, light);
         } else {
             lights.push(light);
         }
     }
-    let dropped = lights.len().saturating_sub(MAX_LIGHTS);
-    lights.truncate(MAX_LIGHTS);
     let count = lights.len() as f32;
     lights.resize(MAX_LIGHTS, bytemuck::Zeroable::zeroed());
 
@@ -489,7 +675,7 @@ fn globals(project: &Project, view: &View) -> (Globals, usize) {
     let shadow_proj = shadow.map_or(Mat4::IDENTITY, |d| shadow_projection(d, bounds.center(), radius));
     let height = view.eye.y.abs().max(1.0);
     let ahead = view.eye + view.forward() * height;
-    let globals = Globals {
+    Globals {
         view_proj: view.view_proj().to_cols_array_2d(),
         shadow_proj: shadow_proj.to_cols_array_2d(),
         eye: view.eye.extend(count).to_array(),
@@ -506,8 +692,7 @@ fn globals(project: &Project, view: &View) -> (Globals, usize) {
         back_b,
         grid: [ahead.x, 0.0, ahead.z, (height * 25.0).clamp(40.0, 4000.0)],
         lights: lights.try_into().unwrap_or_else(|_| unreachable!("resized to the limit")),
-    };
-    (globals, dropped)
+    }
 }
 
 /// Parallel projection along `dir` that holds the whole scene sphere.

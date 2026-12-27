@@ -11,3 +11,6 @@ bytemuck = { version = "1", features = ["derive"] }
 png = "0.18"
 pollster = "1"
 log = "0.4"
+
+[dev-dependencies]
+studio-killer = { path = "../studio-killer" }
