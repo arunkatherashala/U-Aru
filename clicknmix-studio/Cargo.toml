@@ -5,6 +5,7 @@ members = [
     "crates/killer-render",
     "crates/killer-vm",
     "crates/killer-cli",
+    "crates/killer-pipeline",
 ]
 
 [workspace.package]
