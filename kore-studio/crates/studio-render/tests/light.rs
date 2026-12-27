@@ -319,9 +319,9 @@ fn l9_the_sky_lights_by_direction() {
                     (0..3).for_each(|j| e[j] += w * (horizon[j] + (end[j] - horizon[j]) * c.abs()));
                 }
             }
-            for j in 0..3 {
+            for (j, light) in e.into_iter().enumerate() {
                 // Without specular a trace of mirror light stays in the fit.
-                close(s.at(x, y)[j], e[j] / PI * 0.8, 0.02, &format!("normal {n}, colour {j}"));
+                close(s.at(x, y)[j], light / PI * 0.8, 0.02, &format!("normal {n}, colour {j}"));
             }
             tested += 1;
         }
@@ -465,7 +465,7 @@ fn p1_the_same_seed_gives_the_same_picture() {
         ))
     };
     let times = [0.4f32, 1.2, 2.0];
-    let mut hashes = |p: &Project, order: &[f32]| -> Vec<String> {
+    let hashes = |p: &Project, order: &[f32]| -> Vec<String> {
         let mut r = offscreen();
         order
             .iter()

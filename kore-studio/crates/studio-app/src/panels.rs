@@ -9,8 +9,8 @@ use studio_core::animation::{self, on_material, on_node};
 use studio_core::glam::Vec3;
 use studio_core::timeline::{number, Property};
 use studio_core::{
-    AssetId, Background, CameraData, Command, Light, LightKind, Material, MeshAsset, MeshSource, NodeId, NodeKind,
-    Primitive, RenderSettings,
+    AssetId, Background, CameraData, Command, Material, MeshAsset, MeshSource, NodeId, NodeKind, Primitive,
+    RenderSettings,
 };
 
 // ------------------------------------------------------------ outliner

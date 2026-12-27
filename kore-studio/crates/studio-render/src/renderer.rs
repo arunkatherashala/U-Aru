@@ -187,6 +187,9 @@ pub struct Renderer {
     instance_capacity: u64,
 }
 
+/// Middle and radius of a ball around one instance.
+type Ball = (Vec3, f32);
+
 /// Instances of one mesh, as ranges in the instance buffer.
 struct Draw {
     mesh: AssetId,
@@ -430,7 +433,7 @@ impl Renderer {
         pass: &mut wgpu::RenderPass<'_>,
         globals: &wgpu::BindGroup,
         draws: &[Draw],
-        balls: &[(Vec3, f32)],
+        balls: &[Ball],
         map: &Mat4,
     ) {
         let mut seen = Vec::new();
@@ -498,11 +501,10 @@ impl Renderer {
         }
     }
 
-    /// The third part: a ball around each instance.
-    fn collect(&self, project: &Project, overlay: &Overlay) -> (Vec<Instance>, Vec<Draw>, Vec<(Vec3, f32)>, Stats) {
+    fn collect(&self, project: &Project, overlay: &Overlay) -> (Vec<Instance>, Vec<Draw>, Vec<Ball>, Stats) {
         let scene = project.scene();
         // Per mesh: selected instances, then the others.
-        let mut by_mesh: BTreeMap<AssetId, [Vec<(Instance, (Vec3, f32))>; 2]> = BTreeMap::new();
+        let mut by_mesh: BTreeMap<AssetId, [Vec<(Instance, Ball)>; 2]> = BTreeMap::new();
         // Depth of the selected node we are below, if any.
         let mut inside: Option<usize> = None;
         for v in scene.walk() {
