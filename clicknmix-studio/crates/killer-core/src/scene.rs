@@ -575,7 +575,7 @@ impl Scene {
         floor_mat.subsurface = 0.0;
         floor_mat.variation = 0.0; floor_mat.normal_strength = 0.0; floor_mat.height = 0.0;
         let ground = Node::new("StudioFloor")
-            .with_mesh(Mesh::disc(42.0, 64), floor_mat);
+            .with_mesh(Mesh::disc(90.0, 64), floor_mat);
         scene.root.children.push(ground);
         scene
     }

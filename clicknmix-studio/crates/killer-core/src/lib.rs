@@ -11,10 +11,10 @@ pub mod rig;
 pub mod scene;
 pub mod validate;
 
-pub use animation::{capture_rest, clip_library, find_clip, Clip};
+pub use animation::{capture_rest, clip_library, find_clip, foot_slide_metric, world_position, AnimState, Clip, StateMachine};
 pub use character::watermelon_superhero;
 pub use facial::{FacialController, MorphMesh, CHANNELS, EXPRESSIONS};
 pub use math::{Mat4, Quat, Vec3};
-pub use rig::{Bone, Rig, SkinBinding};
+pub use rig::{ik_pose, limb_fk, two_bone_ik, Bone, Rig, SkinBinding};
 pub use validate::{validate_mesh, validate_scene, MeshReport};
 pub use scene::{Camera, Color, Light, Material, Mesh, Node, Scene, Transform};

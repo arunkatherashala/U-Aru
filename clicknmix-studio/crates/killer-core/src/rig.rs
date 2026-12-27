@@ -88,6 +88,15 @@ mod tests {
         assert!(rig.bind("X", "Nope", 1.0).is_err());
     }
     #[test]
+    fn ik_pose_reaches_target() {
+        for (reach, dir) in [(1.2, 0.0), (1.4, 0.35), (0.9, -0.2), (1.79, 0.1)] {
+            let (u, l) = ik_pose(1.0, 0.85, reach, dir);
+            let end = limb_fk(1.0, 0.85, u, l);
+            let target = Vec3::new(0.0, -reach * dir.cos(), reach * dir.sin());
+            assert!((end - target).length() < 0.02, "reach {reach} dir {dir}: {end:?} vs {target:?}");
+        }
+    }
+    #[test]
     fn two_bone_ik_stable() {
         let (s, e) = two_bone_ik(1.0, 1.0, 1.414);
         assert!((e - std::f32::consts::FRAC_PI_2).abs() < 0.01, "{s} {e}");
@@ -96,4 +105,20 @@ mod tests {
             assert!(s.is_finite() && e.is_finite());
         }
     }
+}
+
+/// Forward kinematics for a two-bone limb in the sagittal plane.
+/// Rotation-x convention matches scene nodes: positive rot.x swings
+/// the limb backward (-z), negative forward (+z); limb points -y at rest.
+pub fn limb_fk(l1: f32, l2: f32, upper_rx: f32, lower_rx: f32) -> Vec3 {
+    let seg = |len: f32, rx: f32| Vec3::new(0.0, -len * rx.cos(), -len * rx.sin());
+    seg(l1, upper_rx) + seg(l2, upper_rx + lower_rx)
+}
+
+/// IK pose (upper_rx, lower_rx) reaching `reach` at `direction`
+/// radians from straight-down toward forward (+z), knee/elbow
+/// bending backward. End effector lands on the target (see tests).
+pub fn ik_pose(l1: f32, l2: f32, reach: f32, direction: f32) -> (f32, f32) {
+    let (shoulder, elbow) = two_bone_ik(l1, l2, reach);
+    (-(direction + shoulder), elbow)
 }
