@@ -4,6 +4,7 @@
 //! Scripted from the owner's own language, Killer (see `studio-script`).
 
 pub mod animation;
+pub mod audio;
 pub mod camera;
 pub mod physics;
 pub mod facial;

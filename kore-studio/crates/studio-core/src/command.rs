@@ -7,6 +7,7 @@ use crate::{
     animation, AssetId, CoreError, Material, MeshAsset, Node, NodeId, NodeKind, Project, RenderSettings, Result,
     Transform,
 };
+use killer_core::audio::Audio;
 use killer_core::timeline::{check_clip, check_effect, check_keys, Clip, Cut, Effect, Key, Shot, TrackId};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -92,6 +93,8 @@ pub enum Command {
     /// The movie: which shots, in which order.
     SetCuts(Vec<Cut>),
     SetEffects(Vec<Effect>),
+    /// All sound of the film.
+    SetAudio(Box<Audio>),
     Batch(Vec<Command>),
 }
 
@@ -240,6 +243,15 @@ impl Command {
                 }
                 Command::SetEffects(old)
             }
+            Command::SetAudio(to) => {
+                to.check().map_err(CoreError::Invalid)?;
+                let old = std::mem::replace(&mut Arc::make_mut(&mut p.timeline).audio, *to);
+                if let Err(e) = check_shots(p) {
+                    Arc::make_mut(&mut p.timeline).audio = old;
+                    return Err(e);
+                }
+                Command::SetAudio(Box::new(old))
+            }
             Command::Batch(cmds) => {
                 let mut inverse = Vec::with_capacity(cmds.len());
                 for c in cmds {
@@ -278,7 +290,7 @@ impl Command {
             | (PutShot { name: a, .. }, PutShot { name: b, .. })
             | (SetClipSeconds { clip: a, .. }, SetClipSeconds { clip: b, .. }) => a == b,
             (PutKeys { clip: a, track: s, .. }, PutKeys { clip: b, track: t, .. }) => a == b && s == t,
-            (SetCuts(_), SetCuts(_)) | (SetEffects(_), SetEffects(_)) => true,
+            (SetCuts(_), SetCuts(_)) | (SetEffects(_), SetEffects(_)) | (SetAudio(_), SetAudio(_)) => true,
             (Batch(a), Batch(b)) => {
                 // An inverse batch is reversed, so compare as sets.
                 a.len() == b.len() && a.iter().all(|x| b.iter().any(|y| x.same_target(y)))

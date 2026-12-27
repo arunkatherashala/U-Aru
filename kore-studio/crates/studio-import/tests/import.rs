@@ -321,3 +321,39 @@ fn effects_of_the_battle_match_the_original_scene() {
         assert_eq!(frame.visible_triangles(), c.2, "t = {t}");
     }
 }
+
+#[test]
+fn d1_sound_of_a_movie_script_follows_its_shots() {
+    let dir = std::env::temp_dir().join(format!("kore-studio-import-sound-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("film.killer");
+    let script = r#"let studio = Studio()
+studio.play("watermelon", "idle", 1, "One")
+audio "Fx" {
+  play "click", at = 0.5
+  play "click", shot = "One", at = 0.25
+}
+mix { master -3 }
+"#;
+    std::fs::write(&file, script).unwrap();
+    let k = KillerScene::open(&file).unwrap();
+    let mut p = Project::new("sound");
+    for _ in 0..2 {
+        k.import_movie(&p).unwrap().command.apply(&mut p).unwrap();
+    }
+    let t = p.timeline();
+    let first = t.shots.keys().next().unwrap();
+    let clips: Vec<_> = t.audio.clips().map(|c| (c.source.as_str(), c.shot.clone(), c.at)).collect();
+    let seconds = t.starts()[1];
+    assert_eq!(clips[0], ("click", None, 0.5));
+    assert_eq!(clips[1], ("click", Some(first.clone()), 0.25));
+    assert_eq!(clips[2], ("click", None, 0.5 + seconds));
+    assert_eq!(clips[3].1.as_ref(), t.shots.keys().nth(1), "the second film plays in its own shot");
+    assert_eq!((t.audio.sounds.len(), t.audio.mix.master), (1, -3.0));
+
+    std::fs::write(&file, script.replace("shot = \"One\"", "shot = \"Ome\"")).unwrap();
+    let p = Project::new("sound");
+    let e = KillerScene::open(&file).unwrap().import_movie(&p).unwrap().command.apply(&mut p.clone()).unwrap_err();
+    assert!(e.to_string().contains("shot \"Ome\" does not exist"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

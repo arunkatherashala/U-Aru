@@ -168,6 +168,9 @@ impl KillerScene {
             settings = self.add_movie(&mut b, settings, t)?;
         }
         settings = add_stage(&mut b, &self.plan.stage, project, settings)?;
+        if !self.plan.stage.timeline.is_empty() {
+            b.skip("its timeline and sound: make a new project from this script to have them");
+        }
         Ok(b.finish(Some(settings)))
     }
 

@@ -112,3 +112,16 @@ so a merge with other language branches touches `lib.rs` only at the points belo
   mesh_scale mesh_displace mesh_vertex_count node_add node_exists node_position node_move node_remove log fail`.
 - `evaluation.rs` (feature `evaluation`): `input NAME { number }` and `computed NAME { depends_on a, b; ... emit(x) }`.
 - **Rule followed:** no new syntax inside the movie grammar; functions, types and loops were not added (see `KILLER_AUDIT.md`, missing 1-4).
+
+## 7. Sound: generated sounds, audio tracks and the mix
+
+- **What:** blocks `sound "name" { duration, tone, noise }`, `audio "name" { bus, gain, pan, play }` and
+  `mix { music, effects, voice, master }` (module `killer-vm/src/audio.rs`, with an example at its top; model in
+  `killer-core/src/audio.rs`, held in `Timeline::audio`). `play` takes a sound, a file below the project folder or a
+  name from the new content file `killer/studio/sounds.killer`, and may be bound to a shot. `StageDef::to_killer()`
+  writes all of it.
+- **Why:** Killer-first rule: which sounds a film has, when they play and how they are mixed is text.
+- **Tests:** `audio::tests` (meaning, write-back, 25 error texts with line numbers, cut and shuffled input).
+- **Compatibility:** the words have a meaning only at the start of such a block (`sound "x"`, `audio "x"`, `mix {`),
+  where every script failed before, and inside it. Variables named `sound`, `audio`, `mix`, `gain`, ... still work.
+- **Limit:** files are given as `folder/name.wav`; paths that leave the project folder are refused.

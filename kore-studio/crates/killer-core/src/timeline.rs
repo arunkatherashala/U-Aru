@@ -4,6 +4,7 @@
 //!
 //! Collections are sorted maps, so equal timelines always give equal text.
 
+use crate::audio::Audio;
 use crate::math::Quat;
 use std::collections::BTreeMap;
 
@@ -423,6 +424,7 @@ pub struct Timeline {
     /// The movie.
     pub cuts: Vec<Cut>,
     pub effects: Vec<Effect>,
+    pub audio: Audio,
 }
 
 /// What the movie shows at one time.
@@ -437,7 +439,7 @@ pub struct Moment {
 
 impl Timeline {
     pub fn is_empty(&self) -> bool {
-        self.clips.is_empty() && self.shots.is_empty() && self.cuts.is_empty() && self.effects.is_empty()
+        self.clips.is_empty() && self.shots.is_empty() && self.cuts.is_empty() && self.effects.is_empty() && self.audio.is_empty()
     }
 
     fn cut_seconds(&self, i: usize) -> f32 {
@@ -478,6 +480,7 @@ impl Timeline {
             check_clip(c).map_err(|e| format!("clip {name:?}: {e}"))?;
         }
         self.check_shots()?;
+        self.audio.check()?;
         self.effects.iter().try_for_each(|e| check_effect(e).map_err(|m| format!("effect {:?}: {m}", e.name)))
     }
 
@@ -485,6 +488,11 @@ impl Timeline {
     pub fn check_shots(&self) -> Result<(), String> {
         for (name, s) in &self.shots {
             self.check_shot(s).map_err(|e| format!("shot {name:?}: {e}"))?;
+        }
+        for (name, t) in &self.audio.tracks {
+            if let Some(s) = t.clips.iter().filter_map(|c| c.shot.as_ref()).find(|s| !self.shots.contains_key(*s)) {
+                return Err(format!("audio {name:?}: shot {s:?} does not exist"));
+            }
         }
         self.check_cuts()
     }

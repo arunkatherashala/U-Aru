@@ -21,7 +21,7 @@ pub mod view;
 pub use asset::{Aabb, Material, MeshAsset, MeshData, MeshSource, Primitive};
 pub use command::{Command, History, Subtree};
 pub use glam;
-pub use killer_core::timeline;
+pub use killer_core::{audio, timeline};
 pub use project::{Background, Project, RenderSettings};
 pub use scene::{AssetId, CameraData, Light, LightKind, Node, NodeId, NodeKind, Scene, Transform};
 

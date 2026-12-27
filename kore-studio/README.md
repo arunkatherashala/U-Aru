@@ -3,8 +3,8 @@
 Movie-making software: one app, one project, one scene. Movie content is written in **Killer**; Rust is the
 engine room (window, GPU, files, video, maths, the Killer VM).
 
-State: milestone M1, work packages P1 (app shell, project), P2 (viewport) and P3 (timeline). Targets and results
-are in `docs/M1_P1_P2.md`, `docs/M1_P1_P2_RESULTS.md`, `docs/M1_P3.md` and `docs/M1_P3_RESULTS.md`.
+State: milestone M1, work packages P1 (app shell, project), P2 (viewport), P3 (timeline) and P4a (sound, export).
+Targets and results are in `docs/M1_*.md` and `docs/M1_*_RESULTS.md`.
 
 ## Use
 
@@ -15,6 +15,8 @@ cargo run --release -p studio-cli                     # help of the command-line
 kore-studio-cli new film
 kore-studio-cli new battle --from examples/fruit_wars_battle10s.killer
 kore-studio-cli movie battle --avi battle.avi --size 1280x720
+kore-studio-cli export examples/fruit_wars_battle_sound.killer battle.mp4 --size 1280x720
+kore-studio-cli export film film.avi --audio voice.wav
 kore-studio-cli import film model.glb
 kore-studio-cli render film --out frames --frames 48 --orbit 360 --avi turn.avi
 kore-studio-cli script film film.killer
@@ -53,6 +55,47 @@ movie {
 }
 ```
 
+## Sound and export
+
+Sound is Killer text too: `sound` makes one from tones and noise, `audio` is a track that plays sounds and files,
+`mix` sets the loudness of the three buses and of the whole.
+
+```
+sound "Zap" {
+  duration 0.4
+  tone 1800, to = 200, wave = "saw", gain = -6, release = 0.3
+  noise "white", for = 0.1, below = 6000, gain = -10, release = 0.1
+}
+audio "Effects" {
+  bus effects
+  play "Zap", shot = "Hello", at = 1.5, pan = 0.4
+  play "whoosh", at = 3
+}
+audio "Score" {
+  bus music
+  play "music/theme.ogg", loop, fade_in = 1, fade_out = 3, gain = -3
+}
+mix {
+  music -6
+  master -1
+}
+```
+
+Times are seconds, from the start of the film or of `shot`; loudness is in decibels. Files (WAV, MP3, OGG Vorbis,
+FLAC, M4A; mono or stereo) lie below the project folder. Ready-made sounds are in `killer/studio/sounds.killer`.
+
+`kore-studio-cli export` writes the film with its sound:
+
+| Format | Pictures | Sound | Use |
+|---|---|---|---|
+| `.mp4` | H.264 (Constrained Baseline) | AAC-LC, 192 kbit/s | to show and to upload |
+| `.avi` | Motion-JPEG | 16-bit PCM | to edit further: every picture is complete, the sound is not packed. Large; at most 2 GB |
+| `.wav` | none | 16-bit PCM | sound only |
+
+H.264 comes from OpenH264, whose C++ source is compiled into the program (a C++ compiler is needed to build);
+AAC and everything else is Rust. H.264 and AAC are patented in some countries: who sells or widely distributes the
+program or films made with it has to check whether a licence is needed. AVI and WAV do not have this question.
+
 Sets, character bodies, clips and effects are files in `killer/`; see `docs/KILLER_LANGUAGE_CHANGES.md`, number 6.
 
 ## Crates
@@ -65,13 +108,15 @@ Sets, character bodies, clips and effects are files in `killer/`; see `docs/KILL
 | `studio-project` | project files, atomic saves, autosave; `ProjectStore` is the seam for the KORE engine |
 | `studio-import` | OBJ, glTF, Killer scenes |
 | `studio-render` | wgpu renderer, the same for viewport and final frames |
+| `studio-audio` | generated sounds, sound files, resampling, the mix |
+| `studio-media` | MP4 and AVI writers |
 | `studio-app` | desktop app `kore-studio` |
-| `studio-cli` | command line `kore-studio-cli`, AVI writer, benchmarks |
+| `studio-cli` | command line `kore-studio-cli`, film export, benchmarks |
 
 ## Checks
 
 ```
-S="-p studio-core -p studio-killer -p studio-project -p studio-import -p studio-render -p studio-app -p studio-cli"
+S="-p studio-core -p studio-killer -p studio-project -p studio-import -p studio-render -p studio-app -p studio-cli -p studio-audio -p studio-media"
 cargo test --workspace
 cargo clippy $S --all-targets --no-deps -- -D warnings
 cargo fmt $S --check

@@ -53,6 +53,7 @@ const EMBEDDED: &[(&str, &str)] = embedded![
     "studio/backdrop.killer"
     "studio/effects.killer"
     "studio/film.killer"
+    "studio/sounds.killer"
     "studio/starter.killer"
 ];
 
@@ -149,6 +150,15 @@ pub fn emitter(preset: &str) -> Result<&'static Emitter> {
         let known: Vec<&str> = all.iter().map(|e| e.preset.as_str()).collect();
         ScriptError(format!("unknown VFX preset '{preset}' ({})", known.join("|")))
     })
+}
+
+type Sounds = std::collections::BTreeMap<String, killer_core::audio::Sound>;
+
+/// Sound effects that every audio track can play.
+pub fn sounds() -> Result<&'static Sounds> {
+    static STORE: OnceLock<Result<Sounds>> = OnceLock::new();
+    let load = || Ok(run("studio/sounds.killer", Vec::new())?.stage.stage.timeline.audio.sounds);
+    STORE.get_or_init(load).as_ref().map_err(Clone::clone)
 }
 
 /// The effect `t` seconds after its start.

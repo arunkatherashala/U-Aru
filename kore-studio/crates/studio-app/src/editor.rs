@@ -661,6 +661,7 @@ impl Editor {
         let last = !cuts.iter().any(|c| c.shot == name);
         all.push(Command::SetCuts(cuts));
         if last {
+            all.push(Command::SetAudio(Box::new(t.audio.with_shot(&name, None))));
             all.push(Command::PutShot { name, to: None });
         }
         self.run("Remove shot", Command::Batch(all));
@@ -674,6 +675,7 @@ impl Editor {
         let all = vec![
             Command::PutShot { name: to.into(), to: Some(Box::new(shot.clone())) },
             Command::SetCuts(cuts),
+            Command::SetAudio(Box::new(t.audio.with_shot(from, Some(to)))),
             Command::PutShot { name: from.into(), to: None },
         ];
         self.run_merged("Rename shot", Command::Batch(all), key);
