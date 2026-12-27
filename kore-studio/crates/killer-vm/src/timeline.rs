@@ -56,7 +56,13 @@ pub(crate) enum Open {
     Clip(Clip),
     Track(TrackId, Vec<Key>),
     Shot(Shot),
-    Movie { frame_rate: Option<u32>, seconds: Option<f32>, dissolve: Option<f32> },
+    Movie {
+        frame_rate: Option<u32>,
+        seconds: Option<f32>,
+        dissolve: Option<f32>,
+    },
+    /// See [`crate::world`].
+    World(crate::world::Part),
 }
 
 impl Open {
@@ -66,6 +72,7 @@ impl Open {
             Open::Track(..) => ("a track", &["key"]),
             Open::Shot(_) => ("a shot", &["camera", "duration", "play", "backdrop", "world_light"]),
             Open::Movie { .. } => ("a movie", &["frame_rate", "duration", "shot", "cut", "dissolve"]),
+            Open::World(p) => p.words(),
         }
     }
 }
@@ -92,6 +99,9 @@ fn fail<T>(text: impl Into<String>) -> Result<T> {
 }
 
 pub(crate) fn run(i: &mut Interpreter, w: &Word) -> Result<()> {
+    if let Some(done) = crate::world::run(i, w) {
+        return done;
+    }
     let (place, allowed) = i.api.stage.open.last().map_or(("the script", &["clip", "shot", "movie"][..]), Open::words);
     let word = w.word.as_str();
     if !allowed.contains(&word) {
@@ -229,6 +239,7 @@ fn close(i: &mut Interpreter, open: Open, name: String) -> Result<()> {
             }
             stage.stage.timeline.shots.insert(name, shot);
         }
+        Open::World(_) => unreachable!("closed in crate::world"),
         Open::Movie { frame_rate, seconds, dissolve } => {
             if dissolve.is_some() {
                 return fail("dissolve: there is no shot after it");

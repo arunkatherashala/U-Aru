@@ -14,6 +14,7 @@ pub mod rig;
 pub mod timeline;
 pub mod scene;
 pub mod validate;
+pub mod world;
 
 pub use animation::{capture_rest, foot_slide_metric, world_position, AnimState, Clip, StateMachine};
 pub use framework::CharacterConfig;

@@ -17,6 +17,7 @@ use crate::{color_named, suggest, Result, ScriptError, Value};
 use killer_core::math::{Quat, Vec3};
 pub use killer_core::timeline::{Backdrop as StageBackdrop, WorldLight as StageWorldLight};
 use killer_core::timeline::{Effect, EffectKind, NodeType, Timeline};
+use killer_core::world::WorldDef;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
@@ -49,6 +50,8 @@ pub struct StageDef {
     pub nodes: Vec<StageNode>,
     /// Clips, shots, the movie and simulated effects (see [`crate::timeline`]).
     pub timeline: Timeline,
+    /// Terrain, sky, props, weather and physics (see [`crate::world`]).
+    pub world: WorldDef,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -210,6 +213,12 @@ impl<'a> Args<'a> {
         Err(ScriptError(format!("{}: '{name}' must be {want}, got {got:?}", self.method)))
     }
 
+    /// The error for a value without a name that is not `want`.
+    pub(crate) fn wrong<T>(&self, want: &str, got: Option<&Value>) -> Result<T> {
+        let got = got.map_or("nothing".into(), |v| format!("{v:?}"));
+        Err(ScriptError(format!("{}: expected {want}, got {got}", self.method)))
+    }
+
     pub(crate) fn name(&mut self) -> Result<String> {
         match self.positional.next() {
             Some(Value::Str(s)) => Ok(s.clone()),
@@ -325,7 +334,7 @@ fn is_id(n: f64) -> bool {
 impl StageDef {
     /// True when nothing was placed in the scene.
     pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty()
+        self.nodes.is_empty() && self.world.is_empty()
     }
 }
 
@@ -743,7 +752,9 @@ impl StageDef {
         for e in &self.timeline.effects {
             effect_line(e).end(&mut o, 0);
         }
+        crate::world::write(&mut o, &self.world);
         crate::timeline::write(&mut o, &self.timeline);
+        crate::world::write_simulations(&mut o, &self.world);
         o
     }
 }
