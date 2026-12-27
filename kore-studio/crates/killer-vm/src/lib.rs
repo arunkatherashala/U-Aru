@@ -483,6 +483,8 @@ struct Parser {
 
 /// Nesting limit, so that a broken file gives an error, not a stack overflow.
 const MAX_DEPTH: usize = 100;
+/// A range is a list in memory; a mistake such as `range(0, 1e12)` must be an error, not a frozen editor.
+const MAX_RANGE: f32 = 10_000_000.0;
 
 impl Parser {
     fn new(source: &str) -> Result<Parser> {
@@ -1857,6 +1859,9 @@ impl Interpreter {
                             1 => (0.0, arg_values[0].as_f32()?),
                             _ => (arg_values[0].as_f32()?, arg_values[1].as_f32()?),
                         };
+                        if end - start > MAX_RANGE {
+                            return Err(ScriptError(format!("range is limited to {MAX_RANGE} items")));
+                        }
                         let mut items = Vec::new();
                         let mut v = start;
                         while v < end {

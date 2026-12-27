@@ -48,6 +48,10 @@ fn supported_nesting_is_bounded() {
     assert!(fails(&deep).contains("levels deep"));
 }
 #[test]
+fn supported_range_is_bounded() {
+    assert!(fails("for i in range(0, 1000000000000) { let a = 1 }").contains("range is limited"));
+}
+#[test]
 fn supported_stage_round_trips_to_text() {
     let a = run_killer_stage("let m = studio.material(\"M\", color = [1, 0, 0])\nstudio.object(\"O\", shape = \"cube\", size = 1, material = m)").unwrap();
     let b = run_killer_stage(&a.to_killer()).unwrap();

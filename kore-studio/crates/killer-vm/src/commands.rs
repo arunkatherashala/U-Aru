@@ -89,21 +89,21 @@ pub struct Library {
     pub panels: Vec<PanelDef>,
 }
 
-struct Raw {
-    kind: String,
-    head: String,
-    body: String,
-    head_line: u32,
-    body_line: u32,
+pub(crate) struct Raw {
+    pub kind: String,
+    pub head: String,
+    pub body: String,
+    pub head_line: u32,
+    pub body_line: u32,
 }
 
-fn err(file: &str, line: u32, msg: impl std::fmt::Display) -> ScriptError {
+pub(crate) fn err(file: &str, line: u32, msg: impl std::fmt::Display) -> ScriptError {
     let file = if file.is_empty() { String::new() } else { format!("{file}, ") };
     ScriptError(format!("{file}line {line}: {msg}"))
 }
 
 /// Splits a library file into `command ... { }` and `panel ... { }` blocks.
-fn scan(src: &str, file: &str) -> Result<Vec<Raw>> {
+pub(crate) fn scan(src: &str, file: &str, kinds: &[&str]) -> Result<Vec<Raw>> {
     let c: Vec<char> = src.chars().collect();
     let (mut i, mut line) = (0, 1u32);
     let mut out = Vec::new();
@@ -127,8 +127,12 @@ fn scan(src: &str, file: &str) -> Result<Vec<Raw>> {
                     i += 1;
                 }
                 let kind: String = c[start..i].iter().collect();
-                if kind != "command" && kind != "panel" {
-                    return Err(err(file, line, "expected 'command' or 'panel' at the top of a library file"));
+                if !kinds.contains(&kind.as_str()) {
+                    return Err(err(
+                        file,
+                        line,
+                        format!("expected {} at the top of a library file", kinds.join(" or ")),
+                    ));
                 }
                 let head_line = line;
                 let mut head = String::new();
@@ -194,7 +198,7 @@ fn scan(src: &str, file: &str) -> Result<Vec<Raw>> {
     Ok(out)
 }
 
-fn quoted(s: &str) -> Option<(String, &str)> {
+pub(crate) fn quoted(s: &str) -> Option<(String, &str)> {
     let s = s.trim_start();
     let rest = s.strip_prefix('"')?;
     let end = rest.find('"')?;
@@ -336,7 +340,7 @@ fn parse_panel(raw: &Raw, file: &str) -> Result<PanelDef> {
 /// Parses a library file; every error names the line.
 pub fn parse_library(src: &str, file: &str) -> Result<Library> {
     let mut lib = Library::default();
-    for raw in scan(src, file)? {
+    for raw in scan(src, file, &["command", "panel"])? {
         if raw.kind == "command" {
             let c = parse_command(&raw, file)?;
             if lib.commands.iter().any(|o| o.name == c.name) {
