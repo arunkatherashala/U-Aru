@@ -1,0 +1,212 @@
+//! Render pipelines and bind group layouts.
+
+use std::mem::size_of;
+
+pub const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub const MASK: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+pub const SAMPLES: u32 = 4;
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Vertex {
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    pub uv: [f32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Instance {
+    pub rows: [[f32; 4]; 3],
+    pub color_roughness: [f32; 4],
+    pub emissive_metallic: [f32; 4],
+    pub spec_coat_sss_ao: [f32; 4],
+    pub normal_height_var_noise: [f32; 4],
+    pub seed: [f32; 4],
+}
+
+const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 3] =
+    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
+const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
+    3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4,
+    7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Float32x4];
+
+pub struct Pipelines {
+    pub globals: wgpu::BindGroupLayout,
+    pub shadow_input: wgpu::BindGroupLayout,
+    pub mask_input: wgpu::BindGroupLayout,
+    pub shadow: wgpu::RenderPipeline,
+    pub backdrop: wgpu::RenderPipeline,
+    pub mesh: wgpu::RenderPipeline,
+    pub grid: wgpu::RenderPipeline,
+    pub mask: wgpu::RenderPipeline,
+    pub outline: wgpu::RenderPipeline,
+}
+
+/// What differs between the pipelines.
+struct Spec<'a> {
+    label: &'a str,
+    vertex: &'a str,
+    fragment: Option<&'a str>,
+    second_group: Option<&'a wgpu::BindGroupLayout>,
+    has_mesh: bool,
+    color: Option<(wgpu::TextureFormat, Option<wgpu::BlendState>)>,
+    depth: Option<(bool, wgpu::CompareFunction)>,
+    bias: wgpu::DepthBiasState,
+    samples: u32,
+}
+
+impl Pipelines {
+    pub fn new(device: &wgpu::Device) -> Self {
+        let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
+        let layout = |label, entries: &[wgpu::BindGroupLayoutEntry]| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries })
+        };
+        let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry { binding, visibility, ty, count: None };
+        let texture = |sample_type| wgpu::BindingType::Texture {
+            sample_type,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        };
+        let globals = layout(
+            "globals",
+            &[entry(
+                0,
+                wgpu::ShaderStages::VERTEX_FRAGMENT,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+            )],
+        );
+        let fragment = wgpu::ShaderStages::FRAGMENT;
+        let shadow_input = layout(
+            "shadow input",
+            &[
+                entry(0, fragment, texture(wgpu::TextureSampleType::Depth)),
+                entry(1, fragment, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
+            ],
+        );
+        let mask_input =
+            layout("mask input", &[entry(0, fragment, texture(wgpu::TextureSampleType::Float { filterable: false }))]);
+
+        let build = |s: Spec| {
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(s.label),
+                bind_group_layouts: &[Some(&globals), s.second_group],
+                ..Default::default()
+            });
+            let buffers = [
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: size_of::<Vertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &VERTEX_ATTRIBUTES,
+                }),
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: size_of::<Instance>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &INSTANCE_ATTRIBUTES,
+                }),
+            ];
+            let targets = [s.color.map(|(format, blend)| wgpu::ColorTargetState {
+                format,
+                blend,
+                write_mask: wgpu::ColorWrites::ALL,
+            })];
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(s.label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(s.vertex),
+                    compilation_options: Default::default(),
+                    buffers: if s.has_mesh { &buffers } else { &[] },
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: s.depth.map(|(write, compare)| wgpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: Some(write),
+                    depth_compare: Some(compare),
+                    stencil: Default::default(),
+                    bias: s.bias,
+                }),
+                multisample: wgpu::MultisampleState { count: s.samples, ..Default::default() },
+                fragment: s.fragment.map(|entry| wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    targets: &targets,
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let alpha = Some(wgpu::BlendState::ALPHA_BLENDING);
+        let base = Spec {
+            label: "",
+            vertex: "vs_screen",
+            fragment: None,
+            second_group: None,
+            has_mesh: false,
+            color: None,
+            depth: None,
+            bias: Default::default(),
+            samples: 1,
+        };
+        let shadow = build(Spec {
+            label: "shadow",
+            vertex: "vs_shadow",
+            has_mesh: true,
+            depth: Some((true, wgpu::CompareFunction::LessEqual)),
+            bias: wgpu::DepthBiasState { constant: 2, slope_scale: 1.5, clamp: 0.0 },
+            ..base
+        });
+        let backdrop = build(Spec {
+            label: "backdrop",
+            fragment: Some("fs_backdrop"),
+            color: Some((COLOR, None)),
+            depth: Some((false, wgpu::CompareFunction::Always)),
+            samples: SAMPLES,
+            ..base
+        });
+        let mesh = build(Spec {
+            label: "mesh",
+            vertex: "vs_mesh",
+            fragment: Some("fs_mesh"),
+            second_group: Some(&shadow_input),
+            has_mesh: true,
+            color: Some((COLOR, None)),
+            // Reversed depth: nearer is greater.
+            depth: Some((true, wgpu::CompareFunction::Greater)),
+            samples: SAMPLES,
+            ..base
+        });
+        let grid = build(Spec {
+            label: "grid",
+            vertex: "vs_grid",
+            fragment: Some("fs_grid"),
+            color: Some((COLOR, alpha)),
+            depth: Some((false, wgpu::CompareFunction::GreaterEqual)),
+            samples: SAMPLES,
+            ..base
+        });
+        let mask = build(Spec {
+            label: "mask",
+            vertex: "vs_mask",
+            fragment: Some("fs_mask"),
+            has_mesh: true,
+            color: Some((MASK, None)),
+            ..base
+        });
+        let outline = build(Spec {
+            label: "outline",
+            fragment: Some("fs_outline"),
+            second_group: Some(&mask_input),
+            color: Some((COLOR, alpha)),
+            ..base
+        });
+        Pipelines { globals, shadow_input, mask_input, shadow, backdrop, mesh, grid, mask, outline }
+    }
+}
