@@ -3,9 +3,10 @@
 //! [`frame_at`]; it depends on nothing but the project and the time.
 
 use killer_core::math::Vec3 as KVec3;
-use killer_core::physics::{debris_node, spawn_debris, Cloth, World};
+use killer_core::physics::{debris_node, spawn_debris, Cloth, World, FIXED_DT};
 use killer_core::scene::{Color, Material as KMaterial, Mesh as KMesh, Node as KNode};
-use std::sync::{Arc, LazyLock};
+use std::collections::BTreeMap;
+use std::sync::{Arc, LazyLock, Mutex};
 use studio_core::animation::{self, on_node, Frame};
 use studio_core::glam::{Quat, Vec3};
 use studio_core::timeline::{number, Effect, EffectKind, Property};
@@ -81,28 +82,114 @@ fn add_effects(p: &mut Project, t: f32) {
     }
 }
 
+fn killer_color(c: [f32; 3]) -> Color {
+    Color::rgb(c[0], c[1], c[2])
+}
+
 fn simulate(e: &Effect, local: f32, at: KVec3) -> Option<KNode> {
-    let color = |c: [f32; 3]| Color::rgb(c[0], c[1], c[2]);
-    let wind = |w: [f32; 3]| KVec3::new(w[0], w[1], w[2]);
     match &e.kind {
         // The project was loaded, so the preset exists; if not, nothing is shown.
         EffectKind::Particles { preset } => killer_vm::content::effect_node(preset, e.seed, local, at).ok(),
-        EffectKind::Debris { count, power, gravity, color: c } => {
-            let mut world = World::new();
-            world.gravity = KVec3::new(0.0, -gravity, 0.0);
-            for body in spawn_debris(at, *count as usize, e.seed, *power) {
-                world.add(body);
+        EffectKind::Debris { color, .. } => match state_at(e, at, debris_steps(local)) {
+            State::Debris(world) => Some(debris_node(&world.bodies, killer_color(*color))),
+            State::Cape(_) => None,
+        },
+        EffectKind::Cape { color, .. } => match state_at(e, at, (local.max(0.0) / FIXED_DT).round() as u32) {
+            State::Cape(cloth) => Some(cloth.to_node("Cloth", killer_color(*color))),
+            State::Debris(_) => None,
+        },
+    }
+}
+
+/// Steps the physics world takes for this time (it counts by subtraction).
+fn debris_steps(local: f32) -> u32 {
+    let (mut left, mut n) = (local.max(0.0), 0);
+    while left >= FIXED_DT {
+        left -= FIXED_DT;
+        n += 1;
+    }
+    n
+}
+
+/// A simulation after some number of fixed steps. The number alone decides the
+/// state, so it does not matter from which earlier state it was continued.
+#[derive(Clone)]
+enum State {
+    Debris(World),
+    Cape(Cloth),
+}
+
+impl State {
+    fn new(e: &Effect, at: KVec3) -> State {
+        match &e.kind {
+            EffectKind::Cape { size, grid, wind, .. } => {
+                let mut cloth = Cloth::cape(at, size[0], size[1], grid[0] as usize, grid[1] as usize);
+                cloth.wind = KVec3::new(wind[0], wind[1], wind[2]);
+                State::Cape(cloth)
             }
-            world.advance(local);
-            Some(debris_node(&world.bodies, color(*c)))
-        }
-        EffectKind::Cape { size, grid, wind: w, color: c, .. } => {
-            let mut cloth = Cloth::cape(at, size[0], size[1], grid[0] as usize, grid[1] as usize);
-            cloth.wind = wind(*w);
-            cloth.simulate_to(local, |_| at);
-            Some(cloth.to_node("Cloth", color(*c)))
+            EffectKind::Debris { count, power, gravity, .. } => {
+                let mut world = World::new();
+                world.gravity = KVec3::new(0.0, -gravity, 0.0);
+                for body in spawn_debris(at, *count as usize, e.seed, *power) {
+                    world.add(body);
+                }
+                State::Debris(world)
+            }
+            EffectKind::Particles { .. } => State::Debris(World::new()),
         }
     }
+
+    fn step(&mut self, number: u32, at: KVec3) {
+        match self {
+            State::Debris(w) => w.step(FIXED_DT),
+            State::Cape(c) => c.step(FIXED_DT, at, number as f32 * FIXED_DT),
+        }
+    }
+}
+
+/// States of one simulation: one per second, and the last one asked for.
+struct Run {
+    effect: Effect,
+    at: KVec3,
+    seconds: BTreeMap<u32, State>,
+    last: (u32, State),
+}
+
+const PER_SECOND: u32 = 120;
+/// Simulations kept, for all open projects together.
+const RUNS: usize = 32;
+
+fn state_at(e: &Effect, at: KVec3, steps: u32) -> State {
+    static STORE: Mutex<Vec<Run>> = Mutex::new(Vec::new());
+    // When and under which name an effect runs does not change how it moves.
+    let effect = Effect { name: String::new(), start: 0.0, seconds: 0.0, ..e.clone() };
+    let mut store = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    let known = store.iter().position(|r| r.effect == effect && r.at == at);
+    let mut run = match known {
+        Some(i) => store.remove(i),
+        None => {
+            let first = State::new(e, at);
+            Run { effect, at, seconds: BTreeMap::from([(0, first.clone())]), last: (0, first) }
+        }
+    };
+    let (n, state) = run.seconds.range(..=steps).next_back().map(|(n, s)| (*n, s)).expect("step 0 is always there");
+    if run.last.0 > steps || run.last.0 < n {
+        run.last = (n, state.clone());
+    }
+    let (done, state) = &mut run.last;
+    while *done < steps {
+        state.step(*done, at);
+        *done += 1;
+        if done.is_multiple_of(PER_SECOND) {
+            run.seconds.insert(*done, state.clone());
+        }
+    }
+    let out = run.last.1.clone();
+    store.push(run);
+    if store.len() > RUNS {
+        store.remove(0);
+    }
+    out
 }
 
 /// Particles and debris share one mesh and are scaled, so that the graphics
@@ -152,7 +239,6 @@ fn asset(name: &str, mesh: &KMesh) -> Arc<MeshAsset> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
 
     const FILM: &str = "let hero = studio.group(\"Hero\", at = [2, 0, 0])
 let stiff = studio.object(\"Cape\", parent = hero, shape = \"cube\")
@@ -192,6 +278,35 @@ studio.effect(\"Cloak\", cape = [1.7, 2.3], wind = [1, 0, -2], of = hero, hides 
         let wanted: Vec<Frame> = [2.0, 0.7, 1.4].iter().map(|t| frame_at(&p, *t)).collect();
         for (t, want) in [2.0, 0.7, 1.4].iter().zip(&wanted).rev() {
             assert_eq!(frame_at(&p, *t), *want);
+        }
+    }
+
+    #[test]
+    fn c4_continued_simulations_equal_fresh_ones() {
+        let p = film();
+        let mut rng = studio_core::testkit::Rng::new(3);
+        for e in &p.timeline().effects {
+            for _ in 0..25 {
+                let (local, at) = (rng.range(0.0, 4.0), KVec3::new(1.0, 2.0, 0.5));
+                let got = simulate(e, local, at).unwrap();
+                let fresh = match &e.kind {
+                    EffectKind::Particles { .. } => continue,
+                    EffectKind::Debris { count, power, gravity, color } => {
+                        let mut world = World::new();
+                        world.gravity = KVec3::new(0.0, -gravity, 0.0);
+                        spawn_debris(at, *count as usize, e.seed, *power).into_iter().for_each(|b| drop(world.add(b)));
+                        world.advance(local);
+                        debris_node(&world.bodies, killer_color(*color))
+                    }
+                    EffectKind::Cape { size, grid, wind, color, .. } => {
+                        let mut cloth = Cloth::cape(at, size[0], size[1], grid[0] as usize, grid[1] as usize);
+                        cloth.wind = KVec3::new(wind[0], wind[1], wind[2]);
+                        cloth.simulate_to(local, |_| at);
+                        cloth.to_node("Cloth", killer_color(*color))
+                    }
+                };
+                assert_eq!(format!("{got:?}"), format!("{fresh:?}"), "{} at {local}", e.name);
+            }
         }
     }
 
