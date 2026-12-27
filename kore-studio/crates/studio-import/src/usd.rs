@@ -7,11 +7,9 @@ use crate::{Builder, Import, ImportError, Result};
 use std::collections::HashMap;
 use std::path::Path;
 use studio_core::{
-    AssetId, CameraData, Light, LightKind, Material, MeshData, NodeId, NodeKind, Project, Transform,
+    CameraData, Light, LightKind, Material, MeshData, NodeId, NodeKind, Project, Transform,
 };
-use glam::{Quat, Vec3};
-use std::sync::Arc;
-use studio_core::{MeshAsset, Command, Subtree, Node};
+use studio_core::glam::{Quat, Vec3, EulerRot};
 
 /// Represents a USD Prim (Primitive).
 #[derive(Debug, Clone)]
@@ -27,6 +25,7 @@ struct UsdPrim {
 enum UsdValue {
     Float(f32),
     Vec2([f32; 2]),
+    Vec2Array(Vec<[f32; 2]>),
     Vec3([f32; 3]),
     Vec3Array(Vec<[f32; 3]>),
     IntArray(Vec<i32>),
@@ -141,7 +140,7 @@ impl UsdImporter {
                     .get("focalLength")
                     .and_then(|v| v.as_float())
                     .unwrap_or(50.0);
-                let aperture = prim.attributes
+                let _aperture = prim.attributes
                     .get("focusDistance")
                     .and_then(|v| v.as_float())
                     .unwrap_or(10.0);
@@ -335,7 +334,7 @@ impl UsdImporter {
             .map(|[x, y, z]| Vec3::new(x.to_radians(), y.to_radians(), z.to_radians()))
             .unwrap_or(Vec3::ZERO);
 
-        let rotation = Quat::from_euler(glam::EulerRot::XYZ, rotation_euler.x, rotation_euler.y, rotation_euler.z);
+        let rotation = Quat::from_euler(EulerRot::XYZ, rotation_euler.x, rotation_euler.y, rotation_euler.z);
 
         Transform { translation, rotation, scale }
     }
@@ -455,7 +454,7 @@ impl UsdImporter {
             return Ok(UsdValue::String(value_str.trim_matches(|c| c == '"' || c == '\'').to_string()));
         }
 
-        // Try vector types: (x, y, z)
+        // Try vector types: (x, y, z) or arrays of vectors
         if value_str.starts_with('(') && value_str.ends_with(')') {
             let inner = value_str.trim_matches(|c| c == '(' || c == ')');
             let components: Result<Vec<f32>> = inner
@@ -466,6 +465,9 @@ impl UsdImporter {
             match components {
                 Ok(nums) if nums.len() == 2 => return Ok(UsdValue::Vec2([nums[0], nums[1]])),
                 Ok(nums) if nums.len() == 3 => return Ok(UsdValue::Vec3([nums[0], nums[1], nums[2]])),
+                Ok(nums) if nums.len() > 3 && nums.len() % 2 == 0 => return Ok(UsdValue::Vec2Array(
+                    nums.chunks(2).map(|c| [c[0], c.get(1).copied().unwrap_or(0.0)]).collect()
+                )),
                 Ok(nums) if nums.len() > 3 => return Ok(UsdValue::Vec3Array(
                     nums.chunks(3).map(|c| [c[0], c.get(1).copied().unwrap_or(0.0), c.get(2).copied().unwrap_or(0.0)]).collect()
                 )),
@@ -543,9 +545,9 @@ impl UsdExporter {
                 usda.push_str(&format!("{}    color3f diffuse = ({}, {}, {})\n", indent, light.color[0], light.color[1], light.color[2]));
                 usda.push_str(&format!("{}}}\n\n", indent));
             }
-            NodeKind::Camera(cam) => {
+            NodeKind::Camera(_cam) => {
                 usda.push_str(&format!("{}def Camera \"{}\" {{\n", indent, node.name));
-                Self::export_transform(node, usda, depth + 1);
+                Self::export_transform(node, usda, depth + 1)?;
                 usda.push_str(&format!("{}    float focalLength = {}\n", indent, 50.0)); // Placeholder
                 usda.push_str(&format!("{}}}\n\n", indent));
             }

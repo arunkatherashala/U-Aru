@@ -198,7 +198,7 @@ impl IKSolver for CCDSolver {
 
         loop {
             iterations += 1;
-            let mut max_error = 0.0;
+            let mut max_error: f32 = 0.0;
 
             for i in 1..chain.bones.len().saturating_sub(1) {
                 let joint_pos = chain.bones[i].position;
