@@ -546,7 +546,7 @@ impl Parser {
         let (Some(Token::Ident(word)), next) = (self.peek(), self.tokens.get(self.pos + 1)) else { return false };
         if self.blocks == 0 {
             return match next {
-                Some(Token::Str(_)) => word == "clip" || word == "shot",
+                Some(Token::Str(_)) => timeline::NAMED.contains(&word.as_str()),
                 Some(Token::LBrace) => word == "movie",
                 _ => false,
             };
@@ -576,6 +576,8 @@ impl Parser {
             }
             args.push(Expr::Str(if material { "material" } else { "node" }.into()));
             args.push(self.parse_expr()?);
+        } else if word == "caption" {
+            self.parse_caption(line, &mut args)?;
         } else if self.peek().is_some_and(|t| !matches!(t, Token::LBrace | Token::RBrace | Token::Semicolon))
             && self.line_at(self.pos) == line
         {
@@ -594,6 +596,29 @@ impl Parser {
             body = Some(inner);
         }
         Ok(Stmt::Word(timeline::Word { word, args, body }))
+    }
+
+    /// caption text [at [shot /] time] [for seconds]
+    fn parse_caption(&mut self, line: u32, args: &mut Vec<Expr>) -> Result<()> {
+        args.push(self.parse_expr()?);
+        for name in ["at", "for"] {
+            let given = self.peek() == Some(&Token::Ident(name.into()))
+                && self.line_at(self.pos) == line
+                && self.tokens.get(self.pos + 1) != Some(&Token::Equals);
+            if !given {
+                continue;
+            }
+            self.next();
+            if let (Some(Token::Str(shot)), Some(Token::Slash)) = (self.peek().cloned(), self.tokens.get(self.pos + 1)) {
+                self.pos += 2;
+                args.push(Expr::Named { name: "shot".into(), value: Box::new(Expr::Str(shot)) });
+            }
+            args.push(Expr::Named { name: name.into(), value: Box::new(self.parse_expr()?) });
+        }
+        if self.peek() == Some(&Token::Comma) {
+            return Err(ScriptError("caption: write 'caption \"text\" at 1 for 2 { ... }', without commas".into()));
+        }
+        Ok(())
     }
 
     fn parse_bare_stmt(&mut self) -> Result<Stmt> {

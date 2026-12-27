@@ -189,7 +189,7 @@ impl Project {
                 return Err(CoreError::Invalid(format!("node {c} is not a camera")));
             }
         }
-        for e in &self.timeline.effects {
+        for e in self.timeline.all_effects() {
             let hides = if let EffectKind::Cape { hides, .. } = e.kind { hides } else { None };
             [e.follow, hides].into_iter().flatten().try_for_each(|n| self.scene.node(NodeId(n)).map(drop))?;
         }

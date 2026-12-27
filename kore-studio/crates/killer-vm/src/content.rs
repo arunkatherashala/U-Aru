@@ -8,6 +8,7 @@
 //! These files calculate with 32-bit numbers, as the engine does, so that a
 //! formula gives the same bits here as in Rust.
 
+use crate::stage::StageDef;
 use crate::{interpret, parts, PlanBuilder, Result, ScriptError, Value};
 use killer_core::animation::Clip;
 use killer_core::framework::CharacterConfig;
@@ -16,7 +17,8 @@ use killer_core::rig::Rig;
 use killer_core::scene::{Color, Material, Node, Scene};
 use killer_core::vfx::{build_vfx_node, Emitter};
 use std::cell::Cell;
-use std::collections::HashMap;
+use killer_core::timeline::{Caption, Effect, Shot};
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -42,8 +44,15 @@ const EMBEDDED: &[(&str, &str)] = embedded![
     "bodies/weapon_none.killer"
     "bodies/weapon_solar_blade.killer"
     "bodies/weapon_void_staff.killer"
+    "cards/chapter.killer"
+    "cards/end.killer"
+    "cards/title.killer"
+    "libs/captions.killer"
     "libs/colors.killer"
+    "libs/effects.killer"
     "libs/materials.killer"
+    "libs/primitives.killer"
+    "libs/skies.killer"
     "sets/apple_king.killer"
     "sets/dark_castle.killer"
     "sets/dark_king.killer"
@@ -175,6 +184,91 @@ fn surfaces() -> Result<&'static HashMap<String, Material>> {
     thread_local!(static BUSY: Cell<bool> = const { Cell::new(false) });
     const FILE: &str = "libs/materials.killer";
     once(FILE, &BUSY, &STORE, || unique(FILE, run(FILE, Vec::new())?.surfaces))
+}
+
+/// A library file that is a stage: its shots, captions, effects or nodes are the entries.
+macro_rules! stage_library {
+    ($(#[$doc:meta])* $name:ident, $file:literal, $type:ty, $pick:expr) => {
+        $(#[$doc])*
+        pub fn $name() -> Result<&'static $type> {
+            static STORE: OnceLock<Result<$type>> = OnceLock::new();
+            thread_local!(static BUSY: Cell<bool> = const { Cell::new(false) });
+            once($file, &BUSY, &STORE, || {
+                let pick: fn(StageDef) -> $type = $pick;
+                Ok(pick(run($file, Vec::new())?.stage.stage))
+            })
+        }
+    };
+}
+
+stage_library!(
+    /// Entries of the Add menu: top nodes with their meshes and materials.
+    primitives, "libs/primitives.killer", StageDef, |s| s);
+stage_library!(
+    /// Effects to add to a shot, with their first settings.
+    effect_templates, "libs/effects.killer", Vec<Effect>, |s| s.timeline.all_effects().cloned().collect());
+stage_library!(
+    /// Named skies: shots of which only backdrop and light count.
+    skies, "libs/skies.killer", BTreeMap<String, Shot>, |s| s.timeline.shots);
+stage_library!(
+    /// Looks of captions; the text is the name.
+    caption_styles, "libs/captions.killer", Vec<Caption>,
+    |s| s.timeline.shots.into_values().flat_map(|s| s.captions).collect());
+
+pub fn caption_style(name: &str) -> Result<&'static Caption> {
+    let all = caption_styles()?;
+    all.iter().find(|c| c.text == name).ok_or_else(|| {
+        let hint = match crate::suggest(name, all.iter().map(|c| c.text.as_str())) {
+            h if h.is_empty() => {
+                format!(" ({})", all.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join(", "))
+            }
+            h => h,
+        };
+        ScriptError(format!("style: unknown {name:?}{hint}"))
+    })
+}
+
+/// Kinds of cards: the files of `killer/cards`.
+pub fn card_kinds() -> Vec<String> {
+    names("cards", "")
+}
+
+/// A title card or another shot made only of text, with its name.
+pub fn card(kind: &str, line1: &str, line2: &str) -> Result<(String, Shot)> {
+    let kinds = card_kinds();
+    if !kinds.iter().any(|k| k == kind) {
+        let hint = crate::suggest(kind, kinds.iter().map(String::as_str));
+        return Err(ScriptError(format!("card: unknown kind {kind:?} ({}){hint}", kinds.join(", "))));
+    }
+    let file = format!("cards/{kind}.killer");
+    let lines = vec![("line1", Value::Str(line1.into())), ("line2", Value::Str(line2.into()))];
+    let mut shots = run(&file, lines)?.stage.stage.timeline.shots.into_iter();
+    let (name, mut shot) = shots.next().ok_or_else(|| ScriptError(format!("{file}: no shot")))?;
+    // What was not given is not there, instead of being an empty text.
+    shot.captions.retain(|c| !c.text.is_empty());
+    Ok((name, shot))
+}
+
+/// Names of the sets (`studio.environment`).
+pub fn set_names() -> Vec<String> {
+    names("sets", "")
+}
+
+/// Fonts for captions in `killer/fonts`, by name.
+pub fn font_files() -> Vec<(String, PathBuf)> {
+    let listed = folder().and_then(|f| std::fs::read_dir(f.join("fonts")).ok());
+    let mut out: Vec<(String, PathBuf)> = listed
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let path = e.ok()?.path();
+            let kind = path.extension()?.to_str()?.to_ascii_lowercase();
+            ["ttf", "otf"].contains(&kind.as_str()).then_some(())?;
+            Some((path.file_stem()?.to_str()?.to_string(), path))
+        })
+        .collect();
+    out.sort();
+    out
 }
 
 fn unique<T>(file: &str, items: Vec<(String, T)>) -> Result<HashMap<String, T>> {

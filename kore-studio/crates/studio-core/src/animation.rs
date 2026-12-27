@@ -3,9 +3,10 @@
 //! [`frame_at`] never looks at anything but the project and the time, so the
 //! viewport, the film renderer and tests see the same picture.
 
+use crate::captions::{self, Shown};
 use crate::{AssetId, Command, CoreError, Light, Material, NodeId, NodeKind, Project, Result, Transform};
 use glam::{Quat, Vec3};
-use killer_core::timeline::{self, Clip, Ease, Key, NodeType, Play, Property, Shot, Target, Timeline, TrackId};
+use killer_core::timeline::{self, Clip, Ease, Effect, Key, NodeType, Play, Property, Shot, Target, Timeline, TrackId};
 use std::collections::BTreeMap;
 
 /// A track of a node.
@@ -168,6 +169,11 @@ pub fn pose(project: &Project, shot: &Shot, local: f32) -> Project {
     for (id, v) in aims {
         write(&mut p, id, v);
     }
+    if shot.empty {
+        for n in p.scene.nodes.values_mut().filter(|n| matches!(n.kind, NodeKind::Mesh { .. })) {
+            n.visible = false;
+        }
+    }
     let s = &mut p.settings;
     if let Some(c) = shot.camera {
         s.active_camera = Some(NodeId(c));
@@ -197,6 +203,8 @@ pub struct Frame {
     pub first: Project,
     /// During a dissolve: the coming shot and how much of it is seen.
     pub second: Option<(Project, f32)>,
+    /// Text on top of the picture.
+    pub captions: Vec<Shown>,
 }
 
 /// The film at `t` seconds. Without a movie: the scene as it stands.
@@ -209,10 +217,12 @@ pub fn frame_at(project: &Project, t: f32) -> Frame {
             .map_or_else(|| project.clone(), |s| pose(project, s, local))
     };
     match tl.locate(t) {
-        None => Frame { first: project.clone(), second: None },
-        Some(m) => {
-            Frame { first: shown(m.cut, m.local), second: m.next.map(|(cut, local, mix)| (shown(cut, local), mix)) }
-        }
+        None => Frame { first: project.clone(), second: None, captions: Vec::new() },
+        Some(m) => Frame {
+            first: shown(m.cut, m.local),
+            second: m.next.map(|(cut, local, mix)| (shown(cut, local), mix)),
+            captions: captions::at(tl, &m),
+        },
     }
 }
 
@@ -326,6 +336,123 @@ pub fn retime_clip(t: &Timeline, name: &str, seconds: f32) -> Result<Command> {
     Ok(Command::PutClip { name: name.into(), to: Some(Box::new(c)) })
 }
 
+/// Plays a whole shot faster or slower: layers, effects and captions keep
+/// their place in it. See [`Shot::stretched`].
+pub fn stretch_shot(t: &Timeline, name: &str, seconds: f32) -> Result<Command> {
+    let shot = shot(t, name)?;
+    if !(seconds.is_finite() && seconds > 0.0) {
+        return Err(CoreError::Invalid("a shot must be longer than 0 s".into()));
+    }
+    Ok(Command::PutShot { name: name.into(), to: Some(Box::new(shot.stretched(seconds))) })
+}
+
+fn shot<'a>(t: &'a Timeline, name: &str) -> Result<&'a Shot> {
+    t.shots.get(name).ok_or_else(|| CoreError::Invalid(format!("shot {name:?} does not exist")))
+}
+
+/// Gives effect `index` of the film to the shot at `cut`, so that it follows
+/// when the shot moves. Its movie time stays, but not before the shot's start.
+pub fn effect_to_shot(t: &Timeline, index: usize, cut: usize) -> Result<Command> {
+    let missing = || CoreError::Invalid("the effect or the shot does not exist".into());
+    let mut effects = t.effects.clone();
+    if index >= effects.len() {
+        return Err(missing());
+    }
+    let mut e = effects.remove(index);
+    let (name, start) = t.cuts.get(cut).zip(t.starts().get(cut).copied()).ok_or_else(missing)?;
+    let mut to = shot(t, &name.shot)?.clone();
+    e.start = (e.start - start).max(0.0);
+    to.effects.push(e);
+    Ok(Command::Batch(vec![
+        Command::SetEffects(effects),
+        Command::PutShot { name: name.shot.clone(), to: Some(Box::new(to)) },
+    ]))
+}
+
+/// The way back: the effect stays at its movie time when shots change.
+pub fn effect_to_film(t: &Timeline, index: usize, cut: usize) -> Result<Command> {
+    let missing = || CoreError::Invalid("the effect or the shot does not exist".into());
+    let (name, start) = t.cuts.get(cut).zip(t.starts().get(cut).copied()).ok_or_else(missing)?;
+    let mut from = shot(t, &name.shot)?.clone();
+    if index >= from.effects.len() {
+        return Err(missing());
+    }
+    let mut e = from.effects.remove(index);
+    e.start += start;
+    let mut effects = t.effects.clone();
+    effects.push(e);
+    Ok(Command::Batch(vec![
+        Command::PutShot { name: name.shot.clone(), to: Some(Box::new(from)) },
+        Command::SetEffects(effects),
+    ]))
+}
+
+/// Copied keys: tracks with times counted from the first key.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KeyClipboard {
+    pub tracks: Vec<(TrackId, Vec<Key>)>,
+}
+
+pub fn copy_keys(t: &Timeline, name: &str, chosen: &KeyRefs) -> Result<KeyClipboard> {
+    let c = clip(t, name)?;
+    let first = chosen.iter().map(|(_, time)| *time).fold(f32::INFINITY, f32::min);
+    let mut tracks: BTreeMap<TrackId, Vec<Key>> = BTreeMap::new();
+    for (id, time) in chosen {
+        let key = c.tracks.get(id).and_then(|keys| keys.iter().find(|k| k.time == *time));
+        let key = key.ok_or_else(|| CoreError::Invalid("a chosen key does not exist".into()))?;
+        tracks.entry(*id).or_default().push(Key { time: key.time - first, ..*key });
+    }
+    tracks.values_mut().for_each(|k| k.sort_by(|a, b| a.time.total_cmp(&b.time)));
+    Ok(KeyClipboard { tracks: tracks.into_iter().collect() })
+}
+
+impl KeyClipboard {
+    pub fn count(&self) -> usize {
+        self.tracks.iter().map(|(_, k)| k.len()).sum()
+    }
+
+    /// The same keys for another item, when they all belong to one.
+    pub fn retargeted(&self, to: Target) -> KeyClipboard {
+        let one = self.tracks.windows(2).all(|w| w[0].0.target == w[1].0.target);
+        let same_kind = self.tracks.first().is_some_and(|(id, _)| {
+            matches!((id.target, to), (Target::Node(_), Target::Node(_)) | (Target::Material(_), Target::Material(_)))
+        });
+        if !(one && same_kind) {
+            return self.clone();
+        }
+        let tracks = self.tracks.iter().map(|(id, k)| (TrackId { target: to, ..*id }, k.clone())).collect();
+        KeyClipboard { tracks }
+    }
+}
+
+/// Sets copied keys, the first one at `time` of the clip, with their curves.
+/// Also gives the keys as they are chosen afterwards.
+pub fn paste_keys(
+    t: &Timeline,
+    name: &str,
+    time: f32,
+    keys: &KeyClipboard,
+    fps: Option<u32>,
+) -> Result<(Command, Vec<(TrackId, f32)>)> {
+    let c = clip(t, name)?;
+    let (mut tracks, mut chosen, mut end) = (BTreeMap::new(), Vec::new(), c.seconds);
+    for (id, new) in &keys.tracks {
+        let mut all = c.tracks.get(id).cloned().unwrap_or_default();
+        for k in new {
+            let at = moved_time(time, k.time, fps);
+            all.retain(|o| (o.time - at).abs() >= 1e-4);
+            all.push(Key { time: at, ..*k });
+            chosen.push((*id, at));
+            end = end.max(at);
+        }
+        all.sort_by(|a, b| a.time.total_cmp(&b.time));
+        tracks.insert(*id, all);
+    }
+    // Two keys may have met on one frame: the later one stays.
+    chosen.dedup();
+    Ok((put(name, tracks, end), chosen))
+}
+
 /// `wanted`, or that name with a number when it is taken.
 pub fn free_name(taken: impl Fn(&str) -> bool, wanted: &str) -> String {
     if !taken(wanted) {
@@ -368,11 +495,16 @@ pub fn forget_nodes(p: &Project, nodes: &[NodeId]) -> Vec<Command> {
             out.push(Command::PutKeys { clip: name.clone(), track: *id, to: None });
         }
     }
-    for (name, s) in t.shots.iter().filter(|(_, s)| s.camera.is_some_and(gone)) {
-        out.push(Command::PutShot { name: name.clone(), to: Some(Box::new(Shot { camera: None, ..s.clone() })) });
+    let hidden = |e: &Effect| matches!(e.kind, timeline::EffectKind::Cape { hides: Some(h), .. } if gone(h));
+    let stays = |e: &&Effect| !(e.follow.is_some_and(gone) || hidden(e));
+    for (name, s) in &t.shots {
+        let effects: Vec<_> = s.effects.iter().filter(stays).cloned().collect();
+        if s.camera.is_some_and(gone) || effects.len() != s.effects.len() {
+            let to = Shot { camera: s.camera.filter(|c| !gone(*c)), effects, ..s.clone() };
+            out.push(Command::PutShot { name: name.clone(), to: Some(Box::new(to)) });
+        }
     }
-    let hidden = |e: &timeline::Effect| matches!(e.kind, timeline::EffectKind::Cape { hides: Some(h), .. } if gone(h));
-    let keep: Vec<_> = t.effects.iter().filter(|e| !(e.follow.is_some_and(gone) || hidden(e))).cloned().collect();
+    let keep: Vec<_> = t.effects.iter().filter(stays).cloned().collect();
     if keep.len() != t.effects.len() {
         out.push(Command::SetEffects(keep));
     }
@@ -663,5 +795,95 @@ mod tests {
         first_shot(&p).apply(&mut p).unwrap();
         assert_eq!((film_seconds(&p), film_frames(&p)), (10.0, 300));
         assert_eq!(frame_at(&p, 3.0).first, p);
+    }
+
+    fn effect(name: &str, start: f32) -> Effect {
+        let kind = timeline::EffectKind::Particles { preset: "shockwave".into() };
+        Effect { name: name.into(), start, seconds: 2.0, seed: 1, at: [0.0; 3], follow: Some(CUBE.0), kind }
+    }
+
+    #[test]
+    fn d2_stretching_a_shot_moves_everything_in_it() {
+        let id = on_node(CUBE, Property::Position);
+        let keys = [0.5, 1.0, 2.5].map(|t| key(t, vector([t, 0.0, 0.0]))).to_vec();
+        let play = Play { at: 0.75, from: 0.25, speed: 1.5, fade_in: 0.5, seconds: Some(2.0), ..Play::new("") };
+        let mut p = film(vec![(play, vec![(id, keys)])]);
+        let (name, mut shot) = p.timeline().shots.iter().next().map(|(n, s)| (n.clone(), s.clone())).unwrap();
+        shot.effects.push(effect("boom", 1.25));
+        shot.captions.push(timeline::Caption { text: "Hi".into(), at: 0.5, seconds: Some(1.5), ..Default::default() });
+        Command::PutShot { name: name.clone(), to: Some(Box::new(shot.clone())) }.apply(&mut p).unwrap();
+        for factor in [0.4f32, 1.7, 3.0] {
+            let mut q = p.clone();
+            let seconds = shot.seconds * factor;
+            let undo = stretch_shot(q.timeline(), &name, seconds).unwrap().apply(&mut q).unwrap();
+            let new = &q.timeline().shots[&name];
+            let close = |a: f32, b: f32| assert!((a - b * factor).abs() <= 1e-4, "{a}, {b} times {factor}");
+            for t in [0.5, 1.0, 2.5] {
+                close(new.plays[0].shot_time(t), shot.plays[0].shot_time(t));
+            }
+            close(new.effects[0].start, shot.effects[0].start);
+            close(new.effects[0].seconds, shot.effects[0].seconds);
+            close(new.captions[0].at, 0.5);
+            close(new.captions[0].seconds.unwrap(), 1.5);
+            // The same picture at the same part of the shot.
+            for part in [0.3, 0.45, 0.6] {
+                let place = |p: &Project, s: &Shot| pose(p, s, s.seconds * part).scene().get(CUBE).unwrap().transform;
+                assert!((place(&q, new).translation - place(&p, &shot).translation).length() < 1e-4);
+            }
+            undo.apply(&mut q).unwrap();
+            assert_eq!(q, p);
+        }
+        assert!(stretch_shot(p.timeline(), &name, 0.0).is_err());
+    }
+
+    #[test]
+    fn d2_effects_change_between_film_and_shot() {
+        let mut p = film(vec![]);
+        let name = p.timeline().cuts[0].shot.clone();
+        let second = Shot { effects: vec![effect("own", 0.5)], ..Shot::new(2.0) };
+        let cut = |shot: &str| Cut { shot: shot.into(), dissolve: 0.0 };
+        Command::Batch(vec![
+            Command::PutShot { name: "second".into(), to: Some(Box::new(second)) },
+            Command::SetCuts(vec![cut(&name), cut("second")]),
+            Command::SetEffects(vec![effect("loose", 4.75)]),
+        ])
+        .apply(&mut p)
+        .unwrap();
+        let before = p.clone();
+        effect_to_shot(p.timeline(), 0, 1).unwrap().apply(&mut p).unwrap();
+        assert!(p.timeline().effects.is_empty());
+        let own = &p.timeline().shots["second"].effects;
+        assert_eq!((own[1].name.as_str(), own[1].start), ("loose", 0.75), "the first shot takes 4 s");
+        effect_to_film(p.timeline(), 1, 1).unwrap().apply(&mut p).unwrap();
+        assert_eq!(p, before);
+        assert!(effect_to_shot(p.timeline(), 5, 0).is_err() && effect_to_film(p.timeline(), 0, 9).is_err());
+        // Without the node they hold on to, they are gone.
+        Command::Batch(forget_nodes(&p, &[CUBE])).apply(&mut p).unwrap();
+        assert_eq!(p.timeline().all_effects().count(), 0);
+    }
+
+    #[test]
+    fn d10_keys_are_copied_with_their_curves() {
+        let id = on_node(CUBE, Property::Position);
+        let other = on_node(CUBE, Property::Scale);
+        let a = Key { ease: Ease::Out, ..key(1.0, vector([1.0, 0.0, 0.0])) };
+        let b = key(1.5, vector([2.0, 0.0, 0.0]));
+        let size = key(1.25, vector([3.0; 3]));
+        let mut p = film(vec![(Play::new(""), vec![(id, vec![a, b]), (other, vec![size])])]);
+        let clip = p.timeline().clips.keys().next().unwrap().clone();
+        let copied = copy_keys(p.timeline(), &clip, &[(id, 1.0), (id, 1.5), (other, 1.25)]).unwrap();
+        assert_eq!(copied.count(), 3);
+        let (c, chosen) = paste_keys(p.timeline(), &clip, 3.01, &copied, Some(20)).unwrap();
+        c.apply(&mut p).unwrap();
+        let clip_now = &p.timeline().clips[&clip];
+        let times = |id: TrackId| clip_now.tracks[&id].iter().map(|k| k.time).collect::<Vec<_>>();
+        assert_eq!((times(id), times(other)), (vec![1.0, 1.5, 3.0, 3.5], vec![1.25, 3.25]), "on frames");
+        assert_eq!(clip_now.tracks[&id][2].ease, Ease::Out);
+        assert_eq!(chosen, vec![(id, 3.0), (id, 3.5), (other, 3.25)]);
+        // For another object.
+        let sphere = copied.retargeted(on_node(NodeId(3), Property::Position).target);
+        assert!(sphere.tracks.iter().all(|(id, _)| id.target == Target::Node(3)));
+        assert_eq!(copied.retargeted(Target::Material(5)), copied, "a material has no place");
+        assert!(copy_keys(p.timeline(), &clip, &[(id, 9.0)]).is_err());
     }
 }

@@ -56,17 +56,26 @@ pub fn painted(name: &str, m: &KMaterial) -> Material {
 /// The film at `t` seconds, effects included.
 pub fn frame_at(project: &Project, t: f32) -> Frame {
     let mut f = animation::frame_at(project, t);
-    add_effects(&mut f.first, t);
+    let timeline = project.timeline();
+    let moment = timeline.locate(t);
+    // Effects of the film, then those of the shot, which count from its start.
+    let mut add = |p: &mut Project, at: Option<(usize, f32)>| {
+        add_effects(p, &timeline.effects, t);
+        let shot = at.and_then(|(cut, local)| Some((timeline.shots.get(&timeline.cuts.get(cut)?.shot)?, local)));
+        if let Some((shot, local)) = shot {
+            add_effects(p, &shot.effects, local);
+        }
+    };
+    add(&mut f.first, moment.map(|m| (m.cut, m.local)));
     if let Some((p, _)) = &mut f.second {
-        add_effects(p, t);
+        add(p, moment.and_then(|m| m.next).map(|(cut, local, _)| (cut, local)));
     }
     f
 }
 
-/// Puts the effects running at movie time `t` into a posed copy.
-fn add_effects(p: &mut Project, t: f32) {
-    let timeline = p.shared_timeline();
-    for e in &timeline.effects {
+/// Puts the effects running at `t` into a posed copy.
+fn add_effects(p: &mut Project, effects: &[Effect], t: f32) {
+    for e in effects {
         let local = t - e.start;
         if !(0.0..=e.seconds).contains(&local) {
             continue;
@@ -335,5 +344,70 @@ studio.effect(\"Cloak\", cape = [1.7, 2.3], wind = [1, 0, -2], of = hero, hides 
                 assert!((b.min - w.min).length() < 1e-4 && (b.max - w.max).length() < 1e-4, "{}", n.name);
             }
         }
+    }
+
+    #[test]
+    fn d2_effects_of_a_shot_follow_it() {
+        use studio_core::timeline::Cut;
+        use studio_core::{animation, Command};
+        const SHOTS: &str = "let hero = studio.group(\"Hero\", at = [2, 0, 0])
+shot \"A\" { duration 2 }
+shot \"B\" {
+  duration 3
+  effect \"Rocks\", debris = 12, seed = 5, start = 0.5, for = 2
+  effect \"Portal\", particles = \"void_portal\", of = hero, start = 1, for = 1
+}
+shot \"C\" { duration 1.5 }
+movie { shot \"A\"  shot \"B\"  shot \"C\" }";
+        let stage = killer_vm::run_killer_stage(SHOTS).unwrap();
+        let p = crate::build(&stage, BTreeMap::new()).unwrap();
+        // Everything the frame shows, by time in shot B.
+        let seen = |p: &Project, local: f32| {
+            let t = p.timeline();
+            let start = t.starts()[t.cuts.iter().position(|c| c.shot == "B").unwrap()];
+            let f = frame_at(p, start + local).first;
+            let nodes: Vec<_> = f.scene().walk().iter().map(|v| (v.world, f.scene().get(v.id).cloned())).collect();
+            (nodes, ["Rocks", "Portal"].map(|n| f.scene().find_by_name(n).is_some()))
+        };
+        let times = [0.25, 0.75, 1.25, 1.75, 2.75];
+        let want: Vec<_> = times.iter().map(|t| seen(&p, *t)).collect();
+        let here: Vec<_> = want.iter().map(|w| w.1).collect();
+        assert_eq!(here, [[false, false], [true, false], [true, true], [true, true], [false, false]]);
+        let same = |p: &Project| times.iter().zip(&want).for_each(|(t, w)| assert!(seen(p, *t) == *w, "at {t}"));
+        let cuts = |names: &[&str]| -> Command {
+            Command::SetCuts(names.iter().map(|n| Cut { shot: n.to_string(), dissolve: 0.0 }).collect())
+        };
+        for seconds in [0.5, 4.5] {
+            let mut q = p.clone();
+            let longer = studio_core::timeline::Shot::new(seconds);
+            Command::PutShot { name: "A".into(), to: Some(Box::new(longer)) }.apply(&mut q).unwrap();
+            same(&q);
+        }
+        for order in [["C", "A", "B"], ["B", "C", "A"]] {
+            let mut q = p.clone();
+            cuts(&order).apply(&mut q).unwrap();
+            same(&q);
+        }
+        // Not in the other shots, and at a later time when the shot is slower.
+        for t in [0.75, 1.75, 5.5, 6.25] {
+            assert!(frame_at(&p, t).first.scene().find_by_name("Rocks").is_none());
+        }
+        let mut q = p.clone();
+        animation::stretch_shot(q.timeline(), "B", 6.0).unwrap().apply(&mut q).unwrap();
+        assert_eq!(
+            [0.75, 1.25, 2.25, 4.75].map(|t| seen(&q, t).1),
+            [[false; 2], [true, false], [true; 2], [true, false]]
+        );
+    }
+
+    #[test]
+    fn an_empty_shot_shows_effects_but_no_objects() {
+        let text = "studio.object(\"Box\", shape = \"cube\")
+shot \"A\" { duration 2  empty  effect \"Rocks\", debris = 5, for = 2 }
+movie { shot \"A\" }";
+        let p = crate::build(&killer_vm::run_killer_stage(text).unwrap(), BTreeMap::new()).unwrap();
+        let f = frame_at(&p, 0.5).first;
+        assert!(!f.scene().get(f.scene().find_by_name("Box").unwrap()).unwrap().visible);
+        assert_eq!(f.scene().walk().iter().filter(|v| v.visible).count(), 6);
     }
 }

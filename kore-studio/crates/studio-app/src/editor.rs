@@ -94,7 +94,7 @@ impl Editor {
         let unsaved_dir = data.join("unsaved");
         let mut e = Editor {
             project: Project::new("Untitled"),
-            frame: Frame { first: Project::new(""), second: None },
+            frame: Frame { first: Project::new(""), second: None, captions: Vec::new() },
             time: 0.0,
             playing: false,
             looping: true,

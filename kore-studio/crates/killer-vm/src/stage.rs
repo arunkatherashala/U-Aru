@@ -277,7 +277,7 @@ impl<'a> Args<'a> {
         self.as_vector(name, v).map(Some)
     }
 
-    fn as_vector<const N: usize>(&self, name: &str, v: &Value) -> Result<[f32; N]> {
+    pub(crate) fn as_vector<const N: usize>(&self, name: &str, v: &Value) -> Result<[f32; N]> {
         let mut out = [0.0; N];
         if let Value::List(items) = v {
             if items.len() == N {
@@ -404,7 +404,7 @@ impl Builder {
     }
 
     /// `particles = "preset"`, `debris = count` or `cape = [width, height]`.
-    fn effect(&mut self, a: &mut Args) -> Result<Effect> {
+    pub(crate) fn effect(&self, a: &mut Args) -> Result<Effect> {
         let name = a.name()?;
         let (particles, debris, cape) = (a.text("particles")?, a.get("debris"), a.vector::<2>("cape")?);
         let kind = match (particles, debris, cape) {
@@ -738,15 +738,16 @@ impl StageDef {
         }
         section(&mut o, "Effects", self.timeline.effects.is_empty());
         for e in &self.timeline.effects {
-            effect_line(e).end(&mut o, 0);
+            effect_line("studio.effect(", e).end(&mut o, 0);
         }
         crate::timeline::write(&mut o, &self.timeline);
         o
     }
 }
 
-fn effect_line(e: &Effect) -> Line {
-    let mut c = Line(format!("studio.effect({}", quoted(&e.name)));
+/// The effect without a closing bracket, after `start`.
+fn effect_line(start: &str, e: &Effect) -> Line {
+    let mut c = Line(format!("{start}{}", quoted(&e.name)));
     match &e.kind {
         EffectKind::Particles { preset } => c.set("particles", &quoted(preset)),
         EffectKind::Debris { count, power, gravity, color } => {
@@ -773,6 +774,11 @@ fn effect_line(e: &Effect) -> Line {
     c.set("start", &number(e.start));
     c.set("for", &number(e.seconds));
     c
+}
+
+/// The line of an effect inside a shot.
+pub(crate) fn shot_effect_text(e: &Effect) -> String {
+    effect_line("effect ", e).0
 }
 
 pub(crate) fn backdrop_text(b: &StageBackdrop) -> String {
