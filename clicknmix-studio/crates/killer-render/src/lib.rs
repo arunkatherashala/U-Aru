@@ -1,0 +1,789 @@
+//! ClickNMix Studio rendering engine — quality pass.
+//!
+//! CPU software renderer with the cinematic basics Sai asked for:
+//! per-pixel smooth shading (wrap diffuse + subsurface feel), clearcoat
+//! glossy specular for fruit skin, fresnel rim light, hemisphere ambient,
+//! soft PCF shadows from the key light, radial-gradient studio
+//! backdrops, vibrant color grading, and supersampling anti-aliasing
+//! (render 2x/3x, downscale). Behind the [`Renderer`] trait so the
+//! v0.5 wgpu/Vulkan GPU renderer replaces it without touching Killer
+//! scripts.
+
+use std::path::Path;
+
+use killer_core::math::{Mat4, Vec3};
+use killer_core::scene::{Color, Material, Node, Scene};
+
+#[derive(Clone, Debug)]
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+impl Frame {
+    pub fn new(width: u32, height: u32) -> Self {
+        Self { width, height, pixels: vec![0; (width * height * 3) as usize] }
+    }
+    pub fn pixel(&self, x: u32, y: u32) -> [u8; 3] {
+        let i = ((y * self.width + x) * 3) as usize;
+        [self.pixels[i], self.pixels[i + 1], self.pixels[i + 2]]
+    }
+    fn set(&mut self, x: u32, y: u32, c: [u8; 3]) {
+        let i = ((y * self.width + x) * 3) as usize;
+        self.pixels[i..i + 3].copy_from_slice(&c);
+    }
+    pub fn write_ppm(&self, path: &Path) -> std::io::Result<()> {
+        let mut out = format!("P6\n{} {}\n255\n", self.width, self.height).into_bytes();
+        out.extend_from_slice(&self.pixels);
+        std::fs::write(path, out)
+    }
+    pub fn write_png(&self, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+        let file = std::fs::File::create(path)?;
+        let writer = std::io::BufWriter::new(file);
+        let mut encoder = png::Encoder::new(writer, self.width, self.height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut w = encoder.write_header()?;
+        w.write_image_data(&self.pixels)?;
+        Ok(())
+    }
+    /// Box-filter downscale by integer factor (supersampling resolve).
+    fn downscale(&self, factor: u32) -> Frame {
+        if factor <= 1 {
+            return self.clone();
+        }
+        let (w, h) = (self.width / factor, self.height / factor);
+        let mut out = Frame::new(w, h);
+        let n = (factor * factor) as u32;
+        for y in 0..h {
+            for x in 0..w {
+                let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
+                for dy in 0..factor {
+                    for dx in 0..factor {
+                        let p = self.pixel(x * factor + dx, y * factor + dy);
+                        r += p[0] as u32;
+                        g += p[1] as u32;
+                        b += p[2] as u32;
+                    }
+                }
+                out.set(x, y, [((r + n/2) / n) as u8, ((g + n/2) / n) as u8, ((b + n/2) / n) as u8]);
+            }
+        }
+        out
+    }
+}
+
+pub trait Renderer {
+    fn render(&mut self, scene: &Scene, width: u32, height: u32) -> Frame;
+}
+
+/// Per-frame culling statistics (performance phase: measurable).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RenderStats {
+    pub triangles_total: usize,
+    pub triangles_culled_frustum: usize,
+    pub nodes_culled_frustum: usize,
+    pub triangles_culled_backface: usize,
+    pub triangles_drawn: usize,
+}
+
+pub struct SoftwareRenderer {
+    zbuffer: Vec<f32>,
+    /// Supersampling factor: 1 = off, 2 = quality, 3 = poster.
+    pub supersample: u32,
+    pub stats: RenderStats,
+}
+
+impl Default for SoftwareRenderer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SoftwareRenderer {
+    pub fn new() -> Self {
+        Self { zbuffer: Vec::new(), supersample: 2, stats: RenderStats::default() }
+    }
+    pub fn with_quality(supersample: u32) -> Self {
+        Self { zbuffer: Vec::new(), supersample: supersample.clamp(1, 3), stats: RenderStats::default() }
+    }
+}
+
+#[derive(Clone)]
+struct Tri {
+    pts: [Vec3; 3],
+    normals: [Vec3; 3],
+    uvs: [[f32; 2]; 3],
+    material: Material,
+}
+
+/// Camera frustum planes (near/left/right/bottom/top) for node culling.
+struct Frustum { cam: Vec3, forward: Vec3, right: Vec3, up: Vec3, half_w: f32, half_h: f32 }
+impl Frustum {
+    fn culls(&self, corners: &[Vec3]) -> bool {
+        // Culled only if every corner is outside the same plane.
+        let tests: [fn(&Frustum, Vec3) -> bool; 5] = [
+            |f, d| d.dot(f.forward) < 0.15,
+            |f, d| d.dot(f.right) + f.half_w * d.dot(f.forward) < 0.0,
+            |f, d| d.dot(f.right) - f.half_w * d.dot(f.forward) > 0.0,
+            |f, d| d.dot(f.up) + f.half_h * d.dot(f.forward) < 0.0,
+            |f, d| d.dot(f.up) - f.half_h * d.dot(f.forward) > 0.0,
+        ];
+        tests.iter().any(|t| corners.iter().all(|c| t(self, *c - self.cam)))
+    }
+}
+
+/// Collects draw triangles (frustum-culled per node) and shadow
+/// triangles (everything, so off-screen casters still shadow).
+fn collect(node: &Node, parent: Mat4, frustum: &Frustum,
+           draw: &mut Vec<Tri>, shadow: &mut Vec<Tri>, stats: &mut RenderStats) {
+    if !node.visible { return; }
+    let world = parent * node.transform.matrix();
+    if let (Some(mesh), Some(material)) = (&node.mesh, &node.material) {
+        stats.triangles_total += mesh.indices.len();
+        let (lo, hi) = mesh.bounds();
+        let corners: Vec<Vec3> = (0..8).map(|i| world.transform_point(Vec3::new(
+            if i & 1 == 0 { lo.x } else { hi.x },
+            if i & 2 == 0 { lo.y } else { hi.y },
+            if i & 4 == 0 { lo.z } else { hi.z }))).collect();
+        let culled = frustum.culls(&corners);
+        if culled {
+            stats.nodes_culled_frustum += 1;
+            stats.triangles_culled_frustum += mesh.indices.len();
+        }
+        // Transform each vertex once (shared by ~6 triangles).
+        let pts: Vec<Vec3> = mesh.positions.iter().map(|p| world.transform_point(*p)).collect();
+        let normals: Vec<Vec3> = mesh.normals.iter()
+            .map(|n| world.transform_normal(*n).normalize()).collect();
+        for tri in &mesh.indices {
+            let t = Tri {
+                pts: [pts[tri[0] as usize], pts[tri[1] as usize], pts[tri[2] as usize]],
+                normals: [normals[tri[0] as usize], normals[tri[1] as usize], normals[tri[2] as usize]],
+                uvs: [mesh.uv(tri[0] as usize), mesh.uv(tri[1] as usize), mesh.uv(tri[2] as usize)],
+                material: *material,
+            };
+            shadow.push(t.clone());
+            if !culled { draw.push(t); }
+        }
+    }
+    for child in &node.children {
+        collect(child, world, frustum, draw, shadow, stats);
+    }
+}
+
+// ------------------------------------------------------------- shadows
+
+struct ShadowMap {
+    size: usize,
+    depth: Vec<f32>,
+    right: Vec3,
+    up: Vec3,
+    forward: Vec3,
+    extent: f32,
+}
+
+impl ShadowMap {
+    fn build(tris: &[Tri], light_dir: Vec3) -> ShadowMap {
+        let size = 1024usize;
+        let forward = light_dir.normalize();
+        let right = forward.cross(Vec3::Y).normalize();
+        let up = right.cross(forward).normalize();
+        let mut extent = 8.0f32;
+        for tri in tris { for p in &tri.pts {
+            extent = extent.max(p.dot(right).abs()).max(p.dot(up).abs());
+        }}
+        let extent = (extent * 1.05).clamp(8.0, 40.0);
+        let mut depth = vec![f32::INFINITY; size * size];
+        let proj = |p: Vec3| {
+            (
+                (p.dot(right) / extent * 0.5 + 0.5) * size as f32,
+                (0.5 - p.dot(up) / extent * 0.5) * size as f32,
+                p.dot(forward),
+            )
+        };
+        for tri in tris {
+            let s = [proj(tri.pts[0]), proj(tri.pts[1]), proj(tri.pts[2])];
+            let min_x = s.iter().map(|p| p.0).fold(f32::INFINITY, f32::min).floor() as i32;
+            let max_x = s.iter().map(|p| p.0).fold(f32::NEG_INFINITY, f32::max).ceil() as i32;
+            let min_y = s.iter().map(|p| p.1).fold(f32::INFINITY, f32::min).floor() as i32;
+            let max_y = s.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max).ceil() as i32;
+            let (x0, x1) = (min_x.clamp(0, size as i32 - 1), max_x.clamp(0, size as i32 - 1));
+            let (y0, y1) = (min_y.clamp(0, size as i32 - 1), max_y.clamp(0, size as i32 - 1));
+            if x0 > x1 || y0 > y1 {
+                continue;
+            }
+            let (a, b, c) = (s[0], s[1], s[2]);
+            let denom = (b.1 - c.1) * (a.0 - c.0) + (c.0 - b.0) * (a.1 - c.1);
+            if denom.abs() < 1e-9 {
+                continue;
+            }
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let w0 = ((b.1 - c.1) * (px - c.0) + (c.0 - b.0) * (py - c.1)) / denom;
+                    let w1 = ((c.1 - a.1) * (px - c.0) + (a.0 - c.0) * (py - c.1)) / denom;
+                    let w2 = 1.0 - w0 - w1;
+                    if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                        continue;
+                    }
+                    let d = w0 * a.2 + w1 * b.2 + w2 * c.2;
+                    let idx = y as usize * size + x as usize;
+                    if d < depth[idx] {
+                        depth[idx] = d;
+                    }
+                }
+            }
+        }
+        ShadowMap { size, depth, right, up, forward, extent }
+    }
+
+    /// 1.0 = fully lit, 0.0 = full shadow. 3x3 PCF for soft edges.
+    fn sample(&self, world: Vec3, normal: Vec3) -> f32 {
+        let slope = 1.0 - normal.dot(self.forward * -1.0).abs().clamp(0.0, 1.0);
+        let biased = world + normal * (0.02 + 0.10 * slope);
+        let u = (biased.dot(self.right) / self.extent * 0.5 + 0.5) * self.size as f32;
+        let v = (0.5 - biased.dot(self.up) / self.extent * 0.5) * self.size as f32;
+        let d = biased.dot(self.forward);
+        let (cx, cy) = (u.round() as i32, v.round() as i32);
+        let mut lit = 0.0f32;
+        let mut count = 0.0f32;
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let (x, y) = (cx + dx, cy + dy);
+                if x < 0 || y < 0 || x >= self.size as i32 || y >= self.size as i32 {
+                    lit += 1.0;
+                    count += 1.0;
+                    continue;
+                }
+                let stored = self.depth[y as usize * self.size + x as usize];
+                if d <= stored + 0.02 + 0.08 * slope {
+                    lit += 1.0;
+                }
+                count += 1.0;
+            }
+        }
+        lit / count.max(1.0)
+    }
+}
+
+// ------------------------------------------------------------- grading
+
+/// Authored colors are sRGB; lighting math is linear (review fix:
+/// previously sRGB values were shaded as linear, then ACES output was
+/// written without sRGB encoding — double error, washed/dark result).
+pub fn srgb_to_linear(c: Color) -> Color {
+    let f = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    Color::rgb(f(c.r.clamp(0.0,1.0)), f(c.g.clamp(0.0,1.0)), f(c.b.clamp(0.0,1.0)))
+}
+fn linear_to_srgb(v: f32) -> f32 {
+    let v = v.clamp(0.0, 1.0);
+    if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0/2.4) - 0.055 }
+}
+fn grade(c: Color) -> [u8; 3] {
+    // Filmic-ish tonemap + saturation boost + gentle contrast.
+    // ACES filmic approximation (Killer 2.0 cinematic pipeline).
+    let tonemap = |v: f32| {
+        let v = (v.max(0.0)) * 0.95;
+        ((v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14)).clamp(0.0, 1.0)
+    };
+    let (mut r, mut g, mut b) = (tonemap(c.r), tonemap(c.g), tonemap(c.b));
+    let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let sat = 1.08;
+    r = luma + (r - luma) * sat;
+    g = luma + (g - luma) * sat;
+    b = luma + (b - luma) * sat;
+    let contrast = |v: f32| ((v - 0.5) * 1.06 + 0.5).clamp(0.0, 1.0);
+    Color::rgb(linear_to_srgb(contrast(r)), linear_to_srgb(contrast(g)), linear_to_srgb(contrast(b))).to_u8()
+}
+
+impl Renderer for SoftwareRenderer {
+    fn render(&mut self, scene: &Scene, width: u32, height: u32) -> Frame {
+        let ss = self.supersample.max(1);
+        let frame = self.render_native(scene, width * ss, height * ss);
+        frame.downscale(ss)
+    }
+}
+
+impl SoftwareRenderer {
+    fn render_native(&mut self, scene: &Scene, width: u32, height: u32) -> Frame {
+        let mut frame = Frame::new(width, height);
+        // Background: radial studio gradient or sky gradient.
+        for y in 0..height {
+            for x in 0..width {
+                let u = x as f32 / width.max(1) as f32;
+                let v = y as f32 / height.max(1) as f32;
+                let c = if scene.studio_backdrop {
+                    let dx = (u - 0.5) * 1.25;
+                    let dy = v - 0.40;
+                    let d = (dx * dx + dy * dy).sqrt();
+                    let t = (d * 1.55).clamp(0.0, 1.0);
+                    let t = t * t * (3.0 - 2.0 * t);
+                    Color::rgb(
+                        scene.backdrop_center.r + (scene.backdrop_edge.r - scene.backdrop_center.r) * t,
+                        scene.backdrop_center.g + (scene.backdrop_edge.g - scene.backdrop_center.g) * t,
+                        scene.backdrop_center.b + (scene.backdrop_edge.b - scene.backdrop_center.b) * t,
+                    )
+                } else {
+                    Color::rgb(
+                        scene.sky_top.r + (scene.sky_bottom.r - scene.sky_top.r) * v,
+                        scene.sky_top.g + (scene.sky_bottom.g - scene.sky_top.g) * v,
+                        scene.sky_top.b + (scene.sky_bottom.b - scene.sky_top.b) * v,
+                    )
+                };
+                frame.set(x, y, grade(srgb_to_linear(c).scaled(0.85)));
+            }
+        }
+        self.zbuffer = vec![f32::INFINITY; (width * height) as usize];
+
+        let cam = &scene.camera;
+        let forward = (cam.target - cam.position).normalize();
+        let right = forward.cross(Vec3::Y).normalize();
+        let up = right.cross(forward).normalize();
+        let focal = 1.0 / (cam.fov_degrees.to_radians() * 0.5).tan();
+        let aspect = width as f32 / height as f32;
+        let project = |p: Vec3| -> Option<(f32, f32, f32)> {
+            let d = p - cam.position;
+            let z = d.dot(forward);
+            if z < 0.15 {
+                return None;
+            }
+            let x = d.dot(right) / z * focal / aspect;
+            let y = d.dot(up) / z * focal;
+            Some(((x * 0.5 + 0.5) * width as f32, (0.5 - y * 0.5) * height as f32, z))
+        };
+
+        self.stats = RenderStats::default();
+        let half_h = 1.0 / focal;
+        let frustum = Frustum { cam: cam.position, forward, right, up,
+                                half_w: half_h * aspect, half_h };
+        let (mut tris, mut shadow_tris) = (Vec::new(), Vec::new());
+        collect(&scene.root, Mat4::IDENTITY, &frustum, &mut tris, &mut shadow_tris, &mut self.stats);
+        let shadow = scene.lights.first().map(|l| ShadowMap::build(&shadow_tris, l.direction));
+
+        // Pre-project + near-clip triangles once, cull backfaces and
+        // off-screen triangles, sort front-to-back (early-z rejects
+        // occluded shading), then rasterize in parallel row bands.
+        let mut projected: Vec<(Tri, [(f32, f32, f32); 3])> = Vec::new();
+        for tri in &tris {
+            // Backface culling: closed primitives are outward-wound;
+            // the open disc faces up. Halves raster work.
+            let face_n = (tri.pts[1] - tri.pts[0]).cross(tri.pts[2] - tri.pts[0]);
+            if face_n.dot(cam.position - tri.pts[0]) <= 0.0 {
+                self.stats.triangles_culled_backface += 1;
+                continue;
+            }
+            let mut poly: Vec<(Vec3, Vec3, [f32; 2])> = (0..3)
+                .map(|i| (tri.pts[i], tri.normals[i], tri.uvs[i])).collect();
+            let dist = |p: Vec3| (p - cam.position).dot(forward) - 0.20;
+            let mut clipped: Vec<(Vec3, Vec3, [f32; 2])> = Vec::new();
+            for i in 0..poly.len() {
+                let (cur, cn, cu) = poly[i];
+                let (prev, pn, pu) = poly[(i + poly.len() - 1) % poly.len()];
+                let (dc, dp) = (dist(cur), dist(prev));
+                let lerp_uv = |t: f32| [pu[0] + (cu[0] - pu[0]) * t, pu[1] + (cu[1] - pu[1]) * t];
+                if dc >= 0.0 {
+                    if dp < 0.0 {
+                        let t = dp / (dp - dc);
+                        clipped.push((prev + (cur - prev) * t, (pn + (cn - pn) * t).normalize(), lerp_uv(t)));
+                    }
+                    clipped.push((cur, cn, cu));
+                } else if dp >= 0.0 {
+                    let t = dp / (dp - dc);
+                    clipped.push((prev + (cur - prev) * t, (pn + (cn - pn) * t).normalize(), lerp_uv(t)));
+                }
+            }
+            poly = clipped;
+            if poly.len() < 3 {
+                self.stats.triangles_culled_frustum += 1;
+                continue;
+            }
+            for i in 1..poly.len() - 1 {
+                let sub = Tri {
+                    pts: [poly[0].0, poly[i].0, poly[i + 1].0],
+                    normals: [poly[0].1, poly[i].1, poly[i + 1].1],
+                    uvs: [poly[0].2, poly[i].2, poly[i + 1].2],
+                    material: tri.material,
+                };
+                let (Some(a), Some(b), Some(c)) =
+                    (project(sub.pts[0]), project(sub.pts[1]), project(sub.pts[2]))
+                else { self.stats.triangles_culled_frustum += 1; continue };
+                // Screen-space frustum cull.
+                let (min_x, max_x) = (a.0.min(b.0).min(c.0), a.0.max(b.0).max(c.0));
+                let (min_y, max_y) = (a.1.min(b.1).min(c.1), a.1.max(b.1).max(c.1));
+                if max_x < 0.0 || min_x > width as f32 || max_y < 0.0 || min_y > height as f32 {
+                    self.stats.triangles_culled_frustum += 1;
+                    continue;
+                }
+                projected.push((sub, [a, b, c]));
+            }
+        }
+        projected.sort_by(|a, b| {
+            let za = (a.1[0].2 + a.1[1].2 + a.1[2].2) / 3.0;
+            let zb = (b.1[0].2 + b.1[1].2 + b.1[2].2) / 3.0;
+            za.partial_cmp(&zb).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        self.stats.triangles_drawn = projected.len();
+        let bands = 4usize.min(height as usize).max(1);
+        let band_h = (height as usize).div_ceil(bands);
+        // Bin triangles into the row bands they overlap so each band
+        // thread scans only its own triangles.
+        let mut band_tris: Vec<Vec<usize>> = vec![Vec::new(); bands];
+        for (idx, (_, screen)) in projected.iter().enumerate() {
+            let min_y = screen.iter().map(|p| p.1).fold(f32::INFINITY, f32::min).floor() as i32;
+            let max_y = screen.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max).ceil() as i32;
+            let b0 = (min_y.max(0) as usize / band_h).min(bands - 1);
+            let b1 = (max_y.max(0) as usize / band_h).min(bands - 1);
+            for b in b0..=b1 { band_tris[b].push(idx); }
+        }
+        let shadow_ref = shadow.as_ref();
+        let cam_pos = cam.position;
+        std::thread::scope(|scope| {
+            let pixel_bands: Vec<&mut [u8]> = frame.pixels.chunks_mut(width as usize * 3 * band_h).collect();
+            let z_bands: Vec<&mut [f32]> = self.zbuffer.chunks_mut(width as usize * band_h).collect();
+            for (band_idx, (pixels, zbuf)) in pixel_bands.into_iter().zip(z_bands).enumerate() {
+                let projected = &projected;
+                let indices = &band_tris[band_idx];
+                scope.spawn(move || {
+                    let y_offset = (band_idx * band_h) as i32;
+                    for &idx in indices {
+                        let (tri, screen) = &projected[idx];
+                        rasterize(pixels, width, height, y_offset, zbuf, scene, tri, *screen, cam_pos, shadow_ref);
+                    }
+                });
+            }
+        });
+        // Controlled bloom: bright areas glow softly (magic/eyes).
+        {
+            let src = frame.clone();
+            let r = 3i32;
+            for y in 0..height as i32 {
+                for x in 0..width as i32 {
+                    let p = src.pixel(x as u32, y as u32);
+                    let lum = (p[0] as f32 + p[1] as f32 + p[2] as f32) / 765.0;
+                    if lum < 0.72 { continue; }
+                    let strength = (lum - 0.72) * 0.55;
+                    for dy in -r..=r { for dx in -r..=r {
+                        let (nx, ny) = (x + dx, y + dy);
+                        if nx < 0 || ny < 0 || nx >= width as i32 || ny >= height as i32 { continue; }
+                        let fall = 1.0 - ((dx*dx + dy*dy) as f32).sqrt() / (r as f32 + 1.0);
+                        if fall <= 0.0 { continue; }
+                        let q = frame.pixel(nx as u32, ny as u32);
+                        let add = |v: u8, c: u8| (v as f32 + c as f32 * strength * fall * 0.35).min(255.0) as u8;
+                        frame.set(nx as u32, ny as u32, [add(q[0],p[0]), add(q[1],p[1]), add(q[2],p[2])]);
+                    }}
+                }
+            }
+        }
+        // Depth-of-field approximation: soften far background using
+        // the depth buffer (focus at camera target distance).
+        {
+            let focus = (scene.camera.target - scene.camera.position).length();
+            let src = frame.clone();
+            for y in 1..height.saturating_sub(1) {
+                for x in 1..width.saturating_sub(1) {
+                    let z = self.zbuffer[(y * width + x) as usize];
+                    if !z.is_finite() || (z - focus).abs() < 2.2 { continue; }
+                    let blur = (((z - focus).abs() - 2.2) / 6.0).clamp(0.0, 0.55);
+                    let mut acc = [0f32; 3];
+                    for dy in -1i32..=1 { for dx in -1i32..=1 {
+                        let q = src.pixel((x as i32 + dx) as u32, (y as i32 + dy) as u32);
+                        for c in 0..3 { acc[c] += q[c] as f32 / 9.0; }
+                    }}
+                    let p = src.pixel(x, y);
+                    frame.set(x, y, [
+                        (p[0] as f32 * (1.0-blur) + acc[0] * blur) as u8,
+                        (p[1] as f32 * (1.0-blur) + acc[1] * blur) as u8,
+                        (p[2] as f32 * (1.0-blur) + acc[2] * blur) as u8,
+                    ]);
+                }
+            }
+        }
+        // Gentle vignette for cinematic focus.
+        for y in 0..height {
+            for x in 0..width {
+                let u = x as f32 / width.max(1) as f32 - 0.5;
+                let v = y as f32 / height.max(1) as f32 - 0.5;
+                let d = (u * u + v * v).sqrt();
+                let shade = 1.0 - 0.20 * ((d - 0.42).max(0.0) / 0.35).clamp(0.0, 1.0);
+                if shade < 0.999 {
+                    let p = frame.pixel(x, y);
+                    frame.set(x, y, [
+                        (p[0] as f32 * shade) as u8,
+                        (p[1] as f32 * shade) as u8,
+                        (p[2] as f32 * shade) as u8,
+                    ]);
+                }
+            }
+        }
+        frame
+    }
+}
+
+// Procedural material detail: value-noise in world space drives
+// color variation (natural bloom on grape skin), normal perturbation
+// (pores / normal-map approximation) and roughness variation.
+fn hash3(x: i32, y: i32, z: i32, seed: f32) -> f32 {
+    let mut h = (x.wrapping_mul(374761393) ^ y.wrapping_mul(668265263) ^ z.wrapping_mul(2147483647 % 65521)) as u32;
+    h ^= (seed * 1000.0) as u32;
+    h = (h ^ (h >> 13)).wrapping_mul(1274126177);
+    ((h ^ (h >> 16)) & 0xffff) as f32 / 65535.0
+}
+fn value_noise(p: Vec3, seed: f32) -> f32 {
+    let (x0,y0,z0) = (p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
+    let (fx,fy,fz) = (p.x - x0 as f32, p.y - y0 as f32, p.z - z0 as f32);
+    let smooth = |t: f32| t*t*(3.0-2.0*t);
+    let (sx,sy,sz) = (smooth(fx),smooth(fy),smooth(fz));
+    let mut acc = 0.0;
+    for dz in 0..2 { for dy in 0..2 { for dx in 0..2 {
+        let w = (if dx==1 {sx} else {1.0-sx}) * (if dy==1 {sy} else {1.0-sy}) * (if dz==1 {sz} else {1.0-sz});
+        acc += w * hash3(x0+dx, y0+dy, z0+dz, seed);
+    }}}
+    acc
+}
+fn fbm(p: Vec3, seed: f32) -> f32 {
+    value_noise(p, seed) * 0.62 + value_noise(p * 2.7, seed + 7.0) * 0.38
+}
+/// Procedural texture sampled in UV space (albedo/roughness maps).
+/// The U axis is embedded on a cylinder (cos/sin) so the texture is
+/// seamless across the UV seam; V runs along the cylinder axis.
+fn sample_uv_texture(uv: [f32; 2], scale: f32, seed: f32) -> f32 {
+    let a = uv[0] * std::f32::consts::TAU;
+    let p = Vec3::new(a.cos(), a.sin(), uv[1] * 2.0 - 1.0) * (scale * 0.55);
+    fbm(p + Vec3::new(seed * 0.37, seed * 0.11, 0.0), seed)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rasterize(
+    pixels: &mut [u8],
+    frame_w: u32,
+    frame_h: u32,
+    y_offset: i32,
+    zbuffer: &mut [f32],
+    scene: &Scene,
+    tri: &Tri,
+    screen: [(f32, f32, f32); 3],
+    cam_pos: Vec3,
+    shadow: Option<&ShadowMap>,
+) {
+    let (width, height) = (frame_w as i32, frame_h as i32);
+    let min_x = screen.iter().map(|p| p.0).fold(f32::INFINITY, f32::min).floor() as i32;
+    let max_x = screen.iter().map(|p| p.0).fold(f32::NEG_INFINITY, f32::max).ceil() as i32;
+    let min_y = screen.iter().map(|p| p.1).fold(f32::INFINITY, f32::min).floor() as i32;
+    let max_y = screen.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max).ceil() as i32;
+    let (x0, x1) = (min_x.clamp(0, width - 1), max_x.clamp(0, width - 1));
+    let band_h = (zbuffer.len() / width.max(1) as usize) as i32;
+    let (y0, y1) = (min_y.clamp(y_offset, y_offset + band_h - 1), max_y.clamp(y_offset, y_offset + band_h - 1));
+    let _ = height;
+    if x0 > x1 || y0 > y1 {
+        return;
+    }
+    let (a, b, c) = (screen[0], screen[1], screen[2]);
+    let denom = (b.1 - c.1) * (a.0 - c.0) + (c.0 - b.0) * (a.1 - c.1);
+    if denom.abs() < 1e-9 {
+        return;
+    }
+    // UV tangent frame (for normal-map perturbation direction).
+    let (e1, e2) = (tri.pts[1] - tri.pts[0], tri.pts[2] - tri.pts[0]);
+    let (du1, dv1) = (tri.uvs[1][0] - tri.uvs[0][0], tri.uvs[1][1] - tri.uvs[0][1]);
+    let (du2, dv2) = (tri.uvs[2][0] - tri.uvs[0][0], tri.uvs[2][1] - tri.uvs[0][1]);
+    let det = du1 * dv2 - du2 * dv1;
+    let (tangent, bitangent) = if det.abs() > 1e-8 {
+        ((e1 * dv2 - e2 * dv1).normalize(), (e2 * du1 - e1 * du2).normalize())
+    } else { (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)) };
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let w0 = ((b.1 - c.1) * (px - c.0) + (c.0 - b.0) * (py - c.1)) / denom;
+            let w1 = ((c.1 - a.1) * (px - c.0) + (a.0 - c.0) * (py - c.1)) / denom;
+            let w2 = 1.0 - w0 - w1;
+            if w0 < -0.001 || w1 < -0.001 || w2 < -0.001 {
+                continue;
+            }
+            let iz = w0 / a.2 + w1 / b.2 + w2 / c.2;
+            if iz <= 0.0 {
+                continue;
+            }
+            let z = 1.0 / iz;
+            let idx = ((y - y_offset) * width + x) as usize;
+            if z >= zbuffer[idx] {
+                continue;
+            }
+            let (pw0, pw1, pw2) = (w0 / a.2 * z, w1 / b.2 * z, w2 / c.2 * z);
+            let base_normal = (tri.normals[0] * pw0 + tri.normals[1] * pw1 + tri.normals[2] * pw2).normalize();
+            let world = tri.pts[0] * pw0 + tri.pts[1] * pw1 + tri.pts[2] * pw2;
+            let view = (cam_pos - world).normalize();
+            let mat = &tri.material;
+            // Procedural PBR texture detail sampled via UV:
+            // albedo variation (natural bloom on grape skin),
+            // roughness variation, normal-map perturbation (pores).
+            let uv = [
+                tri.uvs[0][0] * pw0 + tri.uvs[1][0] * pw1 + tri.uvs[2][0] * pw2,
+                tri.uvs[0][1] * pw0 + tri.uvs[1][1] * pw1 + tri.uvs[2][1] * pw2,
+            ];
+            let n1 = sample_uv_texture(uv, mat.noise_scale, mat.seed);
+            let n2 = sample_uv_texture(uv, mat.noise_scale * 2.7, mat.seed + 3.0);
+            let variation = 1.0 + (n1 - 0.5) * mat.variation + (n2 - 0.5) * mat.variation * 0.7;
+            let lin = srgb_to_linear(mat.color);
+            let base_color = Color::rgb(
+                (lin.r * variation).clamp(0.0, 1.2),
+                (lin.g * (1.0 + (n2 - 0.5) * mat.variation * 0.8)).clamp(0.0, 1.2),
+                (lin.b * (1.0 + (n1 - 0.5) * mat.variation * 1.15)).clamp(0.0, 1.2),
+            );
+            // Normal-map approximation: UV-space noise gradient
+            // projected onto the surface tangent frame.
+            let e = 0.012;
+            let gx = sample_uv_texture([uv[0] + e, uv[1]], mat.noise_scale * 2.2, mat.seed) - n1;
+            let gy = sample_uv_texture([uv[0], uv[1] + e], mat.noise_scale * 2.2, mat.seed) - n1;
+            let perturb = (tangent * gx + bitangent * gy) * mat.normal_strength * (0.9 + mat.height * 2.7);
+            let normal = (base_normal + perturb - base_normal * perturb.dot(base_normal)).normalize();
+            let roughness = (mat.roughness + (n2 - 0.5) * 0.28 * mat.variation * 2.0).clamp(0.04, 1.0);
+
+            // Hemisphere ambient + AO approximation (down-facing and
+            // near-ground surfaces receive less ambient).
+            let hemi = 0.55 + 0.45 * normal.y;
+            let ground_ao = (world.y / 1.6).clamp(0.45, 1.0);
+            let ambient = scene.ambient * hemi * ground_ao * (1.0 - mat.ao * 0.45 * (1.0 - ground_ao));
+            let mut lit = base_color.scaled(ambient);
+
+            // Shadow applies at all heights (review fix: old y<1.35
+            // hack left upper-body self-shadowing missing).
+            let shadow_factor = shadow.map(|s| 0.30 + 0.70 * s.sample(world, normal)).unwrap_or(1.0);
+
+            for (i, light) in scene.lights.iter().enumerate() {
+                let l = light.direction * -1.0;
+                let ndl = normal.dot(l);
+                // Wrap diffuse: soft terminator, subsurface fruit feel.
+                let wrap = mat.subsurface * 0.55;
+                let diffuse = ((ndl + wrap) / (1.0 + wrap)).clamp(0.0, 1.0).powf(1.25);
+                let half = (l + view).normalize();
+                let ndh = normal.dot(half).max(0.0);
+                let exponent = 8.0 + 220.0 * (1.0 - roughness) * (1.0 - roughness);
+                let (spec, coat) = if i == 1 {
+                    (0.0, 0.0) // fill light: diffuse only
+                } else {
+                    (ndh.powf(exponent) * mat.specular * (1.0 - roughness * 0.75) * 0.62,
+                     if i == 0 { ndh.powf(240.0) * mat.clearcoat * 0.42 } else { 0.0 })
+                };
+                let shadowed = if i == 0 { shadow_factor } else { 1.0 };
+                let amount = diffuse * light.intensity * shadowed;
+                let spec_amount = (spec + coat) * light.intensity * shadowed;
+                // Metallic: specular tinted by base color, diffuse suppressed.
+                let diff = amount * (1.0 - mat.metallic * 0.85);
+                let spec_tint = Color::rgb(
+                    1.0 - mat.metallic + mat.metallic * base_color.r * 1.6,
+                    1.0 - mat.metallic + mat.metallic * base_color.g * 1.6,
+                    1.0 - mat.metallic + mat.metallic * base_color.b * 1.6);
+                lit.r += base_color.r * light.color.r * diff + spec_amount * light.color.r * spec_tint.r;
+                lit.g += base_color.g * light.color.g * diff + spec_amount * light.color.g * spec_tint.g;
+                lit.b += base_color.b * light.color.b * diff + spec_amount * light.color.b * spec_tint.b;
+            }
+            // Fresnel rim light: separates hero from backdrop.
+            let fresnel = (1.0 - normal.dot(view).max(0.0)).powf(3.0);
+            let rim = fresnel * (0.14 + 0.30 * mat.clearcoat);
+            lit.r += rim * 0.95;
+            lit.g += rim * 0.98;
+            lit.b += rim * 1.05;
+            let em = srgb_to_linear(mat.emissive);
+            lit.r += em.r; lit.g += em.g; lit.b += em.b;
+
+            zbuffer[idx] = z;
+            let c = grade(lit);
+            pixels[idx * 3..idx * 3 + 3].copy_from_slice(&c);
+        }
+    }
+}
+
+impl Frame {
+    pub fn read_png(path: &Path) -> Result<Frame, Box<dyn std::error::Error>> {
+        let file = std::fs::File::open(path)?;
+        let mut reader = png::Decoder::new(std::io::BufReader::new(file)).read_info()?;
+        let mut buf = vec![0u8; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buf)?;
+        let (w, h) = (info.width, info.height);
+        let mut pixels = vec![0u8; (w * h * 3) as usize];
+        match info.color_type {
+            png::ColorType::Rgb => { let n = pixels.len(); pixels.copy_from_slice(&buf[..n]); }
+            png::ColorType::Rgba => for i in 0..(w*h) as usize {
+                pixels[i*3..i*3+3].copy_from_slice(&buf[i*4..i*4+3]);
+            },
+            other => return Err(format!("unsupported PNG color type {other:?}").into()),
+        }
+        Ok(Frame { width: w, height: h, pixels })
+    }
+    pub fn downscale_to(&self, w: u32, h: u32) -> Frame {
+        let mut out = Frame::new(w, h);
+        for y in 0..h { for x in 0..w {
+            let px = self.pixel(x * self.width / w, y * self.height / h); out.set(x, y, px);
+        }}
+        out
+    }
+}
+/// Image comparison metrics for visual regression (scientific benchmark).
+pub fn psnr(a: &Frame, b: &Frame) -> f64 {
+    assert_eq!((a.width, a.height), (b.width, b.height));
+    let mse: f64 = a.pixels.iter().zip(&b.pixels)
+        .map(|(x, y)| { let d = *x as f64 - *y as f64; d * d }).sum::<f64>() / a.pixels.len() as f64;
+    if mse == 0.0 { f64::INFINITY } else { 10.0 * (255.0f64.powi(2) / mse).log10() }
+}
+/// Global SSIM approximation (single-window; complement with PSNR).
+pub fn ssim_approx(a: &Frame, b: &Frame) -> f64 {
+    assert_eq!((a.width, a.height), (b.width, b.height));
+    let n = a.pixels.len() as f64;
+    let (ma, mb) = (a.pixels.iter().map(|&v| v as f64).sum::<f64>() / n,
+                    b.pixels.iter().map(|&v| v as f64).sum::<f64>() / n);
+    let (mut va, mut vb, mut cov) = (0.0, 0.0, 0.0);
+    for (x, y) in a.pixels.iter().zip(&b.pixels) {
+        va += (*x as f64 - ma).powi(2); vb += (*y as f64 - mb).powi(2);
+        cov += (*x as f64 - ma) * (*y as f64 - mb);
+    }
+    let (va, vb, cov) = (va / n, vb / n, cov / n);
+    let (c1, c2) = ((0.01 * 255.0f64).powi(2), (0.03 * 255.0f64).powi(2));
+    ((2.0 * ma * mb + c1) * (2.0 * cov + c2)) / ((ma*ma + mb*mb + c1) * (va + vb + c2))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use killer_core::scene::Color as C;
+    use killer_core::watermelon_superhero;
+
+    #[test]
+    fn renders_hero_frame() {
+        let mut scene = Scene::magic_forest();
+        scene.root.children.push(watermelon_superhero());
+        let mut renderer = SoftwareRenderer::with_quality(1);
+        let frame = renderer.render(&scene, 180, 320);
+        assert_eq!(frame.pixels.len(), 180 * 320 * 3);
+        let center = frame.pixel(90, 170);
+        let sky = frame.pixel(90, 8);
+        assert_ne!(center, sky, "center {center:?} sky {sky:?}");
+        let green_pixels = frame
+            .pixels
+            .chunks_exact(3)
+            .filter(|p| p[1] > 90 && p[1] > p[0] && p[1] > p[2])
+            .count();
+        assert!(green_pixels > 500, "green pixels: {green_pixels}");
+    }
+
+    #[test]
+    fn studio_backdrop_is_radial_gradient() {
+        let scene = Scene::studio(C::rgb(0.75, 0.45, 1.0), C::rgb(0.30, 0.05, 0.60), C::rgb(0.40, 0.12, 0.72));
+        let mut renderer = SoftwareRenderer::with_quality(1);
+        let frame = renderer.render(&scene, 200, 250);
+        let center = frame.pixel(100, 100);
+        let corner = frame.pixel(4, 4);
+        // Center brighter than corner, both purple-dominant.
+        assert!(center[0] > corner[0] && center[2] > corner[2], "{center:?} vs {corner:?}");
+        assert!(center[2] > center[1] && corner[2] > corner[1]);
+    }
+
+    #[test]
+    fn supersampling_downscales_to_requested_size() {
+        let scene = Scene::studio(C::rgb(0.7, 0.4, 1.0), C::rgb(0.3, 0.1, 0.6), C::rgb(0.4, 0.15, 0.7));
+        let mut renderer = SoftwareRenderer::with_quality(2);
+        let frame = renderer.render(&scene, 120, 150);
+        assert_eq!((frame.width, frame.height), (120, 150));
+        assert_eq!(frame.pixels.len(), 120 * 150 * 3);
+    }
+}
