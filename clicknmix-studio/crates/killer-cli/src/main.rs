@@ -1,0 +1,324 @@
+//! ClickNMix Studio v0.1 — the one-button movie maker.
+//!
+//! Usage: clicknmix-studio [script.killer] [--frames N] [--width W] [--height H]
+//! Default script: examples/watermelon_hero.killer
+//! Renders vertical 9:16 PNG frames to the script's output folder,
+//! plus output/hero.png (best hero frame) for a quick look.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use killer_core::animation::capture_rest;
+use killer_render::{Renderer, SoftwareRenderer};
+use killer_vm::run_killer_script_in;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut script_path = PathBuf::from("examples/watermelon_hero.killer");
+    let mut frames_override: Option<u32> = None;
+    let (mut width, mut height) = (360u32, 640u32);
+    let mut quality = 1u32;
+    let mut posters_only = false; // movie frames; posters always render at quality 2
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--frames" => { i += 1; frames_override = args.get(i).and_then(|v| v.parse().ok()); }
+            "--width" => { i += 1; width = args.get(i).and_then(|v| v.parse().ok()).unwrap_or(width); }
+            "--height" => { i += 1; height = args.get(i).and_then(|v| v.parse().ok()).unwrap_or(height); }
+            "--quality" => { i += 1; quality = args.get(i).and_then(|v| v.parse().ok()).unwrap_or(quality); }
+            "--posters-only" => posters_only = true,
+            "--benchmark" => return benchmark(),
+            "--help" | "-h" => {
+                println!("ClickNMix Studio v0.1\nUsage: clicknmix-studio [script.killer] [--frames N] [--width W] [--height H]");
+                return ExitCode::SUCCESS;
+            }
+            other => script_path = PathBuf::from(other),
+        }
+        i += 1;
+    }
+
+    let source = match std::fs::read_to_string(&script_path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("Cannot read Killer script {}: {e}", script_path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let base = script_path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let plan = match run_killer_script_in(&source, &base) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let frames = frames_override.unwrap_or(plan.frames).max(1);
+    let total = plan.total_seconds();
+    println!("🎬 ClickNMix Studio — \"{}\"", plan.title);
+    let cast: Vec<&str> = plan.characters.iter().map(|c| c.name.as_str()).collect();
+    println!("   Environment: {} | Cast: {} | Shots: {} | Length: {total:.1}s",
+        plan.environment,
+        if cast.is_empty() { plan.hero.clone() } else { cast.join(", ") },
+        plan.segments.len());
+    println!("   Rendering {frames} frames at {width}x{height} (vertical 9:16)...");
+
+    let out_dir = Path::new(&plan.output_dir);
+    if let Err(e) = std::fs::create_dir_all(out_dir) {
+        eprintln!("Cannot create {}: {e}", out_dir.display());
+        return ExitCode::FAILURE;
+    }
+
+    let base_scene = plan.build_scene();
+    // Rest pose per character (team scenes pose everyone at once).
+    let mut rest_by_hero: std::collections::HashMap<String, Vec<(String, killer_core::math::Vec3, killer_core::math::Quat, killer_core::math::Vec3)>> =
+        std::collections::HashMap::new();
+    if plan.characters.is_empty() {
+        if let Some(hero) = base_scene.root.find(&plan.hero) {
+            rest_by_hero.insert(plan.hero.clone(), capture_rest(hero));
+        }
+    } else {
+        for character in &plan.characters {
+            if let Some(node) = base_scene.root.find(&character.name) {
+                rest_by_hero.insert(character.name.clone(), capture_rest(node));
+            }
+        }
+    }
+    // Poster + per-shot snapshot frame indices.
+    let poster_frame = plan.poster.as_ref().map(|(_, at)| {
+        ((at / total.max(0.01)) * (frames - 1) as f32).round() as u32
+    });
+    let mut shot_frames: Vec<u32> = Vec::new();
+    {
+        let mut acc = 0.0f32;
+        for seg in &plan.segments {
+            let mid = acc + seg.seconds * 0.62;
+            shot_frames.push(((mid / total.max(0.01)) * (frames - 1) as f32).round() as u32);
+            acc += seg.seconds;
+        }
+    }
+    let mut renderer = SoftwareRenderer::with_quality(quality);
+    let hero_frame_index = frames / 8; // hero introduction frame for hero.png
+    let mut last_segment: Option<usize> = None;
+
+    for frame_no in 0..if posters_only { 0 } else { frames } {
+        let t = if frames > 1 {
+            frame_no as f32 / (frames - 1) as f32 * total
+        } else {
+            0.0
+        };
+        let mut scene = base_scene.clone();
+        if let Some((seg_idx, local_t)) = plan.locate(t) {
+            if plan.segments[seg_idx].background != plan.environment {
+                scene = plan.build_scene_on(&plan.segments[seg_idx].background);
+            }
+            let seg = &plan.segments[seg_idx];
+            // Main performer + simultaneous team poses; everyone else idles.
+            let mut performing: Vec<(String, String)> = vec![(seg.hero.clone(), seg.clip.clone())];
+            performing.extend(seg.also.iter().cloned());
+            let cast_names: Vec<String> = if plan.characters.is_empty() {
+                vec![plan.hero.clone()]
+            } else {
+                plan.characters.iter().map(|c| c.name.clone()).collect()
+            };
+            for name in &cast_names {
+                let clip_name = performing.iter().find(|(h, _)| h == name)
+                    .map(|(_, c)| c.clone())
+                    .unwrap_or_else(|| "idle".to_string());
+                if let Some(clip) = plan.clip_for(name, &clip_name) {
+                    let local = if performing.iter().any(|(h, _)| h == name) {
+                        local_t
+                    } else {
+                        t % clip.duration.max(0.01)
+                    };
+                    if let (Some(node), Some(rest)) =
+                        (scene.root.find_mut(name), rest_by_hero.get(name))
+                    {
+                        clip.apply(node, rest, local);
+                    }
+                }
+            }
+            // Cinematic camera: smooth orbit within the segment.
+            let seg_start: f32 = plan.segments[..seg_idx].iter().map(|s| s.seconds).sum();
+            let u = if seg.seconds > 0.0 {
+                ((t - seg_start) / seg.seconds).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let eased = u * u * (3.0 - 2.0 * u);
+            let angle = seg.camera_from + (seg.camera_to - seg.camera_from) * eased;
+            scene.camera.target.x = seg.camera_target.0;
+            scene.camera.target.y = seg.camera_target.1;
+            scene.camera.orbit(angle, seg.camera_radius, 0.55);
+            if last_segment != Some(seg_idx) {
+                last_segment = Some(seg_idx);
+                if let Some(caption) = &seg.caption {
+                    println!("   🎥 {} — \"{caption}\"", seg.clip);
+                }
+            }
+        }
+        let frame = renderer.render(&scene, width, height);
+        let path = out_dir.join(format!("frame_{frame_no:04}.png"));
+        if let Err(e) = frame.write_png(&path) {
+            eprintln!("Cannot write {}: {e}", path.display());
+            return ExitCode::FAILURE;
+        }
+        if frame_no == hero_frame_index {
+            let _ = frame.write_png(&out_dir.join("hero.png"));
+        }
+        if Some(frame_no) == poster_frame {
+            if let Some((file, _)) = &plan.poster {
+                let _ = frame.write_png(&out_dir.join(file));
+                println!("   🖼  Poster: {}/{file}", out_dir.display());
+            }
+        }
+        for (shot_idx, shot_frame) in shot_frames.iter().enumerate() {
+            if frame_no == *shot_frame {
+                let seg = &plan.segments[shot_idx];
+                let name = format!("shot_{shot_idx}_{}_{}.png", seg.hero.to_lowercase(), seg.clip);
+                let _ = frame.write_png(&out_dir.join(&name));
+            }
+        }
+        if frame_no % 15 == 0 || frame_no + 1 == frames {
+            println!("   frame {}/{frames}", frame_no + 1);
+        }
+    }
+
+    // Hero posters: reference-style studio portraits, high resolution.
+    let mut poster_renderer = SoftwareRenderer::with_quality(2);
+    for poster in &plan.posters {
+        let mut scene = plan.build_scene_on(&poster.background);
+        for hidden in &poster.hidden {
+            if let Some(node) = scene.root.find_mut(hidden) { node.visible = false; }
+        }
+        let cast: Vec<String> = plan.characters.iter().map(|c| c.name.clone()).collect();
+        if let Some(hero) = &poster.hero {
+            if !poster.also.is_empty() {
+                // Face-off poster: two rivals on the battlefield,
+                // environment kept, cinematic wide framing.
+                let rival = &poster.also[0].0;
+                scene.root.children.retain(|n| {
+                    &n.name == hero || &n.name == rival
+                        || !cast.contains(&n.name)
+                });
+                for (name, clip_name, x) in [
+                    (hero.clone(), poster.clip.clone(), -1.45),
+                    (rival.clone(), poster.also[0].1.clone(), 1.45),
+                ] {
+                    if let Some(node) = scene.root.find_mut(&name) {
+                        node.transform.position = killer_core::math::Vec3::new(x, 0.16, 0.0);
+                        node.transform.scale = killer_core::math::Vec3::new(1.02, 1.02, 1.02);
+                    }
+                    if let (Some(clip), Some(rest)) =
+                        (plan.clip_for(&name, &clip_name), rest_by_hero.get(&name))
+                    {
+                        if let Some(node) = scene.root.find_mut(&name) {
+                            clip.apply(node, rest, clip.duration * 0.62);
+                        }
+                    }
+                }
+                scene.camera.target = killer_core::math::Vec3::new(0.0, 1.95, 0.0);
+                scene.camera.orbit(-0.06, 10.9, 0.50);
+                scene.camera.fov_degrees = 42.0;
+            } else {
+            // Solo portrait: keep only this hero, centered and large.
+            scene.root.children.retain(|n| &n.name == hero || n.name == "StudioFloor");
+            if let Some(node) = scene.root.find_mut(hero) {
+                node.transform.position = killer_core::math::Vec3::new(0.0, 0.0, 0.0);
+                node.transform.scale = killer_core::math::Vec3::new(1.06, 1.06, 1.06);
+            }
+            if let (Some(clip), Some(rest)) = (plan.clip_for(hero, &poster.clip), rest_by_hero.get(hero)) {
+                if let Some(node) = scene.root.find_mut(hero) {
+                    clip.apply(node, rest, clip.duration * 0.62);
+                }
+            }
+            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.88, 0.0);
+            scene.camera.orbit(-0.10, 9.7, 0.30);
+            scene.camera.fov_degrees = 40.0;
+            }
+        } else {
+            // Team poster: signature poses, everyone in frame.
+            let signature = ["poster", "poster", "poster", "poster"];
+            for (idx, name) in cast.iter().enumerate() {
+                if let Some(node) = scene.root.find_mut(name) {
+                    node.transform.position.x *= 0.84;
+                    node.transform.scale = killer_core::math::Vec3::new(0.84, 0.84, 0.84);
+                }
+                let clip_name = signature.get(idx).copied().unwrap_or("idle");
+                if let (Some(clip), Some(rest)) = (plan.clip_for(name, clip_name), rest_by_hero.get(name)) {
+                    if let Some(node) = scene.root.find_mut(name) {
+                        clip.apply(node, rest, clip.duration * 0.62);
+                    }
+                }
+            }
+            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.72, 0.0);
+            scene.camera.orbit(-0.06, 12.2, 0.40);
+            scene.camera.fov_degrees = 40.0;
+        }
+        let frame = poster_renderer.render(&scene, poster.width, poster.height);
+        let path = out_dir.join(&poster.file);
+        match frame.write_png(&path) {
+            Ok(()) => println!("   🖼  Poster {} ({}x{})", path.display(), poster.width, poster.height),
+            Err(e) => eprintln!("Cannot write {}: {e}", path.display()),
+        }
+    }
+
+    println!("✅ Movie frames ready in {}/ ({} PNG frames + hero.png)", out_dir.display(), frames);
+    println!("   Next: stitch frames into MP4, or wait for v0.5 cinematic rendering.");
+    ExitCode::SUCCESS
+}
+
+/// Scientific benchmark (Killer 2.0 engineering phase): fixed Grape 2.0
+/// scene/camera/lighting/resolution every run. Reports mesh validation,
+/// frame time, memory estimate, and PSNR/SSIM vs the baseline poster.
+/// Writes output/grape2_benchmark_after.png + benchmark_report.{json,md}.
+fn benchmark() -> ExitCode {
+    use killer_core::validate_scene;
+    use killer_render::{psnr, ssim_approx, Frame};
+    let script = PathBuf::from("examples/grape2_benchmark.killer");
+    let source = std::fs::read_to_string(&script).unwrap_or_default();
+    let base = script.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let plan = match run_killer_script_in(&source, &base) {
+        Ok(p) => p, Err(e) => { eprintln!("{e}"); return ExitCode::FAILURE; }
+    };
+    let mut scene = plan.build_scene_on("purple");
+    scene.root.children.retain(|n| n.name == "Grape2" || n.name == "StudioFloor");
+    for name in ["LensLeft","LensRight","Bridge","TempleLeft","TempleRight","LensShineL","LensShineR"] {
+        if let Some(node) = scene.root.find_mut(name) { node.visible = false; }
+    }
+    if let Some(node) = scene.root.find_mut("Grape2") {
+        node.transform.position = killer_core::math::Vec3::ZERO;
+        node.transform.scale = killer_core::math::Vec3::new(1.06, 1.06, 1.06);
+    }
+    let rest = scene.root.find("Grape2").map(capture_rest).unwrap_or_default();
+    if let (Some(clip), Some(node)) = (plan.clip_for("Grape2", "expr_happy"), scene.root.find_mut("Grape2")) {
+        clip.apply(node, &rest, clip.duration * 0.62);
+    }
+    scene.camera.target = killer_core::math::Vec3::new(0.0, 1.88, 0.0);
+    scene.camera.orbit(-0.10, 9.7, 0.30);
+    scene.camera.fov_degrees = 40.0;
+    let report = validate_scene(&scene.root);
+    let (w, h) = (540u32, 675u32);
+    let mut renderer = SoftwareRenderer::with_quality(1);
+    let start = std::time::Instant::now();
+    let frame = renderer.render(&scene, w, h);
+    let frame_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let _ = std::fs::create_dir_all("output");
+    let _ = frame.write_png(Path::new("output/grape2_benchmark_after.png"));
+    let (mut psnr_v, mut ssim_v) = (f64::NAN, f64::NAN);
+    if let Ok(baseline) = Frame::read_png(Path::new("output/grape2_benchmark.png")) {
+        let small = baseline.downscale_to(w, h);
+        psnr_v = psnr(&frame, &small); ssim_v = ssim_approx(&frame, &small);
+    }
+    let mem_mb = (report.vertices * 24 + report.faces * 12 + (w * h * 7) as usize) as f64 / 1_048_576.0;
+    let json = format!("{{\n  \"scene\": \"Grape 2.0 benchmark (fixed camera/lighting)\",\n  \"resolution\": [{w}, {h}],\n  \"vertices\": {},\n  \"faces\": {},\n  \"degenerate_faces\": {},\n  \"non_manifold_edges\": {},\n  \"boundary_edges\": {},\n  \"invalid_normals\": {},\n  \"duplicate_vertices\": {},\n  \"uv_errors\": {},\n  \"frame_time_ms\": {frame_ms:.1},\n  \"memory_estimate_mb\": {mem_mb:.2},\n  \"psnr_vs_baseline_db\": {psnr_v:.2},\n  \"ssim_approx_vs_baseline\": {ssim_v:.4}\n}}\n",
+        report.vertices, report.faces, report.degenerate_faces, report.non_manifold_edges,
+        report.boundary_edges, report.invalid_normals, report.duplicate_vertices, report.uv_errors);
+    let _ = std::fs::write("benchmark_report.json", &json);
+    let md = format!("# Killer Benchmark Report\n\nFixed Grape 2.0 scene/camera/lighting, {w}x{h}, quality 1.\n\n| Metric | Value |\n|---|---|\n| Vertices | {} |\n| Faces | {} |\n| Degenerate faces | {} |\n| Non-manifold edges | {} |\n| Boundary edges | {} |\n| Invalid normals | {} |\n| Duplicate vertices | {} |\n| UV errors (no UV channel yet) | {} |\n| Frame time | {frame_ms:.1} ms |\n| Memory estimate | {mem_mb:.2} MB |\n| PSNR vs baseline | {psnr_v:.2} dB |\n| SSIM approx vs baseline | {ssim_v:.4} |\n",
+        report.vertices, report.faces, report.degenerate_faces, report.non_manifold_edges,
+        report.boundary_edges, report.invalid_normals, report.duplicate_vertices, report.uv_errors);
+    let _ = std::fs::write("benchmark_report.md", &md);
+    println!("{md}");
+    ExitCode::SUCCESS
+}
