@@ -299,6 +299,8 @@ enum Token {
     RParen,
     LBrace,
     RBrace,
+    LBracket,
+    RBracket,
     Comma,
     Dot,
     Equals,
@@ -338,6 +340,8 @@ fn lex(src: &str) -> Result<(Vec<Token>, Vec<u32>)> {
             ')' => { tokens.push(Token::RParen); i += 1; }
             '{' => { tokens.push(Token::LBrace); i += 1; }
             '}' => { tokens.push(Token::RBrace); i += 1; }
+            '[' => { tokens.push(Token::LBracket); i += 1; }
+            ']' => { tokens.push(Token::RBracket); i += 1; }
             ',' => { tokens.push(Token::Comma); i += 1; }
             '.' => { tokens.push(Token::Dot); i += 1; }
             '=' => { tokens.push(Token::Equals); i += 1; }
@@ -400,6 +404,9 @@ enum Expr {
     Member { object: Box<Expr>, name: String },
     Binary { op: String, left: Box<Expr>, right: Box<Expr> },
     Neg(Box<Expr>),
+    List(Vec<Expr>),
+    /// `name = value` inside the parentheses of a call.
+    Named { name: String, value: Box<Expr> },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -417,12 +424,26 @@ struct Parser {
     tokens: Vec<Token>,
     lines: Vec<u32>,
     pos: usize,
+    depth: usize,
 }
+
+/// Nesting limit, so that a broken file gives an error, not a stack overflow.
+const MAX_DEPTH: usize = 100;
 
 impl Parser {
     fn new(source: &str) -> Result<Parser> {
         let (tokens, lines) = lex(source)?;
-        Ok(Parser { tokens, lines, pos: 0 })
+        Ok(Parser { tokens, lines, pos: 0, depth: 0 })
+    }
+    /// Runs one level of a recursive rule.
+    fn nested<T>(&mut self, rule: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if self.depth >= MAX_DEPTH {
+            return Err(ScriptError(format!("nested more than {MAX_DEPTH} levels deep")));
+        }
+        self.depth += 1;
+        let result = rule(self);
+        self.depth -= 1;
+        result
     }
     /// Line of the token at `pos`; the last line when at the end.
     fn line_at(&self, pos: usize) -> u32 {
@@ -466,7 +487,7 @@ impl Parser {
 
     fn parse_stmt(&mut self) -> Result<Stmt> {
         let line = self.line_at(self.pos);
-        Ok(match self.parse_bare_stmt()? {
+        Ok(match self.nested(Self::parse_bare_stmt)? {
             block @ Stmt::Block(_) => block,
             other => Stmt::At(line, Box::new(other)),
         })
@@ -566,9 +587,9 @@ impl Parser {
     fn parse_unary(&mut self) -> Result<Expr> {
         if self.peek() == Some(&Token::Minus) {
             self.next();
-            return Ok(Expr::Neg(Box::new(self.parse_unary()?)));
+            return Ok(Expr::Neg(Box::new(self.nested(Self::parse_unary)?)));
         }
-        self.parse_postfix()
+        self.nested(Self::parse_postfix)
     }
 
     fn parse_postfix(&mut self) -> Result<Expr> {
@@ -588,7 +609,7 @@ impl Parser {
                     let mut args = Vec::new();
                     if self.peek() != Some(&Token::RParen) {
                         loop {
-                            args.push(self.parse_expr()?);
+                            args.push(self.parse_arg()?);
                             if self.peek() == Some(&Token::Comma) {
                                 self.next();
                             } else {
@@ -605,8 +626,30 @@ impl Parser {
         Ok(expr)
     }
 
+    fn parse_arg(&mut self) -> Result<Expr> {
+        if let (Some(Token::Ident(name)), Some(Token::Equals)) =
+            (self.tokens.get(self.pos).cloned(), self.tokens.get(self.pos + 1))
+        {
+            self.pos += 2;
+            return Ok(Expr::Named { name, value: Box::new(self.parse_expr()?) });
+        }
+        self.parse_expr()
+    }
+
     fn parse_primary(&mut self) -> Result<Expr> {
         match self.next() {
+            Some(Token::LBracket) => {
+                let mut items = Vec::new();
+                while self.peek() != Some(&Token::RBracket) {
+                    items.push(self.parse_expr()?);
+                    if self.peek() != Some(&Token::Comma) {
+                        break;
+                    }
+                    self.next();
+                }
+                self.expect(&Token::RBracket)?;
+                Ok(Expr::List(items))
+            }
             Some(Token::Str(s)) => Ok(Expr::Str(s)),
             Some(Token::Num(n)) => Ok(Expr::Num(n)),
             Some(Token::Ident(name)) => Ok(Expr::Var(name)),
@@ -629,6 +672,8 @@ pub enum Value {
     /// Studio objects: "studio", "hero:watermelon", ...
     Object(String),
     List(Vec<Value>),
+    /// A named argument of a call: `size = 2`.
+    Named(String, Box<Value>),
     None,
 }
 
@@ -1563,14 +1608,23 @@ impl Interpreter {
                 if name == "studio" {
                     return Ok(Value::Object("studio".into()));
                 }
+                // true/false are 1/0. A script's own variable of that name wins.
+                let constant = match name.as_str() {
+                    "true" => Some(Value::Num(1.0)),
+                    "false" => Some(Value::Num(0.0)),
+                    _ => None,
+                };
                 self.vars
                     .get(name)
                     .cloned()
+                    .or(constant)
                     .ok_or_else(|| {
                         let hint = suggest(name, self.vars.keys().map(String::as_str));
                         ScriptError(format!("unknown variable '{name}'{hint}"))
                     })
             }
+            Expr::List(items) => Ok(Value::List(items.iter().map(|e| self.expr(e)).collect::<Result<_>>()?)),
+            Expr::Named { name, value } => Ok(Value::Named(name.clone(), Box::new(self.expr(value)?))),
             Expr::Member { .. } => Err(ScriptError("member access must be a call, e.g. studio.play(...)".into())),
             Expr::Neg(inner) => match self.expr(inner)? {
                 Value::Num(n) => Ok(Value::Num(-n)),
@@ -1738,6 +1792,29 @@ mod tests {
         assert_eq!(error("\n\"open"), "line 2: unterminated string");
         assert!(error("for i in range(3) {\n  let a = i\n  let b = zzzzzz\n}").starts_with("line 3: "));
         assert!(!error("studio.zzzzzz()").contains("did you mean"));
+    }
+
+    #[test]
+    fn lists_named_arguments_and_booleans() {
+        // A list drives a loop; true counts as 1.
+        let plan = run_killer_script(
+            "let studio = Studio()
+             let hero = studio.character(\"H\")
+             for s in [0.5, 1 + 1, true,] { studio.play(hero, \"idle\", s) }",
+        )
+        .unwrap();
+        let seconds: Vec<f32> = plan.segments.iter().map(|s| s.seconds).collect();
+        assert_eq!(seconds, [0.5, 2.0, 1.0]);
+        // Named arguments parse, and a call without them says so.
+        let e = run_killer_script("let studio = Studio()\nstudio.lens(mm = 50)").unwrap_err().0;
+        assert!(e.starts_with("line 2: expected number, got Named(\"mm\""), "{e}");
+        assert!(run_killer_script("let a = [1, 2").is_err());
+        for deep in ["(", "[", "-", "{"] {
+            let e = run_killer_script(&format!("let a = 1\n{}", deep.repeat(50_000))).unwrap_err().0;
+            assert!(e.contains("levels deep"), "{e}");
+        }
+        // An old script may use `true` as its own name.
+        assert!(run_killer_script("let true = \"x\"\nlet b = true + \"y\"\nlet c = -true").is_err());
     }
 
     #[test]
