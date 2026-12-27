@@ -294,7 +294,9 @@ studio.effect(\"Cloak\", cape = [1.7, 2.3], wind = [1, 0, -2], of = hero, hides 
                     EffectKind::Debris { count, power, gravity, color } => {
                         let mut world = World::new();
                         world.gravity = KVec3::new(0.0, -gravity, 0.0);
-                        spawn_debris(at, *count as usize, e.seed, *power).into_iter().for_each(|b| drop(world.add(b)));
+                        for b in spawn_debris(at, *count as usize, e.seed, *power) {
+                            world.add(b);
+                        }
                         world.advance(local);
                         debris_node(&world.bodies, killer_color(*color))
                     }

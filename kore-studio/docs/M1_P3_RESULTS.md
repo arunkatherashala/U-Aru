@@ -17,7 +17,7 @@ Measured 2026-12-27, release build, Intel Arc 140V (integrated), Vulkan. Targets
 | C11 | pass | median 2.2 ms, p95 4.6 ms. First measured as a MISS (68 ms): every frame simulated from zero |
 | C12 | pass | 0.097 s per frame, 53 MB. Decoded frames 35.7, 31.0 and 32.0 dB. At 320x180 one frame gave 25.3 dB: 4:2:0 colour loses small coloured details, so the test compares at the size of the film |
 | C13 | pass | 67 digests and the 6 examples unchanged; a changed set, a new set and a broken one through a content folder |
-| C14 | PENDING | |
+| C14 | pass | 178 tests pass, 1 ignored (helper process of A5): the 132 old ones, 13 of them moved to `killer-vm` with their content, and 46 new ones; clippy and fmt clean for all `studio-*` crates |
 | C15 | pass | 3 launches of 5 to 9 s with the battle film, playing in one of them: median window frame 16.5 to 16.9 ms, p95 17.5 to 23.2 ms |
 
 The battle film: 6 shots, 9 clips, 71 tracks, 688 keys, 17 effects.

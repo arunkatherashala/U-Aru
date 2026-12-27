@@ -24,6 +24,9 @@ pub struct Message {
     pub is_error: bool,
 }
 
+/// A value that can be animated.
+pub type Value = (TrackId, [f32; 4]);
+
 /// Chosen keys, all in one clip.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct KeySelection {
@@ -462,7 +465,7 @@ impl Editor {
     /// Changes values that can be animated: with auto-key as keys at the
     /// playhead, without it in the scene itself. Calls with one `key` join into
     /// one undo step; they must name the same values.
-    pub fn edit_values(&mut self, label: &str, values: &[(TrackId, [f32; 4])], key: u64) {
+    pub fn edit_values(&mut self, label: &str, values: &[Value], key: u64) {
         if values.is_empty() {
             return;
         }
@@ -477,7 +480,7 @@ impl Editor {
         }
     }
 
-    fn values_as_scene(&self, values: &[(TrackId, [f32; 4])]) -> Result<Command, String> {
+    fn values_as_scene(&self, values: &[Value]) -> Result<Command, String> {
         let mut p = self.project.clone();
         for (id, v) in values {
             if self.animated_by(self.project.timeline(), *id).is_some() {
@@ -503,11 +506,11 @@ impl Editor {
         Ok(Command::Batch(out))
     }
 
-    fn values_as_keys(&self, values: &[(TrackId, [f32; 4])]) -> Result<Command, String> {
+    fn values_as_keys(&self, values: &[Value]) -> Result<Command, String> {
         let (Some(here), Some(start)) = (self.here(), &self.drag) else { return Err("There is no shot here.".into()) };
         let t = &*start.timeline;
-        // By clip and time; "" stands for the shot's own clip.
-        let mut groups: BTreeMap<String, (f32, Vec<(TrackId, [f32; 4])>)> = BTreeMap::new();
+        // By clip: the time in it and the new values.
+        let mut groups: BTreeMap<String, (f32, Vec<Value>)> = BTreeMap::new();
         let own = animation::keys_clip(&here.name);
         for (id, v) in values {
             let (clip, time) = self.animated_by(t, *id).unwrap_or((own.clone(), here.local));
