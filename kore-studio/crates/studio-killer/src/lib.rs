@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn project_to_killer_and_back() {
-        let mut animated = 0;
+        let (mut animated, mut with_sound) = (0, 0);
         for seed in 0..200 {
             let p = random_project(seed);
             let stored = p
@@ -268,7 +268,8 @@ mod tests {
             assert_eq!(stage.to_killer(), text, "C2, seed {seed}");
             assert_eq!(build(&stage, stored).unwrap(), p, "seed {seed}");
             animated += usize::from(!p.timeline().cuts.is_empty());
+            with_sound += usize::from(!p.timeline().audio.tracks.is_empty());
         }
-        assert!(animated > 20, "{animated}");
+        assert!(animated > 20 && with_sound > 100, "{animated} {with_sound}");
     }
 }

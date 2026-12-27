@@ -2,6 +2,7 @@
 
 use crate::*;
 use glam::{Quat, Vec3};
+use killer_core::audio::*;
 use killer_core::timeline::{
     Clip, Cut, Ease, Effect, EffectKind, Key, Play, Property, Shot, Target, Timeline, TrackId, EASES,
 };
@@ -198,7 +199,7 @@ fn random_timeline_command(p: &Project, r: &mut Rng) -> Command {
         c.tracks.iter().flat_map(|(id, k)| k.iter().map(|k| (*id, k.time))).filter(|_| r.below(3) == 0).collect()
     });
     let by = r.range(-1.0, 1.0);
-    let edit = match r.below(12) {
+    let edit = match r.below(14) {
         0 | 1 => Ok(Command::PutClip { name, to: Some(Box::new(random_clip(p, r))) }),
         2 => Ok(Command::PutClip { name, to: None }),
         3 | 4 => {
@@ -243,6 +244,7 @@ fn random_timeline_command(p: &Project, r: &mut Rng) -> Command {
             0 => animation::set_ease(t, &name, &keys, random_ease(r)),
             _ => animation::retime_clip(t, &name, r.range(0.2, 8.0)),
         },
+        12 | 13 => Ok(Command::SetAudio(Box::new(random_audio(t, r)))),
         _ => {
             let follow = random_node(p, r).map(|n| n.0);
             let kind = match r.below(3) {
@@ -264,6 +266,59 @@ fn random_timeline_command(p: &Project, r: &mut Rng) -> Command {
         }
     };
     edit.unwrap_or(Command::SetCuts(t.cuts.clone()))
+}
+
+fn random_audio(t: &Timeline, r: &mut Rng) -> Audio {
+    let mut a = Audio::default();
+    for name in &["Boom", "high \"hum\""][..r.below(3)] {
+        let mut s = Sound { seconds: r.range(0.1, 2.0), layers: Vec::new() };
+        for _ in 0..r.below(3) {
+            let source = match r.below(2) {
+                0 => Source::Tone { wave: WAVES[r.below(4)].1, from: r.range(20.0, 9000.0), to: r.range(20.0, 9000.0) },
+                _ => Source::Noise {
+                    color: NOISES[r.below(3)].1,
+                    seed: r.below(1000) as u32,
+                    above: (r.below(2) == 0).then(|| r.range(20.0, 900.0)),
+                    below: Some(r.range(900.0, 9000.0)),
+                    below_to: (r.below(2) == 0).then(|| r.range(900.0, 9000.0)),
+                },
+            };
+            s.layers.push(Layer {
+                source,
+                at: r.unit(),
+                seconds: (r.below(2) == 0).then(|| r.range(0.1, 1.0)),
+                gain: r.range(-30.0, 0.0),
+                attack: r.unit() * r.below(2) as f32,
+                decay: r.unit() * r.below(2) as f32,
+                sustain: r.unit(),
+                release: r.unit() * r.below(2) as f32,
+            });
+        }
+        a.sounds.insert((*name).into(), s);
+    }
+    for name in &["Score", "Voices"][..r.below(3)] {
+        let mut track = AudioTrack { bus: BUSES[r.below(3)].1, gain: r.range(-20.0, 6.0), ..AudioTrack::default() };
+        for _ in 0..r.below(4) {
+            let file = "sound/theme 1.ogg".to_string();
+            track.clips.push(AudioClip {
+                shot: pick(t.shots.keys(), r).filter(|_| r.below(2) == 0).cloned(),
+                at: r.unit() * 3.0,
+                from: r.unit() * r.below(2) as f32,
+                seconds: (r.below(2) == 0).then(|| r.range(0.1, 3.0)),
+                looped: r.below(2) == 0,
+                gain: r.range(-20.0, 6.0),
+                pan: r.range(-1.0, 1.0),
+                fade_in: r.unit() * r.below(2) as f32,
+                fade_out: r.unit() * r.below(2) as f32,
+                ..AudioClip::new(pick(a.sounds.keys(), r).cloned().unwrap_or(file))
+            });
+        }
+        a.tracks.insert((*name).into(), track);
+    }
+    if r.below(2) == 0 {
+        a.mix = Mix { music: r.range(-20.0, 0.0), master: r.range(-6.0, 0.0), ..Mix::default() };
+    }
+    a
 }
 
 pub fn random_project(seed: u64) -> Project {

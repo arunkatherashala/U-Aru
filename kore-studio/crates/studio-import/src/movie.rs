@@ -9,6 +9,7 @@
 use crate::killer::KillerScene;
 use crate::{Builder, Import, Result};
 use killer_core::animation::{capture_rest, Clip as KClip};
+use killer_core::audio::Audio;
 use killer_core::math::{Quat as KQuat, Vec3 as KVec3};
 use killer_core::scene::{Camera, Node as KNode, Scene as KScene};
 use killer_vm::{color_named, CharacterDef};
@@ -41,6 +42,35 @@ impl Clips<'_> {
         self.made.insert(name.clone(), clip);
         name
     }
+}
+
+/// The sound of the project with the sound of a film that starts at `begin`.
+fn join_audio(old: &Audio, new: &Audio, begin: f32, shot_names: &HashMap<String, String>) -> Audio {
+    let mut out = old.clone();
+    let mut sounds: HashMap<&str, String> = HashMap::new();
+    for (name, s) in &new.sounds {
+        // The same sound is kept once.
+        let to = free_name(|n| out.sounds.get(n).is_some_and(|o| o != s), name);
+        out.sounds.insert(to.clone(), s.clone());
+        sounds.insert(name, to);
+    }
+    for (name, t) in &new.tracks {
+        let mut t = t.clone();
+        for c in &mut t.clips {
+            if let Some(to) = sounds.get(c.source.as_str()) {
+                c.source = to.clone();
+            }
+            match &mut c.shot {
+                Some(shot) => *shot = shot_names.get(shot).unwrap_or(shot).clone(),
+                None => c.at += begin,
+            }
+        }
+        out.tracks.insert(free_name(|n| old.tracks.contains_key(n), name), t);
+    }
+    if old.is_empty() {
+        out.mix = new.mix;
+    }
+    out
 }
 
 impl KillerScene {
@@ -124,6 +154,7 @@ impl KillerScene {
         let mut wander: Vec<(f32, KVec3, KVec3)> = Vec::new();
         let mut set_clips: HashMap<&str, String> = HashMap::new();
         let mut start = 0.0f32;
+        let mut shot_names: HashMap<String, String> = HashMap::new();
         for (i, s) in plan.segments.iter().enumerate() {
             let mut shot = Shot::new(s.seconds);
             shot.camera = Some(camera.0);
@@ -176,6 +207,7 @@ impl KillerScene {
             let wanted = caption.map_or_else(|| format!("Shot {}", i + 1), str::to_string);
             let name = free_name(|n| taken(n) || shots.contains_key(n), &wanted);
             cuts.push(Cut { shot: name.clone(), dissolve: 0.0 });
+            shot_names.entry(wanted).or_insert_with(|| name.clone());
             shots.insert(name, shot);
             start += s.seconds;
         }
@@ -225,6 +257,11 @@ impl KillerScene {
         let effects = self.effects(begin, &cast);
         if !effects.is_empty() {
             b.after.push(Command::SetEffects([project.timeline().effects.clone(), effects].concat()));
+        }
+        let audio = &plan.stage.timeline.audio;
+        if !audio.is_empty() {
+            let all = join_audio(&project.timeline().audio, audio, begin, &shot_names);
+            b.after.push(Command::SetAudio(Box::new(all)));
         }
         self.list_skipped(&mut b);
 
