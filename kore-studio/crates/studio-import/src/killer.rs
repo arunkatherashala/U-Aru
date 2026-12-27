@@ -168,7 +168,20 @@ impl KillerScene {
         if !self.plan.segments.is_empty() {
             settings = self.add_movie(&mut b, settings, t)?;
         }
-        settings = add_stage(&mut b, &self.plan.stage, project, settings)?;
+        settings = add_stage(&mut b, &self.plan.stage, project, settings)?.0;
+        Ok(b.finish(Some(settings)))
+    }
+
+    /// Imports a script without play segments: its scene, clips, shots and film.
+    pub(crate) fn import_stage(&self, project: &Project) -> Result<Import> {
+        let stage = &self.plan.stage;
+        let mut b = Builder::new(project, stage.title.as_deref().unwrap_or("Killer scene"));
+        let (mut settings, nodes, assets) = add_stage(&mut b, stage, project, *project.settings())?;
+        crate::stage_timeline::add(&mut b, &stage.timeline, project, &nodes, &assets);
+        if !stage.timeline.cuts.is_empty() {
+            let seconds = project.timeline().seconds() + stage.timeline.seconds();
+            settings.frames = ((seconds * settings.fps as f32).round() as u32).max(1);
+        }
         Ok(b.finish(Some(settings)))
     }
 
@@ -241,7 +254,7 @@ pub(crate) fn add_stage(
     stage: &StageDef,
     project: &Project,
     base: RenderSettings,
-) -> Result<RenderSettings> {
+) -> Result<(RenderSettings, HashMap<u64, NodeId>, HashMap<AssetId, AssetId>)> {
     let fail = |e: studio_killer::Error| ImportError::Parse(e.0);
     // Script ids to project ids.
     let mut assets: HashMap<AssetId, AssetId> = HashMap::new();
@@ -273,7 +286,7 @@ pub(crate) fn add_stage(
         Some(c) => nodes.get(&c).copied(),
         None => base.active_camera,
     };
-    Ok(settings)
+    Ok((settings, nodes, assets))
 }
 
 pub(crate) fn mesh_kind(b: &mut Builder, node: &KNode) -> Result<NodeKind> {

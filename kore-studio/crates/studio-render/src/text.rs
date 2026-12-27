@@ -380,7 +380,7 @@ fn draw(l: &Layout, s: &Shown, em: f32, letters: usize, picture: (u32, u32)) -> 
         if !l.glyphs.iter().any(|g| g.face == index) {
             continue;
         }
-        let scaler = ScalerFont::unhinted(face.font.clone(), em);
+        let scaler = ScalerFont::unhinted(face.font.clone(), Some(em));
         for g in l.glyphs.iter().filter(|g| g.face == index && g.letter < letters) {
             if let Some(o) = scaler.outline(g.id) {
                 lines.origin = (origin.0 + g.x * em, origin.1 + g.y * em);
@@ -626,5 +626,160 @@ impl PathSink for Lines {
         if self.at != self.start {
             self.line(self.start);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sha256_hex;
+    use studio_core::timeline::Caption;
+
+    fn shown(c: Caption) -> Shown {
+        Shown { caption: c, opacity: 1.0, shift: 0.0, zoom: 1.0, letters: 1.0 }
+    }
+
+    fn text(t: &str) -> Caption {
+        Caption { text: t.into(), size: 0.1, position: [0.5, 0.5], ..Caption::default() }
+    }
+
+    const GREY: u8 = 90;
+
+    fn blank(width: u32, height: u32) -> Image {
+        Image { width, height, rgb: vec![GREY; (width * height * 3) as usize] }
+    }
+
+    fn picture(all: &[Shown], (w, h): (u32, u32)) -> Image {
+        let mut i = blank(w, h);
+        Captions::default().draw(&mut i, all);
+        i
+    }
+
+    /// Smallest rectangle around everything that changed.
+    fn changed(i: &Image) -> Option<[u32; 4]> {
+        let mut out: Option<[u32; 4]> = None;
+        for y in 0..i.height {
+            for x in 0..i.width {
+                if i.pixel(x, y) != [GREY; 3] {
+                    let [a, b, c, d] = out.unwrap_or([x, y, x, y]);
+                    out = Some([a.min(x), b.min(y), c.max(x), d.max(y)]);
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn d5_the_same_caption_gives_the_same_pixels() {
+        let mut c = text("Fruit Wars: \u{201c}\u{e9}pisode\u{201d} 1\nline two");
+        (c.outline, c.weight, c.plate, c.color) = (0.08, 0.6, 0.4, [1.0, 0.8, 0.2]);
+        let all = [shown(c), Shown { opacity: 0.4, zoom: 1.3, shift: 0.1, letters: 0.5, ..shown(text("typed")) }];
+        let first = picture(&all, (640, 360));
+        let mut captions = Captions::default();
+        for round in 0..3 {
+            let mut again = blank(640, 360);
+            captions.draw(&mut again, &all);
+            assert!(again == first, "round {round}");
+        }
+        assert_eq!(captions.drawn(), 2, "D9: kept, not drawn again");
+        // Recorded by another run of this program.
+        assert_eq!(sha256_hex(&first.rgb), "39d64f1bb24af43c899ee92ac28aa84c8c85b03026d46cc8e1cab7f8103ab65c");
+    }
+
+    #[test]
+    fn letters_look_like_letters() {
+        // An I is a bar: as high as a capital, dark at the sides, full inside.
+        let c = Caption { weight: 0.0, outline: 0.0, size: 0.5, ..text("I") };
+        let i = picture(&[shown(c.clone())], (400, 400));
+        let [x0, y0, x1, y1] = changed(&i).unwrap();
+        let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
+        assert!((120..=160).contains(&h) && (8..=30).contains(&w), "{w} x {h}");
+        assert_eq!(i.pixel((x0 + x1) / 2, (y0 + y1) / 2), [255; 3]);
+        assert!(((x0 + x1) as i32 / 2 - 200).abs() < 4, "in the middle");
+        // Heavier letters and an outline only add.
+        let [a0, _, a1, _] = changed(&picture(&[shown(Caption { weight: 1.0, ..c.clone() })], (400, 400))).unwrap();
+        assert!(a1 - a0 > x1 - x0 + 4);
+        let [b0, _, b1, _] = changed(&picture(&[shown(Caption { outline: 0.05, ..c })], (400, 400))).unwrap();
+        assert!((b1 - b0) as i32 - (x1 - x0) as i32 >= 18, "10 pixels on both sides");
+        // An O has a hole.
+        let i = picture(&[shown(Caption { weight: 0.0, outline: 0.0, size: 0.5, ..text("O") })], (400, 400));
+        let [x0, y0, x1, y1] = changed(&i).unwrap();
+        assert_eq!(i.pixel((x0 + x1) / 2, (y0 + y1) / 2), [GREY; 3]);
+    }
+
+    #[test]
+    fn places_alignment_and_lines() {
+        let at = |c: Caption| changed(&picture(&[shown(c)], (800, 400))).unwrap();
+        let base = Caption { outline: 0.0, size: 0.08, ..text("Hello") };
+        let left = at(Caption { align: Align::Left, position: [0.25, 0.5], ..base.clone() });
+        let right = at(Caption { align: Align::Right, position: [0.25, 0.5], ..base.clone() });
+        assert!((195..=208).contains(&left[0]) && (192..=205).contains(&right[2]), "{left:?} {right:?}");
+        // Words go to the next line, and stay in the picture at its edge.
+        let long =
+            Caption { text: "one two three four five six seven".into(), width: 0.3, position: [0.5, 0.95], ..base };
+        let b = at(long.clone());
+        assert!(b[2] - b[0] <= 240 && b[3] - b[1] > 60 && b[3] < 400, "{b:?}");
+        // One word that is too long is broken inside.
+        let b = at(Caption { text: "Donaudampfschifffahrtsgesellschaft".into(), ..long });
+        assert!(b[2] - b[0] <= 245, "{b:?}");
+    }
+
+    #[test]
+    fn letters_appear_one_by_one_without_moving() {
+        let c = Caption { outline: 0.0, ..text("abcdefgh") };
+        let part = |letters: f32| changed(&picture(&[Shown { letters, ..shown(c.clone()) }], (800, 200)));
+        assert_eq!(part(0.0), None);
+        let (half, all) = (part(0.5).unwrap(), part(1.0).unwrap());
+        assert!(half[0] == all[0] && half[2] < all[2] - 40, "{half:?} {all:?}");
+    }
+
+    #[test]
+    fn d6_any_text_at_any_size() {
+        let long = "word ".repeat(300);
+        let texts = [
+            "",
+            " ",
+            "\n\n",
+            "\u{e9}\u{df}\u{f1} \u{3b1}\u{3b2}\u{3b3} \u{416}\u{434}",
+            "\u{1f600} \u{2764}\u{fe0f}",
+            "\u{0c26}\u{0c42}\u{0c15}\u{0c41}",
+            "e\u{301}\u{302}\u{303}",
+            "\u{0}\u{7}\u{1b}[0m\r\t",
+            "\u{202e}abc",
+            "\u{5d0}\u{5d1} \u{645}\u{631}",
+            "\u{10ffff}\u{e000}",
+            "\u{200d}\u{200d}",
+            &long,
+        ];
+        let sizes = [(1, 1), (1, 40), (64, 3), (320, 180)];
+        for t in texts {
+            for size in sizes {
+                for (letter, zoom, shift) in [(0.005, 1.0, 0.0), (0.1, 0.7, 0.5), (1.0, 1.3, -2.0)] {
+                    for x in [-2.0, 0.5, 3.0] {
+                        let c = Caption { size: letter, plate: 0.5, position: [x, 0.5], ..text(t) };
+                        let s = Shown { zoom, shift, ..shown(c) };
+                        // Writing outside of the picture would panic.
+                        let i = picture(&[s], size);
+                        assert_eq!(i.rgb.len() as u32, size.0 * size.1 * 3);
+                    }
+                }
+            }
+        }
+        let seen = |t: &str| changed(&picture(&[shown(text(t))], (320, 180))).is_some();
+        assert!(seen("\u{e9}") && seen("\u{416}") && seen("\u{3b1}") && seen("\u{1f600}"));
+        assert!(seen("\u{10ffff}"), "a box for a letter that no font has");
+        assert!(!seen("") && !seen(" ") && !seen("\u{7}"));
+        // An accent that is written on its own joins its letter.
+        let mark = |t: &str| picture(&[shown(text(t))], (320, 180));
+        assert!(mark("e\u{301}") == mark("\u{e9}"));
+    }
+
+    #[test]
+    fn fonts_have_their_names() {
+        let names = font_names();
+        assert_eq!(names[..2], ["sans", "mono"]);
+        let with = |f: &str| picture(&[shown(Caption { font: f.into(), ..text("Film") })], (320, 180));
+        assert!(with("sans") != with("mono"));
+        assert!(with("sans") == with("no such font"));
     }
 }

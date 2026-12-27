@@ -580,6 +580,8 @@ impl Parser {
             self.parse_caption(line, &mut args)?;
         } else if self.peek().is_some_and(|t| !matches!(t, Token::LBrace | Token::RBrace | Token::Semicolon))
             && self.line_at(self.pos) == line
+            // `empty` stands alone; another word may follow on its line.
+            && !(word == "empty" && matches!(self.peek(), Some(Token::Ident(_))))
         {
             args.push(self.parse_arg()?);
             while self.peek() == Some(&Token::Comma) {

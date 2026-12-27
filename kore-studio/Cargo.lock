@@ -2156,10 +2156,15 @@ name = "studio-render"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "epaint_default_fonts",
+ "harfrust",
+ "killer-vm",
  "log",
  "png",
  "pollster",
+ "skrifa",
  "studio-core",
+ "studio-killer",
  "wgpu",
 ]
 

@@ -321,3 +321,37 @@ fn effects_of_the_battle_match_the_original_scene() {
         assert_eq!(frame.visible_triangles(), c.2, "t = {t}");
     }
 }
+
+#[test]
+fn a_stage_script_brings_its_film() {
+    let file = std::env::temp_dir().join(format!("kore-stage-film-{}.killer", std::process::id()));
+    let text = "let studio = Studio()
+let box = studio.object(\"Box\", shape = \"cube\")
+let paint = studio.material(\"Paint\")
+let eye = studio.stage_camera(\"Eye\", at = [0, 1, 5])
+clip \"Go\" { track position of box { key 0, [0, 0, 0]  key 2, [4, 0, 0] }  track roughness of material paint { key 0, 1 } }
+shot \"One\" { duration 2  camera eye  play \"Go\"  caption \"Hello\"
+  effect \"Dust\", debris = 4, of = box, start = 0.5 }
+movie { card \"title\", \"FILM\"  shot \"One\" }";
+    std::fs::write(&file, text).unwrap();
+    let mut p = studio_core::testkit::sample_project("into");
+    // Twice: the second film goes after the first, under other names.
+    for round in 1..=2 {
+        let i = studio_import::import_file(&p, &file).unwrap();
+        assert_eq!((i.report.shots, i.report.clips, i.report.keys), (2, 1, 3), "{}", i.report);
+        i.command.apply(&mut p).unwrap();
+        assert_eq!(p.timeline().cuts.len(), 2 * round);
+        assert_eq!(p.settings().frames, 180 * round as u32);
+    }
+    let _ = std::fs::remove_file(&file);
+    let names: Vec<&str> = p.timeline().cuts.iter().map(|c| c.shot.as_str()).collect();
+    assert_eq!(names, ["Title card", "One", "Title card 2", "One 2"]);
+    let f = studio_killer::film::frame_at(&p, 6.0 + 4.0 + 1.0);
+    let boxes: Vec<f32> =
+        f.first.scene().iter().filter(|(_, n)| n.name == "Box").map(|(_, n)| n.transform.translation.x).collect();
+    assert_eq!(boxes, [0.0, 2.0], "only the second one moves in the second film");
+    assert!(f.first.scene().find_by_name("Dust").is_some());
+    assert_eq!(f.captions[0].caption.text, "Hello");
+    let text = studio_killer::to_killer(&p);
+    assert_eq!(killer_vm::run_killer_stage(&text).unwrap().to_killer(), text);
+}
