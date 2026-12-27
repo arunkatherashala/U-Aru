@@ -1,0 +1,15 @@
+[package]
+name = "killer-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "ClickNMix Studio application (one-button movie demo)"
+
+[[bin]]
+name = "clicknmix-studio"
+path = "src/main.rs"
+
+[dependencies]
+killer-core = { path = "../killer-core" }
+killer-render = { path = "../killer-render" }
+killer-vm = { path = "../killer-vm" }
