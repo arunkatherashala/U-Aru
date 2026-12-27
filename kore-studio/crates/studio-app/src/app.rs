@@ -2,6 +2,7 @@
 
 use crate::editor::Editor;
 use crate::panels::{self, ScriptPanel, Tab};
+use crate::rig_panel::RigPanel;
 use crate::theme::{self, ERROR, MUTED};
 use crate::timeline::TimelinePanel;
 use crate::viewport::Viewport;
@@ -42,6 +43,7 @@ pub struct StudioApp {
     pub editor: Editor,
     viewport: Viewport,
     script: ScriptPanel,
+    rig: RigPanel,
     timeline: TimelinePanel,
     tab: Tab,
     filter: String,
@@ -87,6 +89,7 @@ impl StudioApp {
             editor,
             viewport: Viewport::default(),
             script: ScriptPanel::default(),
+            rig: RigPanel::default(),
             timeline: TimelinePanel::with_curves(options.curves),
             tab: if options.script_tab { Tab::Script } else { Tab::Timeline },
             filter: String::new(),
@@ -457,6 +460,7 @@ impl StudioApp {
             panels::outliner(ui, &mut self.editor, &mut self.filter);
         });
         egui::Panel::right("inspector").resizable(true).default_size(290.0).show(ui, |ui| {
+            self.rig.show(ui, &mut self.editor);
             panels::inspector(ui, &mut self.editor);
         });
         egui::Panel::top("tools").show(ui, |ui| self.tool_bar(ui));
@@ -904,5 +908,81 @@ mod tests {
         e.delete_selected();
         assert!(!e.project().scene().contains(hero), "{}", e.message.as_ref().unwrap().text);
         w.frame(Vec::new());
+    }
+
+    #[test]
+    fn r14_a_character_is_posed_keyed_and_walks() {
+        use studio_core::animation::{keys_clip, on_node};
+        use studio_core::glam::{Quat, Vec3};
+        use studio_core::timeline::Property;
+        use studio_core::{NodeId, Transform};
+        let mut w = Window::new("rig");
+        crate::rig_panel::add_biped(&mut w.app.editor);
+        w.frame(Vec::new());
+        let rig = w.app.editor.project().rigs()["Walker"].clone();
+        let node = |name: &str| NodeId(rig.bones[rig.bone(name).unwrap()].node);
+        let head = node("Head");
+
+        // Click on a bone in the picture.
+        let picture = w.app.viewport.last_picture.unwrap();
+        let view = w.app.editor.view(picture.width() / picture.height());
+        let m = w.app.editor.posed().scene().world(head);
+        let uv = view.project(m.transform_point3(Vec3::Y * 0.06)).unwrap();
+        let at = picture.min + egui::vec2(uv.x * picture.width(), uv.y * picture.height());
+        w.app.editor.select(None, false);
+        w.pointer(at, None);
+        w.pointer(at, Some(true));
+        w.pointer(at, Some(false));
+        assert_eq!(w.app.editor.selection, [head]);
+
+        // Turn it; one undo brings it back.
+        let turn = |w: &Window, n: NodeId| w.app.editor.posed().scene().get(n).unwrap().transform.rotation;
+        let before = turn(&w, head);
+        w.app.editor.set_euler(head, Vec3::new(0.0, 40.0, 0.0), 7);
+        w.app.editor.end_drag();
+        assert!(turn(&w, head).angle_between(before) > 0.6);
+        w.press(Key::Z, Modifiers::COMMAND);
+        assert_eq!(turn(&w, head), before);
+
+        // The foot follows its target only as far as the blend says.
+        let k = rig.ik("Foot.L").unwrap().clone();
+        let to = Transform::at(Vec3::new(0.1, 0.4, 0.2));
+        w.app.editor.edit_transforms("Move", &[(NodeId(k.target), to)], &[Property::Position], 8);
+        w.frame(Vec::new());
+        let height = |w: &Window| w.app.editor.posed().scene().world(node("Foot.L")).w_axis.y;
+        assert!((height(&w) - 0.4).abs() < 1e-3);
+        w.app.rig.set_blend(&mut w.app.editor, 0, 0.0);
+        w.frame(Vec::new());
+        assert!((height(&w) - 0.075).abs() < 1e-3, "{}", height(&w));
+        w.press(Key::Z, Modifiers::COMMAND);
+        assert!((height(&w) - 0.4).abs() < 1e-3);
+
+        // A pose as keys at one second.
+        w.app.editor.need_a_shot();
+        w.app.editor.scrub(1.0);
+        w.app.rig.pose = "Guard".into();
+        w.app.rig.take_pose(&mut w.app.editor, &rig, true);
+        let shot = w.app.editor.here().unwrap().name;
+        let keys = &w.app.editor.project().timeline().clips[&keys_clip(&shot)];
+        let arm = node("Forearm.L");
+        assert_eq!(keys.tracks[&on_node(arm, Property::Rotation)][0].time, 1.0);
+        assert!(turn(&w, arm).angle_between(Quat::IDENTITY) > 1.7);
+        w.press(Key::Z, Modifiers::COMMAND);
+        assert!(turn(&w, arm).angle_between(Quat::IDENTITY) < 1e-3);
+
+        // A walk that plays in the shot.
+        w.app.rig.kind = "walk".into();
+        w.app.rig.make_cycle(&mut w.app.editor, &rig);
+        w.frame(Vec::new());
+        assert!(w.app.editor.project().timeline().clips.contains_key("Walker walk"));
+        let first = turn(&w, node("Thigh.L"));
+        w.app.editor.scrub(1.4);
+        w.frame(Vec::new());
+        assert!(turn(&w, node("Thigh.L")).angle_between(first) > 0.1);
+        // The panels also draw with a target and the body chosen.
+        for n in [k.target, *rig.skins.keys().next().unwrap()] {
+            w.app.editor.select(Some(NodeId(n)), false);
+            w.frame(Vec::new());
+        }
     }
 }

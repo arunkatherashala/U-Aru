@@ -8,6 +8,7 @@ pub mod editor;
 pub mod handles;
 pub mod log_file;
 mod panels;
+mod rig_panel;
 mod theme;
 mod timeline;
 mod viewport;
