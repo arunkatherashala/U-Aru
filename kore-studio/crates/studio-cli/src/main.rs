@@ -362,7 +362,11 @@ fn open_script(path: &Path) -> Result<(Project, String), Error> {
     let k = KillerScene::open(path)?;
     let stage = &k.plan.stage;
     if k.plan.segments.is_empty() && !stage.timeline.is_empty() {
-        let p = studio_killer::build(stage, Default::default()).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut p = studio_killer::build(stage, Default::default()).map_err(|e| format!("{}: {e}", path.display()))?;
+        // Simulations the script asks for have no keys yet: run them once, as `new --from` does.
+        for baked in studio_world::bake_missing(&p)? {
+            baked.command().apply(&mut p)?;
+        }
         let report = format!("{} nodes, {} shots", p.scene().len(), p.timeline().cuts.len());
         return Ok((p, report));
     }

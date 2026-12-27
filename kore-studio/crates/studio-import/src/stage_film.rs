@@ -9,7 +9,13 @@ use studio_core::{Command, Project};
 
 /// Adds the world of the script to the project's. `clips` leads from the clip
 /// names of the script to those of the project.
-pub(crate) fn add_world(b: &mut Builder, stage: &StageDef, project: &Project, ids: &Ids, clips: &BTreeMap<String, String>) {
+pub(crate) fn add_world(
+    b: &mut Builder,
+    stage: &StageDef,
+    project: &Project,
+    ids: &Ids,
+    clips: &BTreeMap<String, String>,
+) {
     let node = |id: u64| ids.nodes.get(&id).map_or(id, |n| n.0);
     if stage.world.is_empty() {
         return;

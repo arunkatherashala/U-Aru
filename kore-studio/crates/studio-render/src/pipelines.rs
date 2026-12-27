@@ -34,7 +34,9 @@ const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array!
     7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Float32x4];
 
 /// One module, so that all passes share the same functions.
-const SHADER: &str = concat!(include_str!("shader.wgsl"), include_str!("lights.wgsl"),
+const SHADER: &str = concat!(
+    include_str!("shader.wgsl"),
+    include_str!("lights.wgsl"),
     include_str!("film.wgsl"),
     include_str!("atmosphere.wgsl")
 );

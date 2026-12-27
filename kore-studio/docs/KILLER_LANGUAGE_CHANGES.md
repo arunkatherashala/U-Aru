@@ -126,7 +126,7 @@ so a merge with other language branches touches `lib.rs` only at the points belo
   where every script failed before, and inside it. Variables named `sound`, `audio`, `mix`, `gain`, ... still work.
 - **Limit:** files are given as `folder/name.wav`; paths that leave the project folder are refused.
 
-## 7. Colour names and material presets are files
+## 8. Colour names and material presets are files
 
 - **What:** `killer/libs/colors.killer` (`studio.color("name", [r, g, b])`) and `killer/libs/materials.killer`
   (`studio.surface_preset("name", roughness = ..., ...)`), read at run time like the other content files. New colours
@@ -138,7 +138,7 @@ so a merge with other language branches touches `lib.rs` only at the points belo
 - **Removed from killer-core:** `Material::preset` (now `killer_vm::content::surface`). `Cloth::to_node` takes the
   surface instead of a colour.
 
-## 8. Effects of shots, captions, cards, empty shots
+## 9. Effects of shots, captions, cards, empty shots
 
 - **What:** in a `shot`: `effect "name", ...` (the settings of `studio.effect`; `start` counts from the start of the
   shot), `caption text at time for seconds { ... }` and `empty` (the objects of the scene are hidden). Settings of a
@@ -156,7 +156,7 @@ so a merge with other language branches touches `lib.rs` only at the points belo
   cards are written back as plain settings, so a later change of a library file does not change a saved film.
   Unlike elsewhere, an unknown colour name in a caption is an error.
 
-## 7. Rigs: bones, IK, weights, poses and cycles
+## 10. Rigs: bones, IK, weights, poses and cycles
 
 - **What:** blocks `rig "name" { root, bone, ik, body, weights, pose }` and `cycle "name" { rig "..." kind "walk" stride 1.1 }`,
   the line `pose time, "Rig", "Pose", curve` inside a clip, `studio.rig_node("Rig", "bone or IK chain")`, and meshes with
@@ -171,7 +171,7 @@ so a merge with other language branches touches `lib.rs` only at the points belo
 - **Compatibility:** the words have a meaning only inside such blocks and in `rig "x"` / `cycle "x"` at the start of a
   line, where every script failed before. Variables named `rig`, `bone`, `pose`, ... still work.
 
-## 7. Lamps, lenses, exposure and the film look
+## 11. Lamps, lenses, exposure and the film look
 
 - **What:** `light(kind = "sun" | "point" | "spot" | "area", lumens = , lux = , kelvin = , range = , cone = , soft = ,
   size = [w, h], cascades = )`; `stage_camera(lens = mm, sensor = mm, fstop = , focus = metres or [x, y, z], shutter = ,
@@ -182,7 +182,7 @@ so a merge with other language branches touches `lib.rs` only at the points belo
 - **Compatibility:** only new named settings, all left out of written text at their default. `intensity` lights are
   unchanged; `lumens` / `lux` switch a light to physical units. `StageLight::point` became `StageLight::kind`.
 
-## 8. Particle recipes: `emitter`
+## 12. Particle recipes: `emitter`
 
 - **What:** `studio.emitter("recipe", "layer", rate = , burst = , from = , life = , size = [...], color = [...], ...)`
   adds a layer to a recipe; `studio.effect("Fire", emitter = "recipe", at = , start = , for = , seed = , scale = ,
@@ -192,7 +192,7 @@ so a merge with other language branches touches `lib.rs` only at the points belo
   start.
 - **Tests:** `particles::tests`, `emitter::tests`.
 - **Compatibility:** new method and new setting only; `particles = "preset"` effects are unchanged.
-## 7. World, bodies and simulations
+## 13. World, bodies and simulations
 
 - **What:** blocks `world { terrain, sky, scatter, prop, weather }`, `body node { ... }`, `constraint "name" { between a, b
   ball | hinge }` and `simulate "clip" { ... }` (module `killer-vm/src/world.rs`, with an example at its top; model and
@@ -206,7 +206,7 @@ so a merge with other language branches touches `lib.rs` only at the points belo
   `simulate "x"`), where every script failed before, and inside these blocks. Variables with these names still work.
   A script with only a world is now accepted.
 
-## 8. Shape `piece`
+## 14. Shape `piece`
 
 - **What:** `studio.object("Piece " + i, shape = "piece", size = [8, 2.6, 0.45], pieces = 60, seed = 5, piece = i)` is one
   convex piece of a box broken into `pieces`, at its place in the box. A loop over `piece` gives the whole box.

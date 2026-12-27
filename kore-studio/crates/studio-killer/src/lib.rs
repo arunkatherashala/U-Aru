@@ -179,7 +179,8 @@ pub fn build(stage: &StageDef, mut stored: BTreeMap<u64, MeshData>) -> Result<Pr
         settings,
         stage.timeline.clone(),
     )?;
-    Ok(p.with_rigs(stage.rigs.iter().map(|(name, r)| (name.clone(), Arc::new(r.clone()))).collect())?.with_world(stage.world.clone())?)
+    Ok(p.with_rigs(stage.rigs.iter().map(|(name, r)| (name.clone(), Arc::new(r.clone()))).collect())?
+        .with_world(stage.world.clone())?)
 }
 
 /// Triangles of a mesh with the shape `"capsules"`.

@@ -249,7 +249,11 @@ fn with_nodes(
     s.timeline.effects.clear();
     for id in ids {
         let camera = matches!(p.scene().get(studio_core::NodeId(id)).unwrap().kind, NodeKind::Camera(_));
-        let kind = if camera { StageKind::Camera { fov: 40.0, near: 0.1, lens: Default::default() } } else { StageKind::Group };
+        let kind = if camera {
+            StageKind::Camera { fov: 40.0, near: 0.1, lens: Default::default() }
+        } else {
+            StageKind::Group
+        };
         let (position, rotation, scale) = ([0.0; 3], [0.0, 0.0, 0.0, 1.0], [1.0; 3]);
         s.nodes.push(StageNode { id, name: "n".into(), parent: None, position, rotation, scale, visible: true, kind });
     }

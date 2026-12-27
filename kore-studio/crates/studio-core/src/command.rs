@@ -346,7 +346,10 @@ impl Command {
             | (SetClipSeconds { clip: a, .. }, SetClipSeconds { clip: b, .. }) => a == b,
             (PutKeys { clip: a, track: s, .. }, PutKeys { clip: b, track: t, .. }) => a == b && s == t,
             (PutRecipe { name: a, .. }, PutRecipe { name: b, .. }) => a == b,
-            (SetCuts(_), SetCuts(_)) | (SetEffects(_), SetEffects(_)) | (SetAudio(_), SetAudio(_)) | (SetWorld(_), SetWorld(_)) => true,
+            (SetCuts(_), SetCuts(_))
+            | (SetEffects(_), SetEffects(_))
+            | (SetAudio(_), SetAudio(_))
+            | (SetWorld(_), SetWorld(_)) => true,
             (Batch(a), Batch(b)) => {
                 // An inverse batch is reversed, so compare as sets.
                 a.len() == b.len() && a.iter().all(|x| b.iter().any(|y| x.same_target(y)))
