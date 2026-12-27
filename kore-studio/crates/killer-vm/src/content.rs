@@ -322,6 +322,11 @@ pub fn emitter(preset: &str) -> Result<&'static Emitter> {
     })
 }
 
+/// Names of the particle presets, in the order of their file.
+pub fn preset_names() -> Result<Vec<&'static str>> {
+    Ok(presets()?.iter().map(|e| e.preset.as_str()).collect())
+}
+
 /// The effect `t` seconds after its start.
 pub fn effect_node(preset: &str, seed: u64, t: f32, origin: Vec3) -> Result<Node> {
     Ok(build_vfx_node(emitter(preset)?, seed, t, origin))

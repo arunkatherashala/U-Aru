@@ -8,6 +8,13 @@ use killer_core::timeline::{
 };
 use std::sync::Arc;
 
+/// Shapes for tests. Those of the app are in `killer/libs/primitives.killer`.
+impl Primitive {
+    pub const DEFAULT_CUBE: Primitive = Primitive::Cube { size: 1.0 };
+    pub const DEFAULT_SPHERE: Primitive = Primitive::Sphere { radius: 0.5, segments: 48, rings: 24 };
+    pub const DEFAULT_PLANE: Primitive = Primitive::Plane { size: 10.0, subdivisions: 1 };
+}
+
 /// SplitMix64.
 pub struct Rng(u64);
 

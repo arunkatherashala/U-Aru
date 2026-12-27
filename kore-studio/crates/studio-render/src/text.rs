@@ -332,10 +332,8 @@ fn break_lines(clusters: Vec<Cluster>, limit: f32, lines: &mut Vec<Vec<Cluster>>
 
 // ------------------------------------------------------------ pixels
 
-/// The part of the picture a caption may cover, with room for its movement.
+/// Size of the part of the picture a caption may cover, with room for its movement.
 struct Window {
-    x: i32,
-    y: i32,
     width: usize,
     height: usize,
 }
@@ -372,7 +370,7 @@ fn draw(l: &Layout, s: &Shown, em: f32, letters: usize, picture: (u32, u32)) -> 
     if right <= left || bottom <= top || (l.glyphs.is_empty() && c.plate == 0.0) {
         return ((0, 0), empty);
     }
-    let window = Window { x: left, y: top, width: (right - left) as usize, height: (bottom - top) as usize };
+    let window = Window { width: (right - left) as usize, height: (bottom - top) as usize };
 
     let mut lines = Lines { rows: vec![Vec::new(); window.height * STEPS], ..Lines::default() };
     let origin = (x - left as f32, y - top as f32 + ASCENT * em);

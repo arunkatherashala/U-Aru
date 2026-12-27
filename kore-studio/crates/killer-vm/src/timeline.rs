@@ -680,23 +680,33 @@ fn write_caption(o: &mut String, c: &Caption) {
     let _ = writeln!(o, " {{\n    {}\n  }}", lines.join("\n    "));
 }
 
+/// The tracks of a clip as they are written inside its block.
+pub fn tracks_text(c: &Clip) -> String {
+    let mut o = String::new();
+    write_tracks(&mut o, c);
+    o
+}
+
+fn write_tracks(o: &mut String, c: &Clip) {
+    for (id, keys) in &c.tracks {
+        let (kind, of) = match id.target {
+            Target::Node(n) => ("", n),
+            Target::Material(m) => ("material ", m),
+        };
+        let _ = writeln!(o, "  track {} of {kind}{of} {{", id.property.name());
+        for k in keys {
+            let _ = writeln!(o, "    key {}, {}{}", number(k.time), values(id.property, &k.value), ease_text(k.ease));
+        }
+        o.push_str("  }\n");
+    }
+}
+
 /// Text that runs to an equal timeline. Settings at their default are left out.
 pub(crate) fn write(o: &mut String, t: &Timeline) {
     crate::stage::section(o, "Clips", t.clips.is_empty());
     for (name, c) in &t.clips {
         let _ = writeln!(o, "clip {} {{\n  duration {}", quoted(name), number(c.seconds));
-        for (id, keys) in &c.tracks {
-            let (kind, of) = match id.target {
-                Target::Node(n) => ("", n),
-                Target::Material(m) => ("material ", m),
-            };
-            let _ = writeln!(o, "  track {} of {kind}{of} {{", id.property.name());
-            for k in keys {
-                let _ =
-                    writeln!(o, "    key {}, {}{}", number(k.time), values(id.property, &k.value), ease_text(k.ease));
-            }
-            o.push_str("  }\n");
-        }
+        write_tracks(o, c);
         o.push_str("}\n");
     }
     crate::stage::section(o, "Shots", t.shots.is_empty());

@@ -59,7 +59,7 @@ pub fn frame_at(project: &Project, t: f32) -> Frame {
     let timeline = project.timeline();
     let moment = timeline.locate(t);
     // Effects of the film, then those of the shot, which count from its start.
-    let mut add = |p: &mut Project, at: Option<(usize, f32)>| {
+    let add = |p: &mut Project, at: Option<(usize, f32)>| {
         add_effects(p, &timeline.effects, t);
         let shot = at.and_then(|(cut, local)| Some((timeline.shots.get(&timeline.cuts.get(cut)?.shot)?, local)));
         if let Some((shot, local)) = shot {
@@ -89,6 +89,11 @@ fn add_effects(p: &mut Project, effects: &[Effect], t: f32) {
             show(p, e, &node);
         }
     }
+}
+
+/// A surface of `killer/libs/materials.killer` in a colour.
+pub fn surface(preset: &str, name: &str, c: [f32; 3]) -> Result<Material, killer_vm::ScriptError> {
+    killer_vm::content::surface(preset, killer_color(c)).map(|m| painted(name, &m))
 }
 
 /// Surface of simulated cloth, from `killer/libs/materials.killer`.

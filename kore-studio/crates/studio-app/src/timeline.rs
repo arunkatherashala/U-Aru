@@ -1,12 +1,13 @@
 //! Timeline: transport, shot strip, dope sheet and curve editor.
 
 use crate::editor::{Editor, Here, KeySelection};
+use crate::shot_edit::{self, BarPart, Item};
 use crate::theme::{ACCENT, AXES, MUTED};
 use eframe::egui::{self, Align2, Color32, DragValue, FontId, Pos2, Rect, RichText, Sense, Stroke};
 use std::sync::Arc;
 use studio_core::animation::{self, moved_time, on_material, on_node};
 use studio_core::glam::Quat;
-use studio_core::timeline::{self, Cut, Ease, Key, Play, Property, Shot, Target, Timeline, TrackId, EASES};
+use studio_core::timeline::{self, Ease, Key, Play, Property, Shot, Target, Timeline, TrackId, EASES};
 use studio_core::{Command, NodeId, NodeKind, Transform};
 
 const LABELS: f32 = 230.0;
@@ -55,6 +56,14 @@ enum Drag {
         shot: Shot,
         from: Pos2,
     },
+    /// Start, end or all of a layer, effect or caption.
+    Bar {
+        base: Arc<Timeline>,
+        name: String,
+        item: Item,
+        part: BarPart,
+        from: Pos2,
+    },
 }
 
 /// Vertical scale of the curve editor.
@@ -81,6 +90,8 @@ enum Row {
     /// A clip of the shot, with the tracks below it.
     Play(usize),
     Track(usize, TrackId),
+    /// An effect or a caption.
+    Item(Item),
 }
 
 /// A key as drawn, for finding it under the pointer.
@@ -102,6 +113,8 @@ pub struct TimelinePanel {
     left: f32,
     span: f32,
     drag: Option<Drag>,
+    /// Length of the film when a drag began: the view must not change under the pointer.
+    held: f32,
     /// Counts drags, so that each one is its own undo step.
     drags: u64,
     curve_scale: Option<CurveScale>,
@@ -110,6 +123,7 @@ pub struct TimelinePanel {
     pub(crate) shots: Vec<Rect>,
     pub(crate) marks: Vec<Mark>,
     pub(crate) points: Vec<Mark>,
+    pub(crate) bars: Vec<(Item, Rect)>,
 }
 
 /// Film seconds to pixels.
@@ -178,7 +192,12 @@ impl TimelinePanel {
         let film = e.film_seconds().max(1e-3);
         let lanes =
             Rect::from_min_max(egui::pos2(area.left() + LABELS, area.top()), area.max).shrink2(egui::vec2(10.0, 0.0));
-        let span = if self.span > 0.0 { self.span } else { film };
+        let span = match (self.span > 0.0, &self.drag) {
+            (true, _) => self.span,
+            (_, Some(_)) => self.held,
+            _ => film,
+        };
+        self.held = span;
         let left = if self.span > 0.0 { self.left } else { 0.0 };
         let scale = Scale { x: lanes.left(), left, per_second: lanes.width() / span };
         self.zoom(ui, area, scale, film);
@@ -241,6 +260,8 @@ impl TimelinePanel {
                 e.key_selection();
             }
             self.key_tools(ui, e);
+            ui.toggle_value(&mut e.snap_frames, "Snap to frames")
+                .on_hover_text("Playhead, keys and bars go to whole frames");
             ui.separator();
             ui.selectable_value(&mut self.curves, false, "Keys");
             ui.selectable_value(&mut self.curves, true, "Curves");
@@ -268,6 +289,9 @@ impl TimelinePanel {
                     }
                 }
             });
+            if ui.button("To frames").on_hover_text("Move the chosen keys to the nearest frames").clicked() {
+                e.snap_keys();
+            }
             if ui.button("Delete").on_hover_text(format!("Delete {n} keys (Del)")).clicked() {
                 e.delete_keys();
             }
@@ -320,13 +344,13 @@ impl TimelinePanel {
             for (text, to) in [("Move earlier", here.cut.checked_sub(1)), ("Move later", Some(here.cut + 1))] {
                 let to = to.filter(|t| *t < e.project().timeline().cuts.len());
                 if ui.add_enabled(to.is_some(), egui::Button::new(text)).clicked() {
-                    let mut cuts = e.project().timeline().cuts.clone();
-                    cuts.swap(here.cut, to.unwrap_or(here.cut));
-                    // Nothing comes before the first shot.
-                    cuts[0] = Cut { dissolve: 0.0, ..cuts[0].clone() };
-                    e.run("Move shot", Command::SetCuts(cuts));
+                    e.move_shot(here.cut, to.unwrap_or(here.cut));
                     ui.close();
                 }
+            }
+            if ui.button("Duplicate").clicked() {
+                e.duplicate_shot(here.cut);
+                ui.close();
             }
             if ui.button("Remove from the film").clicked() {
                 e.remove_shot(here.cut);
@@ -459,15 +483,23 @@ impl TimelinePanel {
             if let Some(from) = end.interact_pointer_pos().filter(|_| end.drag_started()) {
                 self.begin(Drag::ShotEnd { name: c.shot.clone(), shot: shot.clone(), from });
             }
-            if response.on_hover_text(format!("{}\n{:.2} s", c.shot, shot.seconds)).clicked() {
+            if response
+                .on_hover_text(format!(
+                    "{}\n{:.2} s\nDrag its end; with Shift everything in it is stretched",
+                    c.shot, shot.seconds
+                ))
+                .clicked()
+            {
                 // Behind the dissolve, where this shot is the one that is seen.
                 e.scrub(starts[i] + c.dissolve);
             }
         }
         if let (Some(Drag::ShotEnd { name, shot, from }), Some(p)) = (self.drag.clone(), pointer(ui)) {
-            let seconds = moved_time(shot.seconds, (p.x - from.x) / scale.per_second, Some(e.fps()));
+            let seconds = moved_time(shot.seconds, (p.x - from.x) / scale.per_second, e.snap_fps());
             let seconds = seconds.max(1.0 / e.fps() as f32);
-            e.put_shot("Shot length", &name, Shot { seconds, ..shot }, self.drag_key());
+            let stretch = ui.input(|i| i.modifiers.shift);
+            let new = if stretch { shot.stretched(seconds) } else { Shot { seconds, ..shot } };
+            e.put_shot(if stretch { "Stretch shot" } else { "Shot length" }, &name, new, self.drag_key());
         }
     }
 
@@ -483,6 +515,19 @@ impl TimelinePanel {
             }
         }
         let mut out = Vec::new();
+        // Text and effects first, as they lie on top; of a selected object only its own effects.
+        if wanted.is_empty() {
+            out.extend((0..shot.captions.len()).rev().map(|i| Row::Item(Item::Caption(i))));
+        }
+        let own =
+            |e: &timeline::Effect| wanted.is_empty() || e.follow.is_some_and(|n| wanted.contains(&Target::Node(n)));
+        let effects = shot.effects.iter().enumerate().filter(|(_, x)| own(x));
+        out.extend(effects.map(|(i, _)| Row::Item(Item::Effect(i))));
+        if let Some(from) = e.here().and_then(|h| e.project().timeline().starts().get(h.cut).copied()) {
+            let here = |x: &timeline::Effect| x.start < from + shot.seconds && x.start + x.seconds > from;
+            let film = e.project().timeline().effects.iter().enumerate();
+            out.extend(film.filter(|(_, x)| own(x) && here(x)).map(|(i, _)| Row::Item(Item::FilmEffect(i))));
+        }
         for (i, p) in shot.plays.iter().enumerate() {
             let Some(c) = e.project().timeline().clips.get(&p.clip) else { continue };
             let tracks: Vec<Row> = c
@@ -493,7 +538,7 @@ impl TimelinePanel {
                 .collect();
             // Of several rounds of one clip the first one shows the keys.
             let again = shot.plays[..i].iter().any(|o| o.clip == p.clip);
-            if !tracks.is_empty() {
+            if !tracks.is_empty() || c.tracks.is_empty() {
                 out.push(Row::Play(i));
                 out.extend(tracks.into_iter().filter(|_| !again));
             }
@@ -503,6 +548,7 @@ impl TimelinePanel {
 
     fn dope_sheet(&mut self, ui: &mut egui::Ui, e: &mut Editor, scale: Scale) {
         self.marks.clear();
+        self.bars.clear();
         let Some(here) = e.here() else { return };
         let timeline = e.project().shared_timeline();
         let Some(shot) = timeline.shots.get(&here.name) else { return };
@@ -510,7 +556,7 @@ impl TimelinePanel {
         let rows = self.rows(e, shot);
         if rows.is_empty() {
             let text = if e.selection.is_empty() {
-                "No keys in this shot."
+                "No keys, effects or captions in this shot."
             } else {
                 "No keys for the selection in this shot."
             };
@@ -524,7 +570,8 @@ impl TimelinePanel {
                 let (rect, r) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW), Sense::click_and_drag());
                 let lanes = Rect::from_x_y_ranges(rect.left() + LABELS..=rect.right(), rect.y_range());
                 match &rows[i] {
-                    Row::Play(p) => play_row(ui, &shot.plays[*p], shot, rect, lanes, scale, start),
+                    Row::Play(p) => self.bar_row(ui, e, &timeline, &here, Item::Layer(*p), rect, lanes, scale, start),
+                    Row::Item(item) => self.bar_row(ui, e, &timeline, &here, *item, rect, lanes, scale, start),
                     Row::Track(p, id) => {
                         self.track_row(ui, e, &timeline, &shot.plays[*p], *id, rect, lanes, scale, start);
                         self.track_input(ui, e, &timeline, &shot.plays[*p], *id, &r, lanes, scale, start);
@@ -534,15 +581,108 @@ impl TimelinePanel {
         });
         if let (Some(Drag::Keys { base, start, speed, from }), Some(p)) = (self.drag.clone(), pointer(ui)) {
             let by = (p.x - from.x) / scale.per_second * speed;
-            match animation::move_keys(&base, &start.clip, &start.keys, by, Some(e.fps())) {
+            let fps = e.snap_fps();
+            match animation::move_keys(&base, &start.clip, &start.keys, by, fps) {
                 Ok(c) => {
                     e.run_merged("Move keys", c, self.drag_key());
-                    let time = |t: f32| moved_time(t, by, Some(e.fps()));
+                    let time = |t: f32| moved_time(t, by, fps);
                     let keys = start.keys.iter().map(|(id, t)| (*id, time(*t))).collect();
                     e.keys = KeySelection { clip: start.clip, keys };
                 }
                 Err(error) => e.fail(error.to_string()),
             }
+        }
+        if let (Some(Drag::Bar { base, name, item, part, from }), Some(p)) = (self.drag.clone(), pointer(ui)) {
+            let Some(shot) = base.shots.get(&name) else { return };
+            let Some(bar) = shot_edit::bar(&base, shot, item) else { return };
+            let new = shot_edit::dragged(bar, part, (p.x - from.x) / scale.per_second, e.snap_fps());
+            let (key, label) = (self.drag_key(), if part == BarPart::All { "Move" } else { "Change length" });
+            match (item, item_effect(&base, shot, item)) {
+                (Item::FilmEffect(i), Some(old)) => {
+                    let mut all = base.effects.clone();
+                    all[i] = timeline::Effect { start: new.0, seconds: new.1, ..old.clone() };
+                    e.run_merged(label, Command::SetEffects(all), key);
+                }
+                _ => e.put_shot(label, &name, shot_edit::with_bar(shot, item, new, part), key),
+            }
+        }
+    }
+
+    /// Name and bar of a layer, an effect or a caption. The bar can be dragged,
+    /// also at its ends.
+    #[allow(clippy::too_many_arguments)]
+    fn bar_row(
+        &mut self,
+        ui: &egui::Ui,
+        e: &mut Editor,
+        t: &Arc<Timeline>,
+        here: &Here,
+        item: Item,
+        rect: Rect,
+        lanes: Rect,
+        scale: Scale,
+        start: f32,
+    ) {
+        let Some(shot) = t.shots.get(&here.name) else { return };
+        let Some((at, length)) = shot_edit::bar(t, shot, item) else { return };
+        let chosen = e.chosen_item() == Some(item);
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, 0.0, Color32::from_gray(if chosen { 56 } else { 40 }));
+        let (label, color) = match item {
+            Item::Layer(i) => {
+                let play = &shot.plays[i];
+                let mut label = play.clip.clone();
+                for (on, text) in [(play.looped, "loop"), (play.add, "added on top")] {
+                    if on {
+                        label += &format!("  ({text})");
+                    }
+                }
+                (label, if play.add { Color32::from_rgb(96, 84, 130) } else { Color32::from_rgb(70, 98, 124) })
+            }
+            Item::Caption(i) => (format!("Text  {}", shot.captions[i].text), Color32::from_rgb(150, 128, 62)),
+            Item::Effect(i) => (format!("Effect  {}", shot.effects[i].name), Color32::from_rgb(150, 78, 60)),
+            Item::FilmEffect(i) => (format!("Effect  {}  (film)", t.effects[i].name), Color32::from_rgb(110, 76, 68)),
+        };
+        let names = p.with_clip_rect(Rect::from_x_y_ranges(rect.left()..=lanes.left() - 6.0, rect.y_range()));
+        let gray = Color32::from_gray(if chosen { 255 } else { 220 });
+        let place = egui::pos2(rect.left() + 6.0, rect.center().y);
+        names.text(place, Align2::LEFT_CENTER, label.replace('\n', " "), FontId::proportional(11.5), gray);
+
+        let zero = if matches!(item, Item::FilmEffect(_)) { 0.0 } else { start };
+        // Only what is seen of it in this shot.
+        let from = (zero + at).max(start);
+        let to = (zero + at + length).min(start + shot.seconds).max(from);
+        let y = rect.top() + 4.0..=rect.bottom() - 4.0;
+        let bar = Rect::from_x_y_ranges(scale.x(from)..=scale.x(to).max(scale.x(from) + 3.0), y);
+        self.bars.push((item, bar));
+        let lane = p.with_clip_rect(lanes);
+        lane.rect_filled(bar, 2.0, color);
+        if chosen {
+            lane.rect_stroke(bar, 2.0, Stroke::new(1.0, ACCENT), egui::StrokeKind::Inside);
+        }
+
+        let id = ui.scope_id().with(("bar", item));
+        let line = ui.interact(rect, id.with("line"), Sense::click());
+        let grip = ui.interact(bar.expand2(egui::vec2(3.0, 3.0)).intersect(lanes), id, Sense::click_and_drag());
+        // Short bars can only be moved; their length is in the panel.
+        let edge = if bar.width() > 18.0 { 6.0 } else { 0.0 };
+        let part = |x: f32| match x {
+            x if x < bar.left() + edge => BarPart::Start,
+            x if x > bar.right() - edge => BarPart::End,
+            _ => BarPart::All,
+        };
+        if let Some(p) = grip.hover_pos().filter(|p| part(p.x) != BarPart::All) {
+            let _ = p;
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        if grip.drag_started() {
+            if let Some(from) = ui.input(|i| i.pointer.press_origin()) {
+                e.choose(Some(item));
+                let part = part(from.x);
+                self.begin(Drag::Bar { base: t.clone(), name: here.name.clone(), item, part, from });
+            }
+        } else if line.clicked() || grip.clicked() {
+            e.choose(Some(item));
         }
     }
 
@@ -622,7 +762,7 @@ impl TimelinePanel {
         let Some(p) = r.interact_pointer_pos() else { return };
         if r.double_clicked() && lanes.contains(p) && near(&self.marks, p).is_none() {
             // A new key on the curve: it does not change the movement yet.
-            let time = moved_time(play.from + (scale.time(p.x) - start - play.at) * play.speed, 0.0, Some(e.fps()));
+            let time = moved_time(play.from + (scale.time(p.x) - start - play.at) * play.speed, 0.0, e.snap_fps());
             let value = t.clips.get(&play.clip).and_then(|c| timeline::sample(id.property, c.tracks.get(&id)?, time));
             if let Some(v) = value {
                 if let Ok(c) = animation::insert_keys(t, &play.clip, time, &[(id, v)], Ease::InOut) {
@@ -657,7 +797,7 @@ impl TimelinePanel {
             let (clip, id) = chosen.or_else(|| {
                 self.rows(e, shot).iter().find_map(|r| match r {
                     Row::Track(p, id) => Some((shot.plays[*p].clip.clone(), *id)),
-                    Row::Play(_) => None,
+                    _ => None,
                 })
             })?;
             let play = shot.plays.iter().find(|p| p.clip == clip)?.clone();
@@ -803,7 +943,7 @@ impl TimelinePanel {
                 v[lane] += scale.value(p.y) - scale.value(from.y);
                 // Small sideways movements of the hand do not change the time.
                 let by = if (p.x - from.x).abs() < 6.0 { 0.0 } else { (p.x - from.x) / view.per_second * speed };
-                let time = if by == 0.0 { key.time } else { moved_time(key.time, by, Some(e.fps())) };
+                let time = if by == 0.0 { key.time } else { moved_time(key.time, by, e.snap_fps()) };
                 (base, clip, id, key, Key { time, value: hidden(id.property, &v), ..key })
             }
             Drag::Handle { base, clip, id, key, next, end, lane, scale, play, shot_start } => {
@@ -849,23 +989,12 @@ fn target_name(e: &Editor, t: Target) -> String {
     name.unwrap_or_default().replace('\n', " ")
 }
 
-fn play_row(ui: &egui::Ui, play: &Play, shot: &Shot, rect: Rect, lanes: Rect, scale: Scale, start: f32) {
-    let p = ui.painter_at(rect);
-    p.rect_filled(rect, 0.0, Color32::from_gray(40));
-    let mut label = play.clip.replace('\n', " ");
-    for (on, text) in [(play.looped, "loop"), (play.add, "added on top")] {
-        if on {
-            label += &format!("  ({text})");
-        }
+fn item_effect<'a>(t: &'a Timeline, shot: &'a Shot, item: Item) -> Option<&'a timeline::Effect> {
+    match item {
+        Item::Effect(i) => shot.effects.get(i),
+        Item::FilmEffect(i) => t.effects.get(i),
+        _ => None,
     }
-    let names = p.with_clip_rect(Rect::from_x_y_ranges(rect.left()..=lanes.left() - 6.0, rect.y_range()));
-    let at = egui::pos2(rect.left() + 6.0, rect.center().y);
-    names.text(at, Align2::LEFT_CENTER, label, FontId::proportional(11.5), Color32::from_gray(220));
-    let from = start + play.at;
-    let to = (from + play.length(shot.seconds)).min(start + shot.seconds);
-    let bar = Rect::from_x_y_ranges(scale.x(from)..=scale.x(to), rect.top() + 6.0..=rect.bottom() - 6.0);
-    let color = if play.add { Color32::from_rgb(96, 84, 130) } else { Color32::from_rgb(70, 98, 124) };
-    p.with_clip_rect(lanes).rect_filled(bar, 2.0, color);
 }
 
 #[cfg(test)]

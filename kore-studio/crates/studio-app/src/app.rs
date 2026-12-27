@@ -1,7 +1,10 @@
 //! Window layout, menus, shortcuts and dialogs.
 
 use crate::editor::Editor;
+use crate::overview::Overview;
 use crate::panels::{self, ScriptPanel, Tab};
+use crate::shot_edit::Item;
+use crate::shot_panel::{self, ShotPanel};
 use crate::theme::{self, ERROR, MUTED};
 use crate::timeline::TimelinePanel;
 use crate::viewport::Viewport;
@@ -10,7 +13,6 @@ use eframe::egui_wgpu::RenderState;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use studio_core::gizmo::Mode;
-use studio_core::{LightKind, Primitive};
 
 /// Command-line options of the app.
 #[derive(Clone, Debug, Default)]
@@ -19,6 +21,12 @@ pub struct Options {
     pub import: Option<PathBuf>,
     pub select: Option<String>,
     pub script_tab: bool,
+    /// Bottom panel with all shots.
+    pub shots_tab: bool,
+    /// Right panel with layers, effects and captions.
+    pub shot_side: bool,
+    /// Opens the n-th caption, or effect when there is none.
+    pub item: Option<usize>,
     pub through_camera: bool,
     /// Playhead at the start, in seconds.
     pub time: Option<f32>,
@@ -42,8 +50,12 @@ pub struct StudioApp {
     pub editor: Editor,
     viewport: Viewport,
     script: ScriptPanel,
-    timeline: TimelinePanel,
-    tab: Tab,
+    pub(crate) timeline: TimelinePanel,
+    pub(crate) overview: Overview,
+    shot: ShotPanel,
+    /// The right panel shows the shot instead of the object.
+    pub(crate) shot_side: bool,
+    pub(crate) tab: Tab,
     filter: String,
     /// Counts loaded projects.
     generation: u64,
@@ -64,6 +76,8 @@ const UNDO: KeyboardShortcut = KeyboardShortcut::new(COMMAND, Key::Z);
 const REDO: KeyboardShortcut = KeyboardShortcut::new(COMMAND, Key::Y);
 const REDO_2: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
 const DUPLICATE: KeyboardShortcut = KeyboardShortcut::new(COMMAND, Key::D);
+const COPY: KeyboardShortcut = KeyboardShortcut::new(COMMAND, Key::C);
+const PASTE: KeyboardShortcut = KeyboardShortcut::new(COMMAND, Key::V);
 const DELETE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::Delete);
 const FRAME: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F);
 
@@ -83,12 +97,27 @@ impl StudioApp {
         editor.through_camera = options.through_camera;
         editor.scrub(options.time.unwrap_or(0.0));
         editor.playing = options.play;
+        if let Some(i) = options.item {
+            editor.choose(Some(Item::Caption(i)));
+            if editor.chosen_item().is_none() {
+                editor.choose(Some(Item::Effect(i)));
+            }
+        }
         StudioApp {
             editor,
             viewport: Viewport::default(),
             script: ScriptPanel::default(),
             timeline: TimelinePanel::with_curves(options.curves),
-            tab: if options.script_tab { Tab::Script } else { Tab::Timeline },
+            overview: Overview::default(),
+            shot: ShotPanel::default(),
+            shot_side: options.shot_side,
+            tab: if options.script_tab {
+                Tab::Script
+            } else if options.shots_tab {
+                Tab::Shots
+            } else {
+                Tab::Timeline
+            },
             filter: String::new(),
             generation: 0,
             asking: None,
@@ -190,11 +219,24 @@ impl StudioApp {
             self.editor.duplicate_selected();
         }
         if pressed(&DELETE) {
-            if self.editor.keys.keys.is_empty() {
-                self.editor.delete_selected();
-            } else {
+            if !self.editor.keys.keys.is_empty() {
                 self.editor.delete_keys();
+            } else if let Some(item) = self.editor.chosen_item() {
+                self.editor.remove_item(item);
+            } else {
+                self.editor.delete_selected();
             }
+        }
+        // The window turns Ctrl+C and Ctrl+V into these events.
+        let (copy, paste) = ctx.input(|i| {
+            let any = |f: fn(&egui::Event) -> bool| i.events.iter().any(f);
+            (any(|e| matches!(e, egui::Event::Copy)), any(|e| matches!(e, egui::Event::Paste(_))))
+        });
+        if copy {
+            self.copy_keys(ctx);
+        }
+        if paste {
+            self.editor.paste_keys();
         }
         if pressed(&FRAME) {
             let selected = !self.editor.selection.is_empty();
@@ -232,6 +274,13 @@ impl StudioApp {
                 (self.editor.camera.yaw, self.editor.camera.pitch) = (yaw.to_radians(), pitch.to_radians());
                 self.editor.through_camera = false;
             }
+        }
+    }
+
+    /// The keys also go to the clipboard, as Killer text.
+    fn copy_keys(&mut self, ctx: &egui::Context) {
+        if let Some(text) = self.editor.copy_keys() {
+            ctx.copy_text(text);
         }
     }
 
@@ -292,29 +341,27 @@ impl StudioApp {
                 if item(ui, any, "Duplicate", Some(&DUPLICATE)) {
                     self.editor.duplicate_selected();
                 }
+                let keys = !self.editor.keys.keys.is_empty();
+                if item(ui, keys, "Copy keys", Some(&COPY)) {
+                    self.copy_keys(&ctx);
+                }
+                let copied = self.editor.clipboard.count();
+                if item(ui, copied > 0, "Paste keys at the playhead", Some(&PASTE)) {
+                    self.editor.paste_keys();
+                }
                 if item(ui, any, "Delete", Some(&DELETE)) {
                     self.editor.delete_selected();
                 }
             });
-            ui.menu_button("Add", |ui| {
-                for p in [Primitive::DEFAULT_CUBE, Primitive::DEFAULT_SPHERE, Primitive::DEFAULT_PLANE] {
-                    if item(ui, true, p.name(), None) {
-                        self.editor.add_primitive(p);
+            ui.menu_button("Add", |ui| match self.editor.library_names() {
+                Ok(all) => {
+                    for name in all {
+                        if item(ui, true, name, None) {
+                            self.editor.add_from_library(name);
+                        }
                     }
                 }
-                ui.separator();
-                if item(ui, true, "Sun", None) {
-                    self.editor.add_light(LightKind::Directional);
-                }
-                if item(ui, true, "Lamp", None) {
-                    self.editor.add_light(LightKind::Point);
-                }
-                if item(ui, true, "Camera from this view", None) {
-                    self.editor.add_camera();
-                }
-                if item(ui, true, "Group", None) {
-                    self.editor.add_group();
-                }
+                Err(e) => drop(ui.colored_label(ERROR, e)),
             });
             ui.menu_button("View", |ui| {
                 if item(ui, true, "Frame selection or all", Some(&FRAME)) {
@@ -442,10 +489,15 @@ impl StudioApp {
         egui::Panel::bottom("bottom").resizable(true).default_size(250.0).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.tab, Tab::Timeline, "Timeline");
+                ui.selectable_value(&mut self.tab, Tab::Shots, "Shots");
                 ui.selectable_value(&mut self.tab, Tab::Script, "Killer script");
             });
             match self.tab {
                 Tab::Timeline => self.timeline.show(ui, &mut self.editor),
+                Tab::Shots => {
+                    let (view, generation) = (&mut self.viewport, self.generation);
+                    self.overview.show(ui, &mut self.editor, view, gpu, generation);
+                }
                 Tab::Script => self.script.show(ui, &mut self.editor, self.generation),
             }
             // Fills the panel, so that it keeps the height the user gave it.
@@ -457,7 +509,12 @@ impl StudioApp {
             panels::outliner(ui, &mut self.editor, &mut self.filter);
         });
         egui::Panel::right("inspector").resizable(true).default_size(290.0).show(ui, |ui| {
-            panels::inspector(ui, &mut self.editor);
+            shot_panel::side_tabs(ui, &mut self.shot_side);
+            if self.shot_side {
+                self.shot.show(ui, &mut self.editor);
+            } else {
+                panels::inspector(ui, &mut self.editor);
+            }
         });
         egui::Panel::top("tools").show(ui, |ui| self.tool_bar(ui));
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
@@ -526,44 +583,70 @@ impl eframe::App for StudioApp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    struct Window {
+    /// The window without a screen; texts it showed last are kept for tests.
+    pub(crate) struct Window {
         ctx: egui::Context,
-        app: StudioApp,
+        pub(crate) app: StudioApp,
         data: PathBuf,
+        texts: Vec<(String, egui::Pos2)>,
+    }
+
+    fn texts(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<(String, egui::Pos2)>) {
+        match shape {
+            egui::Shape::Vec(all) => all.iter().for_each(|s| texts(s, clip, out)),
+            egui::Shape::Text(t) => {
+                let r = t.visual_bounding_rect();
+                if clip.contains(r.center()) {
+                    out.push((t.galley.text().to_string(), r.center()));
+                }
+            }
+            _ => {}
+        }
     }
 
     impl Window {
-        fn new(name: &str) -> Window {
+        pub(crate) fn new(name: &str) -> Window {
             let data = std::env::temp_dir().join(format!("kore-studio-ui-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&data);
             let ctx = egui::Context::default();
             let app = StudioApp::new(&ctx, &data, Options::default());
-            let mut w = Window { ctx, app, data };
+            let mut w = Window { ctx, app, data, texts: Vec::new() };
             (0..3).for_each(|_| w.frame(Vec::new()));
             w
         }
-        fn frame(&mut self, events: Vec<egui::Event>) {
+        pub(crate) fn find(&self, text: &str) -> Option<egui::Pos2> {
+            self.find_all(text).first().copied()
+        }
+        pub(crate) fn find_all(&self, text: &str) -> Vec<egui::Pos2> {
+            self.texts.iter().filter(|(t, _)| t == text).map(|(_, p)| *p).collect()
+        }
+        pub(crate) fn frame(&mut self, events: Vec<egui::Event>) {
             let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
             let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
             let app = &mut self.app;
             let mut out = self.ctx.run_ui(input, |ui| app.draw(ui, None));
             out.textures_delta.clear(); // nothing draws them here
+            self.texts.clear();
+            out.shapes.iter().for_each(|s| texts(&s.shape, s.clip_rect, &mut self.texts));
         }
-        fn press(&mut self, key: Key, modifiers: Modifiers) {
+        pub(crate) fn press(&mut self, key: Key, modifiers: Modifiers) {
             let event = |pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
             self.frame(vec![egui::Event::ModifiersChanged(modifiers), event(true)]);
             self.frame(vec![event(false), egui::Event::ModifiersChanged(Modifiers::NONE)]);
         }
-        fn pointer(&mut self, pos: egui::Pos2, pressed: Option<bool>) {
+        pub(crate) fn pointer(&mut self, pos: egui::Pos2, pressed: Option<bool>) {
+            self.pointer_with(pos, pressed, Modifiers::NONE);
+        }
+        pub(crate) fn pointer_with(&mut self, pos: egui::Pos2, pressed: Option<bool>, modifiers: Modifiers) {
             let mut events = vec![egui::Event::PointerMoved(pos)];
             events.extend(pressed.map(|pressed| egui::Event::PointerButton {
                 pos,
                 button: egui::PointerButton::Primary,
                 pressed,
-                modifiers: Modifiers::NONE,
+                modifiers,
             }));
             self.frame(events);
         }
@@ -653,7 +736,7 @@ mod tests {
     use studio_core::{NodeId, Transform};
 
     impl Window {
-        fn drag(&mut self, from: egui::Pos2, by: egui::Vec2) {
+        pub(crate) fn drag(&mut self, from: egui::Pos2, by: egui::Vec2) {
             self.pointer(from, None);
             self.pointer(from, Some(true));
             for i in 1..=10 {
@@ -845,7 +928,7 @@ mod tests {
     #[test]
     fn c8_the_shot_strip_selects_and_retimes_shots() {
         let (mut w, _) = Window::with_keys("shots");
-        w.app.editor.add_camera();
+        w.app.editor.add_from_library("Camera");
         w.app.editor.add_shot();
         w.frame(Vec::new());
         assert_eq!(w.app.editor.here().unwrap().cut, 1, "the new shot is shown");

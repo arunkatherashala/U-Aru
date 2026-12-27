@@ -1,5 +1,6 @@
 //! 3D viewport: draws the project, moves the camera, picks and drags.
 
+use crate::caption_layer::CaptionLayer;
 use crate::editor::Editor;
 use crate::handles::Handles;
 use crate::theme::{ACCENT, AXES, MUTED};
@@ -34,6 +35,8 @@ struct Gpu {
     /// The coming shot during a dissolve.
     second: Option<Picture>,
     key: Option<Key>,
+    /// Small pictures of the shots, with what they were made from.
+    small: Vec<Option<(Picture, (u64, u64), u32)>>,
 }
 
 impl Picture {
@@ -62,6 +65,9 @@ pub struct Viewport {
     /// Counts drags, so that each one is its own undo step.
     drags: u64,
     pub stats: Stats,
+    captions: CaptionLayer,
+    /// Window frame in which the last small picture was drawn.
+    small_frame: Option<u64>,
     /// Where the picture was drawn last.
     pub(crate) last_picture: Option<Rect>,
 }
@@ -108,6 +114,7 @@ impl Viewport {
             }
         }
         if e.through_camera {
+            self.captions.paint(&painter, picture, &e.film_frame().captions);
             painter.rect_stroke(picture, 0.0, Stroke::new(1.0, ACCENT), StrokeKind::Outside);
         } else {
             draw_markers(&painter, e, &view, picture);
@@ -130,7 +137,7 @@ impl Viewport {
         let size = (pixels(picture.width()), pixels(picture.height()));
         if self.gpu.is_none() {
             let (renderer, first) = (Renderer::new(&state.device), Picture::new(state, size)?);
-            self.gpu = Some(Gpu { renderer, first, second: None, key: None });
+            self.gpu = Some(Gpu { renderer, first, second: None, key: None, small: Vec::new() });
         }
         let gpu = self.gpu.as_mut().expect("made above");
         gpu.first.resize(state, size)?;
@@ -168,6 +175,49 @@ impl Viewport {
         }
         let over = over.and_then(|(_, amount)| Some((gpu.second.as_ref()?.texture, *amount)));
         Ok((gpu.first.texture, over))
+    }
+
+    /// The picture of a shot for the overview. At most one is drawn per window
+    /// frame, and none while the film plays or something is dragged.
+    pub(crate) fn small_picture(
+        &mut self,
+        ui: &egui::Ui,
+        e: &Editor,
+        state: &RenderState,
+        generation: u64,
+        cut: usize,
+        size: egui::Vec2,
+    ) -> Option<egui::TextureId> {
+        let gpu = self.gpu.as_mut()?;
+        let scale = ui.ctx().pixels_per_point();
+        let size = [size.x, size.y].map(|v| ((v * scale).round() as u32).max(1));
+        let size = (size[0], size[1]);
+        if gpu.small.len() <= cut {
+            gpu.small.resize_with(cut + 1, || None);
+        }
+        let content = (generation, e.history().state_id());
+        let time = crate::overview::picture_time(e, cut)?;
+        let made = (content, time.to_bits());
+        let fresh = gpu.small[cut].as_ref().is_some_and(|(p, c, t)| (*c, *t) == made && p.target.size() == size);
+        if !fresh {
+            let frame = ui.ctx().cumulative_frame_nr();
+            let busy = e.playing || ui.input(|i| i.pointer.any_down()) || self.small_frame == Some(frame);
+            ui.ctx().request_repaint();
+            if !busy {
+                self.small_frame = Some(frame);
+                let shown = studio_killer::film::frame_at(e.project(), time).first;
+                let mut picture = match gpu.small[cut].take() {
+                    Some((p, ..)) => p,
+                    None => Picture::new(state, size).ok()?,
+                };
+                picture.resize(state, size).ok()?;
+                let (id, camera) = shown.render_camera()?;
+                let view = View::new(shown.scene().world(id), camera, size.0 as f32 / size.1 as f32);
+                gpu.renderer.render(&state.device, &state.queue, &shown, &view, &picture.target, &Overlay::default());
+                gpu.small[cut] = Some((picture, made.0, made.1));
+            }
+        }
+        gpu.small[cut].as_ref().map(|(p, ..)| p.texture)
     }
 
     fn navigate(&mut self, ui: &egui::Ui, r: &egui::Response, e: &mut Editor, size: Vec2) {

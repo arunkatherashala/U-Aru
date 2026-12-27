@@ -4,10 +4,16 @@
 //! egui, so it is tested without a window. The other modules draw it.
 
 pub mod app;
+mod caption_layer;
 pub mod editor;
 pub mod handles;
 pub mod log_file;
+mod overview;
 mod panels;
+pub mod shot_edit;
+mod shot_panel;
+#[cfg(test)]
+mod shot_tests;
 mod theme;
 mod timeline;
 mod viewport;
