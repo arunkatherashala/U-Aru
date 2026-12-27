@@ -55,10 +55,25 @@ pub fn painted(name: &str, m: &KMaterial) -> Material {
 
 /// The film at `t` seconds, effects included.
 pub fn frame_at(project: &Project, t: f32) -> Frame {
-    let mut f = animation::frame_at(project, t);
-    add_effects(&mut f.first, t);
+    let mut f = posed_at(project, t);
+    studio_rig::bend_meshes(&mut f.first);
     if let Some((p, _)) = &mut f.second {
+        studio_rig::bend_meshes(p);
+    }
+    f
+}
+
+/// Like [`frame_at`], but skins are still at rest: for the window, where the
+/// graphics card bends them.
+pub fn posed_at(project: &Project, t: f32) -> Frame {
+    let mut f = animation::frame_at(project, t);
+    let finish = |p: &mut Project| {
+        studio_rig::solve(p);
         add_effects(p, t);
+    };
+    finish(&mut f.first);
+    if let Some((p, _)) = &mut f.second {
+        finish(p);
     }
     f
 }

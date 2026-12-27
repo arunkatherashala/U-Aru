@@ -2129,6 +2129,7 @@ dependencies = [
  "killer-vm",
  "studio-core",
  "studio-killer",
+ "studio-rig",
  "tobj",
 ]
 
@@ -2139,6 +2140,7 @@ dependencies = [
  "killer-core",
  "killer-vm",
  "studio-core",
+ "studio-rig",
 ]
 
 [[package]]
@@ -2161,6 +2163,16 @@ dependencies = [
  "pollster",
  "studio-core",
  "wgpu",
+]
+
+[[package]]
+name = "studio-rig"
+version = "0.1.0"
+dependencies = [
+ "killer-vm",
+ "studio-core",
+ "studio-killer",
+ "studio-project",
 ]
 
 [[package]]

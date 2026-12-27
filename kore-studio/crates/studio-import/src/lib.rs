@@ -7,6 +7,7 @@ mod gltf_file;
 pub mod killer;
 mod movie;
 mod obj_file;
+mod rigs;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
