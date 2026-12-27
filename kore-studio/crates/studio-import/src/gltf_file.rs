@@ -49,6 +49,7 @@ pub fn import(project: &Project, path: &Path) -> Result<Import> {
                 gltf::camera::Projection::Perspective(p) => kinds.push(NodeKind::Camera(CameraData {
                     fov_y_degrees: p.yfov().to_degrees(),
                     near: p.znear().max(1e-3),
+                    ..CameraData::default()
                 })),
                 gltf::camera::Projection::Orthographic(_) => b.skip("orthographic cameras"),
             }
@@ -142,7 +143,7 @@ fn light(b: &mut Builder, l: &gltf::khr_lights_punctual::Light) -> Light {
     // and lamps into its range.
     let intensity = match kind {
         LightKind::Directional => (l.intensity() / std::f32::consts::PI).clamp(0.0, 10.0),
-        LightKind::Point => (l.intensity() / 50.0).clamp(0.0, 50.0),
+        _ => (l.intensity() / 50.0).clamp(0.0, 50.0),
     };
     b.skip("physical light units (converted to relative intensity)");
     Light {

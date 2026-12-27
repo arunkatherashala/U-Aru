@@ -60,16 +60,85 @@ fn random_kind(p: &Project, r: &mut Rng) -> NodeKind {
     match r.below(5) {
         0 => NodeKind::Group,
         1 => NodeKind::Light(Light {
-            kind: if r.below(2) == 0 { LightKind::Point } else { LightKind::Directional },
             color: r.color(),
             intensity: r.range(0.0, 5.0),
             radius: r.unit(),
             specular: r.below(2) == 0,
             casts_shadow: r.below(2) == 0,
+            ..random_lamp(r)
         }),
-        2 => NodeKind::Camera(CameraData { fov_y_degrees: r.range(10.0, 90.0), near: r.range(0.01, 1.0) }),
+        2 => NodeKind::Camera(CameraData {
+            fov_y_degrees: r.range(10.0, 90.0),
+            near: r.range(0.01, 1.0),
+            lens: random_lens(r),
+        }),
         _ if meshes.is_empty() || mats.is_empty() => NodeKind::Group,
         _ => NodeKind::Mesh { mesh: meshes[r.below(meshes.len())], material: mats[r.below(mats.len())] },
+    }
+}
+
+/// Kind and lamp settings; now and then one that is refused.
+fn random_lamp(r: &mut Rng) -> Light {
+    const KINDS: [LightKind; 4] = [LightKind::Directional, LightKind::Point, LightKind::Spot, LightKind::Area];
+    let kind = KINDS[r.below(4)];
+    let must = matches!(kind, LightKind::Spot | LightKind::Area) && r.below(20) > 0;
+    let mut lamp = Lamp { physical: must || r.below(2) == 0, ..Lamp::default() };
+    if r.below(2) == 0 {
+        lamp.kelvin = r.range(1700.0, 12000.0);
+        lamp.range = r.range(0.0, 30.0);
+        (lamp.cone, lamp.soft) = (r.range(2.0, 160.0), r.unit());
+        lamp.size = [r.range(0.1, 3.0), r.range(0.1, 3.0)];
+        lamp.cascades = 1 + r.below(4) as u32;
+    }
+    Light { kind, lamp, ..Light::default() }
+}
+
+fn random_lens(r: &mut Rng) -> Lens {
+    match r.below(3) {
+        0 => Lens::default(),
+        _ => Lens {
+            sensor: r.range(5.0, 40.0),
+            f_stop: r.range(0.6, 20.0) * r.below(2) as f32,
+            focus: r.range(0.1, 90.0),
+            shutter: r.range(0.0, 360.0),
+            vignette: r.unit(),
+            exposure: r.range(-6.0, 6.0),
+        },
+    }
+}
+
+fn random_layer(name: &str, r: &mut Rng) -> particles::Layer {
+    use particles::{Layer, FROM_NAMES, LOOK_NAMES};
+    let least = r.range(0.01, 2.0);
+    Layer {
+        name: name.into(),
+        from: FROM_NAMES[r.below(5)].1,
+        area: r.color(),
+        burst: r.below(50) as u32,
+        rate: r.range(0.5, 90.0),
+        delay: r.unit() * r.below(2) as f32,
+        stream: r.unit() * r.below(2) as f32,
+        life: [least, least + r.unit()],
+        speed: [r.unit(), r.range(1.0, 4.0)],
+        direction: [r.unit(), 1.0, r.range(-1.0, 1.0)],
+        spread: r.range(0.0, 180.0),
+        gravity: r.range(-3.0, 10.0),
+        wind: r.vec3(2.0).to_array(),
+        drag: r.unit() * r.below(2) as f32,
+        turbulence: r.unit() * r.below(2) as f32,
+        swirl: r.range(0.1, 2.0),
+        floor: (r.below(2) == 0).then(|| r.range(-2.0, 2.0)),
+        bounce: r.unit(),
+        size: (0..1 + r.below(4)).map(|_| r.unit()).collect(),
+        vary: r.unit(),
+        color: (0..1 + r.below(4)).map(|_| r.color()).collect(),
+        alpha: (0..1 + r.below(4)).map(|_| r.unit()).collect(),
+        glow: r.range(0.0, 9.0),
+        add: r.below(2) == 0,
+        look: LOOK_NAMES[r.below(4)].1,
+        stretch: r.unit() * r.below(2) as f32,
+        spin: r.range(-90.0, 90.0),
+        lit: r.unit(),
     }
 }
 
@@ -126,6 +195,9 @@ pub fn random_command(p: &Project, r: &mut Rng) -> Command {
             s.ambient = r.unit();
             s.frames = 1 + r.below(500) as u32;
             s.active_camera = random_node(p, r);
+            if r.below(2) == 0 {
+                s.look = FilmLook { bloom: r.unit(), threshold: r.range(0.0, 3.0), sky_light: r.below(2) == 0 };
+            }
             s.background = Background::Radial { center: r.color(), edge: r.color() };
             Command::SetSettings(s)
         }
@@ -245,8 +317,17 @@ fn random_timeline_command(p: &Project, r: &mut Rng) -> Command {
         },
         _ => {
             let follow = random_node(p, r).map(|n| n.0);
-            let kind = match r.below(3) {
+            if r.below(3) == 0 {
+                // Under 3 names, with 1 to 3 layers; now and then with a name twice.
+                let layers = ["a", "b \"2\"", "a"].iter().take(1 + r.below(3)).map(|n| random_layer(n, r)).collect();
+                return Command::PutRecipe {
+                    name: CLIPS[r.below(3)].into(),
+                    to: Some(layers).filter(|_| r.below(5) > 0),
+                };
+            }
+            let kind = match r.below(4) {
                 0 => EffectKind::Particles { preset: "shockwave".into() },
+                3 => EffectKind::Emitter { recipe: "fire".into(), scale: r.range(0.2, 3.0), strength: r.unit() },
                 1 => {
                     EffectKind::Debris { count: 1 + r.below(9) as u32, power: r.unit(), gravity: 9.8, color: r.color() }
                 }

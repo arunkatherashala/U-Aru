@@ -3,8 +3,11 @@
 //! [`frame_at`] never looks at anything but the project and the time, so the
 //! viewport, the film renderer and tests see the same picture.
 
-use crate::{AssetId, Command, CoreError, Light, Material, NodeId, NodeKind, Project, Result, Transform};
+use crate::{
+    AssetId, CameraData, Command, CoreError, Lens, Light, Material, NodeId, NodeKind, Project, Result, Transform,
+};
 use glam::{Quat, Vec3};
+use killer_core::optics::{CONE, EXPOSURE, FOCUS, F_STOP, KELVIN};
 use killer_core::timeline::{self, Clip, Ease, Key, NodeType, Play, Property, Shot, Target, Timeline, TrackId};
 use std::collections::BTreeMap;
 
@@ -27,13 +30,14 @@ pub fn node_type(kind: &NodeKind) -> NodeType {
     }
 }
 
-/// Focal length in mm on a 24 mm high sensor.
+/// Focal length in mm on a 24 mm high sensor, for places without a camera.
 pub fn lens_of_fov(degrees: f32) -> f32 {
     12.0 / (degrees.to_radians() * 0.5).tan()
 }
 
-pub fn fov_of_lens(mm: f32) -> f32 {
-    2.0 * (12.0 / mm.clamp(8.0, 300.0)).atan().to_degrees()
+/// Focal length in mm of a camera.
+pub fn focal(c: &CameraData) -> f32 {
+    c.lens.focal(c.fov_y_degrees)
 }
 
 fn read_transform(t: &Transform, p: Property) -> Option<[f32; 4]> {
@@ -67,7 +71,12 @@ pub fn read(p: &Project, id: TrackId) -> Option<[f32; 4]> {
         (Property::Intensity, NodeKind::Light(l)) => Some(timeline::number(l.intensity)),
         (Property::Radius, NodeKind::Light(l)) => Some(timeline::number(l.radius)),
         (Property::Fov, NodeKind::Camera(c)) => Some(timeline::number(c.fov_y_degrees)),
-        (Property::Lens, NodeKind::Camera(c)) => Some(timeline::number(lens_of_fov(c.fov_y_degrees))),
+        (Property::Lens, NodeKind::Camera(c)) => Some(timeline::number(focal(&c))),
+        (Property::FStop, NodeKind::Camera(c)) => Some(timeline::number(c.lens.f_stop)),
+        (Property::Focus, NodeKind::Camera(c)) => Some(timeline::number(c.lens.focus)),
+        (Property::Exposure, NodeKind::Camera(c)) => Some(timeline::number(c.lens.exposure)),
+        (Property::Kelvin, NodeKind::Light(l)) => Some(timeline::number(l.lamp.kelvin)),
+        (Property::Cone, NodeKind::Light(l)) => Some(timeline::number(l.lamp.cone)),
         (property, _) => read_transform(&node.transform, property),
     }
 }
@@ -118,8 +127,22 @@ pub fn write(p: &mut Project, id: TrackId, v: [f32; 4]) {
         (Property::Intensity, NodeKind::Light(l)) => l.intensity = v[0],
         (Property::Radius, NodeKind::Light(l)) => l.radius = v[0],
         (Property::Fov, NodeKind::Camera(c)) => c.fov_y_degrees = v[0].clamp(0.2, 178.0),
-        (Property::Lens, NodeKind::Camera(c)) => c.fov_y_degrees = fov_of_lens(v[0]),
+        (Property::Lens, NodeKind::Camera(c)) => c.fov_y_degrees = c.lens.fov(v[0].clamp(8.0, 300.0)),
+        // 0 switches depth of field and temperature off.
+        (Property::FStop, NodeKind::Camera(c)) => c.lens.f_stop = in_range(v[0], F_STOP),
+        (Property::Focus, NodeKind::Camera(c)) => c.lens.focus = v[0].clamp(FOCUS.0, FOCUS.1),
+        (Property::Exposure, NodeKind::Camera(c)) => c.lens.exposure = v[0].clamp(EXPOSURE.0, EXPOSURE.1),
+        (Property::Kelvin, NodeKind::Light(l)) => l.lamp.kelvin = in_range(v[0], KELVIN),
+        (Property::Cone, NodeKind::Light(l)) => l.lamp.cone = v[0].clamp(CONE.0, CONE.1),
         _ => {}
+    }
+}
+
+fn in_range(v: f32, (lo, hi): (f32, f32)) -> f32 {
+    if v <= 0.0 {
+        0.0
+    } else {
+        v.clamp(lo, hi)
     }
 }
 
@@ -391,7 +414,26 @@ pub fn light_changes(a: &Light, b: &Light) -> Vec<(Property, [f32; 4])> {
     if a.radius != b.radius {
         out.push((Property::Radius, timeline::number(b.radius)));
     }
+    if a.lamp.kelvin != b.lamp.kelvin {
+        out.push((Property::Kelvin, timeline::number(b.lamp.kelvin)));
+    }
+    if a.lamp.cone != b.lamp.cone {
+        out.push((Property::Cone, timeline::number(b.lamp.cone)));
+    }
     out
+}
+
+/// Animatable properties that differ between two states of a lens.
+pub fn lens_changes(a: &Lens, b: &Lens) -> Vec<(Property, [f32; 4])> {
+    [
+        (Property::FStop, a.f_stop, b.f_stop),
+        (Property::Focus, a.focus, b.focus),
+        (Property::Exposure, a.exposure, b.exposure),
+    ]
+    .into_iter()
+    .filter(|(_, a, b)| a != b)
+    .map(|(p, _, b)| (p, timeline::number(b)))
+    .collect()
 }
 
 pub fn transform_changes(a: &Transform, b: &Transform) -> Vec<(Property, [f32; 4])> {
@@ -533,8 +575,14 @@ mod tests {
                 )
             })
             .collect();
-        assert_eq!(ids.len(), 5 * 3 + 3 + 2 + 13);
+        assert_eq!(ids.len(), 5 * 3 + 5 + 5 + 13);
         for (id, v) in ids {
+            // 30 is no temperature and no exposure.
+            let v = match id.property {
+                Property::Kelvin => number(3200.0),
+                Property::Exposure => number(-2.5),
+                _ => v,
+            };
             write(&mut p, id, v);
             let got = read(&p, id).unwrap();
             let ok = match id.property {

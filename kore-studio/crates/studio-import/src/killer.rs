@@ -186,7 +186,7 @@ impl KillerScene {
         let camera = b.node(
             root,
             "Killer camera",
-            NodeKind::Camera(CameraData { fov_y_degrees: c.fov_degrees, near: 0.15 }),
+            NodeKind::Camera(CameraData { fov_y_degrees: c.fov_degrees, near: 0.15, ..CameraData::default() }),
             Transform::looking_at(vec3(c.position), vec3(c.target)),
             true,
         );

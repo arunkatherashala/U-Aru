@@ -92,6 +92,11 @@ pub enum Command {
     /// The movie: which shots, in which order.
     SetCuts(Vec<Cut>),
     SetEffects(Vec<Effect>),
+    /// A particle recipe of this film; `None` removes it.
+    PutRecipe {
+        name: String,
+        to: Option<Vec<killer_core::particles::Layer>>,
+    },
     Batch(Vec<Command>),
 }
 
@@ -240,6 +245,17 @@ impl Command {
                 }
                 Command::SetEffects(old)
             }
+            Command::PutRecipe { name, to } => {
+                if let Some(layers) = &to {
+                    killer_core::timeline::check_recipe(layers).map_err(CoreError::Invalid)?;
+                }
+                let recipes = &mut Arc::make_mut(&mut p.timeline).recipes;
+                let old = match to {
+                    Some(layers) => recipes.insert(name.clone(), layers),
+                    None => recipes.remove(&name),
+                };
+                Command::PutRecipe { name, to: old }
+            }
             Command::Batch(cmds) => {
                 let mut inverse = Vec::with_capacity(cmds.len());
                 for c in cmds {
@@ -278,6 +294,7 @@ impl Command {
             | (PutShot { name: a, .. }, PutShot { name: b, .. })
             | (SetClipSeconds { clip: a, .. }, SetClipSeconds { clip: b, .. }) => a == b,
             (PutKeys { clip: a, track: s, .. }, PutKeys { clip: b, track: t, .. }) => a == b && s == t,
+            (PutRecipe { name: a, .. }, PutRecipe { name: b, .. }) => a == b,
             (SetCuts(_), SetCuts(_)) | (SetEffects(_), SetEffects(_)) => true,
             (Batch(a), Batch(b)) => {
                 // An inverse batch is reversed, so compare as sets.

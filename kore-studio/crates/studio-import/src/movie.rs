@@ -94,7 +94,7 @@ impl KillerScene {
 
         // Camera.
         let first = self.camera_base(0, 0.0);
-        let data = CameraData { fov_y_degrees: first.fov_degrees, near: 0.15 };
+        let data = CameraData { fov_y_degrees: first.fov_degrees, near: 0.15, ..CameraData::default() };
         let place = Transform::looking_at(vec3(first.position), vec3(first.target));
         let camera = b.node(root, "Killer camera", NodeKind::Camera(data), place, true);
         let whole = (self.duration() * fps as f32).round().max(1.0) as u32;
@@ -341,6 +341,7 @@ pub(crate) fn add_lights(b: &mut Builder, parent: NodeId, scene: &KScene) {
             // The original renderer treats light 1 as fill and shadows light 0 only.
             specular: i != 1,
             casts_shadow: i == 0,
+            ..Light::default()
         };
         let name = ["Key light", "Fill light", "Rim light"].get(i).copied().unwrap_or("Light");
         b.node(parent, name, NodeKind::Light(light), Transform::looking_at(eye, eye + direction), true);
