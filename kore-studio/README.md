@@ -3,8 +3,8 @@
 Movie-making software: one app, one project, one scene. Movie content is written in **Killer**; Rust is the
 engine room (window, GPU, files, video, maths, the Killer VM).
 
-State: milestone M1, work packages P1 (app shell, project), P2 (viewport) and P3 (timeline). Targets and results
-are in `docs/M1_P1_P2.md`, `docs/M1_P1_P2_RESULTS.md`, `docs/M1_P3.md` and `docs/M1_P3_RESULTS.md`.
+State: milestone M1, work packages P1 (app shell, project), P2 (viewport), P3 (timeline) and P4b (shots, effects,
+captions). Targets are in `docs/M1_P1_P2.md`, `docs/M1_P3.md` and `docs/M1_P4b.md`, results in the files `..._RESULTS.md`.
 
 ## Use
 
@@ -54,6 +54,30 @@ movie {
 ```
 
 Sets, character bodies, clips and effects are files in `killer/`; see `docs/KILLER_LANGUAGE_CHANGES.md`, number 6.
+
+## Shots, effects and captions
+
+*Shot* in the right panel holds everything in the shot under the playhead: layers (clips over each other, with weight,
+blend, time and speed), effects, captions and the backdrop. A chosen layer receives the new keys. The same things are
+bars on the timeline: drag them, or their ends. Effects and captions of a shot move along with it. Drag the end of a
+shot to cut or lengthen it, with Shift to stretch everything in it. *Shots* in the bottom panel shows the whole film.
+Ctrl + C and Ctrl + V copy keys to the playhead, for another object when one is selected.
+Captions are seen through the film camera (`C`).
+
+```
+shot "Hello" {
+  duration 4
+  effect "Rocks", debris = 20, at = [0, 1, 0], start = 0.5, for = 3
+  caption "Long ago..." at 0.5 for 2 { style "subtitle"  color "gold"  enter "rise", 0.4 }
+}
+movie {
+  card "title", "FRUIT WARS", "Episode 1"
+  shot "Hello"
+}
+```
+
+New colours, surfaces, Add-menu entries, effects, skies, caption styles, cards and fonts are new lines or files in
+`killer/libs`, `killer/cards` and `killer/fonts`. A whole example is `examples/captions_and_cards.killer`.
 
 ## Crates
 
