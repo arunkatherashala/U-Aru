@@ -1,0 +1,10 @@
+[package]
+name = "studio-camera"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+glam = "0.34"
+studio-core = { path = "../studio-core" }
+log = "0.4"
