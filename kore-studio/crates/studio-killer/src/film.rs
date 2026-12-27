@@ -55,20 +55,32 @@ pub fn painted(name: &str, m: &KMaterial) -> Material {
 
 /// The film at `t` seconds, effects included.
 pub fn frame_at(project: &Project, t: f32) -> Frame {
+    let mut f = posed_at(project, t);
+    studio_rig::bend_meshes(&mut f.first);
+    if let Some((p, _)) = &mut f.second {
+        studio_rig::bend_meshes(p);
+    }
+    f
+}
+
+/// Like [`frame_at`], but skins are still at rest: for the window, where the
+/// graphics card bends them.
+pub fn posed_at(project: &Project, t: f32) -> Frame {
     let mut f = animation::frame_at(project, t);
     let timeline = project.timeline();
     let moment = timeline.locate(t);
-    // Effects of the film, then those of the shot, which count from its start.
-    let add = |p: &mut Project, at: Option<(usize, f32)>| {
+    // Rigs first (effects may follow bones), then effects of the film and of the shot, which count from its start.
+    let finish = |p: &mut Project, at: Option<(usize, f32)>| {
+        studio_rig::solve(p);
         add_effects(p, &timeline.effects, t);
         let shot = at.and_then(|(cut, local)| Some((timeline.shots.get(&timeline.cuts.get(cut)?.shot)?, local)));
         if let Some((shot, local)) = shot {
             add_effects(p, &shot.effects, local);
         }
     };
-    add(&mut f.first, moment.map(|m| (m.cut, m.local)));
+    finish(&mut f.first, moment.map(|m| (m.cut, m.local)));
     if let Some((p, _)) = &mut f.second {
-        add(p, moment.and_then(|m| m.next).map(|(cut, local, _)| (cut, local)));
+        finish(p, moment.and_then(|m| m.next).map(|(cut, local, _)| (cut, local)));
     }
     f
 }

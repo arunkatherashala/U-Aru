@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 studio-core = { path = "../studio-core" }
+studio-rig = { path = "../studio-rig" }
 killer-vm = { path = "../killer-vm" }
 killer-core = { path = "../killer-core" }
 

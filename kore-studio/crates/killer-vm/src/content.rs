@@ -29,6 +29,9 @@ macro_rules! embedded {
 }
 
 const EMBEDDED: &[(&str, &str)] = embedded![
+    "animations/cycle_jump.killer"
+    "animations/cycle_run.killer"
+    "animations/cycle_walk.killer"
     "animations/gait.killer"
     "animations/library.killer"
     "animations/standard.killer"
@@ -53,6 +56,7 @@ const EMBEDDED: &[(&str, &str)] = embedded![
     "libs/materials.killer"
     "libs/primitives.killer"
     "libs/skies.killer"
+    "rigs/biped.killer"
     "sets/apple_king.killer"
     "sets/dark_castle.killer"
     "sets/dark_king.killer"
@@ -109,7 +113,7 @@ pub fn names(dir: &str, prefix: &str) -> Vec<String> {
     out
 }
 
-fn run(file: &str, vars: Vec<(&str, Value)>) -> Result<PlanBuilder> {
+pub(crate) fn run(file: &str, vars: Vec<(&str, Value)>) -> Result<PlanBuilder> {
     let vars = vars.into_iter().map(|(n, v)| (n.to_string(), v)).collect();
     interpret(&text(file)?, file, None, true, vars, None)
 }

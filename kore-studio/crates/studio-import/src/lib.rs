@@ -7,6 +7,7 @@ mod gltf_file;
 pub mod killer;
 mod movie;
 mod obj_file;
+mod rigs;
 mod stage_timeline;
 
 pub use movie::set_look;

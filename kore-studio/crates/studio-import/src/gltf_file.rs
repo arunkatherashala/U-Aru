@@ -1,12 +1,14 @@
 //! glTF 2.0 (`.gltf` and `.glb`): meshes, hierarchy, materials (factors),
 //! cameras and punctual lights.
 
+use crate::rigs::{add_gltf_skin, GltfSkin};
 use crate::{linear_to_srgb, stem, Builder, Import, ImportError, Result};
 use gltf::khr_lights_punctual::Kind;
 use gltf::mesh::Mode;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use studio_core::glam::{Mat4, Quat, Vec3};
+use studio_core::skeleton::Influence;
 use studio_core::{AssetId, CameraData, Light, LightKind, Material, MeshData, NodeId, NodeKind, Project, Transform};
 
 pub fn import(project: &Project, path: &Path) -> Result<Import> {
@@ -17,15 +19,15 @@ pub fn import(project: &Project, path: &Path) -> Result<Import> {
     if file.animations().len() > 0 {
         b.skip(format!("{} animations", file.animations().len()));
     }
-    if file.skins().len() > 0 {
-        b.skip("skins (meshes stay in their rest pose)");
-    }
     if file.textures().len() > 0 {
         b.skip(format!("{} textures (material factors are used)", file.textures().len()));
     }
     let Some(scene) = file.default_scene().or_else(|| file.scenes().next()) else {
         return Err(ImportError::Parse(format!("{}: the file holds no scene", path.display())));
     };
+    // For skins: studio nodes and their parents, and skinned objects by skin.
+    let (mut made, mut parents) = (HashMap::new(), HashMap::new());
+    let mut skinned: BTreeMap<usize, Vec<(NodeId, Vec<Influence>)>> = BTreeMap::new();
     let mut seen = HashSet::new();
     let mut stack: Vec<(gltf::Node, NodeId)> = scene.nodes().map(|n| (n, b.root)).collect();
     stack.reverse();
@@ -36,8 +38,10 @@ pub fn import(project: &Project, path: &Path) -> Result<Import> {
         let name = node.name().map_or_else(|| format!("Node {}", node.index()), str::to_string);
         let transform = transform(&node);
         let mut kinds: Vec<NodeKind> = Vec::new();
+        let mut weights: Vec<Vec<Influence>> = Vec::new();
         for primitive in node.mesh().iter().flat_map(|m| m.primitives()) {
             if let Some((mesh, material)) = mesh(&mut b, &name, &primitive, &buffers)? {
+                weights.push(influences(&mut b, &primitive, &buffers));
                 kinds.push(NodeKind::Mesh { mesh, material });
             }
         }
@@ -55,17 +59,49 @@ pub fn import(project: &Project, path: &Path) -> Result<Import> {
         }
         // One thing on a glTF node: the studio node is that thing. More: a
         // group with one child for each.
+        let mut objects = Vec::new();
         let id = if kinds.len() == 1 {
-            b.node(parent, &name, kinds[0], transform, true)
+            let id = b.node(parent, &name, kinds[0], transform, true);
+            objects.push(id);
+            id
         } else {
             let group = b.node(parent, &name, NodeKind::Group, transform, true);
             for (i, k) in kinds.iter().enumerate() {
-                b.node(group, &format!("{name}.{i}"), *k, Transform::default(), true);
+                let id = b.node(group, &format!("{name}.{i}"), *k, Transform::default(), true);
+                parents.insert(id, group);
+                objects.push(id);
             }
             group
         };
+        made.insert(node.index(), id);
+        parents.insert(id, parent);
+        if let Some(s) = node.skin() {
+            // Meshes come first among the things on a node.
+            let own = objects.into_iter().zip(weights).filter(|(_, w)| !w.is_empty());
+            skinned.entry(s.index()).or_default().extend(own);
+        }
         let children: Vec<_> = node.children().collect();
         stack.extend(children.into_iter().rev().map(|c| (c, id)));
+    }
+    for skin in file.skins() {
+        let joints: Vec<_> = skin.joints().collect();
+        let r = skin.reader(|buffer| buffers.get(buffer.index()).map(|d| &d.0[..]));
+        // Without matrices the joints are bound where the mesh is: identity.
+        let mut binds: Vec<Mat4> =
+            r.read_inverse_bind_matrices().map_or(Vec::new(), |m| m.map(|m| Mat4::from_cols_array_2d(&m)).collect());
+        binds.resize(joints.len(), Mat4::IDENTITY);
+        let name = skin.name().unwrap_or("").to_string();
+        let mut all = Vec::new();
+        for (j, bind) in joints.iter().zip(binds) {
+            match made.get(&j.index()) {
+                Some(n) => all.push((*n, j.name().unwrap_or("").to_string(), bind)),
+                None => b.skip(format!("skin {name:?}: a joint is not in the scene")),
+            }
+        }
+        if all.len() == joints.len() {
+            let objects = skinned.remove(&skin.index()).unwrap_or_default();
+            add_gltf_skin(&mut b, project, GltfSkin { name, joints: all, objects }, &parents);
+        }
     }
     Ok(b.finish(None))
 }
@@ -127,6 +163,17 @@ fn mesh(
         ..Material::colored(m.name().unwrap_or("Material"), [r8, g8, b8].map(linear_to_srgb))
     });
     Ok(Some((b.mesh(name, data)?, material)))
+}
+
+/// Joints and weights of all vertices; empty when the mesh has none.
+fn influences(b: &mut Builder, primitive: &gltf::Primitive, buffers: &[gltf::buffer::Data]) -> Vec<Influence> {
+    let r = primitive.reader(|buffer| buffers.get(buffer.index()).map(|d| &d.0[..]));
+    let (Some(joints), Some(weights)) = (r.read_joints(0), r.read_weights(0)) else { return Vec::new() };
+    if primitive.attributes().any(|(s, _)| s == gltf::Semantic::Joints(1)) {
+        b.skip("more than 4 joints on a vertex (the first 4 are used)");
+    }
+    let pairs = joints.into_u16().zip(weights.into_f32());
+    pairs.map(|(j, w)| Influence::from_any(j.into_iter().zip(w), 0)).collect()
 }
 
 fn light(b: &mut Builder, l: &gltf::khr_lights_punctual::Light) -> Light {

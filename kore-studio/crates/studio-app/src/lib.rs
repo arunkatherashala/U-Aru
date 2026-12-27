@@ -15,6 +15,7 @@ pub mod shot_edit;
 mod shot_panel;
 #[cfg(test)]
 mod shot_tests;
+mod rig_panel;
 mod theme;
 mod timeline;
 mod viewport;

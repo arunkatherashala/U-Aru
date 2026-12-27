@@ -2202,6 +2202,7 @@ dependencies = [
  "studio-killer",
  "studio-project",
  "studio-render",
+ "studio-rig",
 ]
 
 [[package]]
@@ -2252,6 +2253,7 @@ dependencies = [
  "killer-vm",
  "studio-core",
  "studio-killer",
+ "studio-rig",
  "tobj",
 ]
 
@@ -2263,6 +2265,7 @@ dependencies = [
  "killer-vm",
  "studio-core",
  "studio-project",
+ "studio-rig",
 ]
 
 [[package]]
@@ -2303,6 +2306,17 @@ dependencies = [
  "studio-core",
  "studio-killer",
  "wgpu",
+]
+
+[[package]]
+name = "studio-rig"
+version = "0.1.0"
+dependencies = [
+ "killer-vm",
+ "studio-core",
+ "studio-killer",
+ "studio-project",
+ "studio-render",
 ]
 
 [[package]]

@@ -369,7 +369,7 @@ impl Editor {
 
     fn refresh(&mut self) {
         self.time = self.time.clamp(0.0, self.film_seconds());
-        self.frame = film::frame_at(&self.project, self.time);
+        self.frame = film::posed_at(&self.project, self.time);
     }
 
     // ------------------------------------------------------------ time

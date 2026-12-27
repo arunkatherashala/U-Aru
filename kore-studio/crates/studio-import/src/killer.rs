@@ -274,7 +274,7 @@ pub(crate) fn add_stage(
         let existing = project.meshes().get(&id).filter(|a| a.source == MeshSource::Imported && a.name == m.name);
         let new = match (m.shape, existing) {
             (StageShape::Stored, Some(a)) => b.reuse_mesh(id, a),
-            _ => b.mesh_asset(studio_killer::mesh(m, None).map_err(fail)?),
+            _ => b.mesh_asset(studio_killer::mesh(m, studio_killer::generated(stage, m)).map_err(fail)?),
         };
         assets.insert(id, new);
     }
@@ -295,6 +295,7 @@ pub(crate) fn add_stage(
         Some(c) => nodes.get(&c).copied(),
         None => base.active_camera,
     };
+    crate::rigs::add_motion(b, stage, project, &nodes, &assets);
     Ok((settings, Ids { nodes, assets }))
 }
 

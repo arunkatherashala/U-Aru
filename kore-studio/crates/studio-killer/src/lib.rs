@@ -96,6 +96,9 @@ pub fn describe(p: &Project) -> StageDef {
             })
             .collect(),
         timeline: p.timeline().clone(),
+        rigs: p.rigs().iter().map(|(name, r)| (name.clone(), (**r).clone())).collect(),
+        // Generated bodies have become stored triangles.
+        capsules: BTreeMap::new(),
         nodes: p.scene().walk().iter().filter_map(|v| p.scene().get(v.id).map(|n| describe_node(v.id, n))).collect(),
     }
 }
@@ -130,7 +133,7 @@ fn describe_node(id: NodeId, n: &Node) -> StageNode {
 pub fn build(stage: &StageDef, mut stored: BTreeMap<u64, MeshData>) -> Result<Project> {
     let mut meshes = BTreeMap::new();
     for m in &stage.meshes {
-        meshes.insert(AssetId(m.id), Arc::new(mesh(m, stored.remove(&m.id))?));
+        meshes.insert(AssetId(m.id), Arc::new(mesh(m, stored.remove(&m.id).or_else(|| generated(stage, m)))?));
     }
     if let Some(id) = stored.keys().next() {
         return Err(Error(format!("stored triangles of mesh {id} belong to no mesh in the script")));
@@ -154,14 +157,20 @@ pub fn build(stage: &StageDef, mut stored: BTreeMap<u64, MeshData>) -> Result<Pr
     }
     let name = stage.title.clone().unwrap_or_else(|| "Untitled".into());
     let settings = settings(stage, RenderSettings::default());
-    Ok(Project::from_parts(
+    let p = Project::from_parts(
         name,
         Scene::from_parts(nodes, roots)?,
         meshes,
         materials,
         settings,
         stage.timeline.clone(),
-    )?)
+    )?;
+    Ok(p.with_rigs(stage.rigs.iter().map(|(name, r)| (name.clone(), Arc::new(r.clone()))).collect())?)
+}
+
+/// Triangles of a mesh with the shape `"capsules"`.
+pub fn generated(stage: &StageDef, m: &StageMesh) -> Option<MeshData> {
+    stage.capsules.get(&m.id).map(studio_rig::body::mesh)
 }
 
 /// `base` with everything the stage sets.
@@ -184,8 +193,8 @@ pub fn settings(stage: &StageDef, base: RenderSettings) -> RenderSettings {
 
 pub fn mesh(m: &StageMesh, stored: Option<MeshData>) -> Result<MeshAsset> {
     let primitive = match (m.shape, stored) {
-        (StageShape::Stored, Some(data)) => return Ok(MeshAsset::imported(&m.name, data)?),
-        (StageShape::Stored, None) => {
+        (StageShape::Stored | StageShape::Capsules, Some(data)) => return Ok(MeshAsset::imported(&m.name, data)?),
+        (StageShape::Stored | StageShape::Capsules, None) => {
             return Err(Error(format!("mesh {:?} is \"stored\", but its triangles are not here", m.name)))
         }
         (_, Some(_)) => return Err(Error(format!("mesh {:?} has triangles it does not need", m.name))),

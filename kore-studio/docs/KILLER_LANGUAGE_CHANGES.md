@@ -155,3 +155,18 @@ so a merge with other language branches touches `lib.rs` only at the points belo
   (`caption "x"`, `card "x"`), where every script failed before. `studio.effect` still means movie time. Styles and
   cards are written back as plain settings, so a later change of a library file does not change a saved film.
   Unlike elsewhere, an unknown colour name in a caption is an error.
+
+## 7. Rigs: bones, IK, weights, poses and cycles
+
+- **What:** blocks `rig "name" { root, bone, ik, body, weights, pose }` and `cycle "name" { rig "..." kind "walk" stride 1.1 }`,
+  the line `pose time, "Rig", "Pose", curve` inside a clip, `studio.rig_node("Rig", "bone or IK chain")`, and meshes with
+  `shape = "capsules", parts = [...]` (module `killer-vm/src/rigging.rs`, with an example at its top; model in
+  `killer-core/src/skeleton.rs`). Bones, IK targets and poles are nodes, so all tracks work on them. `weights` without
+  a block are worked out from the bones; with a block they are written vertex by vertex. `StageDef::to_killer()`
+  writes all of it. A pose line and a cycle become plain keys. Walk, run and jump are `killer/animations/cycle_*.killer`
+  (they use `studio.setting`, `cycle_seconds`, `move_key`, `turn_key`); a new kind is a new file. The test character is
+  `killer/rigs/biped.killer`.
+- **Why:** Killer-first rule: skeletons, skin weights, IK chains, poses and cycles are text.
+- **Tests:** `tests/rigs.rs` (nodes and keys, write-back, 37 error texts, cut and shuffled input), `skeleton::tests`.
+- **Compatibility:** the words have a meaning only inside such blocks and in `rig "x"` / `cycle "x"` at the start of a
+  line, where every script failed before. Variables named `rig`, `bone`, `pose`, ... still work.

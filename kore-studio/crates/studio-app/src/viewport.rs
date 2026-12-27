@@ -3,6 +3,7 @@
 use crate::caption_layer::CaptionLayer;
 use crate::editor::Editor;
 use crate::handles::Handles;
+use crate::rig_panel;
 use crate::theme::{ACCENT, AXES, MUTED};
 use eframe::egui::{self, Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind};
 use eframe::egui_wgpu::RenderState;
@@ -121,6 +122,7 @@ impl Viewport {
             painter.rect_stroke(picture, 0.0, Stroke::new(1.0, ACCENT), StrokeKind::Outside);
         } else {
             draw_markers(&painter, e, &view, picture);
+            rig_panel::draw_bones(&painter, e, &view, picture);
         }
         self.draw_gizmo(ui, &painter, &response, e, &view, picture);
     }
@@ -163,6 +165,7 @@ impl Viewport {
         if gpu.key.as_ref() != Some(&key) {
             let overlay = Overlay { grid: key.grid, selected: key.selection.clone() };
             let mut draw = |p: &Project, view: &View, to: &Picture| {
+                let p = &*rig_panel::prepare(&mut gpu.renderer, p);
                 gpu.renderer.render(&state.device, &state.queue, p, view, &to.target, &overlay)
             };
             let first = if over.is_some() { &e.film_frame().first } else { e.posed() };
@@ -294,7 +297,9 @@ impl Viewport {
                 let over_handle = Self::handles(e, view, picture).and_then(|h| h.hit(vec2(p - picture.min)));
                 if over_handle.is_none() {
                     let marker = if e.through_camera { None } else { marker_at(e, view, picture, p) };
-                    let hit = marker.or_else(|| pick::pick(e.posed(), ray(p)).map(|h| h.node));
+                    let bone = || rig_panel::bone_at(ui.ctx(), e, view, picture, p).filter(|_| !e.through_camera);
+                    let mesh = || pick::pick(&rig_panel::bent(e.posed()), ray(p)).map(|h| h.node);
+                    let hit = marker.or_else(bone).or_else(mesh);
                     let add = modifiers.ctrl || modifiers.shift;
                     // Particles and debris are not in the scene.
                     e.select(hit.filter(|id| e.project().scene().contains(*id)), add);

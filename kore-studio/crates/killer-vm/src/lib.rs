@@ -21,6 +21,7 @@ pub mod evaluation;
 mod host;
 mod parts;
 pub mod stdlib;
+pub mod rigging;
 pub mod stage;
 pub mod timeline;
 
