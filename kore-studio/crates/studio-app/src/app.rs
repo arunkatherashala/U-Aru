@@ -1,12 +1,12 @@
 //! Window layout, menus, shortcuts and dialogs.
 
-use crate::killer_panel::KillerUi;
 use crate::editor::Editor;
+use crate::killer_panel::KillerUi;
 use crate::overview::Overview;
 use crate::panels::{self, ScriptPanel, Tab};
+use crate::rig_panel::RigPanel;
 use crate::shot_edit::Item;
 use crate::shot_panel::{self, ShotPanel};
-use crate::rig_panel::RigPanel;
 use crate::theme::{self, ERROR, MUTED};
 use crate::timeline::TimelinePanel;
 use crate::viewport::Viewport;

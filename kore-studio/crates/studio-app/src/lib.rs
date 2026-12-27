@@ -12,11 +12,11 @@ pub mod light_panel;
 pub mod log_file;
 mod overview;
 mod panels;
+mod rig_panel;
 pub mod shot_edit;
 mod shot_panel;
 #[cfg(test)]
 mod shot_tests;
-mod rig_panel;
 mod theme;
 mod timeline;
 mod viewport;

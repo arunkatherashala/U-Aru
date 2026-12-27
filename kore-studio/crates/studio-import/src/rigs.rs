@@ -11,12 +11,7 @@ use studio_core::{Command, NodeId, Project, Transform};
 
 /// Rigs of a stage, with the ids they get in the project (clips, shots and
 /// effects go through `stage_timeline`).
-pub(crate) fn add_motion(
-    b: &mut Builder,
-    stage: &StageDef,
-    project: &Project,
-    nodes: &HashMap<u64, NodeId>,
-) {
+pub(crate) fn add_motion(b: &mut Builder, stage: &StageDef, project: &Project, nodes: &HashMap<u64, NodeId>) {
     let node = |id: u64| nodes.get(&id).map_or(id, |n| n.0);
     for (name, r) in &stage.rigs {
         let mut r = r.clone();

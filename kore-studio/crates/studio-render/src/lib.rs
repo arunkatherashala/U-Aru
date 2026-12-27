@@ -17,8 +17,8 @@ mod text;
 pub use gpu::{AdapterChoice, Gpu};
 pub use image::{sha256_hex, Image};
 pub use renderer::{Overlay, Renderer, Stats, Target};
-pub use text::{font_names, Captions, Placed, Sprite};
 pub use skin::SkinDraw;
+pub use text::{font_names, Captions, Placed, Sprite};
 pub use wgpu;
 
 use studio_core::animation::Frame;
@@ -82,7 +82,7 @@ impl Offscreen {
     /// Skins of the next picture; see [`Renderer::set_skins`].
     pub fn set_skins(&mut self, skins: Vec<SkinDraw>) {
         self.renderer.set_skins(skins);
-}
+    }
 
     /// The picture before exposure and tone curve: linear light and, as fourth
     /// number, the distance. Rows from the top.
