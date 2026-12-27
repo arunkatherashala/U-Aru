@@ -152,6 +152,23 @@ fn main() -> ExitCode {
                 }
             }
             apply_facial(&plan, &mut scene, &rest_by_hero);
+            // Timeline VFX: rebuild particle nodes at local effect time.
+            scene.root.children.retain(|n| !n.name.starts_with("VFX_"));
+            for vfx in &plan.vfx {
+                let local = t - vfx.start;
+                if local >= 0.0 && local <= vfx.duration {
+                    let origin = match &vfx.hero {
+                        Some(hero) => plan.character(hero)
+                            .map(|c| c.node.transform.position)
+                            .unwrap_or(killer_core::math::Vec3::ZERO) + vfx.origin,
+                        None => vfx.origin,
+                    };
+                    if let Ok(node) = killer_core::vfx::build_vfx_node(
+                        &vfx.preset, vfx.seed, local, origin) {
+                        scene.root.children.push(node);
+                    }
+                }
+            }
             // Cinematic camera: smooth orbit within the segment.
             let seg_start: f32 = plan.segments[..seg_idx].iter().map(|s| s.seconds).sum();
             let u = if seg.seconds > 0.0 {
@@ -232,7 +249,7 @@ fn main() -> ExitCode {
                     }
                 }
                 scene.camera.target = killer_core::math::Vec3::new(0.0, 1.95, 0.0);
-                scene.camera.orbit(-0.06, 10.9, 0.50);
+                scene.camera.orbit(-0.06, 12.6, 0.50);
                 scene.camera.fov_degrees = 42.0;
             } else {
             // Solo portrait: keep only this hero, centered and large.
@@ -410,7 +427,180 @@ fn benchmark() -> ExitCode {
         report.boundary_edges, report.invalid_normals, report.duplicate_vertices, report.uv_errors,
         stats.triangles_total, stats.triangles_culled_frustum, stats.nodes_culled_frustum,
         stats.triangles_culled_backface, stats.triangles_drawn);
+    let kings = kings_benchmark();
+    let md = md + &kings;
     let _ = std::fs::write("benchmark_report.md", &md);
     println!("{md}");
     ExitCode::SUCCESS
+}
+
+/// Kings 2.0 + VFX + Grape LOD verification (framework phase):
+/// 5-angle sheets + 8-expression sheets for both kings, Grape
+/// silhouette SSIM at production LOD vs higher tessellation (5
+/// angles), and the Fruit Wars VFX battle still. Returns a report
+/// section appended to benchmark_report.md.
+fn kings_benchmark() -> String {
+    use killer_core::facial::{FacialController, EXPRESSIONS};
+    use killer_core::validate_scene;
+    use killer_render::{ssim_approx, Frame};
+    let mut out = String::from("\n## Framework phase: Kings 2.0 + VFX\n\n");
+    let mut renderer = SoftwareRenderer::with_quality(1);
+
+    // --- Grape silhouette: production tessellation vs lod(3) ---
+    let grape_src = std::fs::read_to_string("killer/characters/grapes_hero2.killer")
+        .unwrap_or_default();
+    let make_grape = |lod: u32| {
+        let src = grape_src.replace("studio.lod(2)", &format!("studio.lod({lod})"))
+            + "\nstudio.play(grape, \"idle\", 1.0)\n";
+        run_killer_script_in(&src, Path::new("killer/characters")).ok()
+    };
+    if let (Some(plan2), Some(plan3)) = (make_grape(2), make_grape(3)) {
+        let faces = |plan: &killer_vm::MoviePlan| {
+            plan.character("Grape2").map(|c| validate_scene(&c.node).faces).unwrap_or(0)
+        };
+        let (f2, f3) = (faces(&plan2), faces(&plan3));
+        let mut ssims = Vec::new();
+        for (label, angle) in [("front", 0.0f32), ("side", 1.57), ("back", 3.14),
+                               ("45deg", 0.79), ("closeup", 0.0)] {
+            let render = |plan: &killer_vm::MoviePlan, renderer: &mut SoftwareRenderer| {
+                let mut scene = plan.build_scene_on("purple");
+                scene.root.children.retain(|n| n.name == "Grape2" || n.name == "StudioFloor");
+                for name in ["LensLeft","LensRight","Bridge","TempleLeft","TempleRight","LensShineL","LensShineR"] {
+                    if let Some(node) = scene.root.find_mut(name) { node.visible = false; }
+                }
+                if let Some(node) = scene.root.find_mut("Grape2") {
+                    node.transform.position = killer_core::math::Vec3::ZERO;
+                }
+                let (ty, radius) = if label == "closeup" { (2.62, 5.4) } else { (1.88, 9.7) };
+                scene.camera.target = killer_core::math::Vec3::new(0.0, ty, 0.0);
+                scene.camera.orbit(angle, radius, 0.30);
+                scene.camera.fov_degrees = 40.0;
+                renderer.render(&scene, 360, 450)
+            };
+            let a = render(&plan2, &mut renderer);
+            let b = render(&plan3, &mut renderer);
+            ssims.push(format!("{label} {:.4}", ssim_approx(&a, &b)));
+        }
+        out += &format!("Grape tessellation check: production {f2} faces vs lod(3) {f3} faces; \
+            SSIM by angle: {}.\n\n", ssims.join(", "));
+    }
+
+    // --- Kings: 5-angle + expression sheets, validation, slide ---
+    let script = PathBuf::from("examples/fruit_wars2.killer");
+    let source = std::fs::read_to_string(&script).unwrap_or_default();
+    let plan = match run_killer_script_in(&source, Path::new("examples")) {
+        Ok(p) => p, Err(e) => return out + &format!("Kings plan failed: {e}\n"),
+    };
+    for (hero, backdrop, slug) in [("AppleKing2", "apple_king", "apple_king2"),
+                                   ("DarkKing2", "dark_king", "dark_king2")] {
+        let character = plan.character(hero).unwrap();
+        let report = validate_scene(&character.node);
+        let rest = capture_rest(&character.node);
+        let walk = plan.clip_for(hero, "walk").unwrap();
+        let slide_l = killer_core::foot_slide_metric(&walk, &character.node, &rest, "LeftFoot");
+        let slide_r = killer_core::foot_slide_metric(&walk, &character.node, &rest, "RightFoot");
+        // Stance-only plant drift (left foot, t 0.05..0.55 of walk).
+        let mut zs = Vec::new();
+        for i in 0..=20 {
+            let mut posed = character.node.clone();
+            walk.apply(&mut posed, &rest, 0.05 + 0.5 * i as f32 / 20.0);
+            if let Some(p) = killer_core::world_position(&posed, "LeftFoot") { zs.push(p.z); }
+        }
+        let drift = zs.iter().fold(f32::NEG_INFINITY, |a, b| a.max(*b))
+            - zs.iter().fold(f32::INFINITY, |a, b| a.min(*b));
+        out += &format!("- {hero}: {} faces, degenerate {}, non-manifold {}, UV errors {}, \
+            walk foot slide L {slide_l:.3} / R {slide_r:.3} units/s \
+            (contact metric incl. liftoff/landing), stance plant drift {drift:.3} units, \
+            rig humanoid {}.\n",
+            report.faces, report.degenerate_faces, report.non_manifold_edges,
+            report.uv_errors, character.rig.is_humanoid());
+
+        let make_scene = |plan: &killer_vm::MoviePlan| {
+            let mut scene = plan.build_scene_on(backdrop);
+            scene.root.children.retain(|n| n.name == hero || n.name == "StudioFloor");
+            if let Some(node) = scene.root.find_mut(hero) {
+                node.transform.position = killer_core::math::Vec3::ZERO;
+            }
+            scene
+        };
+        let rest_scene = make_scene(&plan);
+        let rest = capture_rest(rest_scene.root.find(hero).unwrap());
+        // 5-angle sheet: front / side / back / 45 / facial close-up.
+        let (cw, ch) = (360u32, 450u32);
+        let mut sheet = Frame::new(cw * 5, ch);
+        for (i, (angle, ty, radius)) in [(0.0f32, 1.88f32, 9.7f32), (1.57, 1.88, 9.7),
+                (3.14, 1.88, 9.7), (0.79, 1.88, 9.7), (0.0, 2.55, 5.2)].iter().enumerate() {
+            let mut scene = make_scene(&plan);
+            if let (Some(clip), Some(node)) =
+                (plan.clip_for(hero, "poster"), scene.root.find_mut(hero)) {
+                clip.apply(node, &rest, clip.duration * 0.62);
+            }
+            scene.camera.target = killer_core::math::Vec3::new(0.0, *ty, 0.0);
+            scene.camera.orbit(*angle, *radius, 0.30);
+            scene.camera.fov_degrees = 40.0;
+            let f = renderer.render(&scene, cw, ch);
+            for y in 0..ch {
+                let src = ((y * cw) * 3) as usize;
+                let dst = ((y * sheet.width + i as u32 * cw) * 3) as usize;
+                sheet.pixels[dst..dst + (cw * 3) as usize]
+                    .copy_from_slice(&f.pixels[src..src + (cw * 3) as usize]);
+            }
+        }
+        let _ = sheet.write_png(&Path::new("output").join(format!("{slug}_angles.png")));
+        // 8-expression sheet.
+        let mut sheet = Frame::new(cw * 4, ch * 2);
+        for (i, name) in EXPRESSIONS.iter().enumerate() {
+            let mut facial = FacialController::default();
+            let _ = facial.set_expression(name);
+            facial.set_gaze([0.3,0.0,0.0,-0.3,-0.4,0.0,0.0,0.55][i],
+                            [0.15,0.0,0.3,0.1,-0.45,-0.1,0.2,0.05][i]);
+            let mut scene = make_scene(&plan);
+            if let Some(node) = scene.root.find_mut(hero) {
+                facial.apply(node, &rest);
+            }
+            scene.camera.target = killer_core::math::Vec3::new(0.0, 2.55, 0.0);
+            scene.camera.orbit(0.0, 5.2, 0.30);
+            scene.camera.fov_degrees = 38.0;
+            let f = renderer.render(&scene, cw, ch);
+            let (ox, oy) = ((i as u32 % 4) * cw, (i as u32 / 4) * ch);
+            for y in 0..ch {
+                let src = ((y * cw) * 3) as usize;
+                let dst = (((oy + y) * sheet.width + ox) * 3) as usize;
+                sheet.pixels[dst..dst + (cw * 3) as usize]
+                    .copy_from_slice(&f.pixels[src..src + (cw * 3) as usize]);
+            }
+        }
+        let _ = sheet.write_png(&Path::new("output").join(format!("{slug}_expressions.png")));
+    }
+
+    // --- VFX battle still: both kings + all timeline effects ---
+    {
+        let mut scene = plan.build_scene_on("dark_castle");
+        for (name, clip_name, x) in [("AppleKing2", "attack", -1.85f32),
+                                     ("DarkKing2", "defend", 1.85f32)] {
+            let rest = capture_rest(&plan.character(name).unwrap().node);
+            if let Some(node) = scene.root.find_mut(name) {
+                node.transform.position = killer_core::math::Vec3::new(x, 0.0, 0.0);
+            }
+            if let (Some(clip), Some(node)) =
+                (plan.clip_for(name, clip_name), scene.root.find_mut(name)) {
+                clip.apply(node, &rest, clip.duration * 0.64);
+            }
+        }
+        scene.camera.target = killer_core::math::Vec3::new(0.0, 1.95, 0.0);
+        scene.camera.orbit(-0.06, 12.6, 0.50);
+        scene.camera.fov_degrees = 42.0;
+        let start = std::time::Instant::now();
+        let frame = renderer.render(&scene, 1440, 1080);
+        let ms = start.elapsed().as_secs_f64() * 1000.0;
+        let _ = frame.write_png(Path::new("output/fruit_wars_vfx.png"));
+        out += &format!("\nVFX battle still output/fruit_wars_vfx.png (1440x1080) rendered in {ms:.1} ms; \
+            {} timeline VFX instances ({}).\n", plan.vfx.len(),
+            plan.vfx.iter().map(|v| v.preset.as_str()).collect::<Vec<_>>().join(", "));
+    }
+    out += "\nRenders: output/poster_apple_king2.png, output/poster_dark_king2.png, \
+        output/fruit_wars_faceoff2.png, output/apple_king2_angles.png, \
+        output/dark_king2_angles.png, output/apple_king2_expressions.png, \
+        output/dark_king2_expressions.png, output/fruit_wars_vfx.png.\n";
+    out
 }
