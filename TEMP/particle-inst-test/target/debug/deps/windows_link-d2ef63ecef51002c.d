@@ -1,0 +1,8 @@
+C:\Users\skathera\Downloads\U-Aru\TEMP\particle-inst-test\target\debug\deps\windows_link-d2ef63ecef51002c.d: C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-link-0.2.1\src\lib.rs C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-link-0.2.1\src\../readme.md
+
+C:\Users\skathera\Downloads\U-Aru\TEMP\particle-inst-test\target\debug\deps\libwindows_link-d2ef63ecef51002c.rlib: C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-link-0.2.1\src\lib.rs C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-link-0.2.1\src\../readme.md
+
+C:\Users\skathera\Downloads\U-Aru\TEMP\particle-inst-test\target\debug\deps\libwindows_link-d2ef63ecef51002c.rmeta: C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-link-0.2.1\src\lib.rs C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-link-0.2.1\src\../readme.md
+
+C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-link-0.2.1\src\lib.rs:
+C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-link-0.2.1\src\../readme.md:

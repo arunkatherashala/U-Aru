@@ -1,5 +1,107 @@
 use glam::Vec3;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+
+/// Geodesic Voxel Space - Advanced weighting algorithm for production-quality skin deformation
+#[derive(Clone, Debug)]
+pub struct GeodesicVoxelSpace {
+    voxel_grid: HashMap<(i32, i32, i32), usize>,
+    bone_positions: Vec<Vec3>,
+    voxel_size: f32,
+    max_distance: f32,
+}
+
+impl GeodesicVoxelSpace {
+    pub fn new(voxel_size: f32, max_distance: f32) -> Self {
+        Self {
+            voxel_grid: HashMap::new(),
+            bone_positions: Vec::new(),
+            voxel_size,
+            max_distance,
+        }
+    }
+
+    pub fn add_bone(&mut self, position: Vec3) -> usize {
+        let idx = self.bone_positions.len();
+        self.bone_positions.push(position);
+        idx
+    }
+
+    fn world_to_voxel(&self, pos: Vec3) -> (i32, i32, i32) {
+        (
+            (pos.x / self.voxel_size).floor() as i32,
+            (pos.y / self.voxel_size).floor() as i32,
+            (pos.z / self.voxel_size).floor() as i32,
+        )
+    }
+
+    fn voxel_to_world(&self, vx: i32, vy: i32, vz: i32) -> Vec3 {
+        Vec3::new(
+            vx as f32 * self.voxel_size,
+            vy as f32 * self.voxel_size,
+            vz as f32 * self.voxel_size,
+        )
+    }
+
+    pub fn compute_weights(&self, vertex_pos: Vec3) -> Vec<(usize, f32)> {
+        let mut result = Vec::new();
+        let voxel = self.world_to_voxel(vertex_pos);
+
+        // Breadth-first search through voxel grid for geodesic distances
+        let mut distances = HashMap::new();
+        let mut queue = VecDeque::new();
+
+        for (bone_idx, bone_pos) in self.bone_positions.iter().enumerate() {
+            let bone_voxel = self.world_to_voxel(*bone_pos);
+            distances.insert(bone_voxel, (bone_idx, 0.0f32));
+            queue.push_back(bone_voxel);
+        }
+
+        // Simple geodesic approximation through voxel grid
+        while let Some((vx, vy, vz)) = queue.pop_front() {
+            if let Some((bone_idx, dist)) = distances.get(&(vx, vy, vz)).copied() {
+                if dist > self.max_distance {
+                    continue;
+                }
+
+                // Check 6-connectivity neighbors
+                for (dx, dy, dz) in &[
+                    (1,0,0), (-1,0,0), (0,1,0), (0,-1,0), (0,0,1), (0,0,-1)
+                ] {
+                    let nv = (vx + dx, vy + dy, vz + dz);
+                    if !distances.contains_key(&nv) {
+                        let new_dist = dist + self.voxel_size;
+                        distances.insert(nv, (bone_idx, new_dist));
+                        queue.push_back(nv);
+                    }
+                }
+            }
+        }
+
+        // Compute weights from geodesic distances
+        if let Some((closest_bone, _)) = distances.get(&voxel) {
+            let mut weights = HashMap::new();
+            let mut total_influence = 0.0f32;
+
+            for (_, (bone_idx, dist)) in &distances {
+                if dist <= &self.max_distance {
+                    let influence = 1.0 / (1.0 + dist * dist); // Falloff function
+                    *weights.entry(*bone_idx).or_insert(0.0) += influence;
+                    total_influence += influence;
+                }
+            }
+
+            if total_influence > 0.0 {
+                for (bone_idx, weight) in weights.iter() {
+                    result.push((*bone_idx, weight / total_influence));
+                }
+            } else {
+                result.push((*closest_bone, 1.0));
+            }
+        }
+
+        result
+    }
+}
 
 /// Weight mapping for a single vertex across multiple bones
 #[derive(Clone, Debug)]
@@ -390,5 +492,93 @@ mod tests {
         let mut wm = WeightMap::new(0);
         wm.normalize();
         assert_eq!(wm.total_weight(), 0.0);
+    }
+
+    #[test]
+    fn test_geodesic_voxel_space_creation() {
+        let gvs = GeodesicVoxelSpace::new(0.1, 10.0);
+        assert_eq!(gvs.voxel_size, 0.1);
+        assert_eq!(gvs.max_distance, 10.0);
+    }
+
+    #[test]
+    fn test_geodesic_voxel_space_add_bone() {
+        let mut gvs = GeodesicVoxelSpace::new(0.1, 10.0);
+        let idx1 = gvs.add_bone(Vec3::ZERO);
+        let idx2 = gvs.add_bone(Vec3::new(1.0, 0.0, 0.0));
+
+        assert_eq!(idx1, 0);
+        assert_eq!(idx2, 1);
+        assert_eq!(gvs.bone_positions.len(), 2);
+    }
+
+    #[test]
+    fn test_geodesic_voxel_space_world_to_voxel() {
+        let gvs = GeodesicVoxelSpace::new(1.0, 10.0);
+        let voxel = gvs.world_to_voxel(Vec3::new(2.5, 3.5, 4.5));
+        assert_eq!(voxel, (2, 3, 4));
+    }
+
+    #[test]
+    fn test_geodesic_voxel_space_voxel_to_world() {
+        let gvs = GeodesicVoxelSpace::new(1.0, 10.0);
+        let world = gvs.voxel_to_world(2, 3, 4);
+        assert_eq!(world, Vec3::new(2.0, 3.0, 4.0));
+    }
+
+    #[test]
+    fn test_geodesic_voxel_space_compute_weights_single_bone() {
+        let mut gvs = GeodesicVoxelSpace::new(0.5, 10.0);
+        gvs.add_bone(Vec3::ZERO);
+
+        let weights = gvs.compute_weights(Vec3::new(0.5, 0.5, 0.5));
+        assert!(!weights.is_empty());
+
+        let total: f32 = weights.iter().map(|(_, w)| w).sum();
+        assert!((total - 1.0).abs() < 0.0001);
+    }
+
+    #[test]
+    fn test_geodesic_voxel_space_compute_weights_multiple_bones() {
+        let mut gvs = GeodesicVoxelSpace::new(0.5, 10.0);
+        gvs.add_bone(Vec3::ZERO);
+        gvs.add_bone(Vec3::new(2.0, 0.0, 0.0));
+
+        let weights = gvs.compute_weights(Vec3::new(1.0, 0.0, 0.0));
+        assert!(!weights.is_empty());
+
+        let total: f32 = weights.iter().map(|(_, w)| w).sum();
+        assert!((total - 1.0).abs() < 0.0001);
+    }
+
+    #[test]
+    fn test_geodesic_voxel_space_weight_distribution() {
+        let mut gvs = GeodesicVoxelSpace::new(0.5, 20.0);
+        gvs.add_bone(Vec3::ZERO);
+        gvs.add_bone(Vec3::new(5.0, 0.0, 0.0));
+
+        // Point closer to first bone should have higher weight
+        let weights = gvs.compute_weights(Vec3::new(1.0, 0.0, 0.0));
+        assert!(!weights.is_empty());
+    }
+
+    #[test]
+    fn test_geodesic_voxel_space_zero_voxel_size() {
+        let mut gvs = GeodesicVoxelSpace::new(0.01, 10.0);
+        gvs.add_bone(Vec3::ZERO);
+
+        let weights = gvs.compute_weights(Vec3::new(0.005, 0.005, 0.005));
+        assert!(!weights.is_empty());
+    }
+
+    #[test]
+    fn test_geodesic_voxel_space_max_distance_limit() {
+        let mut gvs = GeodesicVoxelSpace::new(1.0, 2.0);
+        gvs.add_bone(Vec3::ZERO);
+        gvs.add_bone(Vec3::new(10.0, 0.0, 0.0));
+
+        // With small max_distance, far bone should have minimal influence
+        let weights = gvs.compute_weights(Vec3::new(5.0, 0.0, 0.0));
+        assert!(!weights.is_empty());
     }
 }

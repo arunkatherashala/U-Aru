@@ -1,6 +1,66 @@
 use glam::Vec3;
 use std::collections::HashMap;
 
+/// Advanced eye tracking controller for realistic eye movement
+#[derive(Clone, Debug)]
+pub struct EyeTracker {
+    pupil_position: Vec3,
+    focus_distance: f32,
+    convergence_angle: f32,
+    blink_state: f32,
+    natural_blink_frequency: f32,
+    time_accumulator: f32,
+}
+
+impl EyeTracker {
+    pub fn new() -> Self {
+        Self {
+            pupil_position: Vec3::ZERO,
+            focus_distance: 1.0,
+            convergence_angle: 0.0,
+            blink_state: 0.0,
+            natural_blink_frequency: 0.3, // blinks per second
+            time_accumulator: 0.0,
+        }
+    }
+
+    pub fn update(&mut self, delta_time: f32, target: Vec3) {
+        self.pupil_position = target.normalize();
+        self.time_accumulator += delta_time * self.natural_blink_frequency;
+
+        // Simulate natural blink cycle
+        if self.time_accumulator > 1.0 {
+            self.time_accumulator = 0.0;
+        }
+
+        // Blink easing (simple parabola)
+        if self.time_accumulator > 0.9 {
+            let blink_phase = (self.time_accumulator - 0.9) / 0.1;
+            self.blink_state = -4.0 * (blink_phase - 0.5).powi(2) + 1.0;
+        } else {
+            self.blink_state = 0.0;
+        }
+    }
+
+    pub fn set_focus_distance(&mut self, distance: f32) {
+        self.focus_distance = distance.max(0.1);
+    }
+
+    pub fn set_convergence_angle(&mut self, angle: f32) {
+        self.convergence_angle = angle.max(-0.5).min(0.5);
+    }
+
+    pub fn get_blink_intensity(&self) -> f32 {
+        self.blink_state.max(0.0).min(1.0)
+    }
+}
+
+impl Default for EyeTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Blend shape (morph target) definition
 #[derive(Clone, Debug)]
 pub struct BlendShape {
@@ -129,12 +189,16 @@ impl Default for LipSyncController {
     }
 }
 
-/// Complete facial rigging system
+/// Complete facial rigging system with 50+ blend shapes support
 pub struct FacialRig {
     blend_shapes: HashMap<String, BlendShape>,
     left_eye: EyeControl,
     right_eye: EyeControl,
     lip_sync: LipSyncController,
+    left_eye_tracker: EyeTracker,
+    right_eye_tracker: EyeTracker,
+    blend_shape_groups: HashMap<String, Vec<String>>,
+    expression_presets: HashMap<String, HashMap<String, f32>>,
 }
 
 impl FacialRig {
@@ -144,7 +208,60 @@ impl FacialRig {
             left_eye: EyeControl::new("left_eye".to_string()),
             right_eye: EyeControl::new("right_eye".to_string()),
             lip_sync: LipSyncController::new(),
+            left_eye_tracker: EyeTracker::new(),
+            right_eye_tracker: EyeTracker::new(),
+            blend_shape_groups: HashMap::new(),
+            expression_presets: HashMap::new(),
         }
+    }
+
+    pub fn add_blend_shape_to_group(&mut self, group: String, shape_name: String) {
+        self.blend_shape_groups.entry(group).or_insert_with(Vec::new).push(shape_name);
+    }
+
+    pub fn create_expression_preset(&mut self, name: String, weights: HashMap<String, f32>) {
+        self.expression_presets.insert(name, weights);
+    }
+
+    pub fn apply_expression_preset(&mut self, preset_name: &str) -> bool {
+        if let Some(weights) = self.expression_presets.get(preset_name).cloned() {
+            for (shape_name, weight) in weights {
+                self.set_blend_shape_weight(&shape_name, weight);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn get_eye_tracker_left(&self) -> &EyeTracker {
+        &self.left_eye_tracker
+    }
+
+    pub fn get_eye_tracker_left_mut(&mut self) -> &mut EyeTracker {
+        &mut self.left_eye_tracker
+    }
+
+    pub fn get_eye_tracker_right(&self) -> &EyeTracker {
+        &self.right_eye_tracker
+    }
+
+    pub fn get_eye_tracker_right_mut(&mut self) -> &mut EyeTracker {
+        &mut self.right_eye_tracker
+    }
+
+    pub fn get_blend_shape_group(&self, group: &str) -> Vec<&BlendShape> {
+        if let Some(shape_names) = self.blend_shape_groups.get(group) {
+            shape_names.iter()
+                .filter_map(|name| self.blend_shapes.get(name))
+                .collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub fn blend_shape_group_count(&self) -> usize {
+        self.blend_shape_groups.len()
     }
 
     pub fn add_blend_shape(&mut self, shape: BlendShape) {
@@ -499,5 +616,140 @@ mod tests {
 
         let delta = bs.weight * bs.get_delta(0).unwrap();
         assert_eq!(delta, Vec3::ZERO);
+    }
+
+    #[test]
+    fn test_eye_tracker_creation() {
+        let tracker = EyeTracker::new();
+        assert_eq!(tracker.pupil_position, Vec3::ZERO);
+        assert_eq!(tracker.focus_distance, 1.0);
+    }
+
+    #[test]
+    fn test_eye_tracker_update() {
+        let mut tracker = EyeTracker::new();
+        tracker.update(0.1, Vec3::new(1.0, 0.0, 0.0));
+        assert!(tracker.pupil_position.length() > 0.0);
+    }
+
+    #[test]
+    fn test_eye_tracker_set_focus_distance() {
+        let mut tracker = EyeTracker::new();
+        tracker.set_focus_distance(5.0);
+        assert_eq!(tracker.focus_distance, 5.0);
+    }
+
+    #[test]
+    fn test_eye_tracker_set_focus_distance_minimum() {
+        let mut tracker = EyeTracker::new();
+        tracker.set_focus_distance(0.0);
+        assert!(tracker.focus_distance >= 0.1);
+    }
+
+    #[test]
+    fn test_eye_tracker_set_convergence_angle() {
+        let mut tracker = EyeTracker::new();
+        tracker.set_convergence_angle(0.3);
+        assert!((tracker.convergence_angle - 0.3).abs() < 0.0001);
+    }
+
+    #[test]
+    fn test_eye_tracker_convergence_angle_clamped() {
+        let mut tracker = EyeTracker::new();
+        tracker.set_convergence_angle(1.0);
+        assert!(tracker.convergence_angle <= 0.5);
+        tracker.set_convergence_angle(-1.0);
+        assert!(tracker.convergence_angle >= -0.5);
+    }
+
+    #[test]
+    fn test_eye_tracker_blink_intensity() {
+        let mut tracker = EyeTracker::new();
+        tracker.update(1.0, Vec3::ZERO); // Update to trigger blink cycle
+        let intensity = tracker.get_blink_intensity();
+        assert!(intensity >= 0.0 && intensity <= 1.0);
+    }
+
+    #[test]
+    fn test_eye_tracker_default() {
+        let tracker = EyeTracker::default();
+        assert_eq!(tracker.focus_distance, 1.0);
+    }
+
+    #[test]
+    fn test_facial_rig_add_blend_shape_to_group() {
+        let mut fr = FacialRig::new();
+        fr.add_blend_shape(BlendShape::new("smile".to_string()));
+        fr.add_blend_shape_to_group("mouth".to_string(), "smile".to_string());
+
+        assert!(fr.blend_shape_groups.contains_key("mouth"));
+    }
+
+    #[test]
+    fn test_facial_rig_create_expression_preset() {
+        let mut fr = FacialRig::new();
+        let mut weights = HashMap::new();
+        weights.insert("smile".to_string(), 1.0);
+        fr.create_expression_preset("happy".to_string(), weights);
+
+        assert!(fr.expression_presets.contains_key("happy"));
+    }
+
+    #[test]
+    fn test_facial_rig_apply_expression_preset() {
+        let mut fr = FacialRig::new();
+        fr.add_blend_shape(BlendShape::new("smile".to_string()));
+
+        let mut weights = HashMap::new();
+        weights.insert("smile".to_string(), 0.8);
+        fr.create_expression_preset("happy".to_string(), weights);
+
+        assert!(fr.apply_expression_preset("happy"));
+        assert!((fr.get_blend_shape_weight("smile") - 0.8).abs() < 0.0001);
+    }
+
+    #[test]
+    fn test_facial_rig_get_eye_tracker_left() {
+        let fr = FacialRig::new();
+        let tracker = fr.get_eye_tracker_left();
+        assert_eq!(tracker.focus_distance, 1.0);
+    }
+
+    #[test]
+    fn test_facial_rig_get_eye_tracker_left_mut() {
+        let mut fr = FacialRig::new();
+        fr.get_eye_tracker_left_mut().set_focus_distance(3.0);
+
+        assert_eq!(fr.get_eye_tracker_left().focus_distance, 3.0);
+    }
+
+    #[test]
+    fn test_facial_rig_get_blend_shape_group() {
+        let mut fr = FacialRig::new();
+        fr.add_blend_shape(BlendShape::new("smile".to_string()));
+        fr.add_blend_shape(BlendShape::new("frown".to_string()));
+        fr.add_blend_shape_to_group("mouth".to_string(), "smile".to_string());
+        fr.add_blend_shape_to_group("mouth".to_string(), "frown".to_string());
+
+        let group_shapes = fr.get_blend_shape_group("mouth");
+        assert_eq!(group_shapes.len(), 2);
+    }
+
+    #[test]
+    fn test_facial_rig_blend_shape_group_count() {
+        let mut fr = FacialRig::new();
+        fr.add_blend_shape_to_group("mouth".to_string(), "smile".to_string());
+        fr.add_blend_shape_to_group("eyes".to_string(), "blink".to_string());
+
+        assert_eq!(fr.blend_shape_group_count(), 2);
+    }
+
+    #[test]
+    fn test_facial_rig_multiple_blend_shapes_50_plus() {
+        let mut fr = FacialRig::new();
+        for i in 0..55 {
+            fr.add_blend_shape(BlendShape::new(format!("shape_{}", i)));
+        }
+        assert_eq!(fr.blend_shape_count(), 55);
     }
 }

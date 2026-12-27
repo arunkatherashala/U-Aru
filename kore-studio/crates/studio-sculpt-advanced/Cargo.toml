@@ -1,0 +1,11 @@
+[package]
+name = "studio-sculpt-advanced"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+glam = "0.34"
+rayon = "1.8"
+
+[dev-dependencies]

@@ -1,5 +1,39 @@
 use glam::{Vec3, Quat};
 
+/// Advanced pole vector solver for multi-chain IK
+#[derive(Clone, Debug)]
+pub struct PoleVectorConstraint {
+    pole_position: Vec3,
+    bone_indices: Vec<usize>,
+    weight: f32,
+}
+
+impl PoleVectorConstraint {
+    pub fn new(pole_position: Vec3, bone_indices: Vec<usize>) -> Self {
+        Self {
+            pole_position,
+            bone_indices,
+            weight: 1.0,
+        }
+    }
+
+    pub fn set_weight(&mut self, weight: f32) {
+        self.weight = weight.max(0.0).min(1.0);
+    }
+
+    pub fn compute_plane_normal(&self, start_pos: Vec3, end_pos: Vec3) -> Vec3 {
+        let chain_vec = (end_pos - start_pos).normalize();
+        let pole_vec = (self.pole_position - start_pos).normalize();
+        chain_vec.cross(pole_vec).normalize()
+    }
+
+    pub fn project_to_plane(&self, point: Vec3, plane_normal: Vec3, start_pos: Vec3) -> Vec3 {
+        let to_point = point - start_pos;
+        let projected = to_point - plane_normal * to_point.dot(plane_normal);
+        start_pos + projected
+    }
+}
+
 /// Transform for a bone in IK chain
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoneTransform {
@@ -30,13 +64,15 @@ impl Default for BoneTransform {
     }
 }
 
-/// Inverse Kinematics chain solver
+/// Inverse Kinematics chain solver with advanced multi-chain support
 pub struct IKChain {
     bones: Vec<BoneTransform>,
     lengths: Vec<f32>,
     target: Vec3,
     iterations: usize,
     tolerance: f32,
+    pole_vector: Option<PoleVectorConstraint>,
+    pinned_bones: Vec<bool>,
 }
 
 impl IKChain {
@@ -47,6 +83,7 @@ impl IKChain {
             lengths.push(length);
         }
 
+        let bone_count = bone_positions.len();
         let bones = bone_positions.into_iter()
             .map(|pos| BoneTransform::new(pos, Quat::IDENTITY))
             .collect();
@@ -57,6 +94,8 @@ impl IKChain {
             target: Vec3::ZERO,
             iterations: 10,
             tolerance: 0.001,
+            pole_vector: None,
+            pinned_bones: vec![false; bone_count],
         }
     }
 
@@ -70,6 +109,33 @@ impl IKChain {
 
     pub fn set_tolerance(&mut self, tolerance: f32) {
         self.tolerance = tolerance;
+    }
+
+    pub fn set_pole_vector(&mut self, pole_pos: Vec3) {
+        let indices: Vec<usize> = (0..self.bones.len()).collect();
+        self.pole_vector = Some(PoleVectorConstraint::new(pole_pos, indices));
+    }
+
+    pub fn set_pole_vector_weight(&mut self, weight: f32) {
+        if let Some(pv) = &mut self.pole_vector {
+            pv.set_weight(weight);
+        }
+    }
+
+    pub fn pin_bone(&mut self, bone_index: usize) {
+        if bone_index < self.pinned_bones.len() {
+            self.pinned_bones[bone_index] = true;
+        }
+    }
+
+    pub fn unpin_bone(&mut self, bone_index: usize) {
+        if bone_index < self.pinned_bones.len() {
+            self.pinned_bones[bone_index] = false;
+        }
+    }
+
+    pub fn is_bone_pinned(&self, bone_index: usize) -> bool {
+        self.pinned_bones.get(bone_index).copied().unwrap_or(false)
     }
 
     pub fn bone_count(&self) -> usize {
@@ -101,18 +167,37 @@ impl IKChain {
         for _ in 0..self.iterations {
             self.bones[self.bones.len()-1].position = self.target;
 
+            // Backward pass - enforce bone lengths from end to root
             for i in (1..self.bones.len()).rev() {
+                if self.pinned_bones.get(i).copied().unwrap_or(false) {
+                    continue;
+                }
                 let direction = (self.bones[i-1].position - self.bones[i].position).normalize();
                 self.bones[i].position = self.bones[i-1].position + direction * self.lengths[i-1];
             }
 
-            if self.bones.len() > 0 {
-                // Keep root position fixed
-            }
-
+            // Forward pass - enforce bone lengths from root to end
             for i in 1..self.bones.len() {
+                if self.pinned_bones.get(i).copied().unwrap_or(false) {
+                    continue;
+                }
                 let direction = (self.bones[i].position - self.bones[i-1].position).normalize();
                 self.bones[i].position = self.bones[i-1].position + direction * self.lengths[i-1];
+            }
+
+            // Apply pole vector constraint if present
+            if let Some(pv) = &self.pole_vector {
+                if pv.weight > 0.001 {
+                    let root_pos = self.bones[0].position;
+                    let end_pos = self.bones[self.bones.len()-1].position;
+                    let plane_normal = pv.compute_plane_normal(root_pos, end_pos);
+
+                    for i in 1..self.bones.len()-1 {
+                        let proj = pv.project_to_plane(self.bones[i].position, plane_normal, root_pos);
+                        let blend = proj * pv.weight + self.bones[i].position * (1.0 - pv.weight);
+                        self.bones[i].position = blend;
+                    }
+                }
             }
 
             let end_effector = self.bones.last().unwrap();
@@ -395,5 +480,117 @@ mod tests {
         bone.position = Vec3::new(5.0, 5.0, 5.0);
 
         assert_eq!(chain.get_bone(0).unwrap().position, Vec3::new(5.0, 5.0, 5.0));
+    }
+
+    #[test]
+    fn test_pole_vector_constraint_creation() {
+        let pvc = PoleVectorConstraint::new(Vec3::new(0.0, 1.0, 0.0), vec![0, 1, 2]);
+        assert_eq!(pvc.pole_position, Vec3::new(0.0, 1.0, 0.0));
+        assert_eq!(pvc.bone_indices.len(), 3);
+        assert_eq!(pvc.weight, 1.0);
+    }
+
+    #[test]
+    fn test_pole_vector_constraint_set_weight() {
+        let mut pvc = PoleVectorConstraint::new(Vec3::new(0.0, 1.0, 0.0), vec![0, 1]);
+        pvc.set_weight(0.5);
+        assert_eq!(pvc.weight, 0.5);
+    }
+
+    #[test]
+    fn test_pole_vector_constraint_weight_clamped() {
+        let mut pvc = PoleVectorConstraint::new(Vec3::new(0.0, 1.0, 0.0), vec![0]);
+        pvc.set_weight(1.5);
+        assert_eq!(pvc.weight, 1.0);
+        pvc.set_weight(-0.5);
+        assert_eq!(pvc.weight, 0.0);
+    }
+
+    #[test]
+    fn test_pole_vector_compute_plane_normal() {
+        let pvc = PoleVectorConstraint::new(Vec3::new(0.0, 1.0, 0.0), vec![]);
+        let normal = pvc.compute_plane_normal(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0));
+        assert!((normal - Vec3::Z).length() < 0.001 || (normal + Vec3::Z).length() < 0.001);
+    }
+
+    #[test]
+    fn test_pole_vector_project_to_plane() {
+        let pvc = PoleVectorConstraint::new(Vec3::new(0.0, 1.0, 0.0), vec![]);
+        let plane_normal = Vec3::Y;
+        let start = Vec3::ZERO;
+        let point = Vec3::new(1.0, 2.0, 3.0);
+
+        let projected = pvc.project_to_plane(point, plane_normal, start);
+        assert_eq!(projected.y, 0.0);
+    }
+
+    #[test]
+    fn test_ik_chain_set_pole_vector() {
+        let positions = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)];
+        let mut chain = IKChain::new(positions);
+        chain.set_pole_vector(Vec3::new(0.0, 1.0, 0.0));
+
+        assert!(chain.pole_vector.is_some());
+    }
+
+    #[test]
+    fn test_ik_chain_set_pole_vector_weight() {
+        let positions = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)];
+        let mut chain = IKChain::new(positions);
+        chain.set_pole_vector(Vec3::new(0.0, 1.0, 0.0));
+        chain.set_pole_vector_weight(0.7);
+
+        if let Some(pv) = &chain.pole_vector {
+            assert_eq!(pv.weight, 0.7);
+        }
+    }
+
+    #[test]
+    fn test_ik_chain_pin_bone() {
+        let positions = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
+        let mut chain = IKChain::new(positions);
+        chain.pin_bone(1);
+
+        assert!(chain.is_bone_pinned(1));
+        assert!(!chain.is_bone_pinned(0));
+    }
+
+    #[test]
+    fn test_ik_chain_unpin_bone() {
+        let positions = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)];
+        let mut chain = IKChain::new(positions);
+        chain.pin_bone(0);
+        assert!(chain.is_bone_pinned(0));
+
+        chain.unpin_bone(0);
+        assert!(!chain.is_bone_pinned(0));
+    }
+
+    #[test]
+    fn test_ik_chain_solve_with_pinned_bones() {
+        let positions = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
+        let mut chain = IKChain::new(positions);
+        chain.pin_bone(0);
+        chain.set_target(Vec3::new(1.5, 0.0, 0.0));
+
+        let _ = chain.solve();
+        assert_eq!(chain.get_bone(0).unwrap().position, Vec3::ZERO);
+    }
+
+    #[test]
+    fn test_ik_solver_multi_chain_solve() {
+        let mut solver = IKSolver::new();
+
+        let mut chain1 = IKChain::new(vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)]);
+        chain1.set_target(Vec3::new(0.5, 0.0, 0.0));
+
+        let mut chain2 = IKChain::new(vec![Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0)]);
+        chain2.set_target(Vec3::new(0.0, 0.5, 0.0));
+
+        solver.add_chain(chain1);
+        solver.add_chain(chain2);
+
+        let solved = solver.solve_all();
+        assert_eq!(solved, 2);
     }
 }

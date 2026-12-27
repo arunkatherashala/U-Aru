@@ -1,0 +1,5 @@
+C:\Users\skathera\Downloads\U-Aru\kore-studio\crates\studio-i18n\target\debug\build\quote-63d50caa85fb79e9\build_script_build-63d50caa85fb79e9.d: C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\quote-1.0.47\build.rs
+
+C:\Users\skathera\Downloads\U-Aru\kore-studio\crates\studio-i18n\target\debug\build\quote-63d50caa85fb79e9\build_script_build-63d50caa85fb79e9.exe: C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\quote-1.0.47\build.rs
+
+C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\quote-1.0.47\build.rs:

@@ -1,6 +1,107 @@
 use glam::{Vec3, Quat};
 use std::collections::HashMap;
 
+/// Mesh skeleton analysis for automatic bone extraction
+#[derive(Clone, Debug)]
+pub struct SkeletonAnalyzer {
+    vertices: Vec<Vec3>,
+    vertex_adjacency: HashMap<usize, Vec<usize>>,
+}
+
+impl SkeletonAnalyzer {
+    pub fn new(vertices: Vec<Vec3>) -> Self {
+        Self {
+            vertices,
+            vertex_adjacency: HashMap::new(),
+        }
+    }
+
+    pub fn build_adjacency(&mut self, edges: &[(usize, usize)]) {
+        for &(v1, v2) in edges {
+            self.vertex_adjacency.entry(v1).or_insert_with(Vec::new).push(v2);
+            self.vertex_adjacency.entry(v2).or_insert_with(Vec::new).push(v1);
+        }
+    }
+
+    pub fn compute_vertex_weights(&self, bone_positions: &[Vec3]) -> Vec<Vec<f32>> {
+        let mut weights = vec![vec![0.0; bone_positions.len()]; self.vertices.len()];
+
+        for (v_idx, vertex) in self.vertices.iter().enumerate() {
+            let mut distances = Vec::new();
+            let mut min_dist = f32::INFINITY;
+
+            for (b_idx, bone_pos) in bone_positions.iter().enumerate() {
+                let dist = (*vertex - *bone_pos).length();
+                min_dist = min_dist.min(dist);
+                distances.push(dist);
+            }
+
+            // Soft weighting based on distance
+            let mut total_influence = 0.0;
+            for (b_idx, &dist) in distances.iter().enumerate() {
+                if dist < f32::INFINITY {
+                    let influence = 1.0 / (1.0 + dist * dist);
+                    weights[v_idx][b_idx] = influence;
+                    total_influence += influence;
+                }
+            }
+
+            // Normalize weights
+            if total_influence > 0.0 {
+                for w in &mut weights[v_idx] {
+                    *w /= total_influence;
+                }
+            }
+        }
+
+        weights
+    }
+
+    pub fn extract_joints(&self, cluster_count: usize) -> Vec<Vec3> {
+        let mut centroids = vec![Vec3::ZERO; cluster_count.min(self.vertices.len())];
+
+        // Simple k-means clustering to extract joint positions
+        let count = centroids.len();
+        if count == 0 {
+            return centroids;
+        }
+
+        // Initialize centroids from distributed vertices
+        for i in 0..count {
+            if i < self.vertices.len() {
+                let idx = (i * self.vertices.len()) / count;
+                centroids[i] = self.vertices[idx];
+            }
+        }
+
+        // Simplified k-means: 1 iteration
+        let mut cluster_vertices = vec![Vec::new(); count];
+        for (v_idx, vertex) in self.vertices.iter().enumerate() {
+            let mut best_cluster = 0;
+            let mut best_dist = f32::INFINITY;
+
+            for (c_idx, centroid) in centroids.iter().enumerate() {
+                let dist = (*vertex - *centroid).length_squared();
+                if dist < best_dist {
+                    best_dist = dist;
+                    best_cluster = c_idx;
+                }
+            }
+            cluster_vertices[best_cluster].push(*vertex);
+        }
+
+        // Recompute centroids
+        for i in 0..count {
+            if !cluster_vertices[i].is_empty() {
+                let sum: Vec3 = cluster_vertices[i].iter().sum();
+                centroids[i] = sum / cluster_vertices[i].len() as f32;
+            }
+        }
+
+        centroids
+    }
+}
+
 /// Represents a single bone in the rig
 #[derive(Clone, Debug)]
 pub struct Bone {
@@ -415,5 +516,101 @@ mod tests {
     fn test_default_auto_rig() {
         let rig = AutoRig::default();
         assert_eq!(rig.bone_count(), 0);
+    }
+
+    #[test]
+    fn test_skeleton_analyzer_creation() {
+        let vertices = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)];
+        let analyzer = SkeletonAnalyzer::new(vertices.clone());
+        assert_eq!(analyzer.vertices.len(), 2);
+    }
+
+    #[test]
+    fn test_skeleton_analyzer_build_adjacency() {
+        let vertices = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
+        let mut analyzer = SkeletonAnalyzer::new(vertices);
+        analyzer.build_adjacency(&[(0, 1), (1, 2)]);
+
+        assert_eq!(analyzer.vertex_adjacency.len(), 3);
+        assert!(analyzer.vertex_adjacency[&0].contains(&1));
+    }
+
+    #[test]
+    fn test_skeleton_analyzer_compute_vertex_weights() {
+        let vertices = vec![
+            Vec3::ZERO,
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(2.0, 0.0, 0.0),
+        ];
+        let analyzer = SkeletonAnalyzer::new(vertices);
+        let bone_positions = vec![Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0)];
+
+        let weights = analyzer.compute_vertex_weights(&bone_positions);
+        assert_eq!(weights.len(), 3);
+        assert_eq!(weights[0].len(), 2);
+
+        for weight_set in weights {
+            let sum: f32 = weight_set.iter().sum();
+            assert!((sum - 1.0).abs() < 0.0001 || sum == 0.0);
+        }
+    }
+
+    #[test]
+    fn test_skeleton_analyzer_extract_joints_single() {
+        let vertices = vec![
+            Vec3::ZERO,
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(2.0, 0.0, 0.0),
+        ];
+        let analyzer = SkeletonAnalyzer::new(vertices);
+        let joints = analyzer.extract_joints(1);
+
+        assert_eq!(joints.len(), 1);
+    }
+
+    #[test]
+    fn test_skeleton_analyzer_extract_joints_multiple() {
+        let vertices = vec![
+            Vec3::ZERO,
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(2.0, 0.0, 0.0),
+            Vec3::new(3.0, 0.0, 0.0),
+        ];
+        let analyzer = SkeletonAnalyzer::new(vertices);
+        let joints = analyzer.extract_joints(2);
+
+        assert_eq!(joints.len(), 2);
+    }
+
+    #[test]
+    fn test_skeleton_analyzer_extract_joints_zero() {
+        let vertices = vec![Vec3::ZERO];
+        let analyzer = SkeletonAnalyzer::new(vertices);
+        let joints = analyzer.extract_joints(0);
+
+        assert_eq!(joints.len(), 0);
+    }
+
+    #[test]
+    fn test_skeleton_analyzer_compute_weights_normalized() {
+        let vertices = vec![Vec3::new(0.5, 0.5, 0.5); 10];
+        let analyzer = SkeletonAnalyzer::new(vertices);
+        let bone_positions = vec![Vec3::ZERO, Vec3::ONE];
+
+        let weights = analyzer.compute_vertex_weights(&bone_positions);
+
+        for weight_set in weights {
+            let sum: f32 = weight_set.iter().sum();
+            assert!((sum - 1.0).abs() < 0.0001);
+        }
+    }
+
+    #[test]
+    fn test_skeleton_analyzer_extract_joints_bound() {
+        let vertices = vec![Vec3::ZERO; 5];
+        let analyzer = SkeletonAnalyzer::new(vertices);
+        let joints = analyzer.extract_joints(100); // Request more than available
+
+        assert_eq!(joints.len(), 5);
     }
 }

@@ -1,20 +1,22 @@
+//! USD/OpenUSD interchange and schema support for KORE Studio.
+//!
+//! Comprehensive USD read/write, MaterialX export/import, and animation handling
+//! with deterministic export and round-trip fidelity guarantees.
+
 pub mod usd_io;
 pub mod usd_schema;
 pub mod usd_materials;
 pub mod usd_animation;
 
-use thiserror::Error;
-
-#[derive(Error, Debug)]
-pub enum UsdError {
-    #[error("I/O: {0}")]
-    IoError(String),
-    #[error("Schema: {0}")]
-    SchemaError(String),
-    #[error("Material: {0}")]
-    MaterialError(String),
-    #[error("Animation: {0}")]
-    AnimationError(String),
-}
-
-pub type Result<T> = std::result::Result<T, UsdError>;
+pub use usd_io::{
+    flatten_layer, read_usd_file, write_usd_file, ExportOptions, UsdError, UsdResult,
+};
+pub use usd_schema::{
+    get_prim_property, prim_exists, set_prim_property, Conversion, Prim, Property,
+};
+pub use usd_materials::{
+    export_materialx, import_materialx, MaterialExportOptions, MaterialXError, MaterialXResult,
+};
+pub use usd_animation::{
+    compose_layers, export_keyframes, import_keyframes, AnimationCompositor, KeyframeData,
+};

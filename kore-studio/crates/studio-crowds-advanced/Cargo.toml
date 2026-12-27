@@ -1,0 +1,12 @@
+[package]
+name = "studio-crowds-advanced"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+glam = "0.24"
+serde = { version = "1.0", features = ["derive"], optional = true }
+rayon = "1.7"
+
+[dev-dependencies]

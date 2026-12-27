@@ -1,0 +1,15 @@
+[package]
+name = "studio-compress"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lz4_flex = "0.11"
+zstd = "0.13"
+brotli = "7.0"
+bytes = "1.5"
+thiserror = "1.0"
+
+[dev-dependencies]
+rand = "0.8"

@@ -1,0 +1,12 @@
+[package]
+name = "studio-texdraw"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+glam = "0.25"
+image = "0.24"
+ndarray = "0.15"
+
+[dev-dependencies]

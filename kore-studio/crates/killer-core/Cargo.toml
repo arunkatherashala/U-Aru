@@ -1,8 +1,8 @@
 [package]
 name = "killer-core"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-description = "ClickNMix Studio core: scene graph, math, characters, animation"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "KORE Studio core: scene graph, math, characters, animation"
 
 [dependencies]
