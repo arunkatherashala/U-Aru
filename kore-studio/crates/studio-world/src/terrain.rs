@@ -38,16 +38,8 @@ fn hash(x: i32, z: i32, seed: u32) -> u32 {
 
 /// Gradient noise from about -1 to 1.
 pub fn noise(x: f32, z: f32, seed: u32) -> f32 {
-    const G: [(f32, f32); 8] = [
-        (1.0, 0.0),
-        (0.7071, 0.7071),
-        (0.0, 1.0),
-        (-0.7071, 0.7071),
-        (-1.0, 0.0),
-        (-0.7071, -0.7071),
-        (0.0, -1.0),
-        (0.7071, -0.7071),
-    ];
+    const D: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    const G: [(f32, f32); 8] = [(1.0, 0.0), (D, D), (0.0, 1.0), (-D, D), (-1.0, 0.0), (-D, -D), (0.0, -1.0), (D, -D)];
     let (fx, fz) = (x.floor(), z.floor());
     let (ix, iz, u, v) = (fx as i32, fz as i32, x - fx, z - fz);
     let slope = |i: i32, j: i32| {
@@ -297,10 +289,16 @@ impl Ground {
     /// Makes all chunks at these steps at once.
     pub fn build_all(&self, step: impl Fn(u32, u32) -> u32 + Sync) -> Vec<Arc<Vec<Part>>> {
         let side = self.chunks_per_side();
-        in_parallel((side * side) as usize, |i| {
-            let (cx, cz) = (i as u32 % side, i as u32 / side);
-            self.chunk(cx, cz, step(cx, cz))
+        let all: Vec<_> = (0..side * side).map(|i| (i % side, i / side, step(i % side, i / side))).collect();
+        // Threads only for what is missing: most pictures have every chunk already.
+        let known = self.chunks.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let missing: Vec<_> = all.iter().filter(|c| !known.contains_key(c)).collect();
+        let mut made = in_parallel(missing.len(), |i| {
+            let (cx, cz, step) = *missing[i];
+            self.chunk(cx, cz, step)
         })
+        .into_iter();
+        all.iter().map(|c| known.get(c).cloned().unwrap_or_else(|| made.next().expect("one for each"))).collect()
     }
 
     /// A number that is the same for the same triangles.

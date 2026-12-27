@@ -9,6 +9,8 @@ license = "MIT"
 
 [profile.release]
 opt-level = 3
+[profile.release.package.studio-physics]
+codegen-units = 1
 
 # Simulations and picture code are too slow for tests without it.
 [profile.dev.package.killer-core]

@@ -248,7 +248,8 @@ impl World {
 
     fn find_contacts(&self, touching: &[(usize, usize)], dt: f32) -> (Vec<Manifold>, Vec<Contact>, Vec<Clear>) {
         let m = self.moving();
-        let (mut manifolds, mut contacts) = (Vec::new(), Vec::new());
+        let mut manifolds = Vec::with_capacity(self.manifolds.len() + 64);
+        let mut contacts = Vec::with_capacity(self.points.len() + 256);
         let mut found = Points::new();
         let mut add = |a: usize, b: usize, found: &[Point], seen: Option<(Vec3, Quat)>| {
             if found.is_empty() {
@@ -281,12 +282,18 @@ impl World {
         let mut clear = Vec::new();
         let mut kept = Vec::with_capacity(touching.len());
         let mut changed = Vec::new();
+        // All three lists are sorted by pair, so one walk finds what belongs together.
+        let (mut olds, mut clears) = (self.manifolds.iter().peekable(), self.clear.iter().peekable());
         for pair in touching {
-            if let Some(c) = self.still_clear(*pair, dt) {
-                clear.push(c);
+            while clears.next_if(|c| c.pair < *pair).is_some() {}
+            while olds.next_if(|o| (o.a, o.b) < *pair).is_some() {}
+            let was_clear = clears.next_if(|c| c.pair == *pair);
+            let old = olds.next_if(|o| (o.a, o.b) == *pair);
+            if let Some(c) = was_clear.filter(|c| self.still_clear(c, dt)) {
+                clear.push(*c);
                 continue;
             }
-            let old = self.unmoved(*pair);
+            let old = old.filter(|o| self.unmoved(o));
             kept.push((*pair, old));
             if old.is_none() {
                 changed.push(*pair);
@@ -309,27 +316,26 @@ impl World {
         (manifolds, contacts, clear)
     }
 
-    fn still_clear(&self, pair: (usize, usize), dt: f32) -> Option<Clear> {
-        let c = self.clear[self.clear.binary_search_by_key(&pair, |c| c.pair).ok()?];
-        let (a, b) = (&self.bodies[pair.0], &self.bodies[pair.1]);
+    fn still_clear(&self, c: &Clear, dt: f32) -> bool {
+        let (a, b) = (&self.bodies[c.pair.0], &self.bodies[c.pair.1]);
         let (at, turn) = lies(a, b);
         // Twice the sine of half the angle: the way of a point at distance 1.
         let turned = (turn * c.lay.1.inverse()).xyz().length() * 2.0;
         let used = at.distance(c.lay.0) + turned * b.shape.radius();
-        (c.room - used > MARGIN + (a.v - b.v).length() * dt).then_some(c)
+        c.room - used > MARGIN + (a.v - b.v).length() * dt
     }
 
-    /// The contacts of a pair, when both bodies still lie almost as they did.
-    fn unmoved(&self, (a, b): (usize, usize)) -> Option<&Manifold> {
-        let i = self.manifolds.binary_search_by(|o| (o.a, o.b).cmp(&(a, b))).ok()?;
-        let old = &self.manifolds[i];
-        let (ba, bb) = (&self.bodies[a], &self.bodies[b]);
+    /// Both bodies still lie almost as they did when the points were found.
+    fn unmoved(&self, old: &Manifold) -> bool {
+        let (a, b) = (&self.bodies[old.a], &self.bodies[old.b]);
         let flat = |b: &Body| matches!(b.shape, Shape::Convex(_));
-        let (at, turn) = lies(ba, bb);
-        let turned = (turn * old.seen.1.inverse()).xyz().length_squared();
         // Only where all points share one normal.
-        let same = (old.count == 1 || (flat(ba) && flat(bb))) && at.distance_squared(old.seen.0) < SAME.0 * SAME.0;
-        (same && turned < SAME.1 * SAME.1).then_some(old)
+        if old.count > 1 && !(flat(a) && flat(b)) {
+            return false;
+        }
+        let (at, turn) = lies(a, b);
+        at.distance_squared(old.seen.0) < SAME.0 * SAME.0
+            && (turn * old.seen.1.inverse()).xyz().length_squared() < SAME.1 * SAME.1
     }
 
     fn measure(&self, old: &Manifold, out: &mut Points) {
@@ -373,18 +379,27 @@ impl World {
 
     /// Contacts that were there in the last step start with their old forces.
     fn warm_from(&mut self, manifolds: &[Manifold], points: &[Contact]) {
+        let mut olds = manifolds.iter().peekable();
         for m in &mut self.manifolds {
-            let Ok(i) = manifolds.binary_search_by(|o| (o.a, o.b).cmp(&(m.a, m.b))) else { continue };
-            let old = &manifolds[i];
+            while olds.next_if(|o| (o.a, o.b) < (m.a, m.b)).is_some() {}
+            let Some(old) = olds.next_if(|o| (o.a, o.b) == (m.a, m.b)) else { continue };
             let (a, b) = (&self.bodies[m.a], &self.bodies[m.b]);
             m.continue_from(old, |[ga, gb]| (b.x - a.x).as_vec3() + b.q * gb - a.q * ga);
             let near = (b.shape.radius() * 0.15).powi(2);
-            let mut left: Vec<&Contact> = points[old.first..old.first + old.count].iter().collect();
+            let before = &points[old.first..old.first + old.count];
+            // Bit k: point k was taken over already.
+            let mut taken = 0u32;
             for c in &mut self.points[m.first..m.first + m.count] {
-                let best = left.iter().enumerate().map(|(k, o)| (o.place[0].distance_squared(c.place[0]), k));
-                let best = best.fold((f32::MAX, 0), |a, b| if b.0 < a.0 { b } else { a });
-                if best.0 < near {
-                    c.push = left.swap_remove(best.1).push;
+                let mut best = (near, None);
+                for (k, o) in before.iter().enumerate().filter(|(k, _)| taken & 1 << k == 0) {
+                    let d = o.place[0].distance_squared(c.place[0]);
+                    if d < best.0 {
+                        best = (d, Some(k));
+                    }
+                }
+                if let Some(k) = best.1 {
+                    taken |= 1 << k;
+                    c.push = before[k].push;
                 }
             }
         }
@@ -526,8 +541,7 @@ impl World {
             }
         }
         let mut shortest = vec![f32::MAX; self.bodies.len()];
-        for i in 1..self.bodies.len() {
-            let b = &mut self.bodies[i];
+        for (i, b) in self.bodies.iter_mut().enumerate().skip(1) {
             if b.kind != Kind::Free || b.asleep {
                 continue;
             }
@@ -540,9 +554,8 @@ impl World {
         let mut held = vec![false; self.bodies.len()];
         self.manifolds.iter().for_each(|m| (held[m.a], held[m.b]) = (true, true));
         self.joints.iter().for_each(|j| (held[j.a], held[j.b]) = (true, true));
-        for i in 1..self.bodies.len() {
+        for (i, b) in self.bodies.iter_mut().enumerate().skip(1) {
             let t = top(&mut group, i);
-            let b = &mut self.bodies[i];
             if b.kind == Kind::Free && !b.asleep && held[i] && shortest[t] >= SECONDS_TO_SLEEP && shortest[t] < f32::MAX
             {
                 b.asleep = true;

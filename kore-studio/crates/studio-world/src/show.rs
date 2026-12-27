@@ -142,22 +142,23 @@ fn show_props(p: &mut Project, w: &WorldDef) {
     let mut names: Vec<&str> = w.scatters.iter().map(|s| &*s.prop).chain(w.props.iter().map(|q| &*q.prop)).collect();
     names.sort_unstable();
     names.dedup();
-    let mut paints: Vec<((usize, u32, usize), AssetId)> = Vec::new();
+    // Mesh and material of each part, looked up once per picture and shape.
+    type Shown = ((usize, u32), Vec<(AssetId, AssetId)>);
+    let mut known: Vec<Shown> = Vec::new();
     let mut put = |p: &mut Project, parent: NodeId, name: &str, prop: &str, variant: u32, t: Transform| {
-        let number = names.binary_search(&prop).unwrap_or(0);
-        for (i, (paint, mesh)) in props::prop(prop, variant).parts.iter().enumerate() {
-            let id = AssetId(PROPS + ((number as u64) << 20 | u64::from(variant % 1024) << 10 | (i as u64).min(1023)));
-            let key = (number, variant, i);
-            let material = match paints.iter().find(|(k, _)| *k == key) {
-                Some((_, m)) => *m,
-                None => {
-                    p.show_mesh_at(id, mesh.clone());
-                    let m = p.show_material(paint.clone());
-                    paints.push((key, m));
-                    m
-                }
-            };
-            object(p, parent, name, id, material, t);
+        let key = (names.binary_search(&prop).unwrap_or(0), variant);
+        let i = known.iter().position(|(k, _)| *k == key).unwrap_or_else(|| {
+            let made = props::prop(prop, variant);
+            let parts = made.parts.iter().enumerate().map(|(i, (paint, mesh))| {
+                let own = (key.0 as u64) << 20 | u64::from(variant % 1024) << 10 | (i as u64).min(1023);
+                p.show_mesh_at(AssetId(PROPS + own), mesh.clone());
+                (AssetId(PROPS + own), p.show_material(paint.clone()))
+            });
+            known.push((key, parts.collect()));
+            known.len() - 1
+        });
+        for (mesh, material) in &known[i].1 {
+            object(p, parent, name, *mesh, *material, t);
         }
     };
     for s in &w.scatters {

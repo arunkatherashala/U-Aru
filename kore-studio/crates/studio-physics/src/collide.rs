@@ -24,18 +24,21 @@ pub type Points = Vec<Point>;
 pub fn collide(a: &Body, b: &Body, margin: f32, out: &mut Points) -> f32 {
     let t = (b.x - a.x).as_vec3();
     match (&a.shape, &b.shape) {
-        (Shape::Convex(ha), Shape::Convex(hb)) => return hulls((a, ha), (b, hb), t, margin, out),
+        (Shape::Convex(ha), Shape::Convex(hb)) => {
+            return SCRATCH.with_borrow_mut(|s| hulls((a, ha), (b, hb), t, margin, s, out));
+        }
         (Shape::Convex(h), _) => {
             let (ends, count, r) = core(b, t);
-            round_hull(a.q, h, &ends[..count], r, margin, out);
+            return round_hull(a.q, h, &ends[..count], r, margin, out);
         }
         (_, Shape::Convex(h)) => {
             let (ends, count, r) = core(a, -t);
             let first = out.len();
-            round_hull(b.q, h, &ends[..count], r, margin, out);
+            let room = round_hull(b.q, h, &ends[..count], r, margin, out);
             for p in &mut out[first..] {
                 (p.at, p.normal) = (p.at + t, -p.normal);
             }
+            return room;
         }
         _ => {
             let ((ea, na, ra), (eb, nb, rb)) = (core(a, Vec3::ZERO), core(b, t));
@@ -121,7 +124,7 @@ fn rounds(a: &[Vec3], ra: f32, b: &[Vec3], rb: f32, margin: f32, out: &mut Point
 }
 
 /// Sphere (one end) or capsule (two ends) against a convex body, normals from the hull outwards.
-fn round_hull(q: Quat, h: &Hull, ends: &[Vec3], r: f32, margin: f32, out: &mut Points) {
+fn round_hull(q: Quat, h: &Hull, ends: &[Vec3], r: f32, margin: f32, out: &mut Points) -> f32 {
     let rot = Mat3::from_quat(q);
     let inv = rot.transpose();
     let mut local = [Vec3::ZERO; 2];
@@ -130,6 +133,12 @@ fn round_hull(q: Quat, h: &Hull, ends: &[Vec3], r: f32, margin: f32, out: &mut P
     }
     let local = &local[..ends.len()];
     let first = out.len();
+    // The face the round body lies furthest from.
+    let apart = |f: &crate::hull::Face| local.iter().map(|p| f.normal.dot(*p)).fold(f32::MAX, f32::min) - f.offset - r;
+    let room = h.faces.iter().map(apart).fold(f32::MIN, f32::max);
+    if room > margin {
+        return room;
+    }
     if let [p, q] = local {
         capsule_hull(h, *p, *q, r, margin, out);
     }
@@ -142,6 +151,7 @@ fn round_hull(q: Quat, h: &Hull, ends: &[Vec3], r: f32, margin: f32, out: &mut P
         p.at = rot * p.at;
         p.normal = rot * p.normal;
     }
+    0.0
 }
 
 fn sphere_hull(h: &Hull, c: Vec3, r: f32, margin: f32, out: &mut Points) {
@@ -274,16 +284,31 @@ fn capsule_hull(h: &Hull, p: Vec3, q: Vec3, r: f32, margin: f32, out: &mut Point
 }
 
 /// A hull as seen from the space of the other one.
+#[derive(Default)]
 struct Seen {
     vertices: Vec<Vec3>,
     normals: Vec<Vec3>,
 }
 
-fn seen(h: &Hull, r: Mat3, t: Vec3) -> Seen {
-    Seen {
-        vertices: h.vertices.iter().map(|v| r * *v + t).collect(),
-        normals: h.faces.iter().map(|f| r * f.normal).collect(),
+impl Seen {
+    fn fill(&mut self, h: &Hull, r: Mat3, t: Vec3) {
+        self.vertices.clear();
+        self.vertices.extend(h.vertices.iter().map(|v| r * *v + t));
+        self.normals.clear();
+        self.normals.extend(h.faces.iter().map(|f| r * f.normal));
     }
+}
+
+/// Memory of the last pair, so that not every pair asks for new.
+#[derive(Default)]
+struct Scratch {
+    a: Seen,
+    b: Seen,
+    edges: Vec<[Vec3; 5]>,
+}
+
+thread_local! {
+    static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::default();
 }
 
 /// The face of `a` that lies furthest from `b`.
@@ -302,7 +327,14 @@ fn best_face(a: &Hull, b: &[Vec3], margin: f32) -> Result<(f32, usize), f32> {
     Ok(best)
 }
 
-fn hulls((a, ha): (&Body, &Hull), (b, hb): (&Body, &Hull), apart: Vec3, margin: f32, out: &mut Points) -> f32 {
+fn hulls(
+    (a, ha): (&Body, &Hull),
+    (b, hb): (&Body, &Hull),
+    apart: Vec3,
+    margin: f32,
+    scratch: &mut Scratch,
+    out: &mut Points,
+) -> f32 {
     let (ra, rb) = (Mat3::from_quat(a.q), Mat3::from_quat(b.q));
     let to_a = ra.transpose() * rb;
     let t = ra.transpose() * apart;
@@ -319,28 +351,26 @@ fn hulls((a, ha): (&Body, &Hull), (b, hb): (&Body, &Hull), apart: Vec3, margin: 
     if distance > margin {
         return distance;
     }
-    let sb = seen(hb, to_a, t);
+    let Scratch { a: sa, b: sb, edges: edges_b } = scratch;
+    sb.fill(hb, to_a, t);
     let (fa_gap, fa) = match best_face(ha, &sb.vertices, margin) {
         Ok(f) => f,
         Err(distance) => return distance,
     };
     let to_b = to_a.transpose();
-    let sa = seen(ha, to_b, back);
+    sa.fill(ha, to_b, back);
     let (fb_gap, fb) = match best_face(hb, &sa.vertices, margin) {
         Ok(f) => f,
         Err(distance) => return distance,
     };
 
     // Everything about the edges of `b` once, in the space of `a`.
-    let edges_b: Vec<[Vec3; 5]> = hb
-        .edges
-        .iter()
-        .map(|e| {
-            let at = sb.vertices[e.a as usize];
-            let (m1, m2) = (-sb.normals[e.left as usize], -sb.normals[e.right as usize]);
-            [at, sb.vertices[e.b as usize] - at, m1, m2, m2.cross(m1)]
-        })
-        .collect();
+    edges_b.clear();
+    edges_b.extend(hb.edges.iter().map(|e| {
+        let at = sb.vertices[e.a as usize];
+        let (m1, m2) = (-sb.normals[e.left as usize], -sb.normals[e.right as usize]);
+        [at, sb.vertices[e.b as usize] - at, m1, m2, m2.cross(m1)]
+    }));
     let mut edge: Option<(f32, Vec3, usize, usize)> = None;
     for (i, ea) in ha.edges.iter().enumerate() {
         let (n1, n2) = (ha.faces[ea.left as usize].normal, ha.faces[ea.right as usize].normal);
@@ -381,14 +411,14 @@ fn hulls((a, ha): (&Body, &Hull), (b, hb): (&Body, &Hull), apart: Vec3, margin: 
         let (p, q) = segments(v(ea.a), v(ea.b), w(eb.a), w(eb.b));
         out.push(Point { at: (p + q) * 0.5, normal: n, gap: s });
     } else if fb_gap > fa_gap + 0.1 * fa_gap.abs().min(0.05) + 1e-4 {
-        face_points(hb, fb, ha, &sa, margin, out);
+        face_points(hb, fb, ha, sa, margin, out);
         for p in &mut out[first..] {
             p.at = apart + rb * p.at;
             p.normal = -(rb * p.normal);
         }
         return 0.0;
     } else {
-        face_points(ha, fa, hb, &sb, margin, out);
+        face_points(ha, fa, hb, sb, margin, out);
     }
     for p in &mut out[first..] {
         p.at = ra * p.at;
