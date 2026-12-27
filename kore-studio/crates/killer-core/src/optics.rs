@@ -236,10 +236,11 @@ impl Default for FilmLook {
 
 impl FilmLook {
     pub fn check(&self) -> Result<(), String> {
-        if !(0.0..=1.0).contains(&self.bloom) || !(self.threshold >= 0.0 && self.threshold.is_finite()) {
-            return Err("bloom must be 0 to 1 and threshold 0 or more".into());
+        if (0.0..=1.0).contains(&self.bloom) && self.threshold >= 0.0 && self.threshold.is_finite() {
+            Ok(())
+        } else {
+            Err("bloom must be 0 to 1 and threshold 0 or more".into())
         }
-        Ok(())
     }
 }
 
