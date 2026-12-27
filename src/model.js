@@ -1,7 +1,10 @@
 const T = window.THREE;
 
-/** Replaces the built-in hero's meshes with a .glb file chosen by the user. */
-export function enableImport(hero) {
+/**
+ * Replaces the built-in hero's meshes with a .glb file chosen by the user.
+ * Accepts the hero group or a getter for it (character can switch).
+ */
+export function enableImport(getHero) {
   const $ = (id) => document.getElementById(id);
   let current = null;
 
@@ -23,7 +26,8 @@ export function enableImport(hero) {
       model.position.z -= centre.z;
       model.position.y -= box.min.y;
 
-      if (current) hero.remove(current);
+      const hero = typeof getHero === "function" ? getHero() : getHero;
+      if (current?.parent) current.parent.remove(current);
       hero.children.forEach((child) => (child.visible = false));
       hero.add((current = model));
       $("note").textContent = `Loaded ${file.name}`;

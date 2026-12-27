@@ -3,7 +3,7 @@ import { createEditor } from "./editor.js";
 import { sample, LENGTH, FPS } from "./timeline.js";
 import { createBlast, createSound } from "./effects.js";
 import { parse, build, events } from "./actions.js";
-import { createHero } from "./hero.js";
+import { createCharacter, listCharacters } from "./characters.js";
 
 const T = window.THREE;
 const $ = (id) => document.getElementById(id);
@@ -20,14 +20,14 @@ const sun = new T.DirectionalLight(0xffffff, 0.8);
 sun.position.set(4, 8, 6);
 scene.add(sun, new T.GridHelper(20, 20, 0x886699, 0x554466));
 
-const parts = createHero(scene);
+const parts = createCharacter("watermelon", scene);
 const read = (o) => [...o.position.toArray(), o.rotation.x, o.rotation.y, o.rotation.z, ...o.scale.toArray()];
 const write = (o, v) => {
   o.position.set(v[0], v[1], v[2]);
   o.rotation.set(v[3], v[4], v[5]);
   o.scale.set(v[6], v[7], v[8]);
 };
-const rest = Object.fromEntries(Object.entries(parts).map(([n, o]) => [n, read(o)]));
+let rest = Object.fromEntries(Object.entries(parts).map(([n, o]) => [n, read(o)]));
 
 const blast = createBlast(scene);
 const sound = createSound();
@@ -79,7 +79,28 @@ const editor = createEditor({
   play: (frame) => (started = started === null ? performance.now() - (frame / FPS) * 1000 : null),
 });
 
-enableImport(parts.Hero);
+// Character picker: swap the cast member, keeping the same parts object
+// so the editor, moves and recording keep working unchanged.
+$("character").replaceChildren(...listCharacters().map((c) => new Option(c.label, c.id)));
+$("character").value = "watermelon";
+$("character").onchange = () => {
+  const old = parts.Hero;
+  scene.remove(old);
+  old.traverse((o) => {
+    o.geometry?.dispose();
+    o.material?.dispose();
+  });
+  for (const name in parts) delete parts[name];
+  Object.assign(parts, createCharacter($("character").value, scene));
+  rest = Object.fromEntries(Object.entries(parts).map(([n, o]) => [n, read(o)]));
+  tracks = {};
+  hits = [];
+  started = null;
+  editor.refreshParts();
+  $("note").textContent = `Character: ${parts.Hero.name}`;
+};
+
+enableImport(() => parts.Hero);
 
 renderer.setAnimationLoop(() => {
   if (started !== null) {
