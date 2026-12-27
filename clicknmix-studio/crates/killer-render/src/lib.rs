@@ -88,11 +88,53 @@ pub struct RenderStats {
     pub triangles_drawn: usize,
 }
 
+/// Render passes for compositing (beauty/depth/normal/emission),
+/// captured at output resolution during the beauty render.
+#[derive(Clone, Debug)]
+pub struct RenderPasses {
+    pub width: u32,
+    pub height: u32,
+    pub beauty: Frame,
+    pub depth: Frame,
+    pub normal: Frame,
+    pub emission: Frame,
+}
+
+/// Compositor settings: bloom/glare, color grade, depth fog,
+/// film grain, vignette. Applied in display space after grading.
+#[derive(Clone, Copy, Debug)]
+pub struct CompositeSettings {
+    pub bloom: f32,       // 0..1 strength
+    pub glare: f32,       // horizontal anamorphic streak 0..1
+    pub exposure: f32,    // multiplier
+    pub temperature: f32, // -1 cool .. +1 warm
+    pub saturation: f32,  // 1 = neutral
+    pub fog_density: f32, // depth fog 0..1
+    pub fog_color: [u8; 3],
+    pub grain: f32,       // film grain 0..1
+    pub vignette: f32,    // 0..1
+    pub seed: u64,        // grain determinism (frame number)
+}
+
+impl Default for CompositeSettings {
+    fn default() -> Self {
+        Self { bloom: 0.55, glare: 0.25, exposure: 1.0, temperature: 0.05,
+               saturation: 1.0, fog_density: 0.0, fog_color: [90, 70, 130],
+               grain: 0.0, vignette: 0.55, seed: 0 }
+    }
+}
+
 pub struct SoftwareRenderer {
     zbuffer: Vec<f32>,
+    normal_buffer: Vec<u8>,
+    emission_buffer: Vec<u8>,
     /// Supersampling factor: 1 = off, 2 = quality, 3 = poster.
     pub supersample: u32,
     pub stats: RenderStats,
+    pub composite: CompositeSettings,
+    /// Capture depth/normal/emission passes on the next renders.
+    pub capture_passes: bool,
+    pub passes: Option<RenderPasses>,
 }
 
 impl Default for SoftwareRenderer {
@@ -103,10 +145,16 @@ impl Default for SoftwareRenderer {
 
 impl SoftwareRenderer {
     pub fn new() -> Self {
-        Self { zbuffer: Vec::new(), supersample: 2, stats: RenderStats::default() }
+        Self { zbuffer: Vec::new(), normal_buffer: Vec::new(), emission_buffer: Vec::new(),
+               supersample: 2, stats: RenderStats::default(),
+               composite: CompositeSettings::default(),
+               capture_passes: false, passes: None }
     }
     pub fn with_quality(supersample: u32) -> Self {
-        Self { zbuffer: Vec::new(), supersample: supersample.clamp(1, 3), stats: RenderStats::default() }
+        Self { zbuffer: Vec::new(), normal_buffer: Vec::new(), emission_buffer: Vec::new(),
+               supersample: supersample.clamp(1, 3), stats: RenderStats::default(),
+               composite: CompositeSettings::default(),
+               capture_passes: false, passes: None }
     }
 }
 
@@ -301,7 +349,33 @@ impl Renderer for SoftwareRenderer {
     fn render(&mut self, scene: &Scene, width: u32, height: u32) -> Frame {
         let ss = self.supersample.max(1);
         let frame = self.render_native(scene, width * ss, height * ss);
-        frame.downscale(ss)
+        let out = frame.downscale(ss);
+        if self.capture_passes {
+            if let Some(p) = &mut self.passes {
+                p.beauty = out.clone();
+                p.depth = p.depth.downscale(ss);
+                p.normal = p.normal.downscale(ss);
+                p.emission = p.emission.downscale(ss);
+                p.width = width; p.height = height;
+            }
+        }
+        out
+    }
+}
+
+impl SoftwareRenderer {
+    /// Temporal motion blur: average renders of the scene sampled
+    /// across the shutter interval (caller supplies time samples).
+    pub fn render_motion_blur(&mut self, scenes: &[Scene], width: u32, height: u32) -> Frame {
+        assert!(!scenes.is_empty());
+        let mut acc = vec![0u32; (width * height * 3) as usize];
+        for scene in scenes {
+            let frame = self.render(scene, width, height);
+            for (a, p) in acc.iter_mut().zip(&frame.pixels) { *a += *p as u32; }
+        }
+        let n = scenes.len() as u32;
+        Frame { width, height,
+                pixels: acc.iter().map(|v| ((v + n / 2) / n) as u8).collect() }
     }
 }
 
@@ -335,6 +409,8 @@ impl SoftwareRenderer {
             }
         }
         self.zbuffer = vec![f32::INFINITY; (width * height) as usize];
+        self.normal_buffer = vec![128u8; (width * height * 3) as usize];
+        self.emission_buffer = vec![0u8; (width * height * 3) as usize];
 
         let cam = &scene.camera;
         let forward = (cam.target - cam.position).normalize();
@@ -441,14 +517,18 @@ impl SoftwareRenderer {
         std::thread::scope(|scope| {
             let pixel_bands: Vec<&mut [u8]> = frame.pixels.chunks_mut(width as usize * 3 * band_h).collect();
             let z_bands: Vec<&mut [f32]> = self.zbuffer.chunks_mut(width as usize * band_h).collect();
-            for (band_idx, (pixels, zbuf)) in pixel_bands.into_iter().zip(z_bands).enumerate() {
+            let n_bands: Vec<&mut [u8]> = self.normal_buffer.chunks_mut(width as usize * 3 * band_h).collect();
+            let e_bands: Vec<&mut [u8]> = self.emission_buffer.chunks_mut(width as usize * 3 * band_h).collect();
+            for (band_idx, (((pixels, zbuf), nbuf), ebuf)) in pixel_bands.into_iter()
+                .zip(z_bands).zip(n_bands).zip(e_bands).enumerate() {
                 let projected = &projected;
                 let indices = &band_tris[band_idx];
                 scope.spawn(move || {
                     let y_offset = (band_idx * band_h) as i32;
                     for &idx in indices {
                         let (tri, screen) = &projected[idx];
-                        rasterize(pixels, width, height, y_offset, zbuf, scene, tri, *screen, cam_pos, shadow_ref);
+                        rasterize(pixels, width, height, y_offset, zbuf, nbuf, ebuf,
+                                  scene, tri, *screen, cam_pos, shadow_ref);
                     }
                 });
             }
@@ -462,7 +542,7 @@ impl SoftwareRenderer {
                     let p = src.pixel(x as u32, y as u32);
                     let lum = (p[0] as f32 + p[1] as f32 + p[2] as f32) / 765.0;
                     if lum < 0.72 { continue; }
-                    let strength = (lum - 0.72) * 0.55;
+                    let strength = (lum - 0.72) * self.composite.bloom;
                     for dy in -r..=r { for dx in -r..=r {
                         let (nx, ny) = (x + dx, y + dy);
                         if nx < 0 || ny < 0 || nx >= width as i32 || ny >= height as i32 { continue; }
@@ -478,13 +558,15 @@ impl SoftwareRenderer {
         // Depth-of-field approximation: soften far background using
         // the depth buffer (focus at camera target distance).
         {
-            let focus = (scene.camera.target - scene.camera.position).length();
+            let focus = scene.camera.focus_distance();
             let src = frame.clone();
             for y in 1..height.saturating_sub(1) {
                 for x in 1..width.saturating_sub(1) {
                     let z = self.zbuffer[(y * width + x) as usize];
-                    if !z.is_finite() || (z - focus).abs() < 2.2 { continue; }
-                    let blur = (((z - focus).abs() - 2.2) / 6.0).clamp(0.0, 0.55);
+                    let dof_range = 2.2 / (0.25 + scene.camera.aperture);
+                    if !z.is_finite() || (z - focus).abs() < dof_range { continue; }
+                    let blur = ((((z - focus).abs() - dof_range) / 6.0)
+                        * (0.3 + scene.camera.aperture)).clamp(0.0, 0.65);
                     let mut acc = [0f32; 3];
                     for dy in -1i32..=1 { for dx in -1i32..=1 {
                         let q = src.pixel((x as i32 + dx) as u32, (y as i32 + dy) as u32);
@@ -505,7 +587,7 @@ impl SoftwareRenderer {
                 let u = x as f32 / width.max(1) as f32 - 0.5;
                 let v = y as f32 / height.max(1) as f32 - 0.5;
                 let d = (u * u + v * v).sqrt();
-                let shade = 1.0 - 0.20 * ((d - 0.42).max(0.0) / 0.35).clamp(0.0, 1.0);
+                let shade = 1.0 - self.composite.vignette * 0.36 * ((d - 0.42).max(0.0) / 0.35).clamp(0.0, 1.0);
                 if shade < 0.999 {
                     let p = frame.pixel(x, y);
                     frame.set(x, y, [
@@ -515,6 +597,91 @@ impl SoftwareRenderer {
                     ]);
                 }
             }
+        }
+        // ---- Compositor: glare, depth fog, color grade, grain ----
+        let comp = self.composite;
+        if comp.glare > 0.01 {
+            // Anamorphic horizontal streak from bright pixels.
+            let src = frame.clone();
+            let streak = (width / 28).max(6) as i32;
+            for y in 0..height as i32 {
+                for x in 0..width as i32 {
+                    let p = src.pixel(x as u32, y as u32);
+                    let lum = (p[0] as f32 + p[1] as f32 + p[2] as f32) / 765.0;
+                    if lum < 0.80 { continue; }
+                    for dx in -streak..=streak {
+                        let nx = x + dx;
+                        if nx < 0 || nx >= width as i32 { continue; }
+                        let fall = 1.0 - dx.abs() as f32 / (streak as f32 + 1.0);
+                        let q = frame.pixel(nx as u32, y as u32);
+                        let add = |v: u8, c: u8| (v as f32
+                            + c as f32 * comp.glare * fall * 0.16).min(255.0) as u8;
+                        frame.set(nx as u32, y as u32,
+                                  [add(q[0], p[0]), add(q[1], p[1]), add(q[2], p[2])]);
+                    }
+                }
+            }
+        }
+        for y in 0..height {
+            for x in 0..width {
+                let idx = (y * width + x) as usize;
+                let mut p = frame.pixel(x, y);
+                // Depth fog (atmospheric perspective).
+                if comp.fog_density > 0.001 {
+                    let z = self.zbuffer[idx];
+                    if z.is_finite() {
+                        let f = (1.0 - (-comp.fog_density * 0.055 * (z - 6.0).max(0.0)).exp())
+                            .clamp(0.0, 0.92);
+                        for c in 0..3 {
+                            p[c] = (p[c] as f32 * (1.0 - f)
+                                + comp.fog_color[c] as f32 * f) as u8;
+                        }
+                    }
+                }
+                // Color grade: exposure, temperature, saturation.
+                let luma = 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32;
+                let gains = [comp.exposure * (1.0 + comp.temperature * 0.10),
+                             comp.exposure,
+                             comp.exposure * (1.0 - comp.temperature * 0.12)];
+                for c in 0..3 {
+                    let v = luma + (p[c] as f32 - luma) * comp.saturation;
+                    p[c] = (v * gains[c]).clamp(0.0, 255.0) as u8;
+                }
+                // Deterministic film grain.
+                if comp.grain > 0.001 {
+                    let mut h = (x as u64).wrapping_mul(0x9E3779B97F4A7C15)
+                        ^ (y as u64).wrapping_mul(0xC2B2AE3D27D4EB4F)
+                        ^ comp.seed.wrapping_mul(0x165667B19E3779F9);
+                    h ^= h >> 29; h = h.wrapping_mul(0xBF58476D1CE4E5B9); h ^= h >> 32;
+                    let noise = ((h & 0xffff) as f32 / 65535.0 - 0.5) * comp.grain * 36.0;
+                    for c in 0..3 {
+                        p[c] = (p[c] as f32 + noise).clamp(0.0, 255.0) as u8;
+                    }
+                }
+                frame.set(x, y, p);
+            }
+        }
+        // ---- Render passes capture (depth/normal/emission) ----
+        if self.capture_passes {
+            // Fixed near/far so depth passes are comparable across
+            // frames (not per-frame auto-ranged).
+            let (zmin, zmax) = (3.0f32, 34.0f32);
+            let mut depth = Frame::new(width, height);
+            for (i, &z) in self.zbuffer.iter().enumerate() {
+                let v = if z.is_finite() && zmax > zmin {
+                    (255.0 * (1.0 - (z - zmin) / (zmax - zmin))) as u8
+                } else { 0 };
+                depth.pixels[i * 3] = v;
+                depth.pixels[i * 3 + 1] = v;
+                depth.pixels[i * 3 + 2] = v;
+            }
+            self.passes = Some(RenderPasses {
+                width, height,
+                beauty: frame.clone(),
+                depth,
+                normal: Frame { width, height, pixels: self.normal_buffer.clone() },
+                emission: Frame { width, height, pixels: self.emission_buffer.clone() },
+            });
         }
         frame
     }
@@ -553,6 +720,28 @@ fn sample_uv_texture(uv: [f32; 2], scale: f32, seed: f32) -> f32 {
     fbm(p + Vec3::new(seed * 0.37, seed * 0.11, 0.0), seed)
 }
 
+/// Gradient environment probe sample (linear color).
+fn sample_env(scene: &Scene, dir: Vec3, roughness: f32) -> Color {
+    let t = (dir.y * 0.5 + 0.5).clamp(0.0, 1.0);
+    let (top, hor, bot) = (srgb_to_linear(scene.env_top),
+                           srgb_to_linear(scene.env_horizon),
+                           srgb_to_linear(scene.env_bottom));
+    let sharp = if t > 0.5 {
+        let u = (t - 0.5) * 2.0;
+        Color::rgb(hor.r + (top.r - hor.r) * u, hor.g + (top.g - hor.g) * u,
+                   hor.b + (top.b - hor.b) * u)
+    } else {
+        let u = t * 2.0;
+        Color::rgb(bot.r + (hor.r - bot.r) * u, bot.g + (hor.g - bot.g) * u,
+                   bot.b + (hor.b - bot.b) * u)
+    };
+    // Rough surfaces see a blurred (horizon-averaged) environment.
+    let blur = roughness * 0.75;
+    Color::rgb(sharp.r * (1.0 - blur) + hor.r * blur,
+               sharp.g * (1.0 - blur) + hor.g * blur,
+               sharp.b * (1.0 - blur) + hor.b * blur)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn rasterize(
     pixels: &mut [u8],
@@ -560,6 +749,8 @@ fn rasterize(
     frame_h: u32,
     y_offset: i32,
     zbuffer: &mut [f32],
+    normal_buffer: &mut [u8],
+    emission_buffer: &mut [u8],
     scene: &Scene,
     tri: &Tri,
     screen: [(f32, f32, f32); 3],
@@ -650,37 +841,97 @@ fn rasterize(
             // hack left upper-body self-shadowing missing).
             let shadow_factor = shadow.map(|s| 0.30 + 0.70 * s.sample(world, normal)).unwrap_or(1.0);
 
+            let fresnel = (1.0 - normal.dot(view).max(0.0)).powf(3.0);
+            // GGX microfacet PBR (Killer 3.0): D (GGX) * G (Smith)
+            // * F (Schlick), area-light widened roughness, wrap +
+            // transmission subsurface, env-probe reflections.
+            let ndv = normal.dot(view).max(0.001);
+            let f0 = Color::rgb(
+                0.04 * mat.specular * 2.0 * (1.0 - mat.metallic) + base_color.r * mat.metallic,
+                0.04 * mat.specular * 2.0 * (1.0 - mat.metallic) + base_color.g * mat.metallic,
+                0.04 * mat.specular * 2.0 * (1.0 - mat.metallic) + base_color.b * mat.metallic);
             for (i, light) in scene.lights.iter().enumerate() {
-                let l = light.direction * -1.0;
+                // Point/area lights: direction + distance falloff.
+                let (l, falloff) = match light.position {
+                    Some(lp) => {
+                        let to_light = lp - world;
+                        let dist = to_light.length().max(0.001);
+                        (to_light * (1.0 / dist), 1.0 / (1.0 + 0.06 * dist * dist))
+                    }
+                    None => (light.direction * -1.0, 1.0),
+                };
                 let ndl = normal.dot(l);
                 // Wrap diffuse: soft terminator, subsurface fruit feel.
                 let wrap = mat.subsurface * 0.55;
                 let diffuse = ((ndl + wrap) / (1.0 + wrap)).clamp(0.0, 1.0).powf(1.25);
+                // Subsurface transmission: light shining through the
+                // fruit toward camera (backlit glow), thickness approx
+                // by fresnel (thin at silhouette edges).
+                let transmission = (view.dot(l * -1.0).max(0.0)).powf(3.0)
+                    * mat.subsurface * (0.35 + 0.65 * fresnel);
                 let half = (l + view).normalize();
                 let ndh = normal.dot(half).max(0.0);
-                let exponent = 8.0 + 220.0 * (1.0 - roughness) * (1.0 - roughness);
+                let vdh = view.dot(half).max(0.0);
+                // Area light: emitter angular size widens the lobe.
+                let alpha = (roughness * roughness).max(0.004);
+                let alpha_area = (alpha * alpha + light.area_radius * light.area_radius).sqrt();
                 let (spec, coat) = if i == 1 {
-                    (0.0, 0.0) // fill light: diffuse only
+                    (Color::rgb(0.0, 0.0, 0.0), 0.0) // fill: diffuse only
                 } else {
-                    (ndh.powf(exponent) * mat.specular * (1.0 - roughness * 0.75) * 0.62,
-                     if i == 0 { ndh.powf(240.0) * mat.clearcoat * 0.42 } else { 0.0 })
+                    let ggx = |alpha: f32, f0: Color| -> Color {
+                        let a2 = alpha * alpha;
+                        let denom_d = ndh * ndh * (a2 - 1.0) + 1.0;
+                        let d = a2 / (std::f32::consts::PI * denom_d * denom_d);
+                        let g1 = |ndx: f32| {
+                            let k = alpha * 0.5;
+                            ndx / (ndx * (1.0 - k) + k)
+                        };
+                        let g = g1(ndl.max(0.001)) * g1(ndv);
+                        let fres = (1.0 - vdh).powf(5.0);
+                        let f = Color::rgb(
+                            f0.r + (1.0 - f0.r) * fres,
+                            f0.g + (1.0 - f0.g) * fres,
+                            f0.b + (1.0 - f0.b) * fres);
+                        // Energy normalization for area widening.
+                        let norm = alpha / alpha_area;
+                        let brdf = d * g * norm / (4.0 * ndl.max(0.001) * ndv);
+                        Color::rgb(f.r * brdf, f.g * brdf, f.b * brdf)
+                    };
+                    (ggx(alpha_area, f0),
+                     if i == 0 { ggx(0.06, Color::rgb(0.04, 0.04, 0.04)).r
+                                 * mat.clearcoat * 2.2 } else { 0.0 })
                 };
                 let shadowed = if i == 0 { shadow_factor } else { 1.0 };
-                let amount = diffuse * light.intensity * shadowed;
-                let spec_amount = (spec + coat) * light.intensity * shadowed;
-                // Metallic: specular tinted by base color, diffuse suppressed.
+                let amount = diffuse * light.intensity * shadowed * falloff;
                 let diff = amount * (1.0 - mat.metallic * 0.85);
-                let spec_tint = Color::rgb(
-                    1.0 - mat.metallic + mat.metallic * base_color.r * 1.6,
-                    1.0 - mat.metallic + mat.metallic * base_color.g * 1.6,
-                    1.0 - mat.metallic + mat.metallic * base_color.b * 1.6);
-                lit.r += base_color.r * light.color.r * diff + spec_amount * light.color.r * spec_tint.r;
-                lit.g += base_color.g * light.color.g * diff + spec_amount * light.color.g * spec_tint.g;
-                lit.b += base_color.b * light.color.b * diff + spec_amount * light.color.b * spec_tint.b;
+                let trans = transmission * light.intensity * shadowed * falloff;
+                let spec_scale = ndl.max(0.0) * light.intensity * shadowed * falloff;
+                lit.r += base_color.r * light.color.r * (diff + trans)
+                    + (spec.r + coat) * light.color.r * spec_scale;
+                lit.g += base_color.g * light.color.g * (diff + trans)
+                    + (spec.g + coat) * light.color.g * spec_scale;
+                lit.b += base_color.b * light.color.b * (diff + trans)
+                    + (spec.b + coat) * light.color.b * spec_scale;
+            }
+            // Environment reflection probe approx: gradient env by
+            // reflection direction, fresnel-weighted, roughness-blurred
+            // toward horizon color.
+            {
+                let refl = normal * (2.0 * ndv) - view;
+                let env = sample_env(scene, refl, roughness);
+                let env_fres = 0.04 + 0.96 * (1.0 - ndv).powf(5.0);
+                let strength = env_fres * (1.0 - roughness * 0.82)
+                    * scene.env_intensity * (0.35 + 0.65 * mat.clearcoat.max(mat.metallic));
+                let tint = Color::rgb(
+                    1.0 - mat.metallic + mat.metallic * base_color.r * 1.8,
+                    1.0 - mat.metallic + mat.metallic * base_color.g * 1.8,
+                    1.0 - mat.metallic + mat.metallic * base_color.b * 1.8);
+                lit.r += env.r * strength * tint.r;
+                lit.g += env.g * strength * tint.g;
+                lit.b += env.b * strength * tint.b;
             }
             // Fresnel rim light: separates hero from backdrop.
-            let fresnel = (1.0 - normal.dot(view).max(0.0)).powf(3.0);
-            let rim = fresnel * (0.14 + 0.30 * mat.clearcoat);
+            let rim = fresnel * (0.10 + 0.24 * mat.clearcoat);
             lit.r += rim * 0.95;
             lit.g += rim * 0.98;
             lit.b += rim * 1.05;
@@ -690,6 +941,11 @@ fn rasterize(
             zbuffer[idx] = z;
             let c = grade(lit);
             pixels[idx * 3..idx * 3 + 3].copy_from_slice(&c);
+            normal_buffer[idx * 3] = ((normal.x * 0.5 + 0.5) * 255.0) as u8;
+            normal_buffer[idx * 3 + 1] = ((normal.y * 0.5 + 0.5) * 255.0) as u8;
+            normal_buffer[idx * 3 + 2] = ((normal.z * 0.5 + 0.5) * 255.0) as u8;
+            let ec = grade(em.scaled(1.6));
+            emission_buffer[idx * 3..idx * 3 + 3].copy_from_slice(&ec);
         }
     }
 }
@@ -776,6 +1032,85 @@ mod tests {
         // Center brighter than corner, both purple-dominant.
         assert!(center[0] > corner[0] && center[2] > corner[2], "{center:?} vs {corner:?}");
         assert!(center[2] > center[1] && corner[2] > corner[1]);
+    }
+
+    #[test]
+    fn ggx_metal_and_skin_render_differently() {
+        // Gold metal sphere vs matte cloth sphere under same light:
+        // metal shows tight bright highlight + dark diffuse body.
+        let scene_with = |mat: killer_core::scene::Material| {
+            let mut scene = Scene::studio(C::rgb(0.5,0.5,0.6), C::rgb(0.15,0.15,0.25), C::rgb(0.2,0.2,0.3));
+            scene.root.children.push(killer_core::scene::Node::new("Ball")
+                .with_mesh(killer_core::scene::Mesh::sphere(1.1, 40, 28), mat)
+                .at(killer_core::math::Vec3::new(0.0, 1.8, 0.0)));
+            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.8, 0.0);
+            scene.camera.orbit(0.0, 7.0, 0.4);
+            scene
+        };
+        let mut r = SoftwareRenderer::with_quality(1);
+        let gold = r.render(&scene_with(killer_core::scene::Material::preset(
+            "gold_metal", C::rgb(1.0, 0.72, 0.18))), 240, 240);
+        let cloth = r.render(&scene_with(killer_core::scene::Material::preset(
+            "cloth", C::rgb(1.0, 0.72, 0.18))), 240, 240);
+        let max_lum = |f: &Frame| f.pixels.chunks_exact(3)
+            .map(|p| p[0] as u32 + p[1] as u32 + p[2] as u32).max().unwrap();
+        assert!(max_lum(&gold) > max_lum(&cloth) + 60,
+            "GGX metal highlight {} vs cloth {}", max_lum(&gold), max_lum(&cloth));
+        assert!(psnr(&gold, &cloth) < 30.0, "materials visibly differ");
+    }
+
+    #[test]
+    fn render_passes_and_compositor() {
+        let mut scene = Scene::dark_castle();
+        scene.root.children.push(watermelon_superhero());
+        let mut r = SoftwareRenderer::with_quality(1);
+        r.capture_passes = true;
+        r.composite.fog_density = 0.7;
+        r.composite.grain = 0.5;
+        r.composite.seed = 3;
+        let frame = r.render(&scene, 320, 240);
+        let passes = r.passes.as_ref().expect("passes captured");
+        assert_eq!((passes.width, passes.height), (320, 240));
+        // Depth: hero (near) brighter than castle/sky (far).
+        let near = passes.depth.pixel(160, 140)[0];
+        let far = passes.depth.pixel(160, 30)[0];
+        assert!(near > far, "depth near {near} far {far}");
+        // Normal pass has real variation; emission has glow pixels.
+        let normals: std::collections::HashSet<u8> =
+            passes.normal.pixels.iter().step_by(37).copied().collect();
+        assert!(normals.len() > 12, "normal variation {}", normals.len());
+        assert!(passes.emission.pixels.iter().any(|&v| v > 90), "emission glow");
+        // Grain is deterministic for same seed, changes with seed.
+        let again = r.render(&scene, 320, 240);
+        assert_eq!(frame.pixels, again.pixels);
+        r.composite.seed = 4;
+        let other = r.render(&scene, 320, 240);
+        assert_ne!(frame.pixels, other.pixels);
+        // Fog changes the image vs no fog.
+        r.composite.fog_density = 0.0; r.composite.grain = 0.0;
+        let clear = r.render(&scene, 320, 240);
+        assert!(psnr(&frame, &clear) < 40.0);
+    }
+
+    #[test]
+    fn motion_blur_averages_samples() {
+        let mut scenes = Vec::new();
+        for x in [-1.2f32, 0.0, 1.2] {
+            let mut scene = Scene::magic_forest();
+            let mut hero = watermelon_superhero();
+            hero.transform.position.x = x;
+            scene.root.children.push(hero);
+            scenes.push(scene);
+        }
+        let mut r = SoftwareRenderer::with_quality(1);
+        let blurred = r.render_motion_blur(&scenes, 240, 320);
+        let sharp = r.render(&scenes[1], 240, 320);
+        assert_eq!((blurred.width, blurred.height), (240, 320));
+        assert_ne!(blurred.pixels, sharp.pixels, "blur spreads the hero");
+        // Blurred frame is between samples: closer to sharp than a
+        // fully displaced frame is.
+        let displaced = r.render(&scenes[0], 240, 320);
+        assert!(psnr(&blurred, &sharp) > psnr(&displaced, &sharp));
     }
 
     #[test]
