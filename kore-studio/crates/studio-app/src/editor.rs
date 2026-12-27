@@ -311,6 +311,26 @@ impl Editor {
         Ok(())
     }
 
+    pub fn bake_simulations(&mut self) -> Result<String, String> {
+        use studio_world::bake;
+
+        let w = self.project.shared_world();
+        if w.simulations.is_empty() {
+            return Err("No simulations to bake".into());
+        }
+
+        let mut report = String::new();
+        let mut order: Vec<&String> = w.simulations.keys().collect();
+        order.sort_by_key(|n| w.simulations[*n].follow.as_ref().is_some());
+
+        for name in order {
+            let b = bake(&mut self.project, name).map_err(|e| e.to_string())?;
+            b.command().apply(&mut self.project).map_err(|e| e.to_string())?;
+            report.push_str(&format!("✓ {}: {} keys\n", name, b.keys));
+        }
+        Ok(report)
+    }
+
     // ------------------------------------------------------------ edits
 
     pub fn run(&mut self, label: &str, cmd: Command) -> bool {

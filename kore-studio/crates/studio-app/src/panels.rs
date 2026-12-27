@@ -447,6 +447,16 @@ impl ScriptPanel {
                 self.edited = false;
                 self.source = None;
             }
+            ui.separator();
+            if ui.button("Bake physics").clicked() {
+                match e.bake_simulations() {
+                    Ok(report) => {
+                        self.error = Some(format!("✓ Physics baked:\n{}", report));
+                        self.edited = false;
+                    }
+                    Err(error) => self.error = Some(format!("✗ Bake failed: {}", error)),
+                }
+            }
             match &self.error {
                 Some(error) => ui.colored_label(ERROR, error),
                 None if self.edited && self.source != Some(now) => {

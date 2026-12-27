@@ -117,8 +117,19 @@ impl Viewport {
                 painter.text(picture.center(), Align2::CENTER_CENTER, "No graphics device", font, MUTED);
             }
         }
+        // Show captions in both film and free viewport views
+        let captions = if e.through_camera {
+            e.film_frame().captions.clone()
+        } else {
+            // For free viewport, compute captions at current playhead time
+            let timeline = e.posed().timeline();
+            timeline
+                .locate(e.time())
+                .map_or(Vec::new(), |moment| studio_core::captions::at(timeline, &moment))
+        };
+        self.captions.paint(&painter, picture, &captions);
+
         if e.through_camera {
-            self.captions.paint(&painter, picture, &e.film_frame().captions);
             painter.rect_stroke(picture, 0.0, Stroke::new(1.0, ACCENT), StrokeKind::Outside);
         } else {
             draw_markers(&painter, e, &view, picture);
