@@ -18,8 +18,12 @@ use std::fmt;
 
 use killer_core::animation::{find_clip, Clip, Key, Track};
 use killer_core::math::{Quat, Vec3};
-use killer_core::rig::Rig;
+use killer_core::animation::{AnimState, StateMachine};
+use killer_core::facial::FacialController;
+use killer_core::rig::{ik_pose, Rig};
+use killer_core::framework::{build_character, standard_clips, CharacterConfig};
 use killer_core::scene::{Color, Material, Mesh, Node, Scene};
+use killer_core::vfx::build_vfx_node;
 use killer_core::watermelon_superhero;
 
 // ---------------------------------------------------------------- plan
@@ -70,6 +74,12 @@ pub struct CharacterDef {
     /// Killer 2.0 skeletal rig (bones + skin bindings).
     pub rig: Rig,
     pub expression: String,
+    /// Facial blendshape channels + gaze (hero.blendshape/gaze/expression).
+    pub facial: FacialController,
+    /// Animation state machine (hero.state(...) validated transitions).
+    pub state_machine: StateMachine,
+    /// Shared-framework configuration (hero.config(...) in Killer).
+    pub config: CharacterConfig,
 }
 
 #[derive(Clone, Debug)]
@@ -86,6 +96,19 @@ pub struct MoviePlan {
     pub poster: Option<(String, f32)>,
     /// Hero posters via studio.hero_poster(...) / studio.team_poster(...).
     pub posters: Vec<PosterDef>,
+    /// Timeline VFX (studio.vfx / hero.vfx): rendered in frames/posters.
+    pub vfx: Vec<VfxDef>,
+}
+
+/// One particle-VFX instance on the timeline.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VfxDef {
+    pub preset: String,
+    pub hero: Option<String>,
+    pub origin: Vec3,
+    pub seed: u64,
+    pub start: f32,
+    pub duration: f32,
 }
 
 impl Default for MoviePlan {
@@ -100,6 +123,7 @@ impl Default for MoviePlan {
             characters: Vec::new(),
             poster: None,
             posters: Vec::new(),
+            vfx: Vec::new(),
         }
     }
 }
@@ -125,6 +149,20 @@ impl MoviePlan {
         } else {
             for character in &self.characters {
                 scene.root.children.push(character.node.clone());
+            }
+        }
+        for vfx in &self.vfx {
+            let origin = match &vfx.hero {
+                Some(hero) => {
+                    let base = self.character(hero)
+                        .map(|c| c.node.transform.position).unwrap_or(Vec3::ZERO);
+                    base + vfx.origin
+                }
+                None => vfx.origin,
+            };
+            if let Ok(node) = build_vfx_node(&vfx.preset, vfx.seed,
+                                             vfx.duration * 0.62, origin) {
+                scene.root.children.push(node);
             }
         }
         scene
@@ -580,6 +618,7 @@ fn color_named(name: &str) -> Color {
     }
 }
 
+#[allow(dead_code)]
 fn mesh_named(shape: &str, size: f32) -> Mesh { mesh_named_lod(shape, size, 2) }
 
 /// Tessellation budget by part size (performance phase): a part's
@@ -593,7 +632,8 @@ fn seg_budget(size: f32, lod: u32) -> u32 {
         else if size >= 0.65 { 40 } else if size >= 0.42 { 34 }
         else if size >= 0.28 { 28 } else if size >= 0.18 { 22 }
         else if size >= 0.10 { 16 } else { 12 };
-    match lod.min(2) { 0 => (base / 2).max(8), 1 => (base * 3 / 4).max(10), _ => base }
+    match lod { 0 => (base / 2).max(8), 1 => (base * 3 / 4).max(10),
+                2 => base, _ => (base * 8 / 5).max(16) }
 }
 
 fn mesh_named_lod(shape: &str, size: f32, lod: u32) -> Mesh {
@@ -842,13 +882,20 @@ impl StudioApi for PlanBuilder {
                     existing.node = Node::new(&name);
                     existing.clips.clear();
                     existing.rig = Rig::default();
+                    existing.facial = FacialController::default();
+                    existing.state_machine = StateMachine::default();
+                    existing.expression = "neutral".into();
+                    existing.config = CharacterConfig { name: name.clone(), ..Default::default() };
                 } else {
                     self.plan.characters.push(CharacterDef {
                         name: name.clone(),
                         node: Node::new(&name),
                         clips: HashMap::new(),
                         rig: Rig::default(),
-                        expression: "happy".into(),
+                        expression: "neutral".into(),
+                        facial: FacialController::default(),
+                        state_machine: StateMachine::default(),
+                        config: CharacterConfig { name: name.clone(), ..Default::default() },
                     });
                 }
                 Ok(Value::Object(format!("hero:{name}")))
@@ -1064,14 +1111,77 @@ impl StudioApi for PlanBuilder {
                 Ok(Value::None)
             }
             (obj, "expression") if obj.starts_with("hero:") => {
-                // hero.expression("happy"|"determined"|"surprised"|"laugh")
+                // hero.expression("happy"|"determined"|"surprised"|"laugh"|
+                // "sad"|"angry"|"shocked"|"smirk") — blendshape preset.
                 let name = args.first().ok_or_else(|| ScriptError("expression(name)".into()))?.as_str()?;
-                if !["happy","determined","surprised","laugh","sad","angry","shocked","smirk","battle"].contains(&name.as_str()) {
-                    return Err(ScriptError(format!("unknown expression '{name}'")));
-                }
                 let cname = hero_name(obj);
                 let c = self.plan.character_mut(&cname).ok_or_else(|| ScriptError("no character".into()))?;
+                c.facial.set_expression(&name).map_err(ScriptError)?;
                 c.expression = name;
+                Ok(Value::None)
+            }
+            (obj, "blendshape") if obj.starts_with("hero:") => {
+                // hero.blendshape("smile", 0.8) — one facial channel:
+                // blink/smile/frown/brow_raise/brow_angry/jaw_open/cheek_raise.
+                let channel = args.first().ok_or_else(|| ScriptError("blendshape(channel, weight)".into()))?.as_str()?;
+                let weight = args.get(1).map(|v| v.as_f32()).transpose()?.unwrap_or(1.0);
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname).ok_or_else(|| ScriptError("no character".into()))?;
+                c.facial.set(&channel, weight).map_err(ScriptError)?;
+                Ok(Value::None)
+            }
+            (obj, "gaze") if obj.starts_with("hero:") => {
+                // hero.gaze(x, y) — eyes look left/right/up/down (-1..1).
+                let x = args.first().map(|v| v.as_f32()).transpose()?.unwrap_or(0.0);
+                let y = args.get(1).map(|v| v.as_f32()).transpose()?.unwrap_or(0.0);
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname).ok_or_else(|| ScriptError("no character".into()))?;
+                c.facial.set_gaze(x, y);
+                Ok(Value::None)
+            }
+            (obj, "ik") if obj.starts_with("hero:") => {
+                // hero.ik(clip, upper, lower, time, l1, l2, reach, direction_deg)
+                // Two-bone IK key: limb reaches `reach` units at
+                // direction_deg from straight-down toward forward.
+                let clip_name = args.first().ok_or_else(|| ScriptError("ik(clip,upper,lower,time,l1,l2,reach,dir_deg)".into()))?.as_str()?;
+                let upper = args[1].as_str()?; let lower = args[2].as_str()?;
+                let n = |i: usize| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(0.0));
+                let (time, l1, l2, reach) = (n(3)?, n(4)?, n(5)?, n(6)?);
+                let direction = n(7)?.to_radians();
+                let (upper_rx, lower_rx) = ik_pose(l1, l2, reach, direction);
+                let clip_key = clip_name.to_lowercase().replace([' ', '-'], "_");
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!("unknown character '{cname}'")))?;
+                let clip = c.clips.get_mut(&clip_key)
+                    .ok_or_else(|| ScriptError(format!("define hero.clip(\"{clip_name}\", seconds) before hero.ik(...)")))?;
+                for (node, rx) in [(upper, upper_rx), (lower, lower_rx)] {
+                    let key = Key::rot(time, rx, 0.0, 0.0);
+                    if let Some(track) = clip.tracks.iter_mut().find(|t| t.node == node) {
+                        if let Some(existing) = track.keys.iter_mut().find(|k| (k.time - time).abs() < 1e-4) {
+                            existing.rotation = key.rotation;
+                        } else {
+                            track.keys.push(key);
+                            track.keys.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap());
+                        }
+                    } else {
+                        clip.tracks.push(Track { node, keys: vec![key] });
+                    }
+                }
+                Ok(Value::None)
+            }
+            (obj, "state") if obj.starts_with("hero:") => {
+                // hero.state("walk") — state-machine transition,
+                // validated (idle/walk/run/jump/fall/land/attack/defend).
+                let name = args.first().ok_or_else(|| ScriptError("state(name)".into()))?.as_str()?;
+                let to = AnimState::from_name(&name)
+                    .ok_or_else(|| ScriptError(format!("unknown animation state '{name}'")))?;
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname).ok_or_else(|| ScriptError("no character".into()))?;
+                if !c.state_machine.transition(to) {
+                    return Err(ScriptError(format!(
+                        "invalid animation transition {} -> {}", c.state_machine.current.name(), to.name())));
+                }
                 Ok(Value::None)
             }
             (obj, "visible") if obj.starts_with("hero:") => {
@@ -1081,6 +1191,89 @@ impl StudioApi for PlanBuilder {
                 let hero = &mut self.plan.character_mut(&cname).ok_or_else(|| ScriptError("no character".into()))?.node;
                 let node = hero.find_mut(&name).ok_or_else(|| ScriptError(format!("unknown part '{name}'")))?;
                 node.visible = on;
+                Ok(Value::None)
+            }
+
+            ("studio", "vfx") => {
+                // studio.vfx("void_portal", x, y, z, seed, start, duration)
+                let preset = args.first().ok_or_else(|| ScriptError("vfx(preset,x,y,z,seed,start,duration)".into()))?.as_str()?;
+                killer_core::vfx::Emitter::preset(&preset).map_err(ScriptError)?;
+                let n = |i: usize, d: f32| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                self.plan.vfx.push(VfxDef { preset, hero: None,
+                    origin: Vec3::new(n(1,0.0)?, n(2,1.5)?, n(3,0.0)?),
+                    seed: n(4,42.0)? as u64, start: n(5,0.0)?, duration: n(6,1.6)? });
+                Ok(Value::None)
+            }
+            (obj, "config") if obj.starts_with("hero:") => {
+                // hero.config("body", "apple") — shared-framework config.
+                // Keys: body/skin/skin_dark/skin_light/skin_preset/armor/
+                // armor_preset/trim/cape/iris/energy/energy_core/crown/
+                // weapon/scale_color/brow_tilt/body_width
+                let key = args.first().ok_or_else(|| ScriptError("config(key, value)".into()))?.as_str()?;
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname).ok_or_else(|| ScriptError("no character".into()))?;
+                let cfg = &mut c.config;
+                match key.as_str() {
+                    "body" => cfg.body = args[1].as_str()?,
+                    "skin_preset" => cfg.skin_preset = args[1].as_str()?,
+                    "armor_preset" => cfg.armor_preset = args[1].as_str()?,
+                    "crown" => cfg.crown = args[1].as_str()?,
+                    "weapon" => cfg.weapon = args[1].as_str()?,
+                    "skin" => cfg.skin = color_named(&args[1].as_str()?),
+                    "skin_dark" => cfg.skin_dark = color_named(&args[1].as_str()?),
+                    "skin_light" => cfg.skin_light = color_named(&args[1].as_str()?),
+                    "armor" => cfg.armor = color_named(&args[1].as_str()?),
+                    "trim" => cfg.trim = color_named(&args[1].as_str()?),
+                    "cape" => cfg.cape = color_named(&args[1].as_str()?),
+                    "iris" => cfg.iris = color_named(&args[1].as_str()?),
+                    "energy" => cfg.energy = color_named(&args[1].as_str()?),
+                    "energy_core" => cfg.energy_core = color_named(&args[1].as_str()?),
+                    "scale_color" => cfg.scale_color = color_named(&args[1].as_str()?),
+                    "brow_tilt" => cfg.brow_tilt = args[1].as_f32()?,
+                    "body_width" => cfg.body_width = args[1].as_f32()?,
+                    other => return Err(ScriptError(format!("unknown config key '{other}'"))),
+                }
+                cfg.validate().map_err(ScriptError)?;
+                Ok(Value::None)
+            }
+            (obj, "build") if obj.starts_with("hero:") => {
+                // hero.build() — generate body/face/crown/armor/limbs/
+                // weapon + rig + standard clips from config (shared
+                // framework; character differences live in config only).
+                let cname = hero_name(obj);
+                let pos = self.plan.character(&cname)
+                    .map(|c| c.node.transform.position).unwrap_or(Vec3::ZERO);
+                let cfg = self.plan.character(&cname)
+                    .ok_or_else(|| ScriptError("no character".into()))?.config.clone();
+                let (mut node, rig) = build_character(&cfg).map_err(ScriptError)?;
+                node.transform.position = pos;
+                let c = self.plan.character_mut(&cname).unwrap();
+                c.node = node;
+                c.rig = rig;
+                for (name, clip) in standard_clips() { c.clips.insert(name, clip); }
+                Ok(Value::None)
+            }
+            (obj, "framework_walk") if obj.starts_with("hero:") => {
+                // hero.framework_walk() — replace walk/run with shared
+                // IK foot-plant clips (Grape migration, no identity change).
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname).ok_or_else(|| ScriptError("no character".into()))?;
+                let std_clips = standard_clips();
+                for name in ["walk", "run", "attack", "defend"] {
+                    if let Some(clip) = std_clips.get(name) {
+                        c.clips.insert(name.into(), clip.clone());
+                    }
+                }
+                Ok(Value::None)
+            }
+            (obj, "vfx") if obj.starts_with("hero:") => {
+                // hero.vfx("solar_sword", seed, start, duration [, x,y,z])
+                let preset = args.first().ok_or_else(|| ScriptError("vfx(preset,seed,start,duration)".into()))?.as_str()?;
+                killer_core::vfx::Emitter::preset(&preset).map_err(ScriptError)?;
+                let n = |i: usize, d: f32| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                self.plan.vfx.push(VfxDef { preset, hero: Some(hero_name(obj)),
+                    origin: Vec3::new(n(4,0.9)?, n(5,2.2)?, n(6,0.45)?),
+                    seed: n(1,42.0)? as u64, start: n(2,0.0)?, duration: n(3,1.6)? });
                 Ok(Value::None)
             }
             (obj, "cape") if obj.starts_with("hero:") => Ok(Value::None),
@@ -1421,6 +1614,74 @@ mod tests {
         assert_eq!(plan.posters[2].file, "fruit_wars_faceoff.png");
         assert_eq!(plan.posters[2].also.len(), 1);
         assert!(backdrop_scene("dark_castle").root.find("DarkCastle").is_some());
+    }
+
+
+    #[test]
+    fn framework_kings2_and_vfx_api() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let script = std::fs::read_to_string(root.join("examples/fruit_wars2.killer")).unwrap();
+        let plan = run_killer_script_in(&script, &root.join("examples")).unwrap();
+        let names: Vec<&str> = plan.characters.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["AppleKing2", "DarkKing2"]);
+        for hero in names {
+            let c = plan.character(hero).unwrap();
+            assert!(c.rig.is_humanoid(), "{hero} rig");
+            for part in ["Body","Crown","Weapon","ChestArmor","LeftEye","Mouth","Cape","Aura"] {
+                assert!(c.node.find(part).is_some(), "{hero} {part}");
+            }
+            for clip in ["idle","poster","walk","run","jump","attack","defend"] {
+                assert!(plan.clip_for(hero, clip).is_some(), "{hero} {clip}");
+            }
+        }
+        assert_eq!(plan.character("AppleKing2").unwrap().config.body, "apple");
+        assert_eq!(plan.character("DarkKing2").unwrap().config.weapon, "void_staff");
+        assert!(plan.character("DarkKing2").unwrap().node.find("Scale0").is_some());
+        // hero.vfx x2 + studio.vfx x2, all presets valid, scene builds.
+        assert_eq!(plan.vfx.len(), 4);
+        let scene = plan.build_scene();
+        assert!(scene.root.find("VFX_solar_sword").is_some());
+        assert!(scene.root.find("VFX_void_portal").is_some());
+        assert!(scene.root.find("VFX_lightning").is_some());
+        assert!(scene.root.find("VFX_shockwave").is_some());
+        // Bad config / preset are clear Killer errors.
+        let bad = "let h = studio.character(\"X\")\nh.config(\"body\", \"banana\")\nstudio.play(h, \"idle\", 1.0)";
+        assert!(run_killer_script(bad).is_err());
+        let bad2 = "let h = studio.character(\"X\")\nh.vfx(\"nope\", 1, 0, 1.0)\nstudio.play(h, \"idle\", 1.0)";
+        assert!(run_killer_script(bad2).is_err());
+    }
+
+    #[test]
+    fn killer_facial_gaze_ik_state_api() {
+        let script = r#"
+            let studio = ClickNMixStudio()
+            studio.title("API")
+            let hero = studio.character("Hero")
+            hero.expression("laugh")
+            hero.blendshape("blink", 0.4)
+            hero.gaze(0.6, -0.3)
+            hero.clip("reach", 1.0)
+            hero.ik("reach", "LeftThigh", "LeftShin", 0.5, 0.46, 0.38, 0.70, 20)
+            hero.state("walk")
+            hero.state("jump")
+            hero.state("fall")
+            hero.state("land")
+            studio.play(hero, "reach", 1.0)
+            studio.render_movie("output", 12)
+        "#;
+        let plan = run_killer_script(script).unwrap();
+        let hero = plan.character("Hero").unwrap();
+        assert_eq!(hero.expression, "laugh");
+        assert!((hero.facial.get("smile") - 1.0).abs() < 1e-6);
+        assert!((hero.facial.get("blink") - 0.4).abs() < 1e-6);
+        assert_eq!(hero.facial.gaze, (0.6, -0.3));
+        let clip = plan.clip_for("Hero", "reach").unwrap();
+        assert_eq!(clip.tracks.len(), 2);
+        assert!(clip.tracks.iter().all(|t| t.keys.iter().all(|k| k.rotation.x.is_finite())));
+        assert_eq!(hero.state_machine.current, AnimState::Land);
+        // Invalid transition + unknown channel are Killer errors.
+        assert!(run_killer_script(&script.replace("hero.state(\"fall\")", "hero.state(\"walk\")")).is_err());
+        assert!(run_killer_script(&script.replace("\"blink\"", "\"nope\"")).is_err());
     }
 
     #[test]
