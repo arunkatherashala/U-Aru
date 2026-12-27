@@ -1,0 +1,13 @@
+[package]
+name = "studio-vfx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+glam = "0.34"
+studio-core = { path = "../studio-core" }
+log = "0.4"
+
+[dev-dependencies]
+rand = "0.8"

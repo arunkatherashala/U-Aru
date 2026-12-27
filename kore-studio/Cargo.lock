@@ -24,7 +24,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
- "getrandom",
+ "getrandom 0.4.4",
  "once_cell",
  "serde",
  "version_check",
@@ -667,6 +667,17 @@ dependencies = [
 
 [[package]]
 name = "getrandom"
+version = "0.2.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0"
+dependencies = [
+ "cfg-if",
+ "libc",
+ "wasi",
+]
+
+[[package]]
+name = "getrandom"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
@@ -969,7 +980,7 @@ version = "0.1.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a1cd2b3c7d559deea925c21c9ec750b70fccb124d77d9d66bdaad54796a61be2"
 dependencies = [
- "getrandom",
+ "getrandom 0.4.4",
  "libc",
 ]
 
@@ -1248,6 +1259,17 @@ name = "nohash-hasher"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2bf50223579dc7cdcfb3bfcacf7069ff68243f8c363f62ffa99cf000a6b9c451"
+
+[[package]]
+name = "noise"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6da45c8333f2e152fc665d78a380be060eb84fad8ca4c9f7ac8ca29216cff0cc"
+dependencies = [
+ "num-traits",
+ "rand",
+ "rand_xorshift",
+]
 
 [[package]]
 name = "num-complex"
@@ -1793,6 +1815,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ppv-lite86"
+version = "0.2.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
+dependencies = [
+ "zerocopy",
+]
+
+[[package]]
 name = "presser"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1851,6 +1882,45 @@ name = "r-efi"
 version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
+
+[[package]]
+name = "rand"
+version = "0.8.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e058c7de0b26af77780c769414d6257830bb240f3c38477dbc2c16e5f54d6d4c"
+dependencies = [
+ "libc",
+ "rand_chacha",
+ "rand_core",
+]
+
+[[package]]
+name = "rand_chacha"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e6c10a63a0fa32252be49d21e7709d4d4baf8d231c2dbce1eaa8141b9b127d88"
+dependencies = [
+ "ppv-lite86",
+ "rand_core",
+]
+
+[[package]]
+name = "rand_core"
+version = "0.6.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c"
+dependencies = [
+ "getrandom 0.2.17",
+]
+
+[[package]]
+name = "rand_xorshift"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d25bf25ec5ae4a3f1b92f929810509a2f53d7dca2f50b794ff57e3face536c8f"
+dependencies = [
+ "rand_core",
+]
 
 [[package]]
 name = "range-alloc"
@@ -2240,11 +2310,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "studio-compositor"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "studio-core",
+]
+
+[[package]]
 name = "studio-core"
 version = "0.1.0"
 dependencies = [
  "glam",
  "killer-core",
+ "studio-physics",
+]
+
+[[package]]
+name = "studio-denoiser"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "studio-core",
+]
+
+[[package]]
+name = "studio-hair-cloth"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "studio-core",
  "studio-physics",
 ]
 
@@ -2275,6 +2370,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "studio-lighting"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "log",
+ "studio-core",
+ "studio-render",
+]
+
+[[package]]
 name = "studio-media"
 version = "0.1.0"
 dependencies = [
@@ -2288,10 +2393,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "studio-mocap-advanced"
+version = "0.1.0"
+
+[[package]]
+name = "studio-pathtrace"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "studio-core",
+]
+
+[[package]]
 name = "studio-physics"
 version = "0.1.0"
 dependencies = [
  "glam",
+]
+
+[[package]]
+name = "studio-procgen"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "noise",
+ "rand",
+ "studio-core",
 ]
 
 [[package]]
@@ -2330,6 +2457,24 @@ dependencies = [
  "studio-killer",
  "studio-project",
  "studio-render",
+]
+
+[[package]]
+name = "studio-vfx"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "log",
+ "rand",
+ "studio-core",
+]
+
+[[package]]
+name = "studio-virtprod"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "studio-core",
 ]
 
 [[package]]
@@ -2706,6 +2851,12 @@ dependencies = [
  "same-file",
  "winapi-util",
 ]
+
+[[package]]
+name = "wasi"
+version = "0.11.1+wasi-snapshot-preview1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
 name = "wasm-bindgen"

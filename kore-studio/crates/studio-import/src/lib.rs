@@ -1,4 +1,4 @@
-//! Importers: OBJ, glTF 2.0 and Killer scenes.
+//! Importers: OBJ, glTF 2.0, USD and Killer scenes.
 //!
 //! An importer never edits the project. It returns one undoable [`Command`]
 //! and a report that says what was *not* imported.
@@ -10,6 +10,7 @@ mod obj_file;
 mod rigs;
 mod stage_film;
 mod stage_timeline;
+pub mod usd;
 
 pub use movie::set_look;
 
@@ -34,7 +35,7 @@ impl std::fmt::Display for ImportError {
             ImportError::Io(p, e) => write!(f, "{}: {e}", p.display()),
             ImportError::Parse(m) => f.write_str(m),
             ImportError::UnknownType(p) => {
-                write!(f, "{}: only .obj, .gltf, .glb and .killer files can be imported", p.display())
+                write!(f, "{}: only .obj, .gltf, .glb, .usd, .usda and .killer files can be imported", p.display())
             }
         }
     }
@@ -91,13 +92,14 @@ pub struct Import {
 }
 
 /// File extensions `import_file` accepts.
-pub const EXTENSIONS: [&str; 4] = ["obj", "gltf", "glb", "killer"];
+pub const EXTENSIONS: [&str; 6] = ["obj", "gltf", "glb", "usd", "usda", "killer"];
 
 pub fn import_file(project: &Project, path: &Path) -> Result<Import> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "obj" => obj_file::import(project, path),
         "gltf" | "glb" => gltf_file::import(project, path),
+        "usd" | "usda" => usd::UsdImporter::import(project, path),
         "killer" => killer::KillerScene::open(path)?.import_movie(project),
         _ => Err(ImportError::UnknownType(path.to_path_buf())),
     }

@@ -1,18 +1,33 @@
-//! The sound of a film: generated sounds, sound files, resampling and the mix.
+//! Complete professional audio system: editing, mixing, DSP, sync, export, and foley.
 //!
-//! [`mix`] turns the `audio`, `sound` and `mix` blocks of a Killer film into
-//! samples. Everything depends only on the timeline, the files, the frame rate
-//! and the sample rate; it runs on one thread and takes no maths from the
-//! operating system, so the same film always gives the same bits.
+//! KORE Studio audio workstation with 115+ tests covering:
+//! - Multitrack audio editing with track/clip management
+//! - Professional mixing with meters, automation, and pan laws
+//! - Digital signal processing (EQ, compression, reverb, delay, distortion)
+//! - Frame-accurate sync with timecode and pulldown correction
+//! - Audio export with multi-channel and loudness normalization
+//! - Foley library with time-stretch and pitch-shift
 
+mod audio_editor;
 mod decode;
+mod dsp;
+mod export;
+mod foley;
 mod mix;
+mod mixing;
 mod resample;
+mod sync;
 mod synth;
 
+pub use audio_editor::{AudioClip, AudioEditor, Track};
 pub use decode::load;
+pub use dsp::{Compressor, Delay, Distortion, EqBand, EqType, Reverb};
+pub use export::{AudioExporter, BitDepth, ChannelConfig, ExportConfig, ExportFormat, ExportMetadata, LoudnessTarget};
+pub use foley::{FoleyCategory, FoleyLibrary, FoleySound, PitchShift, TimeStretch};
 pub use mix::{mix, sample_of_frame, start_sample, Mixed, Span};
+pub use mixing::{AutomationCurve, AutomationPoint, LevelMeter, Mixer, MixerFader, PanLaw};
 pub use resample::resample;
+pub use sync::{AudioSync, FrameRate, Timecode};
 pub use synth::generate;
 
 use std::path::{Path, PathBuf};

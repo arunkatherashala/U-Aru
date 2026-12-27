@@ -3,6 +3,7 @@
 //! The viewport and the final render use the same code, so what the editor
 //! shows is what the renderer writes (editor overlays aside).
 
+pub mod color;
 mod gpu;
 mod image;
 mod lights;
@@ -14,6 +15,10 @@ mod shadows;
 mod skin;
 mod text;
 
+pub use color::{
+    ACESTransform, ColorGrading, ColorLUT3D, ColorMatrix, ColorMetadata, ColorSpace,
+    GammaCorrection, OCIOConverter, WhitePoint,
+};
 pub use gpu::{AdapterChoice, Gpu};
 pub use image::{sha256_hex, Image};
 pub use renderer::{Overlay, Renderer, Stats, Target};

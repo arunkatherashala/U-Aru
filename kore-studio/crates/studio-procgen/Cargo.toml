@@ -1,0 +1,13 @@
+[package]
+name = "studio-procgen"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+glam = "0.34"
+rand = "0.8"
+noise = "0.9"
+studio-core = { path = "../studio-core" }
+
+[dev-dependencies]
