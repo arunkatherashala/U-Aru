@@ -79,7 +79,7 @@ impl KillerScene {
     pub fn import_movie(&self, project: &Project) -> Result<Import> {
         let plan = &self.plan;
         if plan.segments.is_empty() {
-            return self.import(project, 0.0);
+            return self.import_stage(project);
         }
         let mut b = Builder::new(project, &plan.title);
         let root = b.root;
@@ -276,7 +276,10 @@ impl KillerScene {
             settings.env_intensity = w.intensity;
         }
         let film = settings;
-        let stage = crate::killer::add_stage(&mut b, &plan.stage, project, settings)?;
+        let stage = crate::killer::add_stage(&mut b, &plan.stage, project, settings)?.0;
+        if !plan.stage.timeline.is_empty() {
+            b.skip("clips and shots written next to studio.play");
+        }
         // Cameras and lights placed by the script are kept; the movie has its own camera.
         let settings = RenderSettings { active_camera: film.active_camera, frames: film.frames, ..stage };
         Ok(b.finish(Some(settings)))
@@ -390,6 +393,11 @@ pub(crate) fn backdrop(scene: &KScene) -> Background {
     } else {
         Background::Vertical { top: rgb(scene.sky_top), bottom: rgb(scene.sky_bottom) }
     }
+}
+
+/// Backdrop and light of a set, for shots that show it without its objects.
+pub fn set_look(set: &KScene) -> (studio_core::timeline::Backdrop, WorldLight) {
+    (backdrop(set).into(), world_light(set))
 }
 
 pub(crate) fn world_light(scene: &KScene) -> WorldLight {

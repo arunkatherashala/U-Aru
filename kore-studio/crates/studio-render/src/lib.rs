@@ -7,10 +7,12 @@ mod gpu;
 mod image;
 mod pipelines;
 mod renderer;
+mod text;
 
 pub use gpu::{AdapterChoice, Gpu};
 pub use image::{sha256_hex, Image};
 pub use renderer::{Overlay, Renderer, Stats, Target};
+pub use text::{font_names, Captions, Placed, Sprite};
 pub use wgpu;
 
 use studio_core::animation::Frame;
@@ -49,13 +51,14 @@ pub struct Offscreen {
     pub gpu: Gpu,
     renderer: Renderer,
     target: Option<Target>,
+    captions: Captions,
 }
 
 impl Offscreen {
     pub fn new(choice: AdapterChoice) -> Result<Self> {
         let gpu = Gpu::headless(choice)?;
         let renderer = Renderer::new(&gpu.device);
-        Ok(Offscreen { gpu, renderer, target: None })
+        Ok(Offscreen { gpu, renderer, target: None, captions: Captions::default() })
     }
 
     /// Renders through a given view.
@@ -87,13 +90,16 @@ impl Offscreen {
         Ok(stats)
     }
 
-    /// Renders a moment of the film; both shots of a dissolve are mixed.
+    /// Renders a moment of the film; both shots of a dissolve are mixed, and
+    /// captions lie on top.
     pub fn render_frame(&mut self, frame: &Frame, size: (u32, u32)) -> Result<Image> {
         let first = self.render_camera(&frame.first, size)?;
-        Ok(match &frame.second {
+        let mut image = match &frame.second {
             Some((p, amount)) => first.mixed(&self.render_camera(p, size)?, *amount),
             None => first,
-        })
+        };
+        self.captions.draw(&mut image, &frame.captions);
+        Ok(image)
     }
 
     /// Renders the project's own camera at the given size.

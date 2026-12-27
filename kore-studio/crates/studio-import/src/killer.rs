@@ -116,7 +116,8 @@ impl KillerScene {
             if let Some(cape) = scene.root.find_mut(&c.hero).and_then(|h| h.find_mut("Cape")) {
                 cape.visible = false;
             }
-            scene.root.children.push(cloth.to_node(&format!("CapeCloth_{}", c.hero), color_named(&c.color)));
+            let surface = studio_killer::film::cloth_surface(color_named(&c.color));
+            scene.root.children.push(cloth.to_node(&format!("CapeCloth_{}", c.hero), surface));
         }
         for d in plan.debris.iter().filter(|d| t >= d.start) {
             let mut world = World::new();
@@ -167,9 +168,22 @@ impl KillerScene {
         if !self.plan.segments.is_empty() {
             settings = self.add_movie(&mut b, settings, t)?;
         }
-        settings = add_stage(&mut b, &self.plan.stage, project, settings)?;
-        if !self.plan.stage.timeline.is_empty() {
-            b.skip("its timeline and sound: make a new project from this script to have them");
+        settings = add_stage(&mut b, &self.plan.stage, project, settings)?.0;
+        Ok(b.finish(Some(settings)))
+    }
+
+    /// Imports a script without play segments: its scene, clips, shots and film.
+    pub(crate) fn import_stage(&self, project: &Project) -> Result<Import> {
+        let stage = &self.plan.stage;
+        let mut b = Builder::new(project, stage.title.as_deref().unwrap_or("Killer scene"));
+        let (mut settings, ids) = add_stage(&mut b, stage, project, *project.settings())?;
+        crate::stage_timeline::add(&mut b, &stage.timeline, project, &ids);
+        if !stage.timeline.audio.is_empty() {
+            b.skip("its sound: make a new project from this script to have it");
+        }
+        if !stage.timeline.cuts.is_empty() {
+            let seconds = project.timeline().seconds() + stage.timeline.seconds();
+            settings.frames = ((seconds * settings.fps as f32).round() as u32).max(1);
         }
         Ok(b.finish(Some(settings)))
     }
@@ -237,13 +251,19 @@ impl KillerScene {
     }
 }
 
+/// Ids of the script to ids of the project.
+pub(crate) struct Ids {
+    pub nodes: HashMap<u64, NodeId>,
+    pub assets: HashMap<AssetId, AssetId>,
+}
+
 /// Adds what the script placed with stage calls (`studio.object`, `light`, ...).
 pub(crate) fn add_stage(
     b: &mut Builder,
     stage: &StageDef,
     project: &Project,
     base: RenderSettings,
-) -> Result<RenderSettings> {
+) -> Result<(RenderSettings, Ids)> {
     let fail = |e: studio_killer::Error| ImportError::Parse(e.0);
     // Script ids to project ids.
     let mut assets: HashMap<AssetId, AssetId> = HashMap::new();
@@ -275,7 +295,7 @@ pub(crate) fn add_stage(
         Some(c) => nodes.get(&c).copied(),
         None => base.active_camera,
     };
-    Ok(settings)
+    Ok((settings, Ids { nodes, assets }))
 }
 
 pub(crate) fn mesh_kind(b: &mut Builder, node: &KNode) -> Result<NodeKind> {

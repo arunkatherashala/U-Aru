@@ -9,6 +9,7 @@
 
 pub mod animation;
 pub mod asset;
+pub mod captions;
 pub mod command;
 pub mod gizmo;
 pub mod pick;

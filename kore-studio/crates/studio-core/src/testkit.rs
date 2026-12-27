@@ -4,9 +4,17 @@ use crate::*;
 use glam::{Quat, Vec3};
 use killer_core::audio::*;
 use killer_core::timeline::{
-    Clip, Cut, Ease, Effect, EffectKind, Key, Play, Property, Shot, Target, Timeline, TrackId, EASES,
+    Caption, Clip, Cut, Ease, Effect, EffectKind, Entrance, Key, Motion, Play, Property, Shot, Target, Timeline,
+    TrackId, ALIGNS, EASES, MOTIONS,
 };
 use std::sync::Arc;
+
+/// Shapes for tests. Those of the app are in `killer/libs/primitives.killer`.
+impl Primitive {
+    pub const DEFAULT_CUBE: Primitive = Primitive::Cube { size: 1.0 };
+    pub const DEFAULT_SPHERE: Primitive = Primitive::Sphere { radius: 0.5, segments: 48, rings: 24 };
+    pub const DEFAULT_PLANE: Primitive = Primitive::Plane { size: 10.0, subdivisions: 1 };
+}
 
 /// SplitMix64.
 pub struct Rng(u64);
@@ -222,6 +230,9 @@ fn random_timeline_command(p: &Project, r: &mut Rng) -> Command {
                     ..Play::new(clip)
                 });
             }
+            s.empty = r.below(8) == 0;
+            s.effects = (0..r.below(3)).map(|_| random_effect(p, r)).collect();
+            s.captions = (0..r.below(3)).map(|_| random_caption(r)).collect();
             Ok(Command::PutShot { name: SHOTS[r.below(3)].into(), to: Some(Box::new(s)) })
         }
         5 => Ok(Command::PutShot { name: SHOTS[r.below(3)].into(), to: None }),
@@ -240,28 +251,19 @@ fn random_timeline_command(p: &Project, r: &mut Rng) -> Command {
         }
         8 => animation::move_keys(t, &name, &keys, by, (r.below(2) == 0).then_some(30)),
         9 => animation::delete_keys(t, &name, &keys),
-        10 => match r.below(2) {
+        10 => match r.below(6) {
             0 => animation::set_ease(t, &name, &keys, random_ease(r)),
-            _ => animation::retime_clip(t, &name, r.range(0.2, 8.0)),
+            1 => animation::retime_clip(t, &name, r.range(0.2, 8.0)),
+            2 => animation::stretch_shot(t, SHOTS[r.below(3)], r.range(0.2, 8.0)),
+            3 => animation::effect_to_shot(t, r.below(2), r.below(3)),
+            4 => animation::effect_to_film(t, r.below(2), r.below(3)),
+            _ => animation::copy_keys(t, &name, &keys)
+                .and_then(|k| animation::paste_keys(t, &name, r.range(0.0, 4.0), &k, (r.below(2) == 0).then_some(30)))
+                .map(|(c, _)| c),
         },
         12 | 13 => Ok(Command::SetAudio(Box::new(random_audio(t, r)))),
         _ => {
-            let follow = random_node(p, r).map(|n| n.0);
-            let kind = match r.below(3) {
-                0 => EffectKind::Particles { preset: "shockwave".into() },
-                1 => {
-                    EffectKind::Debris { count: 1 + r.below(9) as u32, power: r.unit(), gravity: 9.8, color: r.color() }
-                }
-                _ => EffectKind::Cape {
-                    size: [1.0, 2.0],
-                    grid: [3, 4],
-                    wind: r.color(),
-                    color: r.color(),
-                    hides: follow,
-                },
-            };
-            let at = r.color();
-            let e = Effect { name: "fx \"1\"".into(), start: r.unit(), seconds: 1.0, seed: 7, at, follow, kind };
+            let e = random_effect(p, r);
             Ok(Command::SetEffects(vec![e; r.below(3)]))
         }
     };
@@ -319,6 +321,39 @@ fn random_audio(t: &Timeline, r: &mut Rng) -> Audio {
         a.mix = Mix { music: r.range(-20.0, 0.0), master: r.range(-6.0, 0.0), ..Mix::default() };
     }
     a
+}
+
+fn random_effect(p: &Project, r: &mut Rng) -> Effect {
+    let follow = random_node(p, r).map(|n| n.0);
+    let kind = match r.below(3) {
+        0 => EffectKind::Particles { preset: "shockwave".into() },
+        1 => EffectKind::Debris { count: 1 + r.below(9) as u32, power: r.unit(), gravity: 9.8, color: r.color() },
+        _ => EffectKind::Cape { size: [1.0, 2.0], grid: [3, 4], wind: r.color(), color: r.color(), hides: follow },
+    };
+    let at = r.color();
+    Effect { name: "fx \"1\"".into(), start: r.unit(), seconds: 1.0, seed: 7, at, follow, kind }
+}
+
+fn random_caption(r: &mut Rng) -> Caption {
+    const TEXTS: [&str; 4] = ["Hello", "two\nlines \"!\"", "దూకు ☃ é", "\\ \t"];
+    let entrance = |r: &mut Rng| match MOTIONS[r.below(MOTIONS.len())].1 {
+        Motion::Cut => Entrance::default(),
+        motion => Entrance { motion, seconds: r.unit() },
+    };
+    Caption {
+        text: TEXTS[r.below(4)].into(),
+        at: r.range(0.0, 3.0),
+        seconds: (r.below(2) == 0).then(|| r.range(0.0, 3.0)),
+        font: ["sans", "mono", "no such font"][r.below(3)].into(),
+        size: r.range(0.01, 0.3),
+        position: [r.range(-0.5, 1.5), r.unit()],
+        align: ALIGNS[r.below(3)].1,
+        color: r.color(),
+        plate: r.unit() * r.below(2) as f32,
+        enter: entrance(r),
+        leave: entrance(r),
+        ..Caption::default()
+    }
 }
 
 pub fn random_project(seed: u64) -> Project {

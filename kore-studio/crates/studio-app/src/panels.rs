@@ -154,7 +154,7 @@ fn draw_row(ui: &mut egui::Ui, e: &mut Editor, row: &Row, rect: egui::Rect, r: &
 // ------------------------------------------------------------ inspector
 
 /// Undo key of an inspector field.
-fn key(name: &str, id: u64) -> u64 {
+pub(crate) fn key(name: &str, id: u64) -> u64 {
     egui::Id::unique(("inspector", name, id)).value()
 }
 
@@ -309,7 +309,22 @@ fn mesh_section(ui: &mut egui::Ui, e: &mut Editor, id: AssetId) {
 fn material_section(ui: &mut egui::Ui, e: &mut Editor, id: AssetId) {
     let Some(before) = e.posed().materials().get(&id).cloned() else { return };
     let mut m = before.clone();
-    ui.strong("Material");
+    ui.horizontal(|ui| {
+        ui.strong("Material");
+        ui.menu_button("Surface", |ui| match killer_vm::content::surface_names() {
+            Ok(all) => {
+                for name in all {
+                    if ui.button(name.replace('_', " ")).clicked() {
+                        e.set_surface(id, name);
+                        ui.close();
+                    }
+                }
+            }
+            Err(error) => drop(ui.colored_label(ERROR, error.0)),
+        })
+        .response
+        .on_hover_text("From killer/libs/materials.killer; the colour stays");
+    });
     ui.add(egui::TextEdit::singleline(&mut m.name).desired_width(f32::INFINITY));
     fields(ui, "material", |ui| {
         color(ui, "Colour", &mut m.color);
@@ -367,24 +382,24 @@ fn settings_section(ui: &mut egui::Ui, e: &mut Editor) {
     }
 }
 
-fn fields(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {
+pub(crate) fn fields(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {
     egui::Grid::new(id).num_columns(2).spacing([8.0, 4.0]).show(ui, add);
 }
 
-fn slider(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>) {
+pub(crate) fn slider(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>) {
     ui.label(label);
     // Values outside the slider stay as they are until they are moved.
     ui.add(Slider::new(v, range).clamping(egui::SliderClamping::Edits));
     ui.end_row();
 }
 
-fn count(ui: &mut egui::Ui, label: &str, v: &mut u32, range: std::ops::RangeInclusive<u32>) {
+pub(crate) fn count(ui: &mut egui::Ui, label: &str, v: &mut u32, range: std::ops::RangeInclusive<u32>) {
     ui.label(label);
     ui.add(DragValue::new(v).range(range).clamp_existing_to_range(false));
     ui.end_row();
 }
 
-fn color(ui: &mut egui::Ui, label: &str, v: &mut [f32; 3]) {
+pub(crate) fn color(ui: &mut egui::Ui, label: &str, v: &mut [f32; 3]) {
     ui.label(label);
     let before = v.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
     let mut bytes = before;
@@ -395,7 +410,7 @@ fn color(ui: &mut egui::Ui, label: &str, v: &mut [f32; 3]) {
     ui.end_row();
 }
 
-fn vector(ui: &mut egui::Ui, label: &str, v: &mut Vec3, speed: f64, suffix: &str) -> bool {
+pub(crate) fn vector(ui: &mut egui::Ui, label: &str, v: &mut Vec3, speed: f64, suffix: &str) -> bool {
     ui.label(label);
     let mut changed = false;
     for (i, axis) in AXES.iter().enumerate() {
@@ -415,6 +430,7 @@ fn vector(ui: &mut egui::Ui, label: &str, v: &mut Vec3, speed: f64, suffix: &str
 pub enum Tab {
     #[default]
     Timeline,
+    Shots,
     Script,
 }
 

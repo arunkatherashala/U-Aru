@@ -7,6 +7,9 @@ mod gltf_file;
 pub mod killer;
 mod movie;
 mod obj_file;
+mod stage_timeline;
+
+pub use movie::set_look;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

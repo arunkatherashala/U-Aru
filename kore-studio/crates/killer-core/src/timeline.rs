@@ -365,13 +365,184 @@ pub struct Shot {
     /// Replace the film's own while the shot runs.
     pub backdrop: Option<Backdrop>,
     pub world_light: Option<WorldLight>,
+    /// Hides the objects of the scene: title cards.
+    pub empty: bool,
     pub plays: Vec<Play>,
+    /// Effects that belong to this shot; they start at times within it.
+    pub effects: Vec<Effect>,
+    /// Text on the picture; later ones lie on top.
+    pub captions: Vec<Caption>,
 }
 
 impl Shot {
     pub fn new(seconds: f32) -> Self {
-        Shot { seconds, camera: None, backdrop: None, world_light: None, plays: Vec::new() }
+        Shot {
+            seconds,
+            camera: None,
+            backdrop: None,
+            world_light: None,
+            empty: false,
+            plays: Vec::new(),
+            effects: Vec::new(),
+            captions: Vec::new(),
+        }
     }
+
+    /// The shot at another speed: everything in it keeps its place relative to
+    /// the length. (To cut or lengthen a shot, only change `seconds`.)
+    pub fn stretched(&self, seconds: f32) -> Shot {
+        let f = seconds / self.seconds;
+        let mut s = Shot { seconds, ..self.clone() };
+        for p in &mut s.plays {
+            p.speed /= f;
+            for t in [&mut p.at, &mut p.fade_in, &mut p.fade_out].into_iter().chain(&mut p.seconds) {
+                *t *= f;
+            }
+        }
+        for e in &mut s.effects {
+            e.start *= f;
+            e.seconds *= f;
+        }
+        for c in &mut s.captions {
+            for t in [&mut c.at, &mut c.enter.seconds, &mut c.leave.seconds].into_iter().chain(&mut c.seconds) {
+                *t *= f;
+            }
+        }
+        s
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+
+pub const ALIGNS: [(&str, Align); 3] = [("left", Align::Left), ("center", Align::Center), ("right", Align::Right)];
+
+/// How a caption comes or goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Motion {
+    /// At once.
+    #[default]
+    Cut,
+    Fade,
+    /// Moves upwards, with a fade.
+    Rise,
+    /// Moves downwards, with a fade.
+    Drop,
+    /// Gets larger, with a fade.
+    Grow,
+    /// Letter by letter.
+    Type,
+}
+
+pub const MOTIONS: [(&str, Motion); 6] = [
+    ("cut", Motion::Cut),
+    ("fade", Motion::Fade),
+    ("rise", Motion::Rise),
+    ("drop", Motion::Drop),
+    ("grow", Motion::Grow),
+    ("type", Motion::Type),
+];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Entrance {
+    pub motion: Motion,
+    pub seconds: f32,
+}
+
+/// Text on the picture. Sizes are parts of the picture's height, so that a
+/// caption looks the same at every resolution.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Caption {
+    pub text: String,
+    /// Start within the shot.
+    pub at: f32,
+    /// To the end of the shot when unset.
+    pub seconds: Option<f32>,
+    pub font: String,
+    pub size: f32,
+    /// Extra thickness of the letters, 0 to 1.
+    pub weight: f32,
+    /// Middle of the text (left or right end, when aligned so), from the top
+    /// left corner, as parts of width and height.
+    pub position: [f32; 2],
+    /// Longest line, as a part of the picture's width.
+    pub width: f32,
+    pub align: Align,
+    pub color: [f32; 3],
+    /// Dark edge around the letters, as a part of their size.
+    pub outline: f32,
+    pub outline_color: [f32; 3],
+    /// Darkness of the box behind the text, 0 to 1.
+    pub plate: f32,
+    pub enter: Entrance,
+    pub leave: Entrance,
+}
+
+impl Default for Caption {
+    fn default() -> Self {
+        Caption {
+            text: String::new(),
+            at: 0.0,
+            seconds: None,
+            font: "sans".into(),
+            size: 0.05,
+            weight: 0.35,
+            position: [0.5, 0.9],
+            width: 0.9,
+            align: Align::Center,
+            color: [1.0; 3],
+            outline: 0.07,
+            outline_color: [0.0; 3],
+            plate: 0.0,
+            enter: Entrance::default(),
+            leave: Entrance::default(),
+        }
+    }
+}
+
+impl Caption {
+    pub fn length(&self, shot_seconds: f32) -> f32 {
+        self.seconds.unwrap_or(shot_seconds - self.at).max(0.0)
+    }
+
+    /// The look of `style`; text and times stay.
+    pub fn styled(&self, style: &Caption) -> Caption {
+        Caption { text: self.text.clone(), at: self.at, seconds: self.seconds, ..style.clone() }
+    }
+}
+
+pub fn check_caption(c: &Caption) -> Result<(), String> {
+    let within = |name: &str, v: f32, low: f32, high: f32| {
+        if (low..=high).contains(&v) {
+            Ok(())
+        } else {
+            Err(format!("{name} must be within {low} and {high}, got {v}"))
+        }
+    };
+    if c.text.len() > 4000 {
+        return Err("the text is longer than 4000 bytes".into());
+    }
+    within("at", c.at, 0.0, f32::MAX)?;
+    within("for", c.seconds.unwrap_or(0.0), 0.0, f32::MAX)?;
+    within("size", c.size, 0.005, 1.0)?;
+    within("weight", c.weight, 0.0, 1.0)?;
+    within("width", c.width, 0.01, 10.0)?;
+    within("outline", c.outline, 0.0, 0.3)?;
+    within("plate", c.plate, 0.0, 1.0)?;
+    c.position.iter().try_for_each(|v| within("position", *v, -2.0, 3.0))?;
+    c.color.iter().chain(&c.outline_color).try_for_each(|v| within("a colour", *v, 0.0, 1.0))?;
+    for (name, e) in [("enter", c.enter), ("leave", c.leave)] {
+        within(name, e.seconds, 0.0, f32::MAX)?;
+        if e.motion == Motion::Cut && e.seconds != 0.0 {
+            return Err(format!("{name}: a cut takes no time"));
+        }
+    }
+    Ok(())
 }
 
 /// A shot in the movie.
@@ -382,7 +553,8 @@ pub struct Cut {
     pub dissolve: f32,
 }
 
-/// Something simulated instead of keyframed. Times are movie times.
+/// Something simulated instead of keyframed. Times are movie times, or times
+/// within the shot for effects of a shot.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Effect {
     pub name: String,
@@ -438,6 +610,11 @@ pub struct Moment {
 }
 
 impl Timeline {
+    /// Every effect: of the film, then of its shots.
+    pub fn all_effects(&self) -> impl Iterator<Item = &Effect> {
+        self.effects.iter().chain(self.shots.values().flat_map(|s| &s.effects))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.clips.is_empty() && self.shots.is_empty() && self.cuts.is_empty() && self.effects.is_empty() && self.audio.is_empty()
     }
@@ -520,7 +697,8 @@ impl Timeline {
                 return Err(format!("play {:?}: speed must be more than 0, weight within 0 and 1", p.clip));
             }
         }
-        Ok(())
+        s.effects.iter().try_for_each(|e| check_effect(e).map_err(|m| format!("effect {:?}: {m}", e.name)))?;
+        s.captions.iter().try_for_each(|c| check_caption(c).map_err(|m| format!("caption {:?}: {m}", c.text)))
     }
 
     fn check_cuts(&self) -> Result<(), String> {

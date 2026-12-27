@@ -501,7 +501,7 @@ impl Cloth {
     }
 
     /// Renderable cape mesh (double-sided via two windings).
-    pub fn to_node(&self, name: &str, color: Color) -> Node {
+    pub fn to_node(&self, name: &str, surface: Material) -> Node {
         let mut mesh = Mesh::default();
         for r in 0..self.rows {
             for c in 0..self.cols {
@@ -525,7 +525,7 @@ impl Cloth {
             }
         }
         mesh.recompute_smooth_normals();
-        Node::new(name).with_mesh(mesh, Material::preset("cloth", color))
+        Node::new(name).with_mesh(mesh, surface)
     }
 }
 
@@ -714,7 +714,7 @@ mod tests {
         let mut moving = Cloth::cape(anchor, 1.7, 2.3, 9, 11);
         moving.simulate_to(1.5, |t| anchor + Vec3::new(t * 1.2, (t * 3.0).sin() * 0.2, 0.0));
         assert!(moving.max_stretch() < 1.35, "moving stretch: {}", moving.max_stretch());
-        let node = cloth.to_node("CapeCloth", Color::rgb(0.72, 0.05, 0.16));
+        let node = cloth.to_node("CapeCloth", Material::matte(Color::rgb(0.72, 0.05, 0.16)));
         assert!(node.mesh.as_ref().unwrap().indices.len() > 200);
     }
 

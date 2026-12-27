@@ -125,3 +125,33 @@ so a merge with other language branches touches `lib.rs` only at the points belo
 - **Compatibility:** the words have a meaning only at the start of such a block (`sound "x"`, `audio "x"`, `mix {`),
   where every script failed before, and inside it. Variables named `sound`, `audio`, `mix`, `gain`, ... still work.
 - **Limit:** files are given as `folder/name.wav`; paths that leave the project folder are refused.
+
+## 7. Colour names and material presets are files
+
+- **What:** `killer/libs/colors.killer` (`studio.color("name", [r, g, b])`) and `killer/libs/materials.killer`
+  (`studio.surface_preset("name", roughness = ..., ...)`), read at run time like the other content files. New colours
+  and surfaces are new lines. Both calls are only allowed in these files.
+- **Why:** Killer-first rule; both were `match` tables in Rust.
+- **Tests:** `tests/library.rs`: digests of 49 colours and 13 presets, recorded from the Rust code before the move, are
+  unchanged; another colour gives another scene without a build; mistakes name file and line.
+- **Compatibility:** all names keep their bits. An unknown colour is still grey, an unknown surface still shiny.
+- **Removed from killer-core:** `Material::preset` (now `killer_vm::content::surface`). `Cloth::to_node` takes the
+  surface instead of a colour.
+
+## 8. Effects of shots, captions, cards, empty shots
+
+- **What:** in a `shot`: `effect "name", ...` (the settings of `studio.effect`; `start` counts from the start of the
+  shot), `caption text at time for seconds { ... }` and `empty` (the objects of the scene are hidden). Settings of a
+  caption: `style`, `font`, `size`, `weight`, `position`, `width`, `align`, `color`, `outline`, `outline_color`,
+  `plate`, `enter`, `leave` (movements `cut`, `fade`, `rise`, `drop`, `grow`, `type`). Outside of the shot:
+  `caption text at "Shot"/time`. `card "kind", "line", "line", duration = 4` in the movie or outside makes a shot from
+  a file of `killer/cards`. Styles are in `killer/libs/captions.killer`.
+- **Library files that are stages:** `killer/libs/primitives.killer` (Add menu), `effects.killer`, `skies.killer`,
+  `captions.killer`; loaded by `content::primitives`, `effect_templates`, `skies`, `caption_styles`, `card`.
+- **Why:** effects must follow their shot when the film is cut; titles and subtitles are text and belong in the script.
+- **Tests:** `d1_...` and `d3_...` in `timeline::tests` (write-back, error texts with lines, cut and shuffled input);
+  200 random projects with all of it in `studio-killer`.
+- **Compatibility:** the words have a meaning only inside a shot or movie, and outside where a text follows
+  (`caption "x"`, `card "x"`), where every script failed before. `studio.effect` still means movie time. Styles and
+  cards are written back as plain settings, so a later change of a library file does not change a saved film.
+  Unlike elsewhere, an unknown colour name in a caption is an error.

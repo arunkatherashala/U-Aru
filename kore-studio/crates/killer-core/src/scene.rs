@@ -69,35 +69,6 @@ impl Material {
                emissive: Color::rgb(0.0,0.0,0.0), roughness, metallic, specular,
                normal_strength: 0.25, height: 0.15, ao: 0.35, variation: 0.15, noise_scale: 7.0, seed: 0.0 }
     }
-    /// Named physical presets (fruit skins differ per fruit).
-    pub fn preset(name: &str, color: Color) -> Self {
-        let mut m = match name {
-            "grape_skin" => Self::pbr(color, 0.38, 0.0, 0.42, 0.55, 0.35),
-            "apple_skin" => Self::pbr(color, 0.38, 0.0, 0.35, 0.12, 0.15),
-            "dragon_skin" => Self::pbr(color, 0.55, 0.0, 0.30, 0.25, 0.20),
-            "melon_rind" => Self::pbr(color, 0.62, 0.0, 0.25, 0.18, 0.10),
-            "leaf" => Self::pbr(color, 0.58, 0.0, 0.28, 0.35, 0.12),
-            "cloth" => Self::pbr(color, 0.88, 0.0, 0.12, 0.05, 0.0),
-            "leather" => Self::pbr(color, 0.66, 0.0, 0.30, 0.05, 0.18),
-            "metal" => Self::pbr(color, 0.28, 1.0, 0.90, 0.0, 0.4),
-            "gold_metal" => Self::pbr(color, 0.24, 1.0, 0.95, 0.0, 0.5),
-            "eye_white" => Self::pbr(color, 0.16, 0.0, 0.65, 0.30, 0.85),
-            "iris" => Self::pbr(color, 0.22, 0.0, 0.60, 0.20, 0.9),
-            "cornea" => Self::pbr(color, 0.05, 0.0, 0.95, 0.10, 1.0),
-            "sunglass" => Self::pbr(color, 0.34, 0.05, 0.28, 0.0, 0.55),
-            _ => Self::shiny(color),
-        };
-        match name {
-            "grape_skin" => { m.normal_strength=0.28; m.height=0.18; m.variation=0.17; m.noise_scale=5.5; m.ao=0.40; }
-            "apple_skin" => { m.normal_strength=0.35; m.variation=0.20; m.noise_scale=11.0; }
-            "dragon_skin" => { m.normal_strength=0.7; m.height=0.5; m.variation=0.3; m.noise_scale=8.0; }
-            "cloth" => { m.normal_strength=0.4; m.noise_scale=14.0; m.variation=0.12; }
-            "sunglass" | "cornea" | "eye_white" => { m.normal_strength=0.0; m.height=0.0; m.variation=0.0; }
-            "leaf" => { m.normal_strength=0.45; m.noise_scale=8.0; m.variation=0.25; }
-            _ => {}
-        }
-        m
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

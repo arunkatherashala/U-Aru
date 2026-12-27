@@ -555,7 +555,7 @@ impl Parser {
         let (Some(Token::Ident(word)), next) = (self.peek(), self.tokens.get(self.pos + 1)) else { return false };
         if self.blocks == 0 {
             return match next {
-                Some(Token::Str(_)) => ["clip", "shot", "sound", "audio"].contains(&word.as_str()),
+                Some(Token::Str(_)) => timeline::NAMED.contains(&word.as_str()),
                 Some(Token::LBrace) => word == "movie" || word == "mix",
                 _ => false,
             };
@@ -585,8 +585,12 @@ impl Parser {
             }
             args.push(Expr::Str(if material { "material" } else { "node" }.into()));
             args.push(self.parse_expr()?);
+        } else if word == "caption" {
+            self.parse_caption(line, &mut args)?;
         } else if self.peek().is_some_and(|t| !matches!(t, Token::LBrace | Token::RBrace | Token::Semicolon))
             && self.line_at(self.pos) == line
+            // `empty` stands alone; another word may follow on its line.
+            && !(word == "empty" && matches!(self.peek(), Some(Token::Ident(_))))
         {
             args.push(self.parse_arg()?);
             while self.peek() == Some(&Token::Comma) {
@@ -603,6 +607,29 @@ impl Parser {
             body = Some(inner);
         }
         Ok(Stmt::Word(timeline::Word { word, args, body }))
+    }
+
+    /// caption text [at [shot /] time] [for seconds]
+    fn parse_caption(&mut self, line: u32, args: &mut Vec<Expr>) -> Result<()> {
+        args.push(self.parse_expr()?);
+        for name in ["at", "for"] {
+            let given = self.peek() == Some(&Token::Ident(name.into()))
+                && self.line_at(self.pos) == line
+                && self.tokens.get(self.pos + 1) != Some(&Token::Equals);
+            if !given {
+                continue;
+            }
+            self.next();
+            if let (Some(Token::Str(shot)), Some(Token::Slash)) = (self.peek().cloned(), self.tokens.get(self.pos + 1)) {
+                self.pos += 2;
+                args.push(Expr::Named { name: "shot".into(), value: Box::new(Expr::Str(shot)) });
+            }
+            args.push(Expr::Named { name: name.into(), value: Box::new(self.parse_expr()?) });
+        }
+        if self.peek() == Some(&Token::Comma) {
+            return Err(ScriptError("caption: write 'caption \"text\" at 1 for 2 { ... }', without commas".into()));
+        }
+        Ok(())
     }
 
     fn parse_bare_stmt(&mut self) -> Result<Stmt> {
@@ -865,61 +892,9 @@ fn fmt_num(n: f64) -> String {
     if n.fract() == 0.0 { format!("{}", n as i64) } else { format!("{n}") }
 }
 
+/// A colour of `killer/libs/colors.killer`; grey for unknown names.
 pub fn color_named(name: &str) -> Color {
-    match name {
-        "green" => Color::rgb(0.12, 0.62, 0.25),
-        "dark_green" => Color::rgb(0.05, 0.38, 0.16),
-        "red" => Color::rgb(0.92, 0.16, 0.22),
-        "skin" => Color::rgb(0.55, 0.85, 0.45),
-        "white" => Color::rgb(1.0, 1.0, 1.0),
-        "black" => Color::rgb(0.05, 0.05, 0.08),
-        "gold" => Color::rgb(1.0, 0.78, 0.15),
-        "pink" => Color::rgb(1.0, 0.62, 0.68),
-        "orange" => Color::rgb(1.0, 0.55, 0.10),
-        "yellow" => Color::rgb(1.0, 0.85, 0.20),
-        "purple" => Color::rgb(0.55, 0.30, 0.90),
-        "blue" => Color::rgb(0.20, 0.45, 1.0),
-        "brown" => Color::rgb(0.45, 0.28, 0.15),
-        // Advanced fruit-hero palette (the owner's reference style).
-        "grape" => Color::rgb(0.48, 0.16, 0.85),
-        "grape_dark" => Color::rgb(0.34, 0.08, 0.65),
-        "grape_light" => Color::rgb(0.62, 0.30, 0.98),
-        "leaf" => Color::rgb(0.35, 0.85, 0.20),
-        "melon" => Color::rgb(0.25, 0.80, 0.28),
-        "melon_dark" => Color::rgb(0.06, 0.52, 0.18),
-        "banana" => Color::rgb(1.0, 0.80, 0.12),
-        "banana_dark" => Color::rgb(0.92, 0.62, 0.05),
-        "strawberry" => Color::rgb(0.98, 0.14, 0.20),
-        "strawberry_dark" => Color::rgb(0.82, 0.06, 0.14),
-        "cream" => Color::rgb(1.0, 0.96, 0.86),
-        "ninja" => Color::rgb(0.10, 0.10, 0.13),
-        "glove" => Color::rgb(1.0, 1.0, 1.0),
-        "tongue" => Color::rgb(1.0, 0.45, 0.45),
-        // FRUIT WARS palette: Apple King solar gold vs Dark King void.
-        "apple" => Color::rgb(0.92, 0.10, 0.16),
-        "apple_dark" => Color::rgb(0.68, 0.05, 0.12),
-        "apple_light" => Color::rgb(1.0, 0.32, 0.30),
-        "armor_red" => Color::rgb(0.78, 0.08, 0.14),
-        "armor_gold" => Color::rgb(1.0, 0.72, 0.18),
-        "solar" => Color::rgb(1.0, 0.82, 0.25),
-        "solar_core" => Color::rgb(1.0, 0.96, 0.72),
-        "cape_red" => Color::rgb(0.72, 0.05, 0.16),
-        "dragon" => Color::rgb(0.86, 0.14, 0.52),
-        "dragon_dark" => Color::rgb(0.52, 0.05, 0.36),
-        "dragon_pink" => Color::rgb(1.0, 0.42, 0.72),
-        "scale" => Color::rgb(0.24, 0.82, 0.38),
-        "scale_dark" => Color::rgb(0.10, 0.55, 0.24),
-        "void" => Color::rgb(0.62, 0.22, 1.0),
-        "void_core" => Color::rgb(0.88, 0.62, 1.0),
-        "dark_armor" => Color::rgb(0.16, 0.13, 0.24),
-        "dark_steel" => Color::rgb(0.34, 0.34, 0.44),
-        "cape_dark" => Color::rgb(0.20, 0.06, 0.34),
-        "stone" => Color::rgb(0.36, 0.36, 0.46),
-        "leather" => Color::rgb(0.42, 0.24, 0.12),
-        "iris_gold" => Color::rgb(0.95, 0.55, 0.08),
-        "iris_violet" => Color::rgb(0.55, 0.20, 0.95),
-        _ => Color::rgb(0.8, 0.8, 0.8),
-    }
+    content::color(name).unwrap_or(Color::rgb(0.8, 0.8, 0.8))
 }
 
 #[allow(dead_code)]
@@ -979,6 +954,8 @@ struct PlanBuilder {
     scene: Option<Scene>,
     own_lights: bool,
     presets: Vec<Emitter>,
+    colors: Vec<(String, Color)>,
+    surfaces: Vec<(String, Material)>,
     /// Running a file of [`content`].
     is_content: bool,
 }
@@ -1346,7 +1323,7 @@ impl StudioApi for PlanBuilder {
                     if node.name == name || node.name.starts_with(name) {
                         if let Some(m) = &mut node.material {
                             let color = m.color;
-                            *m = Material::preset(preset, color);
+                            *m = content::surface(preset, color).unwrap_or(Material::shiny(color));
                             m.seed = seed + *count as f32 * 1.37;
                             *count += 1;
                         }
@@ -1991,6 +1968,8 @@ pub(crate) fn interpret(
             scene: None,
             own_lights: false,
             presets: Vec::new(),
+            colors: Vec::new(),
+            surfaces: Vec::new(),
             is_content,
         },
         base_dir: base_dir.map(|d| d.to_path_buf()).unwrap_or_default(),

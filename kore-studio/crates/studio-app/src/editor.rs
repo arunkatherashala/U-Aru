@@ -1,19 +1,17 @@
 //! Editor state and actions.
 
+use crate::shot_edit::{in_layer, Item};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
-use studio_core::animation::{self, on_node, Frame};
+use studio_core::animation::{self, on_node, Frame, KeyClipboard};
 use studio_core::gizmo::{top_level, Mode};
 use studio_core::glam::{Quat, Vec3};
 use studio_core::pick::pick;
 use studio_core::timeline::{self, Clip, Ease, Key, Play, Property, Shot, Timeline, TrackId};
 use studio_core::view::{OrbitCamera, Ray, View};
-use studio_core::{
-    AssetId, CameraData, Command, History, Light, LightKind, Material, MeshAsset, MeshSource, Node, NodeId, NodeKind,
-    Primitive, Project, Subtree, Transform,
-};
+use studio_core::{AssetId, Command, History, MeshSource, Node, NodeId, NodeKind, Project, Subtree, Transform};
 use studio_killer::film;
 use studio_project::{Autosaver, ContainerStore, ProjectStore};
 
@@ -60,6 +58,11 @@ pub struct Editor {
     /// Changes become keys at the playhead.
     pub auto_key: bool,
     pub keys: KeySelection,
+    /// Layer, effect or caption that is edited, with the name of its shot.
+    pub(crate) chosen: Option<(String, Item)>,
+    pub clipboard: KeyClipboard,
+    /// Times that are dragged or typed on the timeline go to whole frames.
+    pub snap_frames: bool,
     /// Track in the curve editor.
     pub track: Option<(String, TrackId)>,
     drag: Option<DragStart>,
@@ -94,12 +97,15 @@ impl Editor {
         let unsaved_dir = data.join("unsaved");
         let mut e = Editor {
             project: Project::new("Untitled"),
-            frame: Frame { first: Project::new(""), second: None },
+            frame: Frame { first: Project::new(""), second: None, captions: Vec::new() },
             time: 0.0,
             playing: false,
             looping: true,
             auto_key: false,
             keys: KeySelection::default(),
+            chosen: None,
+            clipboard: KeyClipboard::default(),
+            snap_frames: true,
             track: None,
             drag: None,
             history: History::default(),
@@ -164,6 +170,8 @@ impl Editor {
         self.project = project;
         (self.time, self.playing) = (0.0, false);
         self.keys = KeySelection::default();
+        self.chosen = None;
+        self.clipboard = KeyClipboard::default();
         self.track = None;
         self.drag = None;
         self.refresh();
@@ -385,10 +393,10 @@ impl Editor {
         }
     }
 
-    /// Moves the playhead to the nearest frame.
+    /// Moves the playhead, to the nearest frame while times snap.
     pub fn scrub(&mut self, t: f32) {
         self.playing = false;
-        self.set_time(animation::moved_time(t, 0.0, Some(self.fps())).min(self.film_seconds()));
+        self.set_time(animation::moved_time(t, 0.0, self.snap_fps()).min(self.film_seconds()));
     }
 
     pub fn play_or_pause(&mut self) {
@@ -512,7 +520,18 @@ impl Editor {
         // By clip: the time in it and the new values.
         let mut groups: BTreeMap<String, (f32, Vec<Value>)> = BTreeMap::new();
         let own = animation::keys_clip(&here.name);
+        let layer = match self.chosen_item() {
+            Some(Item::Layer(i)) => Some(i),
+            _ => None,
+        };
         for (id, v) in values {
+            if let (Some(i), Some(shot)) = (layer, t.shots.get(&here.name)) {
+                if let (Some(p), Some((time, now))) = (shot.plays.get(i), in_layer(t, shot, i, here.local, *id)) {
+                    let v = if p.add { offset(&start.posed, *id, *v, now, p.weight)? } else { *v };
+                    groups.entry(p.clip.clone()).or_insert((time, Vec::new())).1.push((*id, v));
+                    continue;
+                }
+            }
             let (clip, time) = self.animated_by(t, *id).unwrap_or((own.clone(), here.local));
             let mut v = *v;
             // Clips above (hand-held camera, for one) add to this one: take their part out again.
@@ -683,6 +702,10 @@ impl Editor {
 
     /// `add` keeps the current selection and toggles `id`.
     pub fn select(&mut self, id: Option<NodeId>, add: bool) {
+        // Keys may still go into the chosen layer.
+        if id.is_some() && !matches!(self.chosen, Some((_, Item::Layer(_)))) {
+            self.chosen = None;
+        }
         // Show it in the outliner.
         let mut above = id.and_then(|i| self.project.scene().get(i)?.parent);
         while let Some(p) = above {
@@ -698,53 +721,6 @@ impl Editor {
             None if !add => self.selection.clear(),
             None => {}
         }
-    }
-
-    /// Inserts one node under the scene root and selects it.
-    fn add(&mut self, node: Node, mut assets: Vec<Command>) {
-        let id = self.project.scene().next_id();
-        let label = format!("Add {}", node.name);
-        let index = self.project.scene().roots().len();
-        assets.push(Command::Insert { parent: None, index, tree: Subtree::single(id, node) });
-        if self.run(&label, Command::Batch(assets)) {
-            self.selection = vec![id];
-        }
-    }
-
-    pub fn add_primitive(&mut self, p: Primitive) {
-        let mesh = self.project.next_asset_id();
-        let material = AssetId(mesh.0 + 1);
-        let asset = MeshAsset::primitive(p);
-        let height = -asset.aabb.min.y;
-        let assets = vec![
-            Command::PutMesh { id: mesh, to: Some(Arc::new(asset)) },
-            Command::PutMaterial { id: material, to: Some(Material { name: p.name().into(), ..Material::default() }) },
-        ];
-        // Stands on the ground under the view's centre.
-        let at = Vec3::new(self.camera.target.x, height, self.camera.target.z);
-        let node = Node::new(p.name(), NodeKind::Mesh { mesh, material }).with_transform(Transform::at(at));
-        self.add(node, assets);
-    }
-
-    pub fn add_light(&mut self, kind: LightKind) {
-        let t = self.camera.target;
-        let (name, light) = match kind {
-            LightKind::Directional => ("Sun", Light::default()),
-            LightKind::Point => ("Lamp", Light { kind, intensity: 3.0, casts_shadow: false, ..Light::default() }),
-        };
-        let transform = Transform::looking_at(t + Vec3::new(2.0, 4.0, 2.0), t);
-        self.add(Node::new(name, NodeKind::Light(light)).with_transform(transform), Vec::new());
-    }
-
-    /// Places a camera where the viewport looks from.
-    pub fn add_camera(&mut self) {
-        let transform = Transform::looking_at(self.camera.eye(), self.camera.target);
-        let data = CameraData { fov_y_degrees: self.camera.fov_y_degrees, ..CameraData::default() };
-        self.add(Node::new("Camera", NodeKind::Camera(data)).with_transform(transform), Vec::new());
-    }
-
-    pub fn add_group(&mut self) {
-        self.add(Node::new("Group", NodeKind::Group), Vec::new());
     }
 
     pub fn delete_selected(&mut self) {
@@ -874,6 +850,43 @@ impl Editor {
     }
 }
 
+/// What an added layer must hold so that the value is seen as `want`. `now` is
+/// what the layer holds, and is part of what is seen.
+fn offset(
+    posed: &Project,
+    id: TrackId,
+    want: [f32; 4],
+    now: Option<[f32; 4]>,
+    weight: f32,
+) -> Result<[f32; 4], String> {
+    let seen = animation::read(posed, id).ok_or("this value is not there")?;
+    if weight <= 0.0 {
+        return Err("The chosen layer has no weight, so its keys would not be seen.".into());
+    }
+    match id.property {
+        Property::Visible | Property::LookAt => Err("An added layer cannot hold this value.".into()),
+        Property::Rotation | Property::Scale if weight != 1.0 => {
+            Err("Turns and sizes need an added layer with the full weight 1.".into())
+        }
+        Property::Rotation => {
+            let q = Quat::from_array;
+            let now = now.map_or(Quat::IDENTITY, q);
+            Ok((now * q(seen).inverse() * q(want)).normalize().to_array())
+        }
+        Property::Scale => {
+            let now = now.unwrap_or([1.0, 1.0, 1.0, 0.0]);
+            if seen[..3].contains(&0.0) {
+                return Err("A size of 0 cannot be changed by an added layer.".into());
+            }
+            Ok(std::array::from_fn(|i| if i < 3 { now[i] * want[i] / seen[i] } else { 0.0 }))
+        }
+        _ => {
+            let now = now.unwrap_or_default();
+            Ok(std::array::from_fn(|i| now[i] + (want[i] - seen[i]) / weight))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -901,10 +914,10 @@ mod tests {
         let f = Fixture::new("edit");
         let mut e = Editor::new(&f.0);
         let start = e.project().clone();
-        e.add_primitive(Primitive::DEFAULT_CUBE);
-        e.add_light(LightKind::Point);
-        e.add_camera();
-        e.add_group();
+        e.add_from_library("Cube");
+        e.add_from_library("Lamp");
+        e.add_from_library("Camera");
+        e.add_from_library("Group");
         let group = e.selection[0];
         e.reparent(id(&e, "Sphere"), Some(group));
         e.select(Some(group), false);
@@ -951,7 +964,7 @@ mod tests {
         let f = Fixture::new("save");
         let mut e = Editor::new(&f.0.join("data"));
         assert!(!e.save(), "no folder yet");
-        e.add_group();
+        e.add_from_library("Group");
         assert!(e.history().is_dirty());
         assert!(e.save_as(&f.0.join("film")));
         assert!(!e.history().is_dirty());
@@ -969,7 +982,7 @@ mod tests {
         let film = f.0.join("film");
         let mut e = Editor::new(&f.0.join("data"));
         e.save_as(&film);
-        e.add_group();
+        e.add_from_library("Group");
         let work = e.project().clone();
         e.autosaver.flush(&e.project, e.history.state_id());
         drop(e); // no save
@@ -1010,7 +1023,7 @@ mod tests {
         let film = e.project().scene().world(id);
         assert!((e.camera.eye() - film.w_axis.truncate()).length() < 1e-3);
         assert!(e.camera.world().abs_diff_eq(film, 1e-3));
-        e.add_group();
+        e.add_from_library("Group");
         let group = e.selection[0];
         let cube = self::id(&e, "Cube");
         e.reparent(cube, Some(group));

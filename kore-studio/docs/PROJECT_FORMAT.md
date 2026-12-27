@@ -20,6 +20,8 @@ Rules: the same project always gives the same bytes (no dates, no host data); nu
 to the same bits. A reader refuses a wrong checksum, script errors, extra bytes, missing or unused mesh data,
 broken links, non-finite numbers and newer versions. Any layout change raises the version.
 
+Effects of shots, captions and empty shots came with P4b, again without a change of the layout.
+
 Writes go to `*.kore.tmp`, are flushed to disk and then renamed over the target.
 
 The timeline came with work package P3. It did not change the layout, so the version is still 1; a program from
