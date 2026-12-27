@@ -24,6 +24,8 @@ impl Subtree {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
+    /// Swaps the whole project, for edits made in its Killer script.
+    Replace(Box<Project>),
     SetProjectName(String),
     SetSettings(RenderSettings),
     SetTransform {
@@ -72,6 +74,10 @@ impl Command {
     /// Applies the command and returns the command that undoes it.
     pub fn apply(self, p: &mut Project) -> Result<Command> {
         Ok(match self {
+            Command::Replace(mut to) => {
+                std::mem::swap(p, &mut to);
+                Command::Replace(to)
+            }
             Command::SetProjectName(to) => Command::SetProjectName(std::mem::replace(&mut p.name, to)),
             Command::SetSettings(to) => {
                 to.validate()?;
@@ -153,7 +159,9 @@ impl Command {
     fn same_target(&self, other: &Command) -> bool {
         use Command::*;
         match (self, other) {
-            (SetProjectName(_), SetProjectName(_)) | (SetSettings(_), SetSettings(_)) => true,
+            (Replace(_), Replace(_)) | (SetProjectName(_), SetProjectName(_)) | (SetSettings(_), SetSettings(_)) => {
+                true
+            }
             (SetTransform { node: a, .. }, SetTransform { node: b, .. })
             | (SetName { node: a, .. }, SetName { node: b, .. })
             | (SetVisible { node: a, .. }, SetVisible { node: b, .. })
