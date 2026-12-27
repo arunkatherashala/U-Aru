@@ -80,3 +80,16 @@ full plan and scene with digests recorded from the unmodified crates.
 - **Removed from killer-core:** `clip_library`, `find_clip`, `standard_clips`, `standard_rig`, `build_character`,
   `watermelon_superhero`, `Scene::studio`, `magic_forest`, `dark_castle`, `Emitter::preset` (now in
   `killer_vm::content`). `build_vfx_node` takes an emitter instead of a name.
+
+## 7. Sound: generated sounds, audio tracks and the mix
+
+- **What:** blocks `sound "name" { duration, tone, noise }`, `audio "name" { bus, gain, pan, play }` and
+  `mix { music, effects, voice, master }` (module `killer-vm/src/audio.rs`, with an example at its top; model in
+  `killer-core/src/audio.rs`, held in `Timeline::audio`). `play` takes a sound, a file below the project folder or a
+  name from the new content file `killer/studio/sounds.killer`, and may be bound to a shot. `StageDef::to_killer()`
+  writes all of it.
+- **Why:** Killer-first rule: which sounds a film has, when they play and how they are mixed is text.
+- **Tests:** `audio::tests` (meaning, write-back, 25 error texts with line numbers, cut and shuffled input).
+- **Compatibility:** the words have a meaning only at the start of such a block (`sound "x"`, `audio "x"`, `mix {`),
+  where every script failed before, and inside it. Variables named `sound`, `audio`, `mix`, `gain`, ... still work.
+- **Limit:** files are given as `folder/name.wav`; paths that leave the project folder are refused.

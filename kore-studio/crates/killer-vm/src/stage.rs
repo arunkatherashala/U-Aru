@@ -744,6 +744,7 @@ impl StageDef {
             effect_line(e).end(&mut o, 0);
         }
         crate::timeline::write(&mut o, &self.timeline);
+        crate::audio::write(&mut o, &self.timeline.audio);
         o
     }
 }

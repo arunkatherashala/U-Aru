@@ -35,11 +35,12 @@
 
 use crate::stage::{number, quoted, Args};
 use crate::{suggest, Expr, Interpreter, Result, ScriptError, Stmt, Value};
+use killer_core::audio::{AudioTrack, Mix, Sound};
 use killer_core::timeline::*;
 use std::fmt::Write;
 
 /// Words that may open a block.
-pub(crate) const BLOCKS: [&str; 4] = ["clip", "track", "shot", "movie"];
+pub(crate) const BLOCKS: [&str; 7] = ["clip", "track", "shot", "movie", "sound", "audio", "mix"];
 
 /// One line inside a timeline block, or a whole block.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +58,9 @@ pub(crate) enum Open {
     Track(TrackId, Vec<Key>),
     Shot(Shot),
     Movie { frame_rate: Option<u32>, seconds: Option<f32>, dissolve: Option<f32> },
+    Sound(Sound),
+    Audio(AudioTrack),
+    Mix(Mix),
 }
 
 impl Open {
@@ -66,12 +70,15 @@ impl Open {
             Open::Track(..) => ("a track", &["key"]),
             Open::Shot(_) => ("a shot", &["camera", "duration", "play", "backdrop", "world_light"]),
             Open::Movie { .. } => ("a movie", &["frame_rate", "duration", "shot", "cut", "dissolve"]),
+            Open::Sound(_) => ("a sound", &["duration", "tone", "noise"]),
+            Open::Audio(_) => ("an audio track", &["bus", "gain", "pan", "play"]),
+            Open::Mix(_) => ("a mix", &["music", "effects", "voice", "master"]),
         }
     }
 }
 
 /// Every word, for hints.
-pub(crate) const WORDS: [&str; 13] = [
+pub(crate) const WORDS: [&str; 25] = [
     "clip",
     "track",
     "shot",
@@ -85,6 +92,18 @@ pub(crate) const WORDS: [&str; 13] = [
     "frame_rate",
     "cut",
     "dissolve",
+    "sound",
+    "audio",
+    "mix",
+    "tone",
+    "noise",
+    "bus",
+    "gain",
+    "pan",
+    "music",
+    "effects",
+    "voice",
+    "master",
 ];
 
 fn fail<T>(text: impl Into<String>) -> Result<T> {
@@ -92,16 +111,19 @@ fn fail<T>(text: impl Into<String>) -> Result<T> {
 }
 
 pub(crate) fn run(i: &mut Interpreter, w: &Word) -> Result<()> {
-    let (place, allowed) = i.api.stage.open.last().map_or(("the script", &["clip", "shot", "movie"][..]), Open::words);
+    let (place, allowed) = i.api.stage.open.last().map_or(("the script", &["clip", "shot", "movie", "sound", "audio", "mix"][..]), Open::words);
     let word = w.word.as_str();
     if !allowed.contains(&word) {
         let hint = suggest(word, allowed.iter().copied());
         return fail(format!("'{word}' has no place in {place}{hint}"));
     }
     match (&w.body, word) {
-        (None, "clip" | "track" | "movie") => return fail(format!("{word}: expected {{ ... }}")),
+        (None, "clip" | "track" | "movie" | "sound" | "audio" | "mix") => return fail(format!("{word}: expected {{ ... }}")),
         (Some(body), _) => return block(i, w, body),
         _ => {}
+    }
+    if word != "duration" && matches!(i.api.stage.open.last(), Some(Open::Sound(_) | Open::Audio(_) | Open::Mix(_))) {
+        return crate::audio::line(i, word, &w.args);
     }
     match word {
         "key" => return key(i, &w.args),
@@ -118,6 +140,7 @@ pub(crate) fn run(i: &mut Interpreter, w: &Word) -> Result<()> {
     let is_camera = matches!(values.first(), Some(Value::Num(id)) if stage.node_type(*id) == Some(NodeType::Camera));
     match (stage.open.last_mut(), word) {
         (Some(Open::Clip(c)), "duration") => c.seconds = positive(word, single("seconds")?)?,
+        (Some(Open::Sound(s)), "duration") => s.seconds = positive(word, single("seconds")?)?,
         (Some(Open::Shot(s)), "duration") => s.seconds = positive(word, single("seconds")?)?,
         (Some(Open::Shot(s)), "camera") => {
             let id = single("a camera made before")?;
@@ -179,17 +202,32 @@ fn block(i: &mut Interpreter, w: &Word, body: &[Stmt]) -> Result<()> {
             i.api.stage.open.push(Open::Movie { frame_rate: None, seconds: None, dissolve: None });
             String::new()
         }
+        "mix" => {
+            if i.api.stage.stage.timeline.audio.mix != Mix::default() {
+                return fail("there is already a mix");
+            }
+            i.api.stage.open.push(Open::Mix(Mix::default()));
+            String::new()
+        }
         word => {
             let values: Vec<Value> = w.args.iter().map(|a| i.expr(a)).collect::<Result<_>>()?;
             let [Value::Str(name)] = values.as_slice() else {
                 return fail(format!("{word}: expected a name in quotes"));
             };
             let t = &i.api.stage.stage.timeline;
-            if if word == "clip" { t.clips.contains_key(name) } else { t.shots.contains_key(name) } {
+            let taken = match word {
+                "clip" => t.clips.contains_key(name),
+                "sound" => t.audio.sounds.contains_key(name),
+                "audio" => t.audio.tracks.contains_key(name),
+                _ => t.shots.contains_key(name),
+            };
+            if taken {
                 return fail(format!("{word} {name:?} is defined twice"));
             }
             i.api.stage.open.push(match word {
                 "clip" => Open::Clip(Clip { seconds: 0.0, ..Clip::default() }),
+                "sound" => Open::Sound(Sound::default()),
+                "audio" => Open::Audio(AudioTrack::default()),
                 _ => Open::Shot(Shot::new(0.0)),
             });
             name.clone()
@@ -218,6 +256,9 @@ fn close(i: &mut Interpreter, open: Open, name: String) -> Result<()> {
             check_clip(&clip).map_err(|e| ScriptError(format!("clip {name:?}: {e}")))?;
             stage.stage.timeline.clips.insert(name, clip);
         }
+        Open::Sound(s) => crate::audio::close_sound(i, name, s)?,
+        Open::Audio(t) => drop(stage.stage.timeline.audio.tracks.insert(name, t)),
+        Open::Mix(m) => stage.stage.timeline.audio.mix = m,
         Open::Shot(shot) => {
             if shot.seconds == 0.0 {
                 return fail(format!("shot {name:?}: duration is missing"));

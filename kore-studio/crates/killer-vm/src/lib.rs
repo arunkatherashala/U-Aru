@@ -13,6 +13,7 @@
 //! as a crate, it registers the same native functions (`studio.*`,
 //! `hero.*`) and produces the same `MoviePlan` — scripts do not change.
 
+pub(crate) mod audio;
 pub mod content;
 mod parts;
 pub mod stage;
@@ -546,8 +547,8 @@ impl Parser {
         let (Some(Token::Ident(word)), next) = (self.peek(), self.tokens.get(self.pos + 1)) else { return false };
         if self.blocks == 0 {
             return match next {
-                Some(Token::Str(_)) => word == "clip" || word == "shot",
-                Some(Token::LBrace) => word == "movie",
+                Some(Token::Str(_)) => ["clip", "shot", "sound", "audio"].contains(&word.as_str()),
+                Some(Token::LBrace) => word == "movie" || word == "mix",
                 _ => false,
             };
         }
