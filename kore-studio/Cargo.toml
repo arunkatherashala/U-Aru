@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[profile.release]
+opt-level = 3
+[profile.release.package.studio-physics]
+codegen-units = 1
+
+# Simulations and picture code are too slow for tests without it.
+[profile.dev.package.killer-core]
+opt-level = 2
+[profile.dev.package.studio-rig]
+opt-level = 2
+[profile.dev.package.studio-physics]
+opt-level = 2
+[profile.dev.package.studio-world]
+opt-level = 2
+[profile.dev.package.glam]
+opt-level = 2
+[profile.dev.package.jpeg-encoder]
+opt-level = 2
+[profile.dev.package.openh264-sys2]
+opt-level = 3
+[profile.dev.package.ruaac]
+opt-level = 2
+[profile.dev.package.studio-audio]
+opt-level = 2
+[profile.dev.package.studio-media]
+opt-level = 2
