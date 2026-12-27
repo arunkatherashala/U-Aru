@@ -38,3 +38,24 @@ full plan and scene with digests recorded from the unmodified crates.
 - **Tests:** module `stage::tests` (parse, write-back, 200,000 random numbers, error texts, use inside a movie script).
 - **Compatibility:** only new method names. A script without `studio.play` is now accepted when it has a stage;
   before, every such script was an error.
+
+## 4. Timeline: clips, tracks, shots and the movie
+
+- **What:** blocks `clip "name" { ... }`, `track property of item { key time, value, curve }`, `shot "name" { ... }`
+  and `movie { ... }` (module `killer-vm/src/timeline.rs`, with an example at its top; model and curve maths in
+  `killer-core/src/timeline.rs`). Curves: `linear`, `ease_in`, `ease_out`, `ease_in_out`, `smoother`, `step`,
+  `bezier(x1, y1, x2, y2)`. A shot plays clips over each other (`at`, `from`, `for`, `speed`, `weight`, `fade_in`,
+  `fade_out`, `loop`, `add`) and may have its own `camera`, `backdrop` and `world_light`. The movie joins shots with
+  hard cuts or `dissolve seconds`, and may declare `frame_rate` and `duration` (checked against the shots).
+  `studio.effect(...)` places particles, debris and hanging cloth in movie time. `StageDef::to_killer()` writes all of it.
+- **Why:** Killer-first rule: animation, shots and the cut of the film are text.
+- **Tests:** `timeline::tests` in both crates (curves, write-back, 30 error texts with line numbers, cut and shuffled input).
+- **Compatibility:** the words have a meaning only inside such blocks, and at the start of one (`clip "x"`, `shot "x"`,
+  `movie {`), where every script failed before. Variables named `shot`, `key`, ... still work.
+
+## 5. `if`, `else` and comparisons
+
+- **What:** `if condition { ... } else if ... else { ... }`; `<`, `<=`, `>`, `>=`, `==`, `!=`, `and`, `or`.
+- **Why:** needed to describe character bodies in Killer.
+- **Tests:** `if_else_and_comparisons`.
+- **Compatibility:** these characters were errors before. Variables named `if`, `or`, `and` can still be assigned.

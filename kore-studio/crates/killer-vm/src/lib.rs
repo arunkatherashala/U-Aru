@@ -317,6 +317,8 @@ enum Token {
     Star,
     Slash,
     Percent,
+    /// `<`, `<=`, `>`, `>=`, `==` or `!=`.
+    Compare(&'static str),
 }
 
 /// Tokens and, for each token, the source line it starts on.
@@ -351,7 +353,20 @@ fn lex(src: &str) -> Result<(Vec<Token>, Vec<u32>)> {
             ']' => { tokens.push(Token::RBracket); i += 1; }
             ',' => { tokens.push(Token::Comma); i += 1; }
             '.' => { tokens.push(Token::Dot); i += 1; }
-            '=' => { tokens.push(Token::Equals); i += 1; }
+            '<' | '>' | '=' | '!' => {
+                let two = chars.get(i + 1) == Some(&'=');
+                tokens.push(match (c, two) {
+                    ('<', false) => Token::Compare("<"),
+                    ('<', true) => Token::Compare("<="),
+                    ('>', false) => Token::Compare(">"),
+                    ('>', true) => Token::Compare(">="),
+                    ('=', false) => Token::Equals,
+                    ('=', true) => Token::Compare("=="),
+                    (_, true) => Token::Compare("!="),
+                    _ => return Err(ScriptError(format!("line {line}: unexpected character '!'"))),
+                });
+                i += 1 + usize::from(two);
+            }
             ';' => { tokens.push(Token::Semicolon); i += 1; }
             '+' => { tokens.push(Token::Plus); i += 1; }
             '*' => { tokens.push(Token::Star); i += 1; }
@@ -423,6 +438,7 @@ enum Stmt {
     Expr(Expr),
     Block(Vec<Stmt>),
     For { name: String, iterable: Expr, body: Vec<Stmt> },
+    If { condition: Expr, then: Vec<Stmt>, otherwise: Vec<Stmt> },
     /// A line or block of a timeline: `clip`, `track`, `key`, `shot`, ...
     Word(timeline::Word),
     /// A statement with its source line, for error messages.
@@ -514,7 +530,7 @@ impl Parser {
                 _ => false,
             };
         }
-        !["let", "var", "for"].contains(&word.as_str())
+        !["let", "var", "for", "if", "else"].contains(&word.as_str())
             && !matches!(next, Some(Token::Equals | Token::LParen | Token::Dot))
     }
 
@@ -601,11 +617,18 @@ impl Parser {
                     other => return Err(ScriptError(format!("expected 'in' in for loop, found {other:?}"))),
                 }
                 let iterable = self.parse_expr()?;
-                let body = match self.parse_stmt()? {
-                    Stmt::Block(inner) => inner,
-                    single => vec![single],
-                };
-                Ok(Stmt::For { name, iterable, body })
+                Ok(Stmt::For { name, iterable, body: self.parse_body()? })
+            }
+            Some(Token::Ident(kw)) if kw == "if" && self.tokens.get(self.pos + 1) != Some(&Token::Equals) => {
+                self.next();
+                let condition = self.parse_expr()?;
+                let then = self.parse_body()?;
+                let mut otherwise = Vec::new();
+                if self.peek() == Some(&Token::Ident("else".into())) {
+                    self.next();
+                    otherwise = self.parse_body()?;
+                }
+                Ok(Stmt::If { condition, then, otherwise })
             }
             _ => {
                 // Assignment lookahead: Ident '=' (but not a call/member).
@@ -621,7 +644,36 @@ impl Parser {
         }
     }
 
+    /// `{ ... }` or a single statement.
+    fn parse_body(&mut self) -> Result<Vec<Stmt>> {
+        Ok(match self.parse_stmt()? {
+            Stmt::Block(inner) => inner,
+            single => vec![single],
+        })
+    }
+
+    /// `or`, then `and`, then comparisons, then arithmetic.
     fn parse_expr(&mut self) -> Result<Expr> {
+        self.parse_logic("or", |p| p.parse_logic("and", Self::parse_comparison))
+    }
+
+    fn parse_logic(&mut self, op: &str, part: impl Fn(&mut Self) -> Result<Expr>) -> Result<Expr> {
+        let mut expr = part(self)?;
+        while self.peek() == Some(&Token::Ident(op.into())) && self.tokens.get(self.pos + 1) != Some(&Token::Equals) {
+            self.next();
+            expr = Expr::Binary { op: op.into(), left: Box::new(expr), right: Box::new(part(self)?) };
+        }
+        Ok(expr)
+    }
+
+    fn parse_comparison(&mut self) -> Result<Expr> {
+        let left = self.parse_sum()?;
+        let Some(Token::Compare(op)) = self.peek().cloned() else { return Ok(left) };
+        self.next();
+        Ok(Expr::Binary { op: op.into(), left: Box::new(left), right: Box::new(self.parse_sum()?) })
+    }
+
+    fn parse_sum(&mut self) -> Result<Expr> {
         // Additive level: a + b, a - b (Killer arithmetic).
         let mut expr = self.parse_term()?;
         loop {
@@ -1656,6 +1708,10 @@ impl Interpreter {
             }
             Stmt::Block(inner) => self.run(inner),
             Stmt::Word(w) => timeline::run(self, w),
+            Stmt::If { condition, then, otherwise } => {
+                let yes = self.truth(condition)?;
+                self.run(if yes { then } else { otherwise })
+            }
             Stmt::At(line, inner) => self.stmt(inner).map_err(|e| {
                 if std::mem::replace(&mut self.located, true) {
                     return e;
@@ -1676,6 +1732,12 @@ impl Interpreter {
                 }
                 Ok(())
             }
+        }
+    }
+    fn truth(&mut self, e: &Expr) -> Result<bool> {
+        match self.expr(e)? {
+            Value::Num(n) => Ok(n != 0.0),
+            other => Err(ScriptError(format!("expected true or false, got {other:?}"))),
         }
     }
     fn expr(&mut self, expr: &Expr) -> Result<Value> {
@@ -1708,10 +1770,23 @@ impl Interpreter {
                 Value::Num(n) => Ok(Value::Num(-n)),
                 other => Err(ScriptError(format!("cannot negate {other:?}"))),
             },
+            // The right side runs only when it matters.
+            Expr::Binary { op, left, right } if op == "and" || op == "or" => {
+                let l = self.truth(left)?;
+                let result = if l == (op == "or") { l } else { self.truth(right)? };
+                Ok(Value::Num(f64::from(u8::from(result))))
+            }
             Expr::Binary { op, left, right } => {
                 let l = self.expr(left)?;
                 let r = self.expr(right)?;
+                let yes = |b: bool| Ok(Value::Num(f64::from(u8::from(b))));
                 match (op.as_str(), l, r) {
+                    ("==", l, r) => yes(l == r),
+                    ("!=", l, r) => yes(l != r),
+                    ("<", Value::Num(a), Value::Num(b)) => yes(a < b),
+                    ("<=", Value::Num(a), Value::Num(b)) => yes(a <= b),
+                    (">", Value::Num(a), Value::Num(b)) => yes(a > b),
+                    (">=", Value::Num(a), Value::Num(b)) => yes(a >= b),
                     ("+", Value::Str(a), Value::Str(b)) => Ok(Value::Str(a + &b)),
                     ("+", Value::Str(a), Value::Num(b)) => Ok(Value::Str(format!("{a}{}", fmt_num(b)))),
                     ("+", Value::Num(a), Value::Str(b)) => Ok(Value::Str(format!("{}{b}", fmt_num(a)))),
@@ -1912,6 +1987,23 @@ mod tests {
         }
         // An old script may use `true` as its own name.
         assert!(run_killer_script("let true = \"x\"\nlet b = true + \"y\"\nlet c = -true").is_err());
+    }
+
+    #[test]
+    fn if_else_and_comparisons() {
+        let at = |src: &str| {
+            let s = run_killer_stage(&format!("let r = 0\n{src}\nstudio.group(\"g\", at = [r, 0, 0])"));
+            s.unwrap_or_else(|e| panic!("{src}: {e}")).nodes[0].position[0]
+        };
+        assert_eq!(at("if 2 > 1 { r = 5 }"), 5.0);
+        assert_eq!(at("if 2 < 1 { r = 5 } else if 1 == 1 { r = 6 } else { r = 7 }"), 6.0);
+        assert_eq!(at("for i in range(10) { if i % 3 == 0 and i != 3 or i >= 9 { r = r + i } }"), 15.0);
+        assert_eq!(at("if \"a\" == \"a\" r = 1"), 1.0);
+        assert_eq!(at("if false and missing { r = 1 } else { r = 2 }"), 2.0, "the right side is not looked at");
+        assert_eq!(at("let if = 3\nif = 4\nlet or = 1\nor = 2\nr = or"), 2.0, "old names stay usable");
+        let e = run_killer_stage("if \"a\" { }").unwrap_err().0;
+        assert_eq!(e, "line 1: expected true or false, got Str(\"a\")");
+        assert!(run_killer_stage("if 1 ! 2 { }").is_err());
     }
 
     #[test]
