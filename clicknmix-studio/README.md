@@ -502,3 +502,67 @@ real-time; LOD budget + culling bought ~4.8x without visible loss.
   and `cargo run --release -- --benchmark` (Grape + Kings + VFX report).
 - Repo split: Killer language/API improvements belong in the Killer
   repo; Studio app code belongs in U-Aru `clicknmix-studio/`.
+
+## Physics + rendering phase (Maya-gap closure, 2026-12-27)
+
+Sai: "inka Maya range ki raledu, compare chala improve cheyali."
+Honest comparison first, then the gap-closure work in this phase.
+
+### Maya vs Killer Studio today (honest scores /10)
+
+| Area | Maya | Killer today | Gap / closure plan |
+|---|---|---|---|
+| Viewport | 10 realtime GPU, manipulators | 1 offline CPU frames only | GPU viewport (wgpu) is the #1 gap; renderer trait ready |
+| Modeling / sculpt | 10 full poly/sculpt/retopo | 3 procedural primitives, validation, LOD | Sculpt/subdiv surface, boolean, retopo, UV editor |
+| Rigging | 10 joints, skinning, constraints | 5 humanoid rig, IK, blendshapes, retarget-by-framework | True skinning deformation (LBS/DQ), constraint nodes |
+| Animation | 10 graph editor, layers, mocap | 5 clips, state machine, blending, foot-lock metric | Curve editor, layers, retargeting, mocap import |
+| Materials | 9 Hypershade node graph | 6 PBR presets + procedural UV detail, GGX | Node graph, painted textures, UDIM |
+| Lighting | 9 area/HDR/GI via Arnold | 6 3-point + area approx + env probe, PCF shadows | HDR env, GI, true area lights (GPU) |
+| Rendering | 10 Arnold path tracing | 5 CPU GGX raster, SSS approx, passes, compositor, motion blur | GPU raster + path mode, denoise, EXR |
+| Physics | 8 rigid/soft/cloth (nDynamics/Bifrost) | 5 rigid+constraints+cloth cape+debris, deterministic | Soft body, hair, fluid, fracture |
+| VFX | 9 Bifrost particles/fluids | 5 deterministic particles, 6 presets | GPU particles, volumetrics, fire/smoke |
+| Editor / UX | 10 full DCC UI | 2 Killer code only, no GUI | Editor shell: viewport, hierarchy, timeline, undo |
+| Pipeline | 10 USD/glTF/plugins, studio-proven | 3 Killer scripts, benchmark reports, git | glTF/USD export, asset manager, project format |
+
+What Killer already does differently: one-button character->movie in
+our own language, deterministic seeded everything (same script =
+same film), automated visual-regression benchmark, AI-ready
+structured scene API. Maya range is years of work; the plan closes
+the biggest gaps in order: GPU viewport -> sculpted geometry ->
+skinning -> editor -> fluids/volumetrics.
+
+### Built in this phase
+
+- **Physics engine v1** (`crates/killer-core/src/physics.rs`):
+  rigid bodies (sphere/capsule/bbox collision, gravity, restitution,
+  friction, sleeping), distance/spring/anchor constraints, cloth
+  cape sim (verlet, wind gusts, structural+shear constraints,
+  self-collision approx, pinned shoulders), destruction debris
+  bursts. Fixed timestep 1/120s, deterministic, frame-rate
+  independent. Killer API: `studio.physics(g)`, `studio.debris(...)`,
+  `hero.cloth(wind_x, wind_z, color)`.
+- **Rendering quality jump**: proper GGX microfacet PBR (D*G*F,
+  Smith geometry, Schlick fresnel, metallic F0 tint), improved SSS
+  (wrap diffuse + backlight transmission + fresnel thickness),
+  area-light approx (lobe widening + energy normalization, point
+  light falloff), reflection-probe/env approx (gradient env sampled
+  by reflection direction, roughness blur), temporal motion blur
+  (shutter samples), render passes (beauty/depth/normal/emission,
+  fixed near/far depth), compositor (bloom, anamorphic glare,
+  depth fog, color grade exposure/temperature/saturation, film
+  grain, vignette) via `studio.composite(...)`.
+- **Camera**: lens presets 24/35/50/85mm (real full-frame FOV),
+  DOF focus tracking + aperture (`studio.lens`, `studio.aperture`),
+  cinematic camera paths (`studio.camera_key(t,x,y,z,tx,ty,tz,lens)`
+  smootherstep + crane lift), impact shake (`studio.shake`) +
+  handheld drift, deterministic.
+- **10-second Fruit Wars battle** (`examples/fruit_wars_battle10s.killer`):
+  Apple King vs Dark King at the castle, 6 story beats with
+  captions, 10 VFX timeline instances, 2 cloth capes, 3 debris
+  bursts (104 bodies), camera path 24->85->24mm, 3 impact shakes.
+  120 frames rendered to `output/battle10s/` (640x360, ~87s incl.
+  posters); contact sheet `output/battle_10s_sheet.png`, passes
+  `output/battle_passes.png`, motion blur `output/battle_motion_blur.png`.
+  Frame time ~526ms avg at 640x360 quality 1 (CPU offline honest:
+  ~63s render for 10s of film at 12fps; realtime needs GPU).
+- Tests 39 -> 52 (physics 6, camera 3, renderer 3, VM 1 new).

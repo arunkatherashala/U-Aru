@@ -12,16 +12,16 @@ Fixed Grape 2.0 scene/camera/lighting, 540x675, quality 1.
 | Invalid normals | 0 | 0 |
 | Duplicate vertices | 1290 | 2763 (UV seams) |
 | UV errors | 571160 (no UV channel) | 0 |
-| Frame time | 2024.9 ms | 498.3 ms |
+| Frame time | 2024.9 ms | 440.6 ms |
 | Memory estimate | 28.54 MB | 4.47 MB |
-| PSNR vs baseline | 13.42 dB | 13.26 dB |
-| SSIM approx vs baseline | 0.8245 | 0.8129 |
+| PSNR vs baseline | 13.42 dB | 13.38 dB |
+| SSIM approx vs baseline | 0.8245 | 0.8152 |
 
 Culling: 69640 triangles total, 1 frustum-culled (0 nodes), 36468 backface-culled, 33173 drawn.
 
 Foot slide (walk, contact-phase horizontal speed, lower=better): left 0.331, right 0.331 units/s.
 
-1080p reference render: 1824.8 ms (output/grape2_1080p.png).
+1080p reference render: 1882.7 ms (output/grape2_1080p.png).
 
 ## Grape 2.0 acceptance
 
@@ -40,11 +40,21 @@ Foot slide (walk, contact-phase horizontal speed, lower=better): left 0.331, rig
 
 ## Framework phase: Kings 2.0 + VFX
 
-Grape tessellation check: production 72900 faces vs lod(3) 174200 faces; SSIM by angle: front 0.9992, side 0.9993, back 0.9995, 45deg 0.9992, closeup 0.9981.
+Grape tessellation check: production 72900 faces vs lod(3) 174200 faces; SSIM by angle: front 0.9993, side 0.9995, back 0.9996, 45deg 0.9994, closeup 0.9983.
 
 - AppleKing2: 70208 faces, degenerate 0, non-manifold 0, UV errors 0, walk foot slide L 0.313 / R 0.313 units/s (contact metric incl. liftoff/landing), stance plant drift 0.029 units, rig humanoid true.
 - DarkKing2: 71060 faces, degenerate 0, non-manifold 0, UV errors 0, walk foot slide L 0.313 / R 0.313 units/s (contact metric incl. liftoff/landing), stance plant drift 0.029 units, rig humanoid true.
 
-VFX battle still output/fruit_wars_vfx.png (1440x1080) rendered in 1987.0 ms; 4 timeline VFX instances (solar_sword, void_portal, lightning, shockwave).
+VFX battle still output/fruit_wars_vfx.png (1440x1080) rendered in 2093.9 ms; 4 timeline VFX instances (solar_sword, void_portal, lightning, shockwave).
 
 Renders: output/poster_apple_king2.png, output/poster_dark_king2.png, output/fruit_wars_faceoff2.png, output/apple_king2_angles.png, output/dark_king2_angles.png, output/apple_king2_expressions.png, output/dark_king2_expressions.png, output/fruit_wars_vfx.png.
+
+## Physics + rendering phase: 10s battle
+
+- Sequence: 10.0s, 6 segments, captions: 0.5s The Dark King has come... | 1.5s The Dark King has come... | 2.5s Solar Blade! | 3.5s Solar Blade! | 4.5s Void Storm! | 5.5s Skyfall Strike! | 6.5s Skyfall Strike! | 7.5s For the Fruit Kingdom! | 8.5s For the Fruit Kingdom! | 9.5s FRUIT WARS
+- Contact sheet output/battle_10s_sheet.png (10 stills 640x360), key stills output/battle_key_3.png, output/battle_key_8.png
+- Render passes output/battle_passes.png (beauty/depth/normal/emission), motion blur output/battle_motion_blur.png (5 shutter samples)
+- Frame time: 540.6 ms avg at 640x360 quality 1 (CPU offline; 120-frame sequence at this rate = 64.9s render for 10s of film)
+- Camera path: 6 keys, lens 24->35->50->85->50->24mm, aperture 0.55, 3 impact shakes + handheld
+- Physics: 2 cloth capes (max stretch 1.006 at 5s), 3 debris bursts (104 bodies; climax burst 44/44 settled (<0.3 u/s) 4s after blast), gravity 9.8, fixed-step 1/120s deterministic
+- Compositor: bloom 0.42, glare 0.22, fog 0.32, grain 0.22, temperature 0.12, saturation 1.06
