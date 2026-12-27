@@ -1,10 +1,6 @@
 //! Project model: scene + assets + render settings.
 
-use crate::{
-    Aabb, AssetId, CameraData, CoreError, Light, Material, MeshAsset, Node, NodeId, NodeKind, Primitive, Result, Scene,
-    Transform,
-};
-use glam::Vec3;
+use crate::{Aabb, AssetId, CameraData, CoreError, Material, MeshAsset, NodeId, NodeKind, Result, Scene};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -190,45 +186,16 @@ impl Project {
             .and_then(camera)
             .or_else(|| self.scene.walk().into_iter().find_map(|v| camera(v.id)))
     }
-
-    /// New-project scene: floor, cube, sphere, sun and camera.
-    pub fn starter(name: impl Into<String>) -> Self {
-        let mut p = Project::new(name);
-        let mut add = |node: Node| {
-            let id = p.scene.next_id();
-            p.scene.nodes.insert(id, node);
-            p.scene.roots.push(id);
-        };
-        let mesh = |m, mat| NodeKind::Mesh { mesh: AssetId(m), material: AssetId(mat) };
-        add(Node::new("Floor", mesh(1, 4)));
-        add(Node::new("Cube", mesh(2, 5)).with_transform(Transform::at(Vec3::new(-0.9, 0.5, 0.0))));
-        add(Node::new("Sphere", mesh(3, 6)).with_transform(Transform::at(Vec3::new(0.7, 0.5, 0.3))));
-        add(Node::new("Sun", NodeKind::Light(Light::default()))
-            .with_transform(Transform::looking_at(Vec3::new(3.0, 6.0, 2.5), Vec3::ZERO)));
-        add(Node::new("Camera", NodeKind::Camera(CameraData::default()))
-            .with_transform(Transform::looking_at(Vec3::new(3.4, 2.4, 5.2), Vec3::new(0.0, 0.4, 0.0))));
-        p.settings.active_camera = Some(NodeId(5));
-        for (id, prim) in [(1, Primitive::DEFAULT_PLANE), (2, Primitive::DEFAULT_CUBE), (3, Primitive::DEFAULT_SPHERE)]
-        {
-            p.meshes.insert(AssetId(id), Arc::new(MeshAsset::primitive(prim)));
-        }
-        let floor = Material { roughness: 0.85, ..Material::colored("Floor", [0.42, 0.43, 0.46]) };
-        let cube = Material { roughness: 0.35, ..Material::colored("Cube", [0.86, 0.38, 0.16]) };
-        let sphere = Material { roughness: 0.22, clearcoat: 0.8, ..Material::colored("Sphere", [0.12, 0.42, 0.82]) };
-        for (id, m) in [(4, floor), (5, cube), (6, sphere)] {
-            p.materials.insert(AssetId(id), m);
-        }
-        p
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::sample_project;
 
     #[test]
-    fn starter_is_valid_and_has_a_camera() {
-        let p = Project::starter("s");
+    fn sample_is_valid_and_has_a_camera() {
+        let p = sample_project("s");
         let again =
             Project::from_parts(p.name.clone(), p.scene.clone(), p.meshes.clone(), p.materials.clone(), p.settings)
                 .unwrap();
@@ -239,7 +206,7 @@ mod tests {
 
     #[test]
     fn dangling_asset_is_refused() {
-        let p = Project::starter("s");
+        let p = sample_project("s");
         let r = Project::from_parts(p.name, p.scene, p.meshes, BTreeMap::new(), p.settings);
         assert!(r.is_err());
     }

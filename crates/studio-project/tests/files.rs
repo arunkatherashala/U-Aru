@@ -4,8 +4,7 @@ use std::path::PathBuf;
 use std::process::{Command as Process, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
-use studio_core::testkit::{heavy_project, random_project};
-use studio_core::Project;
+use studio_core::testkit::{heavy_project, random_project, sample_project};
 use studio_project::{create, Autosaver, ContainerStore, ProjectStore, StoreError};
 
 struct TempDir(PathBuf);
@@ -35,7 +34,7 @@ fn save_load_and_never_replace_by_create() {
 fn autosave_appears_and_a_save_removes_it() {
     let d = TempDir::new("auto");
     let store = Arc::new(ContainerStore);
-    let p = Project::starter("a");
+    let p = sample_project("a");
     store.save(&d.0, &p).unwrap();
     let mut a = Autosaver::new(store.clone(), d.0.clone(), Duration::ZERO);
     a.tick(&p, 1, false);

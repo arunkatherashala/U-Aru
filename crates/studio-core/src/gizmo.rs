@@ -215,6 +215,7 @@ impl Drag {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::sample_project;
     use crate::{Command, Project};
 
     const EYE: Vec3 = Vec3::new(4.0, 6.0, 9.0);
@@ -225,7 +226,7 @@ mod tests {
 
     /// Node 2 under node 3, which is moved, turned and scaled.
     fn nested() -> Project {
-        let mut p = Project::starter("t");
+        let mut p = sample_project("t");
         let mut parent = Transform::at(Vec3::new(1.0, 0.5, -2.0));
         parent.set_euler_degrees(Vec3::new(20.0, 50.0, -10.0));
         parent.scale = Vec3::splat(2.5);
@@ -308,7 +309,7 @@ mod tests {
 
     #[test]
     fn snapping_rounds_the_change() {
-        let p = Project::starter("t");
+        let p = sample_project("t");
         let (o, axes) = frame(p.scene(), &[NodeId(2)], false).unwrap();
         let mut d = drag(&p, Mode::Move, Handle::Axis(0), false, o + axes[0]);
         let out = d.update(towards(o + axes[0] * 1.6), true).unwrap();

@@ -88,6 +88,7 @@ fn hit_mesh(r: &Ray, m: &MeshData, limit: f32) -> Option<f32> {
 mod tests {
     use super::*;
     use crate::testkit::heavy_project;
+    use crate::testkit::sample_project;
     use crate::{Command, Transform};
 
     fn down(x: f32, z: f32) -> Ray {
@@ -96,7 +97,7 @@ mod tests {
 
     #[test]
     fn picks_the_nearest_and_skips_hidden() {
-        let mut p = Project::starter("t");
+        let mut p = sample_project("t");
         let hit = pick(&p, down(-0.9, 0.0)).unwrap();
         assert_eq!(hit.node, NodeId(2));
         assert!((hit.distance - 9.0).abs() < 1e-3);
@@ -109,7 +110,7 @@ mod tests {
 
     #[test]
     fn distance_is_in_world_units_under_scale() {
-        let mut p = Project::starter("t");
+        let mut p = sample_project("t");
         let to = Transform { scale: Vec3::new(2.0, 4.0, 2.0), ..Transform::at(Vec3::new(3.0, 2.0, 0.0)) };
         Command::SetTransform { node: NodeId(2), to }.apply(&mut p).unwrap();
         let hit = pick(&p, down(3.0, 0.0)).unwrap();

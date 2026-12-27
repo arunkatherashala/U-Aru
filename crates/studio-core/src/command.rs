@@ -338,6 +338,7 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::sample_project;
     use crate::testkit::{random_command, Rng};
     use glam::Vec3;
 
@@ -349,7 +350,7 @@ mod tests {
     fn random_edits_undo_and_redo_exactly() {
         for seed in 0..100 {
             let mut rng = Rng::new(seed);
-            let start = Project::starter("t");
+            let start = sample_project("t");
             let (mut p, mut h) = (start.clone(), History::default());
             for _ in 0..60 {
                 let c = random_command(&p, &mut rng);
@@ -370,7 +371,7 @@ mod tests {
 
     #[test]
     fn one_drag_is_one_step() {
-        let start = Project::starter("t");
+        let start = sample_project("t");
         let (mut p, mut h) = (start.clone(), History::default());
         for i in 0..50 {
             let c = Command::Batch(vec![moved(1, i as f32), moved(2, -i as f32)]);
@@ -387,7 +388,7 @@ mod tests {
 
     #[test]
     fn same_key_on_another_target_is_not_joined() {
-        let start = Project::starter("t");
+        let start = sample_project("t");
         let (mut p, mut h) = (start.clone(), History::default());
         h.run_merged(&mut p, "a", moved(1, 5.0), 1).unwrap();
         h.run_merged(&mut p, "b", moved(2, 5.0), 1).unwrap();
@@ -398,7 +399,7 @@ mod tests {
 
     #[test]
     fn failed_batch_rolls_back() {
-        let start = Project::starter("t");
+        let start = sample_project("t");
         let mut p = start.clone();
         let c = Command::Batch(vec![moved(1, 5.0), Command::Remove { node: NodeId(2) }, moved(99, 1.0)]);
         assert_eq!(c.apply(&mut p), Err(CoreError::MissingNode(NodeId(99))));
@@ -407,7 +408,7 @@ mod tests {
 
     #[test]
     fn illegal_edits_are_refused() {
-        let mut p = Project::starter("t");
+        let mut p = sample_project("t");
         Command::Reparent { node: NodeId(2), parent: Some(NodeId(1)), index: 0 }.apply(&mut p).unwrap();
         let cycle = Command::Reparent { node: NodeId(1), parent: Some(NodeId(2)), index: 0 };
         assert_eq!(cycle.apply(&mut p), Err(CoreError::Cycle(NodeId(1))));
@@ -418,7 +419,7 @@ mod tests {
 
     #[test]
     fn dirty_follows_the_saved_state() {
-        let (mut p, mut h) = (Project::starter("t"), History::default());
+        let (mut p, mut h) = (sample_project("t"), History::default());
         h.run(&mut p, "a", moved(1, 1.0)).unwrap();
         h.mark_saved();
         assert!(!h.is_dirty());

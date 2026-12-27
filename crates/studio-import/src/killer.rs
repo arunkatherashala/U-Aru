@@ -9,11 +9,14 @@ use killer_core::animation::capture_rest;
 use killer_core::math::Vec3 as KVec3;
 use killer_core::physics::{debris_node, spawn_debris, Cloth, World};
 use killer_core::scene::{Color, Material as KMaterial, Node as KNode, Scene as KScene};
+use killer_vm::stage::{StageDef, StageShape};
 use killer_vm::{color_named, MoviePlan};
+use std::collections::HashMap;
 use std::path::Path;
 use studio_core::glam::{Quat, Vec3};
 use studio_core::{
-    Background, CameraData, Light, LightKind, Material, MeshData, NodeKind, Project, RenderSettings, Transform,
+    AssetId, Background, CameraData, Light, LightKind, Material, MeshData, MeshSource, NodeId, NodeKind, Project,
+    RenderSettings, Transform,
 };
 
 pub struct KillerScene {
@@ -132,13 +135,22 @@ impl KillerScene {
 
     /// Imports the scene at time `t` with its look (backdrop, ambient, probe).
     pub fn import(&self, project: &Project, t: f32) -> Result<Import> {
+        let mut b = Builder::new(project, self.plan.stage.title.as_deref().unwrap_or("Killer scene"));
+        let mut settings = *project.settings();
+        if !self.plan.segments.is_empty() {
+            settings = self.add_movie(&mut b, settings, t)?;
+        }
+        settings = add_stage(&mut b, &self.plan.stage, project, settings)?;
+        Ok(b.finish(Some(settings)))
+    }
+
+    /// Set, cast, effects, lights and camera of the script's play segments.
+    fn add_movie(&self, b: &mut Builder, base: RenderSettings, t: f32) -> Result<RenderSettings> {
         let scene = self.scene_at(t);
-        let name = if self.plan.title.is_empty() { "Killer scene" } else { &self.plan.title };
-        let mut b = Builder::new(project, name);
         let root = b.root;
         let mut stack: Vec<_> = scene.root.children.iter().rev().map(|n| (n, root)).collect();
         while let Some((node, parent)) = stack.pop() {
-            let kind = mesh_kind(&mut b, node)?;
+            let kind = mesh_kind(b, node)?;
             let t = &node.transform;
             let r = t.rotation;
             let transform = Transform {
@@ -173,8 +185,8 @@ impl KillerScene {
             Transform::looking_at(vec3(c.position), vec3(c.target)),
             true,
         );
-        self.list_skipped(&mut b);
-        let settings = RenderSettings {
+        self.list_skipped(b);
+        Ok(RenderSettings {
             background: if scene.studio_backdrop {
                 Background::Radial { center: rgb(scene.backdrop_center), edge: rgb(scene.backdrop_edge) }
             } else {
@@ -186,10 +198,9 @@ impl KillerScene {
             env_bottom: rgb(scene.env_bottom),
             env_intensity: scene.env_intensity,
             active_camera: Some(camera),
-            frames: ((self.duration() * project.settings().fps as f32).round() as u32).max(1),
-            ..*project.settings()
-        };
-        Ok(b.finish(Some(settings)))
+            frames: ((self.duration() * base.fps as f32).round() as u32).max(1),
+            ..base
+        })
     }
 
     fn list_skipped(&self, b: &mut Builder) {
@@ -228,6 +239,42 @@ impl KillerScene {
             b.skip(format!("{} posters", p.posters.len() + usize::from(p.poster.is_some())));
         }
     }
+}
+
+/// Adds what the script placed with stage calls (`studio.object`, `light`, ...).
+fn add_stage(b: &mut Builder, stage: &StageDef, project: &Project, base: RenderSettings) -> Result<RenderSettings> {
+    let fail = |e: studio_killer::Error| ImportError::Parse(e.0);
+    // Script ids to project ids.
+    let mut assets: HashMap<AssetId, AssetId> = HashMap::new();
+    for m in &stage.meshes {
+        let id = AssetId(m.id);
+        // A script exported from this project refers to triangles that the
+        // project still has.
+        let existing = project.meshes().get(&id).filter(|a| a.source == MeshSource::Imported && a.name == m.name);
+        let new = match (m.shape, existing) {
+            (StageShape::Stored, Some(a)) => b.reuse_mesh(id, a),
+            _ => b.mesh_asset(studio_killer::mesh(m, None).map_err(fail)?),
+        };
+        assets.insert(id, new);
+    }
+    for m in &stage.materials {
+        assets.insert(AssetId(m.id), b.material(studio_killer::material(m)));
+    }
+    let mut nodes: HashMap<u64, NodeId> = HashMap::new();
+    for n in &stage.nodes {
+        let parent = n.parent.map_or(b.root, |p| nodes[&p]);
+        let kind = match studio_killer::node_kind(&n.kind) {
+            NodeKind::Mesh { mesh, material } => NodeKind::Mesh { mesh: assets[&mesh], material: assets[&material] },
+            other => other,
+        };
+        nodes.insert(n.id, b.node(parent, &n.name, kind, studio_killer::transform(n), n.visible));
+    }
+    let mut settings = studio_killer::settings(stage, base);
+    settings.active_camera = match stage.render_camera {
+        Some(c) => nodes.get(&c).copied(),
+        None => base.active_camera,
+    };
+    Ok(settings)
 }
 
 fn mesh_kind(b: &mut Builder, node: &KNode) -> Result<NodeKind> {

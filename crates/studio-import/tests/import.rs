@@ -1,6 +1,7 @@
 use killer_core::scene::Node as KNode;
 use std::path::PathBuf;
 use studio_core::glam::Vec3;
+use studio_core::testkit::sample_project;
 use studio_core::{History, NodeKind, Project};
 use studio_import::killer::KillerScene;
 use studio_import::{import_file, Import, ImportError};
@@ -16,7 +17,7 @@ fn battle() -> KillerScene {
 
 /// Imports into a fresh project and checks that undo removes every trace.
 fn apply(i: Import) -> Project {
-    let start = Project::starter("t");
+    let start = sample_project("t");
     let (mut p, mut h) = (start.clone(), History::default());
     h.run(&mut p, "Import", i.command).unwrap();
     let after = p.clone();
@@ -31,7 +32,7 @@ fn world_of(p: &Project, name: &str) -> Vec3 {
 
 #[test]
 fn b4_obj_counts_materials_and_bounds() {
-    let i = import_file(&Project::starter("t"), &data("house.obj")).unwrap();
+    let i = import_file(&sample_project("t"), &data("house.obj")).unwrap();
     assert_eq!((i.report.mesh_nodes, i.report.triangles, i.report.materials), (2, 3, 2));
     assert!(i.report.skipped.is_empty(), "{:?}", i.report.skipped);
     let root = i.root;
@@ -46,7 +47,7 @@ fn b4_obj_counts_materials_and_bounds() {
 #[test]
 fn b4_gltf_and_glb_hierarchy() {
     for file in ["robot.gltf", "robot.glb"] {
-        let i = import_file(&Project::starter("t"), &data(file)).unwrap();
+        let i = import_file(&sample_project("t"), &data(file)).unwrap();
         let r = &i.report;
         assert_eq!((r.nodes, r.mesh_nodes, r.triangles, r.lights, r.cameras), (5, 2, 3, 1, 1), "{file}");
         let p = apply(i);
@@ -62,7 +63,7 @@ fn b4_gltf_and_glb_hierarchy() {
 
 #[test]
 fn bad_files_give_errors() {
-    let p = Project::starter("t");
+    let p = sample_project("t");
     assert!(matches!(import_file(&p, &data("house.mtl")), Err(ImportError::UnknownType(_))));
     assert!(import_file(&p, &data("missing.obj")).is_err());
     assert!(import_file(&p, &data("missing.killer")).is_err());
@@ -142,4 +143,39 @@ fn killer_positions_match_the_source_scene() {
         }
     }
     assert!(checked > 50, "{checked}");
+}
+
+#[test]
+fn stage_content_comes_in_and_an_exported_script_goes_back() {
+    let dir = std::env::temp_dir().join(format!("kore-studio-stage-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("set.killer");
+    std::fs::write(
+        &file,
+        "let studio = Studio()\nstudio.title(\"Set\")\nlet row = studio.group(\"Row\", at = [0, 1, 0])\n\
+         for i in range(4) { studio.object(\"Post \" + i, parent = row, shape = \"cube\", at = [i, 0, 0]) }\n\
+         let cam = studio.stage_camera(\"Eye\", at = [0, 1, 9])\nstudio.render_camera(cam)",
+    )
+    .unwrap();
+    let i = import_file(&sample_project("t"), &file).unwrap();
+    assert_eq!((i.report.nodes, i.report.mesh_nodes, i.report.triangles), (6, 4, 48));
+    assert!(i.report.skipped.is_empty());
+    let p = apply(i);
+    assert!((world_of(&p, "Post 3") - Vec3::new(3.0, 1.0, 0.0)).length() < 1e-6);
+    let (camera, _) = p.render_camera().unwrap();
+    assert_eq!(p.scene().get(camera).unwrap().name, "Eye");
+
+    // Export a project with an imported model, then import that script again.
+    let mut p = Project::new("model");
+    import_file(&p, &data("robot.glb")).unwrap().command.apply(&mut p).unwrap();
+    std::fs::write(&file, studio_killer::to_killer(&p)).unwrap();
+    let triangles = p.visible_triangles();
+    let i = import_file(&p, &file).unwrap();
+    assert_eq!(i.report.triangles, triangles);
+    i.command.apply(&mut p).unwrap();
+    assert_eq!(p.visible_triangles(), triangles * 2);
+    // Another project does not have those triangles.
+    let e = import_file(&Project::new("other"), &file).err().unwrap().to_string();
+    assert!(e.contains("its triangles are not here"), "{e}");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

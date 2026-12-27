@@ -133,7 +133,7 @@ pub fn random_command(p: &Project, r: &mut Rng) -> Command {
 
 pub fn random_project(seed: u64) -> Project {
     let mut r = Rng::new(seed);
-    let mut p = Project::starter("random");
+    let mut p = sample_project("random");
     for _ in 0..40 {
         let c = random_command(&p, &mut r);
         let _ = c.apply(&mut p);
@@ -143,7 +143,7 @@ pub fn random_project(seed: u64) -> Project {
 
 /// A grid of spheres with about `triangles` unique (not instanced) triangles.
 pub fn heavy_project(triangles: usize) -> Project {
-    let mut p = Project::starter("heavy");
+    let mut p = sample_project("heavy");
     let (segments, rings) = (50u32, 26u32);
     let each = (segments * 2 * (rings - 1)) as usize;
     let count = triangles.div_ceil(each);
@@ -165,6 +165,36 @@ pub fn heavy_project(triangles: usize) -> Project {
         ])
         .apply(&mut p)
         .expect("heavy project");
+    }
+    p
+}
+
+/// Small fixed scene for tests: floor, cube, sphere, sun and camera. New projects
+/// start from `killer/studio/starter.killer`, not from this.
+pub fn sample_project(name: impl Into<String>) -> Project {
+    let mut p = Project::new(name);
+    let mut add = |node: Node| {
+        let id = p.scene.next_id();
+        p.scene.nodes.insert(id, node);
+        p.scene.roots.push(id);
+    };
+    let mesh = |m, mat| NodeKind::Mesh { mesh: AssetId(m), material: AssetId(mat) };
+    add(Node::new("Floor", mesh(1, 4)));
+    add(Node::new("Cube", mesh(2, 5)).with_transform(Transform::at(Vec3::new(-0.9, 0.5, 0.0))));
+    add(Node::new("Sphere", mesh(3, 6)).with_transform(Transform::at(Vec3::new(0.7, 0.5, 0.3))));
+    add(Node::new("Sun", NodeKind::Light(Light::default()))
+        .with_transform(Transform::looking_at(Vec3::new(3.0, 6.0, 2.5), Vec3::ZERO)));
+    add(Node::new("Camera", NodeKind::Camera(CameraData::default()))
+        .with_transform(Transform::looking_at(Vec3::new(3.4, 2.4, 5.2), Vec3::new(0.0, 0.4, 0.0))));
+    p.settings.active_camera = Some(NodeId(5));
+    for (id, prim) in [(1, Primitive::DEFAULT_PLANE), (2, Primitive::DEFAULT_CUBE), (3, Primitive::DEFAULT_SPHERE)] {
+        p.meshes.insert(AssetId(id), Arc::new(MeshAsset::primitive(prim)));
+    }
+    let floor = Material { roughness: 0.85, ..Material::colored("Floor", [0.42, 0.43, 0.46]) };
+    let cube = Material { roughness: 0.35, ..Material::colored("Cube", [0.86, 0.38, 0.16]) };
+    let sphere = Material { roughness: 0.22, clearcoat: 0.8, ..Material::colored("Sphere", [0.12, 0.42, 0.82]) };
+    for (id, m) in [(4, floor), (5, cube), (6, sphere)] {
+        p.materials.insert(AssetId(id), m);
     }
     p
 }

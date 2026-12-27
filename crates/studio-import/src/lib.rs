@@ -147,6 +147,21 @@ impl Builder {
         Ok(id)
     }
 
+    /// Stores a finished mesh asset as it is.
+    fn mesh_asset(&mut self, asset: MeshAsset) -> AssetId {
+        let id = self.asset_id();
+        self.triangles.insert(id, asset.data.triangle_count());
+        self.report.meshes += 1;
+        self.commands.push(Command::PutMesh { id, to: Some(Arc::new(asset)) });
+        id
+    }
+
+    /// Uses a mesh the project already has.
+    fn reuse_mesh(&mut self, id: AssetId, asset: &MeshAsset) -> AssetId {
+        self.triangles.insert(id, asset.data.triangle_count());
+        id
+    }
+
     /// Stores a material; materials with equal parameters are stored once.
     fn material(&mut self, m: Material) -> AssetId {
         let key: Vec<u32> = m.color.iter().chain(&m.emissive).chain(&m.scalars()).map(|v| v.to_bits()).collect();
@@ -189,7 +204,7 @@ impl Builder {
     }
 
     fn finish(mut self, settings: Option<RenderSettings>) -> Import {
-        self.report.meshes = self.meshes.len();
+        self.report.meshes += self.meshes.len();
         self.report.materials = self.materials.len();
         self.commands.push(Command::Insert {
             parent: None,
