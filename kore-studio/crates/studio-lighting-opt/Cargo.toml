@@ -1,0 +1,11 @@
+[package]
+name = "studio-lighting-opt"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+
+[lib]
+name = "studio_lighting_opt"
+path = "src/lib.rs"
