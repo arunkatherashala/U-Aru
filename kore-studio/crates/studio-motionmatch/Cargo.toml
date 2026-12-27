@@ -1,0 +1,13 @@
+[package]
+name = "studio-motionmatch"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+glam = "0.34"
+studio-core = { path = "../studio-core" }
+killer-core = { path = "../killer-core" }
+thiserror = "1.0"
+
+[dev-dependencies]

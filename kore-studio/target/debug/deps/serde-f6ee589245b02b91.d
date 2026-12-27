@@ -1,0 +1,14 @@
+C:\Users\skathera\Downloads\U-Aru\kore-studio\target\debug\deps\serde-f6ee589245b02b91.d: C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\lib.rs C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\integer128.rs C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\mod.rs C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\de.rs C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\ser.rs C:\Users\skathera\Downloads\U-Aru\kore-studio\target\debug\build\serde-4440a10dd56ba68c\out/private.rs
+
+C:\Users\skathera\Downloads\U-Aru\kore-studio\target\debug\deps\libserde-f6ee589245b02b91.rlib: C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\lib.rs C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\integer128.rs C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\mod.rs C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\de.rs C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\ser.rs C:\Users\skathera\Downloads\U-Aru\kore-studio\target\debug\build\serde-4440a10dd56ba68c\out/private.rs
+
+C:\Users\skathera\Downloads\U-Aru\kore-studio\target\debug\deps\libserde-f6ee589245b02b91.rmeta: C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\lib.rs C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\integer128.rs C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\mod.rs C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\de.rs C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\ser.rs C:\Users\skathera\Downloads\U-Aru\kore-studio\target\debug\build\serde-4440a10dd56ba68c\out/private.rs
+
+C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\lib.rs:
+C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\integer128.rs:
+C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\mod.rs:
+C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\de.rs:
+C:\Users\skathera\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.230\src\private\ser.rs:
+C:\Users\skathera\Downloads\U-Aru\kore-studio\target\debug\build\serde-4440a10dd56ba68c\out/private.rs:
+
+# env-dep:OUT_DIR=C:\\Users\\skathera\\Downloads\\U-Aru\\kore-studio\\target\\debug\\build\\serde-4440a10dd56ba68c\\out

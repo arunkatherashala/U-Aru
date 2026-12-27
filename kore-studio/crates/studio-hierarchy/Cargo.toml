@@ -1,0 +1,12 @@
+[package]
+name = "studio-hierarchy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "KORE Studio scene hierarchy/outliner with fast tree updates and multi-select"
+
+[dependencies]
+studio-core = { path = "../studio-core" }
+glam = "0.34"
+
+[dev-dependencies]
