@@ -1,0 +1,96 @@
+//! wgpu renderer for the viewport and for offscreen frames.
+//!
+//! The viewport and the final render use the same code, so what the editor
+//! shows is what the renderer writes (editor overlays aside).
+
+mod gpu;
+mod image;
+mod pipelines;
+mod renderer;
+
+pub use gpu::{AdapterChoice, Gpu};
+pub use image::{sha256_hex, Image};
+pub use renderer::{Overlay, Renderer, Stats, Target};
+pub use wgpu;
+
+use studio_core::Project;
+
+#[derive(Debug)]
+pub enum RenderError {
+    NoAdapter(String),
+    Device(String),
+    Readback(String),
+    Image(String),
+    /// The project has no camera to render from.
+    NoCamera,
+    Size(u32, u32),
+}
+
+impl std::fmt::Display for RenderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RenderError::NoAdapter(e) => write!(f, "no usable graphics adapter: {e}"),
+            RenderError::Device(e) => write!(f, "graphics device: {e}"),
+            RenderError::Readback(e) => write!(f, "reading the frame back failed: {e}"),
+            RenderError::Image(e) => write!(f, "image: {e}"),
+            RenderError::NoCamera => f.write_str("the project has no camera"),
+            RenderError::Size(w, h) => write!(f, "picture size {w}x{h} is not supported by this adapter"),
+        }
+    }
+}
+
+impl std::error::Error for RenderError {}
+
+pub type Result<T> = std::result::Result<T, RenderError>;
+
+/// Renders still frames without a window.
+pub struct Offscreen {
+    pub gpu: Gpu,
+    renderer: Renderer,
+    target: Option<Target>,
+}
+
+impl Offscreen {
+    pub fn new(choice: AdapterChoice) -> Result<Self> {
+        let gpu = Gpu::headless(choice)?;
+        let renderer = Renderer::new(&gpu.device);
+        Ok(Offscreen { gpu, renderer, target: None })
+    }
+
+    /// Renders through a given view.
+    pub fn render(
+        &mut self,
+        project: &Project,
+        view: &studio_core::view::View,
+        (width, height): (u32, u32),
+        overlay: &Overlay,
+    ) -> Result<Image> {
+        self.draw(project, view, (width, height), overlay)?;
+        self.target.as_ref().expect("draw made the target").read(&self.gpu)
+    }
+
+    /// Renders and waits for the GPU, without reading the picture back.
+    pub fn draw(
+        &mut self,
+        project: &Project,
+        view: &studio_core::view::View,
+        size: (u32, u32),
+        overlay: &Overlay,
+    ) -> Result<Stats> {
+        if self.target.as_ref().is_none_or(|t| t.size() != size) {
+            self.target = Some(Target::new(&self.gpu.device, size)?);
+        }
+        let target = self.target.as_ref().expect("target was just made");
+        let stats = self.renderer.render(&self.gpu.device, &self.gpu.queue, project, view, target, overlay);
+        self.gpu.wait()?;
+        Ok(stats)
+    }
+
+    /// Renders the project's own camera at the given size.
+    pub fn render_camera(&mut self, project: &Project, size: (u32, u32)) -> Result<Image> {
+        let (id, camera) = project.render_camera().ok_or(RenderError::NoCamera)?;
+        let view =
+            studio_core::view::View::new(project.scene().world(id), camera, size.0 as f32 / size.1.max(1) as f32);
+        self.render(project, &view, size, &Overlay::default())
+    }
+}

@@ -1,0 +1,13 @@
+[package]
+name = "studio-import"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+studio-core = { path = "../studio-core" }
+studio-killer = { path = "../studio-killer" }
+killer-core = { path = "../killer-core" }
+killer-vm = { path = "../killer-vm" }
+gltf = { version = "1.4", features = ["KHR_lights_punctual"] }
+tobj = { version = "4", default-features = false }

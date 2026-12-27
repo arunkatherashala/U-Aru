@@ -1,0 +1,24 @@
+[package]
+name = "studio-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "studio_cli"
+
+[[bin]]
+name = "kore-studio-cli"
+path = "src/main.rs"
+
+[dependencies]
+studio-core = { path = "../studio-core" }
+studio-killer = { path = "../studio-killer" }
+studio-project = { path = "../studio-project" }
+studio-import = { path = "../studio-import" }
+studio-render = { path = "../studio-render" }
+jpeg-encoder = "0.7"
+log = "0.4"
+
+[dev-dependencies]
+jpeg-decoder = { version = "0.3", default-features = false }
