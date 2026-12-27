@@ -13,6 +13,7 @@
 //! as a crate, it registers the same native functions (`studio.*`,
 //! `hero.*`) and produces the same `MoviePlan` — scripts do not change.
 
+pub mod content;
 pub mod stage;
 pub mod timeline;
 
