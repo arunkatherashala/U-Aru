@@ -14,6 +14,7 @@
 //! `hero.*`) and produces the same `MoviePlan` — scripts do not change.
 
 pub mod stage;
+pub mod timeline;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -421,6 +422,8 @@ enum Stmt {
     Expr(Expr),
     Block(Vec<Stmt>),
     For { name: String, iterable: Expr, body: Vec<Stmt> },
+    /// A line or block of a timeline: `clip`, `track`, `key`, `shot`, ...
+    Word(timeline::Word),
     /// A statement with its source line, for error messages.
     At(u32, Box<Stmt>),
 }
@@ -430,6 +433,8 @@ struct Parser {
     lines: Vec<u32>,
     pos: usize,
     depth: usize,
+    /// Timeline blocks around the current token.
+    blocks: usize,
 }
 
 /// Nesting limit, so that a broken file gives an error, not a stack overflow.
@@ -438,7 +443,7 @@ const MAX_DEPTH: usize = 100;
 impl Parser {
     fn new(source: &str) -> Result<Parser> {
         let (tokens, lines) = lex(source)?;
-        Ok(Parser { tokens, lines, pos: 0, depth: 0 })
+        Ok(Parser { tokens, lines, pos: 0, depth: 0, blocks: 0 })
     }
     /// Runs one level of a recursive rule.
     fn nested<T>(&mut self, rule: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
@@ -498,7 +503,65 @@ impl Parser {
         })
     }
 
+    /// A word at the start of a timeline line, or of a timeline block.
+    fn at_word(&self) -> bool {
+        let (Some(Token::Ident(word)), next) = (self.peek(), self.tokens.get(self.pos + 1)) else { return false };
+        if self.blocks == 0 {
+            return match next {
+                Some(Token::Str(_)) => word == "clip" || word == "shot",
+                Some(Token::LBrace) => word == "movie",
+                _ => false,
+            };
+        }
+        !["let", "var", "for"].contains(&word.as_str())
+            && !matches!(next, Some(Token::Equals | Token::LParen | Token::Dot))
+    }
+
+    fn parse_word(&mut self) -> Result<Stmt> {
+        let line = self.line_at(self.pos);
+        let Some(Token::Ident(word)) = self.next() else { unreachable!("checked by at_word") };
+        let mut args = Vec::new();
+        if word == "track" {
+            // track position of [material] item
+            match self.next() {
+                Some(Token::Ident(property)) => args.push(Expr::Str(property)),
+                other => return Err(ScriptError(format!("track: expected a property, found {other:?}"))),
+            }
+            match self.next() {
+                Some(Token::Ident(of)) if of == "of" => {}
+                other => return Err(ScriptError(format!("track: expected 'of', found {other:?}"))),
+            }
+            let material = self.peek() == Some(&Token::Ident("material".into()))
+                && self.tokens.get(self.pos + 1) != Some(&Token::LBrace);
+            if material {
+                self.next();
+            }
+            args.push(Expr::Str(if material { "material" } else { "node" }.into()));
+            args.push(self.parse_expr()?);
+        } else if self.peek().is_some_and(|t| !matches!(t, Token::LBrace | Token::RBrace | Token::Semicolon))
+            && self.line_at(self.pos) == line
+        {
+            args.push(self.parse_arg()?);
+            while self.peek() == Some(&Token::Comma) {
+                self.next();
+                args.push(self.parse_arg()?);
+            }
+        }
+        let mut body = None;
+        if self.peek() == Some(&Token::LBrace) && timeline::BLOCKS.contains(&word.as_str()) {
+            self.blocks += 1;
+            let block = self.parse_stmt()?;
+            self.blocks -= 1;
+            let Stmt::Block(inner) = block else { unreachable!("starts with a brace") };
+            body = Some(inner);
+        }
+        Ok(Stmt::Word(timeline::Word { word, args, body }))
+    }
+
     fn parse_bare_stmt(&mut self) -> Result<Stmt> {
+        if self.at_word() {
+            return self.parse_word();
+        }
         match self.peek().cloned() {
             Some(Token::LBrace) => {
                 self.next();
@@ -1591,6 +1654,7 @@ impl Interpreter {
                 Ok(())
             }
             Stmt::Block(inner) => self.run(inner),
+            Stmt::Word(w) => timeline::run(self, w),
             Stmt::At(line, inner) => self.stmt(inner).map_err(|e| {
                 if std::mem::replace(&mut self.located, true) {
                     return e;
@@ -1717,6 +1781,9 @@ impl Interpreter {
                             Value::Object(kind) => self.api.call(&kind, name, &arg_values),
                             other => Err(ScriptError(format!("cannot call method on {other:?}"))),
                         }
+                    }
+                    Expr::Var(name) if timeline::WORDS.contains(&name.as_str()) => {
+                        Err(ScriptError(format!("write '{name} ...' without brackets")))
                     }
                     other => Err(ScriptError(format!("unsupported call: {other:?}"))),
                 }

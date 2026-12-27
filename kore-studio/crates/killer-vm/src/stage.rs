@@ -12,15 +12,27 @@
 //! Every call returns the id of what it made. The studio saves projects in this
 //! form: [`StageDef::to_killer`] writes text that gives back an equal stage.
 
+use crate::timeline::Open;
 use crate::{color_named, suggest, Result, ScriptError, Value};
 use killer_core::math::{Quat, Vec3};
+pub use killer_core::timeline::{Backdrop as StageBackdrop, WorldLight as StageWorldLight};
+use killer_core::timeline::{Effect, EffectKind, NodeType, Timeline};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 /// Methods of `studio` handled here.
 pub(crate) const METHODS: &[&str] = &[
-    "picture", "backdrop", "world_light", "render_camera", "mesh", "material", "group", "object",
-    "light", "stage_camera",
+    "picture",
+    "backdrop",
+    "world_light",
+    "render_camera",
+    "mesh",
+    "material",
+    "group",
+    "object",
+    "light",
+    "stage_camera",
+    "effect",
 ];
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -35,6 +47,8 @@ pub struct StageDef {
     pub materials: Vec<StageMaterial>,
     /// Parents come before their children; siblings keep this order.
     pub nodes: Vec<StageNode>,
+    /// Clips, shots, the movie and simulated effects (see [`crate::timeline`]).
+    pub timeline: Timeline,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,42 +65,31 @@ impl Default for StagePicture {
     }
 }
 
-/// Two colours: top and bottom, or centre and edge when `radial`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct StageBackdrop {
-    pub radial: bool,
-    pub from: [f32; 3],
-    pub to: [f32; 3],
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct StageWorldLight {
-    pub ambient: f32,
-    pub top: [f32; 3],
-    pub horizon: [f32; 3],
-    pub bottom: [f32; 3],
-    pub intensity: f32,
-}
-
-impl Default for StageWorldLight {
-    fn default() -> Self {
-        StageWorldLight {
-            ambient: 0.36,
-            top: [0.45, 0.58, 0.80],
-            horizon: [0.85, 0.88, 0.92],
-            bottom: [0.24, 0.23, 0.22],
-            intensity: 0.55,
-        }
-    }
-}
+/// World light of a new project.
+const WORLD_LIGHT: StageWorldLight = StageWorldLight {
+    ambient: 0.36,
+    top: [0.45, 0.58, 0.80],
+    horizon: [0.85, 0.88, 0.92],
+    bottom: [0.24, 0.23, 0.22],
+    intensity: 0.55,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum StageShape {
     /// The triangles are stored next to the script (imported models).
     Stored,
-    Cube { size: f32 },
-    Sphere { radius: f32, segments: u32, rings: u32 },
-    Plane { size: f32, subdivisions: u32 },
+    Cube {
+        size: f32,
+    },
+    Sphere {
+        radius: f32,
+        segments: u32,
+        rings: u32,
+    },
+    Plane {
+        size: f32,
+        subdivisions: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -138,10 +141,16 @@ pub struct StageNode {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum StageKind {
     Group,
-    Object { mesh: u64, material: u64 },
+    Object {
+        mesh: u64,
+        material: u64,
+    },
     Light(StageLight),
     /// Vertical field of view in degrees.
-    Camera { fov: f32, near: f32 },
+    Camera {
+        fov: f32,
+        near: f32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -157,7 +166,14 @@ pub struct StageLight {
 
 impl Default for StageLight {
     fn default() -> Self {
-        StageLight { point: false, color: [1.0, 0.96, 0.88], intensity: 1.15, radius: 0.06, specular: true, shadow: true }
+        StageLight {
+            point: false,
+            color: [1.0, 0.96, 0.88],
+            intensity: 1.15,
+            radius: 0.06,
+            specular: true,
+            shadow: true,
+        }
     }
 }
 
@@ -166,7 +182,7 @@ const CAMERA: (f32, f32) = (37.8, 0.1);
 // ------------------------------------------------------------ Killer -> stage
 
 /// Arguments of one call; every argument must be used.
-struct Args<'a> {
+pub(crate) struct Args<'a> {
     method: &'a str,
     positional: std::slice::Iter<'a, Value>,
     named: Vec<(&'a str, &'a Value)>,
@@ -174,7 +190,7 @@ struct Args<'a> {
 }
 
 impl<'a> Args<'a> {
-    fn new(method: &'a str, args: &'a [Value]) -> Result<Self> {
+    pub(crate) fn new(method: &'a str, args: &'a [Value]) -> Result<Self> {
         let first_named = args.iter().position(|a| matches!(a, Value::Named(..))).unwrap_or(args.len());
         let (positional, rest) = args.split_at(first_named);
         let mut named: Vec<(&str, &Value)> = Vec::new();
@@ -194,7 +210,7 @@ impl<'a> Args<'a> {
         Err(ScriptError(format!("{}: '{name}' must be {want}, got {got:?}", self.method)))
     }
 
-    fn name(&mut self) -> Result<String> {
+    pub(crate) fn name(&mut self) -> Result<String> {
         match self.positional.next() {
             Some(Value::Str(s)) => Ok(s.clone()),
             _ => Err(ScriptError(format!("{}: the first value must be a name in quotes", self.method))),
@@ -215,7 +231,7 @@ impl<'a> Args<'a> {
         }
     }
 
-    fn number(&mut self, name: &'static str, default: f32) -> Result<f32> {
+    pub(crate) fn number(&mut self, name: &'static str, default: f32) -> Result<f32> {
         match self.get(name) {
             None => Ok(default),
             Some(Value::Num(n)) if (*n as f32).is_finite() => Ok(*n as f32),
@@ -223,7 +239,16 @@ impl<'a> Args<'a> {
         }
     }
 
-    fn flag(&mut self, name: &'static str, default: bool) -> Result<bool> {
+    /// A number without a default.
+    pub(crate) fn optional(&mut self, name: &'static str) -> Result<Option<f32>> {
+        match self.get(name) {
+            None => Ok(None),
+            Some(Value::Num(n)) if (*n as f32).is_finite() => Ok(Some(*n as f32)),
+            Some(v) => self.fail(name, "a number", v),
+        }
+    }
+
+    pub(crate) fn flag(&mut self, name: &'static str, default: bool) -> Result<bool> {
         match self.get(name) {
             None => Ok(default),
             Some(Value::Num(n)) if *n == 0.0 || *n == 1.0 => Ok(*n == 1.0),
@@ -280,7 +305,7 @@ impl<'a> Args<'a> {
         }
     }
 
-    fn finish(mut self) -> Result<()> {
+    pub(crate) fn finish(mut self) -> Result<()> {
         if let Some((name, _)) = self.named.first() {
             let hint = suggest(name, self.asked.iter().copied());
             return Err(ScriptError(format!("{}: unknown setting '{name}'{hint}", self.method)));
@@ -308,7 +333,9 @@ impl StageDef {
 #[derive(Default)]
 pub(crate) struct Builder {
     pub stage: StageDef,
-    nodes: HashSet<u64>,
+    /// Timeline blocks that are open while their lines run.
+    pub open: Vec<Open>,
+    nodes: HashMap<u64, NodeType>,
     meshes: HashSet<u64>,
     materials: HashSet<u64>,
     last_node: u64,
@@ -330,25 +357,16 @@ impl Builder {
                 None
             }
             "backdrop" => {
-                let kind = a.name()?;
-                let (radial, names) = match kind.as_str() {
-                    "vertical" => (false, ("top", "bottom")),
-                    "radial" => (true, ("center", "edge")),
-                    _ => return Err(ScriptError(format!("backdrop: \"vertical\" or \"radial\", got {kind:?}"))),
-                };
-                let (from, to) = (a.color(names.0, COLOR)?, a.color(names.1, COLOR)?);
-                self.stage.backdrop = Some(StageBackdrop { radial, from, to });
+                self.stage.backdrop = Some(backdrop(&mut a)?);
                 None
             }
             "world_light" => {
-                let d = StageWorldLight::default();
-                self.stage.world_light = Some(StageWorldLight {
-                    ambient: a.number("ambient", d.ambient)?,
-                    top: a.color("top", d.top)?,
-                    horizon: a.color("horizon", d.horizon)?,
-                    bottom: a.color("bottom", d.bottom)?,
-                    intensity: a.number("intensity", d.intensity)?,
-                });
+                self.stage.world_light = Some(world_light(&mut a)?);
+                None
+            }
+            "effect" => {
+                let e = self.effect(&mut a)?;
+                self.stage.timeline.effects.push(e);
                 None
             }
             "render_camera" => {
@@ -380,6 +398,55 @@ impl Builder {
         Ok(made.map_or(Value::None, |id| Value::Num(id as f64)))
     }
 
+    pub(crate) fn node_type(&self, id: f64) -> Option<NodeType> {
+        self.nodes.get(&(id as u64)).copied().filter(|_| is_id(id))
+    }
+
+    pub(crate) fn has_material(&self, id: f64) -> bool {
+        is_id(id) && self.materials.contains(&(id as u64))
+    }
+
+    /// `particles = "preset"`, `debris = count` or `cape = [width, height]`.
+    fn effect(&mut self, a: &mut Args) -> Result<Effect> {
+        let name = a.name()?;
+        let (particles, debris, cape) = (a.text("particles")?, a.get("debris"), a.vector::<2>("cape")?);
+        let kind = match (particles, debris, cape) {
+            (Some(p), None, None) => {
+                killer_core::vfx::Emitter::preset(p).map_err(ScriptError)?;
+                EffectKind::Particles { preset: p.into() }
+            }
+            (None, Some(Value::Num(n)), None) => EffectKind::Debris {
+                count: *n as u32,
+                power: a.number("power", 3.0)?,
+                gravity: a.number("gravity", 9.8)?,
+                color: a.color("color", COLOR)?,
+            },
+            (None, None, Some(size)) => EffectKind::Cape {
+                size,
+                grid: a.vector::<2>("grid")?.unwrap_or([9.0, 11.0]).map(|v| v as u32),
+                wind: a.vector("wind")?.unwrap_or([0.0; 3]),
+                color: a.color("color", COLOR)?,
+                hides: a.id("hides")?,
+            },
+            _ => return Err(ScriptError("effect: give one of particles = \"...\", debris = 20, cape = [1, 2]".into())),
+        };
+        let e = Effect {
+            name,
+            start: a.number("start", 0.0)?,
+            seconds: a.number("for", 1.0)?,
+            seed: a.id("seed")?.unwrap_or(1),
+            at: a.vector("at")?.unwrap_or([0.0; 3]),
+            follow: a.id("of")?,
+            kind,
+        };
+        let hides = if let EffectKind::Cape { hides, .. } = e.kind { hides } else { None };
+        if let Some(id) = [e.follow, hides].into_iter().flatten().find(|id| !self.nodes.contains_key(id)) {
+            return Err(ScriptError(format!("effect: node {id} must be made before")));
+        }
+        killer_core::timeline::check_effect(&e).map_err(|m| ScriptError(format!("effect: {m}")))?;
+        Ok(e)
+    }
+
     fn add_mesh(&mut self, m: StageMesh) {
         self.meshes.insert(m.id);
         self.last_asset = self.last_asset.max(m.id);
@@ -405,7 +472,7 @@ impl Builder {
     fn node(&mut self, method: &str, a: &mut Args) -> Result<u64> {
         let name = a.name()?;
         let id = match a.id("id")? {
-            Some(id) if self.nodes.contains(&id) => {
+            Some(id) if self.nodes.contains_key(&id) => {
                 return Err(ScriptError(format!("{method}: id {id} is used twice")))
             }
             Some(id) => id,
@@ -413,7 +480,7 @@ impl Builder {
         };
         let parent = a.id("parent")?;
         if let Some(p) = parent {
-            if !self.nodes.contains(&p) {
+            if !self.nodes.contains_key(&p) {
                 return Err(ScriptError(format!("{method}: parent {p} must be made before its child")));
             }
         }
@@ -446,7 +513,13 @@ impl Builder {
             }
             _ => StageKind::Camera { fov: a.number("fov", CAMERA.0)?, near: a.number("near", CAMERA.1)? },
         };
-        self.nodes.insert(id);
+        let node_type = match kind {
+            StageKind::Group => NodeType::Group,
+            StageKind::Object { .. } => NodeType::Object,
+            StageKind::Light(_) => NodeType::Light,
+            StageKind::Camera { .. } => NodeType::Camera,
+        };
+        self.nodes.insert(id, node_type);
         self.last_node = self.last_node.max(id);
         self.stage.nodes.push(StageNode { id, name, parent, position, rotation, scale, visible, kind });
         Ok(id)
@@ -459,8 +532,8 @@ impl Builder {
             Some(id) if self.meshes.contains(&id) => id,
             Some(id) => return Err(ScriptError(format!("object: mesh {id} does not exist"))),
             None => {
-                let shape = shape(a)?
-                    .ok_or_else(|| ScriptError("object: give mesh = ... or shape = \"cube\"".into()))?;
+                let shape =
+                    shape(a)?.ok_or_else(|| ScriptError("object: give mesh = ... or shape = \"cube\"".into()))?;
                 let id = self.last_asset + 1;
                 self.add_mesh(StageMesh { id, name: name.into(), shape });
                 id
@@ -480,6 +553,27 @@ impl Builder {
     }
 }
 
+pub(crate) fn backdrop(a: &mut Args) -> Result<StageBackdrop> {
+    let kind = a.name()?;
+    let (radial, names) = match kind.as_str() {
+        "vertical" => (false, ("top", "bottom")),
+        "radial" => (true, ("center", "edge")),
+        _ => return Err(ScriptError(format!("backdrop: \"vertical\" or \"radial\", got {kind:?}"))),
+    };
+    Ok(StageBackdrop { radial, from: a.color(names.0, COLOR)?, to: a.color(names.1, COLOR)? })
+}
+
+pub(crate) fn world_light(a: &mut Args) -> Result<StageWorldLight> {
+    let d = WORLD_LIGHT;
+    Ok(StageWorldLight {
+        ambient: a.number("ambient", d.ambient)?,
+        top: a.color("top", d.top)?,
+        horizon: a.color("horizon", d.horizon)?,
+        bottom: a.color("bottom", d.bottom)?,
+        intensity: a.number("intensity", d.intensity)?,
+    })
+}
+
 fn shape(a: &mut Args) -> Result<Option<StageShape>> {
     Ok(Some(match a.text("shape")? {
         None => return Ok(None),
@@ -490,9 +584,7 @@ fn shape(a: &mut Args) -> Result<Option<StageShape>> {
             segments: a.count("segments", 48)?,
             rings: a.count("rings", 24)?,
         },
-        Some("plane") => {
-            StageShape::Plane { size: a.number("size", 10.0)?, subdivisions: a.count("subdivisions", 1)? }
-        }
+        Some("plane") => StageShape::Plane { size: a.number("size", 10.0)?, subdivisions: a.count("subdivisions", 1)? },
         Some(s) => {
             let hint = suggest(s, ["cube", "sphere", "plane", "stored"].into_iter());
             return Err(ScriptError(format!("{}: unknown shape {s:?}{hint}", a.method)));
@@ -516,11 +608,7 @@ fn rotation(a: &mut Args, position: [f32; 3]) -> Result<[f32; 4]> {
     let q = match (turn, rotate, look) {
         (None, None, None) => return Ok([0.0, 0.0, 0.0, 1.0]),
         (Some(q), None, None) => return Ok(q),
-        (None, Some(d), None) => {
-            Quat::from_axis_angle(y, d[1].to_radians())
-                * Quat::from_axis_angle(x, d[0].to_radians())
-                * Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), d[2].to_radians())
-        }
+        (None, Some(d), None) => return Ok(turned(d)),
         (None, None, Some(t)) => {
             let f = Vec3::new(t[0] - position[0], t[1] - position[1], t[2] - position[2]);
             if f.length() < 1e-6 {
@@ -533,6 +621,15 @@ fn rotation(a: &mut Args, position: [f32; 3]) -> Result<[f32; 4]> {
     };
     let q = q.normalize();
     Ok([q.x, q.y, q.z, q.w])
+}
+
+/// Quaternion of angles in degrees; Y, then X, then Z.
+pub(crate) fn turned(d: [f32; 3]) -> [f32; 4] {
+    let q = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), d[1].to_radians())
+        * Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), d[0].to_radians())
+        * Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), d[2].to_radians());
+    let q = q.normalize();
+    [q.x, q.y, q.z, q.w]
 }
 
 // ------------------------------------------------------------ stage -> Killer
@@ -553,19 +650,10 @@ impl StageDef {
             );
         }
         if let Some(b) = &self.backdrop {
-            let (kind, from, to) = if b.radial { ("radial", "center", "edge") } else { ("vertical", "top", "bottom") };
-            let _ = writeln!(o, "studio.backdrop({kind:?}, {from} = {}, {to} = {})", list(&b.from), list(&b.to));
+            let _ = writeln!(o, "studio.backdrop({})", backdrop_text(b));
         }
         if let Some(w) = &self.world_light {
-            let _ = writeln!(
-                o,
-                "studio.world_light(ambient = {}, top = {}, horizon = {}, bottom = {}, intensity = {})",
-                number(w.ambient),
-                list(&w.top),
-                list(&w.horizon),
-                list(&w.bottom),
-                number(w.intensity)
-            );
+            let _ = writeln!(o, "studio.world_light({})", world_light_text(w));
         }
         section(&mut o, "Materials", self.materials.is_empty());
         for m in &self.materials {
@@ -577,7 +665,11 @@ impl StageDef {
             }
             c.end(&mut o, 0);
         }
-        section(&mut o, "Meshes (\"stored\" ones keep their triangles in the binary part of the project file)", self.meshes.is_empty());
+        section(
+            &mut o,
+            "Meshes (\"stored\" ones keep their triangles in the binary part of the project file)",
+            self.meshes.is_empty(),
+        );
         for m in &self.meshes {
             let mut c = Line::new("mesh", &m.name, m.id);
             match m.shape {
@@ -647,11 +739,62 @@ impl StageDef {
         if let Some(id) = self.render_camera {
             let _ = writeln!(o, "\nstudio.render_camera({id})");
         }
+        section(&mut o, "Effects", self.timeline.effects.is_empty());
+        for e in &self.timeline.effects {
+            effect_line(e).end(&mut o, 0);
+        }
+        crate::timeline::write(&mut o, &self.timeline);
         o
     }
 }
 
-fn section(o: &mut String, title: &str, empty: bool) {
+fn effect_line(e: &Effect) -> Line {
+    let mut c = Line(format!("studio.effect({}", quoted(&e.name)));
+    match &e.kind {
+        EffectKind::Particles { preset } => c.set("particles", &quoted(preset)),
+        EffectKind::Debris { count, power, gravity, color } => {
+            c.set("debris", &count.to_string());
+            c.set("power", &number(*power));
+            c.set("gravity", &number(*gravity));
+            c.set("color", &list(color));
+        }
+        EffectKind::Cape { size, grid, wind, color, hides } => {
+            c.set("cape", &list(size));
+            c.set("grid", &format!("[{}, {}]", grid[0], grid[1]));
+            c.set("wind", &list(wind));
+            c.set("color", &list(color));
+            if let Some(h) = hides {
+                c.set("hides", &h.to_string());
+            }
+        }
+    }
+    if let Some(f) = e.follow {
+        c.set("of", &f.to_string());
+    }
+    c.list("at", &e.at, &[0.0; 3]);
+    c.set("seed", &e.seed.to_string());
+    c.set("start", &number(e.start));
+    c.set("for", &number(e.seconds));
+    c
+}
+
+pub(crate) fn backdrop_text(b: &StageBackdrop) -> String {
+    let (kind, from, to) = if b.radial { ("radial", "center", "edge") } else { ("vertical", "top", "bottom") };
+    format!("{kind:?}, {from} = {}, {to} = {}", list(&b.from), list(&b.to))
+}
+
+pub(crate) fn world_light_text(w: &StageWorldLight) -> String {
+    format!(
+        "ambient = {}, top = {}, horizon = {}, bottom = {}, intensity = {}",
+        number(w.ambient),
+        list(&w.top),
+        list(&w.horizon),
+        list(&w.bottom),
+        number(w.intensity)
+    )
+}
+
+pub(crate) fn section(o: &mut String, title: &str, empty: bool) {
     if !empty {
         let _ = writeln!(o, "\n// {title}");
     }
@@ -687,7 +830,7 @@ impl Line {
     }
 }
 
-fn quoted(s: &str) -> String {
+pub(crate) fn quoted(s: &str) -> String {
     let mut o = String::from("\"");
     for c in s.chars() {
         match c {
@@ -701,12 +844,12 @@ fn quoted(s: &str) -> String {
     o
 }
 
-fn list(v: &[f32]) -> String {
+pub(crate) fn list(v: &[f32]) -> String {
     format!("[{}]", v.iter().map(|x| number(*x)).collect::<Vec<_>>().join(", "))
 }
 
 /// Shortest text that reads back to the same bits.
-fn number(v: f32) -> String {
+pub(crate) fn number(v: f32) -> String {
     let short = v.to_string();
     // Killer reads numbers as f64, so rounding happens twice; in the rare case
     // where that matters, write the exact value.
@@ -771,7 +914,7 @@ mod tests {
         s.nodes[0].position = [-0.0, 1.0e-38, 16_777_217.0];
         s.nodes[1].rotation = [0.1, -0.2, 1.0 / 3.0, f32::MIN_POSITIVE];
         s.nodes[2].name = "tab\there # not a comment // \\ \r".into();
-        s.world_light = Some(StageWorldLight { ambient: f32::MAX, ..Default::default() });
+        s.world_light = Some(StageWorldLight { ambient: f32::MAX, ..WORLD_LIGHT });
         let text = s.to_killer();
         let back = run_killer_stage(&text).unwrap();
         assert_eq!(back, s);
