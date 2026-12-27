@@ -96,6 +96,7 @@ pub struct Project {
     pub(crate) settings: RenderSettings,
     /// Shared, because every shown frame is a posed copy of the project.
     pub(crate) timeline: Arc<Timeline>,
+    pub(crate) rigs: crate::rig::Rigs,
 }
 
 impl Project {
@@ -107,6 +108,7 @@ impl Project {
             materials: BTreeMap::new(),
             settings: RenderSettings::default(),
             timeline: Arc::default(),
+            rigs: Default::default(),
         }
     }
 
@@ -119,7 +121,15 @@ impl Project {
         settings: RenderSettings,
         timeline: Timeline,
     ) -> Result<Self> {
-        let p = Project { name, scene, meshes, materials, settings, timeline: Arc::new(timeline) };
+        let p = Project {
+            name,
+            scene,
+            meshes,
+            materials,
+            settings,
+            timeline: Arc::new(timeline),
+            rigs: Default::default(),
+        };
         p.settings.validate()?;
         for (id, n) in p.scene.iter() {
             p.check_kind(&n.kind).map_err(|e| CoreError::Invalid(format!("node {}: {e}", id.0)))?;

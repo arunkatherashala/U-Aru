@@ -7,6 +7,7 @@ use crate::{
     animation, AssetId, CoreError, Material, MeshAsset, Node, NodeId, NodeKind, Project, RenderSettings, Result,
     Transform,
 };
+use killer_core::skeleton::Rig;
 use killer_core::timeline::{check_clip, check_effect, check_keys, Clip, Cut, Effect, Key, Shot, TrackId};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -92,6 +93,11 @@ pub enum Command {
     /// The movie: which shots, in which order.
     SetCuts(Vec<Cut>),
     SetEffects(Vec<Effect>),
+    /// `None` removes the rig; its nodes stay.
+    PutRig {
+        name: String,
+        to: Option<Arc<Rig>>,
+    },
     Batch(Vec<Command>),
 }
 
@@ -130,11 +136,22 @@ impl Command {
                         return Err(e);
                     }
                 }
+                if let Err(e) = p.check_rig_links() {
+                    p.scene.node_mut(node)?.kind = old;
+                    return Err(e);
+                }
                 Command::SetKind { node, to: old }
             }
             Command::Insert { parent, index, tree } => insert(p, parent, index, tree)?,
             Command::Remove { node } => remove(p, node)?,
-            Command::Reparent { node, parent, index } => reparent(p, node, parent, index)?,
+            Command::Reparent { node, parent, index } => {
+                let back = reparent(p, node, parent, index)?;
+                if let (Err(e), Command::Reparent { node, parent, index }) = (p.check_rig_links(), &back) {
+                    reparent(p, *node, *parent, *index)?;
+                    return Err(e);
+                }
+                back
+            }
             Command::PutMesh { id, to } => {
                 if to.is_none() && p.is_asset_used(id) {
                     return Err(CoreError::AssetInUse(id));
@@ -149,6 +166,13 @@ impl Command {
                     Some(m) => p.meshes.insert(id, m),
                     None => p.meshes.remove(&id),
                 };
+                if let Err(e) = p.check_rig_links() {
+                    match old {
+                        Some(m) => p.meshes.insert(id, m),
+                        None => p.meshes.remove(&id),
+                    };
+                    return Err(e);
+                }
                 Command::PutMesh { id, to: old }
             }
             Command::PutMaterial { id, to } => {
@@ -240,6 +264,10 @@ impl Command {
                 }
                 Command::SetEffects(old)
             }
+            Command::PutRig { name, to } => {
+                let old = crate::rig::put(p, &name, to)?;
+                Command::PutRig { name, to: old }
+            }
             Command::Batch(cmds) => {
                 let mut inverse = Vec::with_capacity(cmds.len());
                 for c in cmds {
@@ -276,6 +304,7 @@ impl Command {
             }
             (PutClip { name: a, .. }, PutClip { name: b, .. })
             | (PutShot { name: a, .. }, PutShot { name: b, .. })
+            | (PutRig { name: a, .. }, PutRig { name: b, .. })
             | (SetClipSeconds { clip: a, .. }, SetClipSeconds { clip: b, .. }) => a == b,
             (PutKeys { clip: a, track: s, .. }, PutKeys { clip: b, track: t, .. }) => a == b && s == t,
             (SetCuts(_), SetCuts(_)) | (SetEffects(_), SetEffects(_)) => true,
@@ -325,7 +354,7 @@ fn remove(p: &mut Project, node: NodeId) -> Result<Command> {
     let index = position(p, parent, node)?;
     let ids = p.scene.descendants(node);
     if !animation::forget_nodes(p, &ids).is_empty() {
-        return Err(CoreError::Invalid("the timeline still uses this node".into()));
+        return Err(CoreError::Invalid("the timeline or a rig still uses this node".into()));
     }
     p.scene.siblings_mut(parent)?.remove(index);
     let nodes = ids.into_iter().filter_map(|id| p.scene.nodes.remove(&id).map(|n| (id, n))).collect();
