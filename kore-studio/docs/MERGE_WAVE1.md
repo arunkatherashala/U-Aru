@@ -58,4 +58,4 @@ Nothing disabled. One simplification: importing a script into an existing projec
 - battle film pose and effects: median 2.6 ms
 - demo export at 640x360 (release): render 0.225 s, encode 0.031 s, mix 0.001 s per second of film
 - P5_light R1 (100,000 particles, 8 lamps, 100k triangles, 1080p): median 83.5 ms, p95 118 ms, a miss against the 33.3 ms
-  target (without particles 56.5 ms, without shadows 20.3 ms); the same result type as on the p5-light branch, not worse for the merge
+  target (without particles 56.5 ms, without shadows 20.3 ms); the p5-light branch has no results doc yet to compare with (this bench uses its own scene, not the merge)
