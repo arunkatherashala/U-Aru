@@ -1,0 +1,16 @@
+{
+  "scene": "Grape 2.0 benchmark (fixed camera/lighting)",
+  "resolution": [540, 675],
+  "vertices": 39498,
+  "faces": 72964,
+  "degenerate_faces": 0,
+  "non_manifold_edges": 0,
+  "boundary_edges": 64,
+  "invalid_normals": 0,
+  "duplicate_vertices": 2763,
+  "uv_errors": 0,
+  "frame_time_ms": 420.4,
+  "memory_estimate_mb": 4.17,
+  "psnr_vs_baseline_db": 13.28,
+  "ssim_approx_vs_baseline": 0.8175
+}
