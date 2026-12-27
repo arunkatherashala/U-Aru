@@ -116,7 +116,8 @@ impl KillerScene {
             if let Some(cape) = scene.root.find_mut(&c.hero).and_then(|h| h.find_mut("Cape")) {
                 cape.visible = false;
             }
-            scene.root.children.push(cloth.to_node(&format!("CapeCloth_{}", c.hero), color_named(&c.color)));
+            let surface = studio_killer::film::cloth_surface(color_named(&c.color));
+            scene.root.children.push(cloth.to_node(&format!("CapeCloth_{}", c.hero), surface));
         }
         for d in plan.debris.iter().filter(|d| t >= d.start) {
             let mut world = World::new();

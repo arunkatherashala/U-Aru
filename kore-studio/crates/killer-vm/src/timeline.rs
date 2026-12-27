@@ -331,8 +331,7 @@ fn key_value(p: Property, v: &Value) -> Option<[f32; 4]> {
             _ => None,
         },
         (Property::Color | Property::Emissive, Value::Str(s)) => {
-            let c = crate::color_named(s);
-            Some(vector([c.r, c.g, c.b]))
+            crate::content::color(s).ok().map(|c| vector([c.r, c.g, c.b]))
         }
         (Property::Scale, Value::Num(n)) => finite(n).map(|n| vector([n; 3])),
         (p, Value::List(items)) if p.width() == 3 => {

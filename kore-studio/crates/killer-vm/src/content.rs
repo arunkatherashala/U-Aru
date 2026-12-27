@@ -13,8 +13,9 @@ use killer_core::animation::Clip;
 use killer_core::framework::CharacterConfig;
 use killer_core::math::Vec3;
 use killer_core::rig::Rig;
-use killer_core::scene::{Node, Scene};
+use killer_core::scene::{Color, Material, Node, Scene};
 use killer_core::vfx::{build_vfx_node, Emitter};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -41,6 +42,8 @@ const EMBEDDED: &[(&str, &str)] = embedded![
     "bodies/weapon_none.killer"
     "bodies/weapon_solar_blade.killer"
     "bodies/weapon_void_staff.killer"
+    "libs/colors.killer"
+    "libs/materials.killer"
     "sets/apple_king.killer"
     "sets/dark_castle.killer"
     "sets/dark_king.killer"
@@ -134,8 +137,82 @@ pub fn standard_clips() -> Result<&'static Clips> {
 /// Loads what every movie script may need, so that a mistake in those files is
 /// reported where the script starts.
 pub(crate) fn check() -> Result<()> {
+    colors()?;
+    surfaces()?;
     library()?;
     presets().map(drop)
+}
+
+/// Runs `load`, unless this thread is already in it: a file that needs itself
+/// is a mistake in the file.
+fn once<T>(
+    file: &str,
+    busy: &'static std::thread::LocalKey<Cell<bool>>,
+    store: &'static OnceLock<Result<T>>,
+    load: impl FnOnce() -> Result<T>,
+) -> Result<&'static T> {
+    if busy.get() {
+        return Err(ScriptError(format!("{file} uses names that it defines itself")));
+    }
+    let load = || {
+        busy.set(true);
+        let loaded = load();
+        busy.set(false);
+        loaded
+    };
+    store.get_or_init(load).as_ref().map_err(Clone::clone)
+}
+
+fn colors() -> Result<&'static HashMap<String, Color>> {
+    static STORE: OnceLock<Result<HashMap<String, Color>>> = OnceLock::new();
+    thread_local!(static BUSY: Cell<bool> = const { Cell::new(false) });
+    const FILE: &str = "libs/colors.killer";
+    once(FILE, &BUSY, &STORE, || unique(FILE, run(FILE, Vec::new())?.colors))
+}
+
+fn surfaces() -> Result<&'static HashMap<String, Material>> {
+    static STORE: OnceLock<Result<HashMap<String, Material>>> = OnceLock::new();
+    thread_local!(static BUSY: Cell<bool> = const { Cell::new(false) });
+    const FILE: &str = "libs/materials.killer";
+    once(FILE, &BUSY, &STORE, || unique(FILE, run(FILE, Vec::new())?.surfaces))
+}
+
+fn unique<T>(file: &str, items: Vec<(String, T)>) -> Result<HashMap<String, T>> {
+    let mut out = HashMap::new();
+    for (name, item) in items {
+        if out.insert(name.clone(), item).is_some() {
+            return Err(ScriptError(format!("{file}: {name:?} is there twice")));
+        }
+    }
+    Ok(out)
+}
+
+/// A colour by name; unknown names have always been grey. An error means that
+/// the colour file has a mistake.
+pub fn color(name: &str) -> Result<Color> {
+    let all = colors()?;
+    Ok(*all.get(name).or_else(|| all.get("unknown")).unwrap_or(&Color::rgb(0.8, 0.8, 0.8)))
+}
+
+/// Whether the colour file has this name, and if not, which one is close.
+pub(crate) fn check_color(name: &str) -> Result<()> {
+    let all = colors()?;
+    if all.contains_key(name) {
+        return Ok(());
+    }
+    Err(ScriptError(format!("unknown colour {name:?}{}", crate::suggest(name, all.keys().map(String::as_str)))))
+}
+
+/// A surface in the given colour. Unknown names have always been shiny.
+pub fn surface(preset: &str, color: Color) -> Result<Material> {
+    Ok(surfaces()?.get(preset).map_or(Material::shiny(color), |m| Material { color, ..*m }))
+}
+
+/// Names of all surfaces, sorted.
+pub fn surface_names() -> Result<Vec<&'static str>> {
+    let mut names: Vec<&str> = surfaces()?.keys().map(String::as_str).collect();
+    names.sort_unstable();
+    Ok(names)
 }
 
 fn presets() -> Result<&'static Vec<Emitter>> {

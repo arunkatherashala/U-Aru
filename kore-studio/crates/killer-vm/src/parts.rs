@@ -12,7 +12,7 @@
 //! Angles of parts are radians around X, Y and Z, like those of `hero.key`.
 
 use crate::stage::Args;
-use crate::{color_named, content, hero_name, CapeShape, PlanBuilder, Result, ScriptError, Value};
+use crate::{content, hero_name, CapeShape, PlanBuilder, Result, ScriptError, Value};
 use killer_core::animation::{Clip, Key, Track};
 use killer_core::framework::{ik_leg_keys, seg, Gait};
 use killer_core::math::{Quat, Vec3};
@@ -27,8 +27,16 @@ pub(crate) const FUNCTIONS: [&str; 14] = [
 ];
 
 /// Methods of `studio` handled here.
-pub(crate) const STUDIO: [&str; 6] =
-    ["handheld", "cape_shape", "effect_preset", "effect_ring", "effect_beam", "effect_bolt"];
+pub(crate) const STUDIO: [&str; 8] = [
+    "handheld",
+    "cape_shape",
+    "color",
+    "surface_preset",
+    "effect_preset",
+    "effect_ring",
+    "effect_beam",
+    "effect_bolt",
+];
 
 /// Methods of a character handled here.
 pub(crate) const HERO: [&str; 6] = ["node", "keys", "shifts", "turns", "grows", "ik_walk"];
@@ -55,7 +63,7 @@ fn rgb(v: [f32; 3]) -> Color {
 
 fn color(v: Option<&Value>) -> Result<Color> {
     match v {
-        Some(Value::Str(s)) => Ok(color_named(s)),
+        Some(Value::Str(s)) => content::color(s),
         Some(Value::List(l)) => match l.as_slice() {
             [Value::Num(r), Value::Num(g), Value::Num(b)] => Ok(Color::rgb(*r as f32, *g as f32, *b as f32)),
             _ => fail("a colour is a name or a list of 3 numbers"),
@@ -115,9 +123,16 @@ fn material(name: &str, args: &[Value]) -> Result<Value> {
         ("matte", c) => Material::matte(color(c)?),
         ("shiny", c) => Material::shiny(color(c)?),
         ("glowing", c) => Material::glowing(color(c)?, color(a.positional.next())?),
-        (_, Some(Value::Str(preset))) => Material::preset(preset, color(a.positional.next())?),
+        (_, Some(Value::Str(preset))) => content::surface(preset, color(a.positional.next())?)?,
         _ => return fail("surface(\"preset\", colour)"),
     };
+    settings(&mut m, &mut a)?;
+    a.finish()?;
+    Ok(Value::Material(Box::new(m)))
+}
+
+/// Named changes of a surface.
+fn settings(m: &mut Material, a: &mut Args) -> Result<()> {
     m.emissive = rgb(a.color("emissive", [m.emissive.r, m.emissive.g, m.emissive.b])?);
     for (key, v) in [
         ("shininess", &mut m.shininess),
@@ -135,8 +150,7 @@ fn material(name: &str, args: &[Value]) -> Result<Value> {
     ] {
         *v = a.number(key, *v)?;
     }
-    a.finish()?;
-    Ok(Value::Material(Box::new(m)))
+    Ok(())
 }
 
 fn root<'a>(api: &'a mut PlanBuilder, hero: Option<&str>) -> Result<&'a mut Node> {
@@ -250,9 +264,38 @@ pub(crate) fn studio_call(api: &mut PlanBuilder, method: &str, args: &[Value]) -
         return Ok(Value::None);
     }
     if !api.is_content {
-        return fail(format!("{method} belongs in killer/studio/effects.killer"));
+        let file = match method {
+            "color" => "libs/colors.killer",
+            "surface_preset" => "libs/materials.killer",
+            _ => "studio/effects.killer",
+        };
+        return fail(format!("{method} belongs in killer/{file}"));
     }
     let preset = a.name()?;
+    if method == "color" {
+        // Names are not ready yet while this file runs.
+        let Some(Value::List(_)) = a.positional.clone().next() else {
+            return fail(format!("color {preset:?}: give a list of 3 numbers"));
+        };
+        let c = color(a.positional.next())?;
+        a.finish()?;
+        if ![c.r, c.g, c.b].iter().all(|v| v.is_finite()) {
+            return fail(format!("color {preset:?}: a number is not finite"));
+        }
+        api.colors.push((preset, c));
+        return Ok(Value::None);
+    }
+    if method == "surface_preset" {
+        let need = |v: Option<f32>, what: &str| v.ok_or_else(|| ScriptError(format!("{preset:?}: {what} is missing")));
+        let white = Color::rgb(1.0, 1.0, 1.0);
+        let (roughness, metallic) = (need(a.optional("roughness")?, "roughness")?, a.number("metallic", 0.0)?);
+        let (specular, subsurface) = (a.number("specular", 0.5)?, a.number("subsurface", 0.0)?);
+        let mut m = Material::pbr(white, roughness, metallic, specular, subsurface, a.number("clearcoat", 0.0)?);
+        settings(&mut m, &mut a)?;
+        a.finish()?;
+        api.surfaces.push((preset, m));
+        return Ok(Value::None);
+    }
     if method == "effect_preset" {
         let e = Emitter {
             preset,

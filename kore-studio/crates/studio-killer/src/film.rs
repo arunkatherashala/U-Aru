@@ -82,6 +82,11 @@ fn add_effects(p: &mut Project, t: f32) {
     }
 }
 
+/// Surface of simulated cloth, from `killer/libs/materials.killer`.
+pub fn cloth_surface(color: Color) -> KMaterial {
+    killer_vm::content::surface("cloth", color).unwrap_or(KMaterial::matte(color))
+}
+
 fn killer_color(c: [f32; 3]) -> Color {
     Color::rgb(c[0], c[1], c[2])
 }
@@ -95,7 +100,7 @@ fn simulate(e: &Effect, local: f32, at: KVec3) -> Option<KNode> {
             State::Cape(_) => None,
         },
         EffectKind::Cape { color, .. } => match state_at(e, at, (local.max(0.0) / FIXED_DT).round() as u32) {
-            State::Cape(cloth) => Some(cloth.to_node("Cloth", killer_color(*color))),
+            State::Cape(cloth) => Some(cloth.to_node("Cloth", cloth_surface(killer_color(*color)))),
             State::Debris(_) => None,
         },
     }
@@ -304,7 +309,7 @@ studio.effect(\"Cloak\", cape = [1.7, 2.3], wind = [1, 0, -2], of = hero, hides 
                         let mut cloth = Cloth::cape(at, size[0], size[1], grid[0] as usize, grid[1] as usize);
                         cloth.wind = KVec3::new(wind[0], wind[1], wind[2]);
                         cloth.simulate_to(local, |_| at);
-                        cloth.to_node("Cloth", killer_color(*color))
+                        cloth.to_node("Cloth", cloth_surface(killer_color(*color)))
                     }
                 };
                 assert_eq!(format!("{got:?}"), format!("{fresh:?}"), "{} at {local}", e.name);

@@ -13,7 +13,7 @@
 //! form: [`StageDef::to_killer`] writes text that gives back an equal stage.
 
 use crate::timeline::Open;
-use crate::{color_named, suggest, Result, ScriptError, Value};
+use crate::{suggest, Result, ScriptError, Value};
 use killer_core::math::{Quat, Vec3};
 pub use killer_core::timeline::{Backdrop as StageBackdrop, WorldLight as StageWorldLight};
 use killer_core::timeline::{Effect, EffectKind, NodeType, Timeline};
@@ -297,10 +297,7 @@ impl<'a> Args<'a> {
     pub(crate) fn color(&mut self, name: &'static str, default: [f32; 3]) -> Result<[f32; 3]> {
         match self.get(name) {
             None => Ok(default),
-            Some(Value::Str(s)) => {
-                let c = color_named(s);
-                Ok([c.r, c.g, c.b])
-            }
+            Some(Value::Str(s)) => crate::content::color(s).map(|c| [c.r, c.g, c.b]),
             Some(v) => self.as_vector(name, v),
         }
     }

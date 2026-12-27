@@ -80,3 +80,15 @@ full plan and scene with digests recorded from the unmodified crates.
 - **Removed from killer-core:** `clip_library`, `find_clip`, `standard_clips`, `standard_rig`, `build_character`,
   `watermelon_superhero`, `Scene::studio`, `magic_forest`, `dark_castle`, `Emitter::preset` (now in
   `killer_vm::content`). `build_vfx_node` takes an emitter instead of a name.
+
+## 7. Colour names and material presets are files
+
+- **What:** `killer/libs/colors.killer` (`studio.color("name", [r, g, b])`) and `killer/libs/materials.killer`
+  (`studio.surface_preset("name", roughness = ..., ...)`), read at run time like the other content files. New colours
+  and surfaces are new lines. Both calls are only allowed in these files.
+- **Why:** Killer-first rule; both were `match` tables in Rust.
+- **Tests:** `tests/library.rs`: digests of 49 colours and 13 presets, recorded from the Rust code before the move, are
+  unchanged; another colour gives another scene without a build; mistakes name file and line.
+- **Compatibility:** all names keep their bits. An unknown colour is still grey, an unknown surface still shiny.
+- **Removed from killer-core:** `Material::preset` (now `killer_vm::content::surface`). `Cloth::to_node` takes the
+  surface instead of a colour.
