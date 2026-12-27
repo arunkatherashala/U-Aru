@@ -98,7 +98,7 @@ pub fn names(dir: &str, prefix: &str) -> Vec<String> {
 
 fn run(file: &str, vars: Vec<(&str, Value)>) -> Result<PlanBuilder> {
     let vars = vars.into_iter().map(|(n, v)| (n.to_string(), v)).collect();
-    interpret(&text(file)?, file, None, true, vars)
+    interpret(&text(file)?, file, None, true, vars, None)
 }
 
 type Clips = HashMap<String, Clip>;

@@ -13,8 +13,13 @@
 //! as a crate, it registers the same native functions (`studio.*`,
 //! `hero.*`) and produces the same `MoviePlan` — scripts do not change.
 
+pub mod commands;
 pub mod content;
+#[cfg(feature = "evaluation")]
+pub mod evaluation;
+mod host;
 mod parts;
+pub mod stdlib;
 pub mod stage;
 pub mod timeline;
 
@@ -32,6 +37,7 @@ use killer_core::scene::{Color, Material, Mesh, Node, Scene};
 use killer_core::vfx::Emitter;
 use killer_core::camera::{CameraKey, CameraPath};
 pub use content::backdrop_scene;
+pub use host::{run_hosted, Host};
 pub use parts::PartRef;
 
 // ---------------------------------------------------------------- plan
@@ -477,6 +483,8 @@ struct Parser {
 
 /// Nesting limit, so that a broken file gives an error, not a stack overflow.
 const MAX_DEPTH: usize = 100;
+/// A range is a list in memory; a mistake such as `range(0, 1e12)` must be an error, not a frozen editor.
+const MAX_RANGE: f32 = 10_000_000.0;
 
 impl Parser {
     fn new(source: &str) -> Result<Parser> {
@@ -1707,6 +1715,8 @@ struct Interpreter {
     file: String,
     /// The error on its way up already names its line.
     located: bool,
+    /// Embedding program (editor commands, computed values); `None` for movie scripts.
+    host: Option<Box<dyn Host>>,
 }
 
 impl Interpreter {
@@ -1748,11 +1758,18 @@ impl Interpreter {
                     other => return Err(ScriptError(format!("for loop needs a list/range, got {other:?}"))),
                 };
                 for item in items {
+                    self.tick()?;
                     self.vars.insert(name.clone(), item);
                     self.run(body)?;
                 }
                 Ok(())
             }
+        }
+    }
+    fn tick(&mut self) -> Result<()> {
+        match self.host.as_mut() {
+            Some(h) => h.tick(),
+            None => Ok(()),
         }
     }
     /// Content files calculate with 32-bit numbers.
@@ -1831,6 +1848,7 @@ impl Interpreter {
                 }
             }
             Expr::Call { callee, args } => {
+                self.tick()?;
                 let arg_values: Vec<Value> = args.iter().map(|a| self.expr(a)).collect::<Result<_>>()?;
                 match &**callee {
                     Expr::Var(name) if name == "ClickNMixStudio" || name == "Studio" => {
@@ -1841,6 +1859,9 @@ impl Interpreter {
                             1 => (0.0, arg_values[0].as_f32()?),
                             _ => (arg_values[0].as_f32()?, arg_values[1].as_f32()?),
                         };
+                        if end - start > MAX_RANGE {
+                            return Err(ScriptError(format!("range is limited to {MAX_RANGE} items")));
+                        }
                         let mut items = Vec::new();
                         let mut v = start;
                         while v < end {
@@ -1902,6 +1923,11 @@ impl Interpreter {
                     Expr::Var(name) if timeline::WORDS.contains(&name.as_str()) => {
                         Err(ScriptError(format!("write '{name} ...' without brackets")))
                     }
+                    Expr::Var(name) if self.host.is_some() => {
+                        let host = self.host.as_mut().expect("checked");
+                        host.call(name, &arg_values)
+                            .unwrap_or_else(|| Err(ScriptError(format!("unknown function '{name}'"))))
+                    }
                     other => Err(ScriptError(format!("unsupported call: {other:?}"))),
                 }
             }
@@ -1934,18 +1960,19 @@ fn run_plan(source: &str, base_dir: Option<&std::path::Path>) -> Result<MoviePla
     if base_dir.is_some() {
         content::check()?;
     }
-    let mut api = interpret(source, "", base_dir, false, HashMap::new())?;
+    let mut api = interpret(source, "", base_dir, false, HashMap::new(), None)?;
     api.plan.stage = api.stage.stage;
     Ok(api.plan)
 }
 
 /// `file` is the name used in error messages; empty for the main script.
-fn interpret(
+pub(crate) fn interpret(
     source: &str,
     file: &str,
     base_dir: Option<&std::path::Path>,
     is_content: bool,
     vars: HashMap<String, Value>,
+    host: Option<Box<dyn Host>>,
 ) -> Result<PlanBuilder> {
     let named = |e: ScriptError| if file.is_empty() { e } else { ScriptError(format!("{file}, {}", e.0)) };
     let program = Parser::new(source).and_then(|mut p| p.parse_program()).map_err(named)?;
@@ -1969,6 +1996,7 @@ fn interpret(
         may_include: base_dir.is_some(),
         file: file.into(),
         located: false,
+        host,
     };
     interp.run(&program)?;
     Ok(interp.api)

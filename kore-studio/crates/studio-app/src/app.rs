@@ -1,5 +1,6 @@
 //! Window layout, menus, shortcuts and dialogs.
 
+use crate::killer_panel::KillerUi;
 use crate::editor::Editor;
 use crate::panels::{self, ScriptPanel, Tab};
 use crate::theme::{self, ERROR, MUTED};
@@ -43,6 +44,7 @@ pub struct StudioApp {
     viewport: Viewport,
     script: ScriptPanel,
     timeline: TimelinePanel,
+    killer: KillerUi,
     tab: Tab,
     filter: String,
     /// Counts loaded projects.
@@ -88,6 +90,7 @@ impl StudioApp {
             viewport: Viewport::default(),
             script: ScriptPanel::default(),
             timeline: TimelinePanel::with_curves(options.curves),
+            killer: KillerUi::default(),
             tab: if options.script_tab { Tab::Script } else { Tab::Timeline },
             filter: String::new(),
             generation: 0,
@@ -316,6 +319,7 @@ impl StudioApp {
                     self.editor.add_group();
                 }
             });
+            ui.menu_button("Killer", |ui| self.killer.menu(ui, &mut self.editor));
             ui.menu_button("View", |ui| {
                 if item(ui, true, "Frame selection or all", Some(&FRAME)) {
                     let selected = !self.editor.selection.is_empty();
@@ -463,6 +467,7 @@ impl StudioApp {
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             self.viewport.show(ui, &mut self.editor, gpu, self.generation);
         });
+        self.killer.window(&ctx, &mut self.editor);
         self.dialogs(&ctx);
 
         // A released mouse button ends slider drags; text fields end on focus loss.

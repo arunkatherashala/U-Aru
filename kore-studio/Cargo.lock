@@ -2139,6 +2139,7 @@ dependencies = [
  "killer-core",
  "killer-vm",
  "studio-core",
+ "studio-project",
 ]
 
 [[package]]
