@@ -180,3 +180,25 @@ failures matter more than test count.
 ---
 *Sai's notes, documented 2026-12-27. Use avuthadi — prathi phase ee
 document reference ga teesukovali.*
+
+## Reference images (Sai sent in chat)
+
+Benchmark/inspiration only — original characters, never copy franchise
+designs. Key references Sai shared:
+
+- Grape character benchmark (his own software output) — identity to preserve
+- Apple King / Dark King character references (hero vs villain silhouettes)
+- Fruit heroes: grapes sunglasses thumbs-up, muscular watermelon fighter,
+  banana ninja, strawberry cape superhero
+- Top-company quality references: Pixar/Marvel/DreamWorks-level shading,
+  eyes (iris/cornea/catchlights), sculpted topology, PBR fruit skin
+  macro textures (apple, grape bloom, dragon fruit skin)
+- Lighting references: three-point, cinematic movie lighting, HDRI
+- VFX references: portals, lightning sword, energy shields, shockwaves,
+  explosions, magic circles
+- World references: fantasy castle, enchanted mountains, dark battlefield
+- Editor UI references: professional viewport/hierarchy/timeline layouts
+- Rigging references: skeleton, walk cycle key poses, facial blendshapes
+
+Note: reference images live in chat history; this doc records what each
+reference is for so future phases benchmark against the right target.
