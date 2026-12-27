@@ -80,6 +80,9 @@ pub fn describe(p: &Project) -> StageDef {
                     MeshSource::Primitive(Primitive::Plane { size, subdivisions }) => {
                         StageShape::Plane { size, subdivisions }
                     }
+                    MeshSource::Primitive(Primitive::Piece { size, pieces, seed, piece }) => {
+                        StageShape::Piece { size, pieces, seed, piece }
+                    }
                 },
             })
             .collect(),
@@ -95,6 +98,7 @@ pub fn describe(p: &Project) -> StageDef {
             })
             .collect(),
         timeline: p.timeline().clone(),
+        world: p.world().clone(),
         nodes: p.scene().walk().iter().filter_map(|v| p.scene().get(v.id).map(|n| describe_node(v.id, n))).collect(),
     }
 }
@@ -153,14 +157,15 @@ pub fn build(stage: &StageDef, mut stored: BTreeMap<u64, MeshData>) -> Result<Pr
     }
     let name = stage.title.clone().unwrap_or_else(|| "Untitled".into());
     let settings = settings(stage, RenderSettings::default());
-    Ok(Project::from_parts(
+    let p = Project::from_parts(
         name,
         Scene::from_parts(nodes, roots)?,
         meshes,
         materials,
         settings,
         stage.timeline.clone(),
-    )?)
+    )?;
+    Ok(p.with_world(stage.world.clone())?)
 }
 
 /// `base` with everything the stage sets.
@@ -191,6 +196,7 @@ pub fn mesh(m: &StageMesh, stored: Option<MeshData>) -> Result<MeshAsset> {
         (StageShape::Cube { size }, None) => Primitive::Cube { size },
         (StageShape::Sphere { radius, segments, rings }, None) => Primitive::Sphere { radius, segments, rings },
         (StageShape::Plane { size, subdivisions }, None) => Primitive::Plane { size, subdivisions },
+        (StageShape::Piece { size, pieces, seed, piece }, None) => Primitive::Piece { size, pieces, seed, piece },
     };
     primitive.validate()?;
     Ok(MeshAsset { name: m.name.clone(), ..MeshAsset::primitive(primitive) })

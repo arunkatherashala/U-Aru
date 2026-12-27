@@ -8,57 +8,18 @@ use killer_core::scene::{Color, Material as KMaterial, Mesh as KMesh, Node as KN
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use studio_core::animation::{self, on_node, Frame};
-use studio_core::glam::{Quat, Vec3};
+use studio_core::glam::Vec3;
 use studio_core::timeline::{number, Effect, EffectKind, Property};
-use studio_core::{Material, MeshAsset, MeshData, Node, NodeId, NodeKind, Project, Transform};
+use studio_core::{MeshAsset, MeshData, Node, NodeId, NodeKind, Project};
 
-pub fn vec3(v: KVec3) -> Vec3 {
-    Vec3::new(v.x, v.y, v.z)
-}
+pub use studio_world::convert::{mesh_data, painted, placed, rgb, vec3};
 
-pub fn rgb(c: Color) -> [f32; 3] {
-    [c.r, c.g, c.b]
-}
-
-pub fn placed(t: &killer_core::scene::Transform) -> Transform {
-    let r = t.rotation;
-    Transform { translation: vec3(t.position), rotation: Quat::from_xyzw(r.x, r.y, r.z, r.w), scale: vec3(t.scale) }
-}
-
-pub fn mesh_data(mesh: &KMesh) -> MeshData {
-    MeshData {
-        positions: mesh.positions.iter().map(|v| [v.x, v.y, v.z]).collect(),
-        normals: mesh.normals.iter().map(|v| [v.x, v.y, v.z]).collect(),
-        uvs: (0..mesh.positions.len()).map(|i| mesh.uv(i)).collect(),
-        indices: mesh.indices.iter().flatten().copied().collect(),
-    }
-}
-
-pub fn painted(name: &str, m: &KMaterial) -> Material {
-    Material {
-        name: name.into(),
-        color: rgb(m.color),
-        emissive: rgb(m.emissive),
-        roughness: m.roughness,
-        metallic: m.metallic,
-        specular: m.specular,
-        clearcoat: m.clearcoat,
-        subsurface: m.subsurface,
-        ao: m.ao,
-        normal_strength: m.normal_strength,
-        height: m.height,
-        variation: m.variation,
-        noise_scale: m.noise_scale,
-        seed: m.seed,
-    }
-}
-
-/// The film at `t` seconds, effects included.
+/// The film at `t` seconds, with effects and the world around it.
 pub fn frame_at(project: &Project, t: f32) -> Frame {
     let mut f = animation::frame_at(project, t);
-    add_effects(&mut f.first, t);
-    if let Some((p, _)) = &mut f.second {
+    for p in std::iter::once(&mut f.first).chain(f.second.as_mut().map(|(p, _)| p)) {
         add_effects(p, t);
+        studio_world::show(p, t);
     }
     f
 }

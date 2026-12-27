@@ -357,7 +357,7 @@ pub fn first_shot(p: &Project) -> Command {
     ])
 }
 
-/// Commands that remove everything on the timeline that names one of `nodes`.
+/// Commands that remove everything on the timeline and all bodies that name one of `nodes`.
 /// Run them before the nodes are removed.
 pub fn forget_nodes(p: &Project, nodes: &[NodeId]) -> Vec<Command> {
     let gone = |id: u64| nodes.contains(&NodeId(id));
@@ -375,6 +375,9 @@ pub fn forget_nodes(p: &Project, nodes: &[NodeId]) -> Vec<Command> {
     let keep: Vec<_> = t.effects.iter().filter(|e| !(e.follow.is_some_and(gone) || hidden(e))).cloned().collect();
     if keep.len() != t.effects.len() {
         out.push(Command::SetEffects(keep));
+    }
+    if p.world.nodes().any(gone) {
+        out.push(Command::SetWorld(Box::new(p.world.without_nodes(gone))));
     }
     out
 }

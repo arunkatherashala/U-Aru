@@ -168,7 +168,7 @@ impl KillerScene {
             settings = self.add_movie(&mut b, settings, t)?;
         }
         settings = add_stage(&mut b, &self.plan.stage, project, settings)?;
-        Ok(b.finish(Some(settings)))
+        crate::stage_film::bake(b.finish(Some(settings)), project)
     }
 
     /// Set, cast, effects, lights and camera of the script's play segments.
@@ -272,6 +272,7 @@ pub(crate) fn add_stage(
         Some(c) => nodes.get(&c).copied(),
         None => base.active_camera,
     };
+    crate::stage_film::add(b, stage, project, &assets, &nodes);
     Ok(settings)
 }
 

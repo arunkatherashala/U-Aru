@@ -8,6 +8,7 @@ use crate::{
     Transform,
 };
 use killer_core::timeline::{check_clip, check_effect, check_keys, Clip, Cut, Effect, Key, Shot, TrackId};
+use killer_core::world::WorldDef;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -92,6 +93,8 @@ pub enum Command {
     /// The movie: which shots, in which order.
     SetCuts(Vec<Cut>),
     SetEffects(Vec<Effect>),
+    /// Terrain, sky, props, weather, bodies and simulations.
+    SetWorld(Box<WorldDef>),
     Batch(Vec<Command>),
 }
 
@@ -125,7 +128,7 @@ impl Command {
                 p.check_kind(&to)?;
                 let old = std::mem::replace(&mut p.scene.node_mut(node)?.kind, to);
                 if animation::node_type(&old) != animation::node_type(&to) {
-                    if let Err(e) = p.check_timeline_links() {
+                    if let Err(e) = p.check_timeline_links().and_then(|()| p.check_world(&p.world)) {
                         p.scene.node_mut(node)?.kind = old;
                         return Err(e);
                     }
@@ -180,6 +183,8 @@ impl Command {
                     c.tracks.keys().try_for_each(|id| p.check_track(id))?;
                 } else if p.timeline.shots.values().flat_map(|s| &s.plays).any(|play| play.clip == name) {
                     return Err(CoreError::Invalid(format!("clip {name:?} is still played by a shot")));
+                } else if p.world.simulations.iter().any(|(n, s)| *n == name || s.follow.as_ref() == Some(&name)) {
+                    return Err(CoreError::Invalid(format!("clip {name:?} is still used by a simulation")));
                 }
                 let clips = &mut Arc::make_mut(&mut p.timeline).clips;
                 let old = match to {
@@ -240,6 +245,11 @@ impl Command {
                 }
                 Command::SetEffects(old)
             }
+            Command::SetWorld(to) => {
+                p.check_world(&to)?;
+                let old = std::mem::replace(&mut p.world, Arc::new(*to));
+                Command::SetWorld(Box::new(Arc::unwrap_or_clone(old)))
+            }
             Command::Batch(cmds) => {
                 let mut inverse = Vec::with_capacity(cmds.len());
                 for c in cmds {
@@ -278,7 +288,7 @@ impl Command {
             | (PutShot { name: a, .. }, PutShot { name: b, .. })
             | (SetClipSeconds { clip: a, .. }, SetClipSeconds { clip: b, .. }) => a == b,
             (PutKeys { clip: a, track: s, .. }, PutKeys { clip: b, track: t, .. }) => a == b && s == t,
-            (SetCuts(_), SetCuts(_)) | (SetEffects(_), SetEffects(_)) => true,
+            (SetCuts(_), SetCuts(_)) | (SetEffects(_), SetEffects(_)) | (SetWorld(_), SetWorld(_)) => true,
             (Batch(a), Batch(b)) => {
                 // An inverse batch is reversed, so compare as sets.
                 a.len() == b.len() && a.iter().all(|x| b.iter().any(|y| x.same_target(y)))
@@ -325,7 +335,7 @@ fn remove(p: &mut Project, node: NodeId) -> Result<Command> {
     let index = position(p, parent, node)?;
     let ids = p.scene.descendants(node);
     if !animation::forget_nodes(p, &ids).is_empty() {
-        return Err(CoreError::Invalid("the timeline still uses this node".into()));
+        return Err(CoreError::Invalid("the timeline or a body still uses this node".into()));
     }
     p.scene.siblings_mut(parent)?.remove(index);
     let nodes = ids.into_iter().filter_map(|id| p.scene.nodes.remove(&id).map(|n| (id, n))).collect();

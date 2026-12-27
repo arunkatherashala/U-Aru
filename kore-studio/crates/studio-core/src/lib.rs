@@ -22,7 +22,8 @@ pub use asset::{Aabb, Material, MeshAsset, MeshData, MeshSource, Primitive};
 pub use command::{Command, History, Subtree};
 pub use glam;
 pub use killer_core::timeline;
-pub use project::{Background, Project, RenderSettings};
+pub use killer_core::world;
+pub use project::{Atmosphere, Background, Project, RenderSettings};
 pub use scene::{AssetId, CameraData, Light, LightKind, Node, NodeId, NodeKind, Scene, Transform};
 
 /// Errors from editing or validating a project.

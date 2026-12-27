@@ -1,0 +1,11 @@
+[package]
+name = "studio-world"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+killer-core = { path = "../killer-core" }
+killer-vm = { path = "../killer-vm" }
+studio-core = { path = "../studio-core" }
+studio-physics = { path = "../studio-physics" }

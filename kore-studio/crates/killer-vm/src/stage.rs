@@ -93,6 +93,13 @@ pub enum StageShape {
         size: f32,
         subdivisions: u32,
     },
+    /// One piece of a broken box, where it was in the box.
+    Piece {
+        size: [f32; 3],
+        pieces: u32,
+        seed: u32,
+        piece: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -594,8 +601,14 @@ fn shape(a: &mut Args) -> Result<Option<StageShape>> {
             rings: a.count("rings", 24)?,
         },
         Some("plane") => StageShape::Plane { size: a.number("size", 10.0)?, subdivisions: a.count("subdivisions", 1)? },
+        Some("piece") => StageShape::Piece {
+            size: a.vector("size")?.unwrap_or([4.0, 2.4, 0.4]),
+            pieces: a.count("pieces", 24)?,
+            seed: a.count("seed", 1)?,
+            piece: a.count("piece", 0)?,
+        },
         Some(s) => {
-            let hint = suggest(s, ["cube", "sphere", "plane", "stored"].into_iter());
+            let hint = suggest(s, ["cube", "sphere", "plane", "piece", "stored"].into_iter());
             return Err(ScriptError(format!("{}: unknown shape {s:?}{hint}", a.method)));
         }
     }))
@@ -697,6 +710,13 @@ impl StageDef {
                     c.set("shape", "\"plane\"");
                     c.set("size", &number(size));
                     c.set("subdivisions", &subdivisions.to_string());
+                }
+                StageShape::Piece { size, pieces, seed, piece } => {
+                    c.set("shape", "\"piece\"");
+                    c.set("size", &list(&size));
+                    c.set("pieces", &pieces.to_string());
+                    c.set("seed", &seed.to_string());
+                    c.set("piece", &piece.to_string());
                 }
             }
             c.end(&mut o, 0);

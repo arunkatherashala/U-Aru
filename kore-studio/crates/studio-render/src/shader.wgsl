@@ -285,7 +285,7 @@ fn fs_mesh(v: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec
     // Rim from the environment: separates glossy figures from the backdrop.
     lit += g.env_horizon.rgb * edge * coat * 0.24 * g.params.y;
     lit += emissive;
-    return vec4(grade(lit) + dither(v.clip.xy), 1.0);
+    return vec4(haze(grade(lit), v.world) + dither(v.clip.xy), 1.0);
 }
 
 // ------------------------------------------------------------ backdrop, grid, outline
@@ -305,6 +305,9 @@ fn vs_screen(@builtin(vertex_index) i: u32) -> Screen {
 
 @fragment
 fn fs_backdrop(s: Screen) -> @location(0) vec4<f32> {
+    if g.back_a.a > 1.5 {
+        return vec4(sky(s.uv) + dither(s.clip.xy), 1.0);
+    }
     var t = s.uv.y;
     if g.back_a.a > 0.5 {
         let d = clamp(length(vec2((s.uv.x - 0.5) * 1.25, s.uv.y - 0.40)) * 1.55, 0.0, 1.0);

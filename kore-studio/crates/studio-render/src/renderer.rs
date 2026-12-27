@@ -456,6 +456,11 @@ fn globals(project: &Project, view: &View) -> (Globals, usize) {
         Background::Vertical { top, bottom } => (linear(top, 0.0), linear(bottom, 0.0)),
         Background::Radial { center, edge } => (linear(center, 1.0), linear(edge, 0.0)),
     };
+    let air = s.atmosphere.unwrap_or_default();
+    let (mut back_a, mut back_b) = (back_a, back_b);
+    if air.sky {
+        (back_a[3], back_b[3]) = (2.0, air.stars);
+    }
     let (mut lights, mut shadow) = (Vec::new(), None);
     for v in project.scene().walk().into_iter().filter(|v| v.visible) {
         let Some(NodeKind::Light(l)) = project.scene().get(v.id).map(|n| n.kind) else { continue };
@@ -499,8 +504,8 @@ fn globals(project: &Project, view: &View) -> (Globals, usize) {
             2.0 * radius / SHADOW_SIZE as f32,
             if shadow.is_some() { 1.0 } else { 0.0 },
         ],
-        env_top: linear(s.env_top, 0.0),
-        env_horizon: linear(s.env_horizon, 0.0),
+        env_top: linear(s.env_top, air.fog),
+        env_horizon: linear(s.env_horizon, air.fog_start),
         env_bottom: linear(s.env_bottom, 0.0),
         back_a,
         back_b,

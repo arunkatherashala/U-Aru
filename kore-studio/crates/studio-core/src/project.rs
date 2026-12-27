@@ -2,6 +2,7 @@
 
 use crate::{Aabb, AssetId, CameraData, CoreError, Material, MeshAsset, Node, NodeId, NodeKind, Result, Scene};
 use killer_core::timeline::{Backdrop, EffectKind, Target, Timeline, TrackId};
+use killer_core::world::WorldDef;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -31,6 +32,17 @@ impl From<Background> for Backdrop {
     }
 }
 
+/// Sky and haze of a posed frame. Set by the world recipe, never saved.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Atmosphere {
+    /// The backdrop is a sky: its first colour overhead, its second at the horizon.
+    pub sky: bool,
+    /// Haze per metre, and the distance where it starts.
+    pub fog: f32,
+    pub fog_start: f32,
+    pub stars: f32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderSettings {
     pub width: u32,
@@ -45,6 +57,7 @@ pub struct RenderSettings {
     pub env_intensity: f32,
     /// Camera used for final renders; the first camera when unset.
     pub active_camera: Option<NodeId>,
+    pub atmosphere: Option<Atmosphere>,
 }
 
 impl Default for RenderSettings {
@@ -61,6 +74,7 @@ impl Default for RenderSettings {
             env_bottom: [0.24, 0.23, 0.22],
             env_intensity: 0.55,
             active_camera: None,
+            atmosphere: None,
         }
     }
 }
@@ -96,6 +110,8 @@ pub struct Project {
     pub(crate) settings: RenderSettings,
     /// Shared, because every shown frame is a posed copy of the project.
     pub(crate) timeline: Arc<Timeline>,
+    /// Terrain, sky, props, weather and physics as recipes. Shared too.
+    pub(crate) world: Arc<WorldDef>,
 }
 
 impl Project {
@@ -107,6 +123,7 @@ impl Project {
             materials: BTreeMap::new(),
             settings: RenderSettings::default(),
             timeline: Arc::default(),
+            world: Arc::default(),
         }
     }
 
@@ -119,7 +136,8 @@ impl Project {
         settings: RenderSettings,
         timeline: Timeline,
     ) -> Result<Self> {
-        let p = Project { name, scene, meshes, materials, settings, timeline: Arc::new(timeline) };
+        let world = Arc::default();
+        let p = Project { name, scene, meshes, materials, settings, timeline: Arc::new(timeline), world };
         p.settings.validate()?;
         for (id, n) in p.scene.iter() {
             p.check_kind(&n.kind).map_err(|e| CoreError::Invalid(format!("node {}: {e}", id.0)))?;
@@ -133,6 +151,29 @@ impl Project {
         p.timeline.check().map_err(CoreError::Invalid)?;
         p.check_timeline_links()?;
         Ok(p)
+    }
+
+    /// The project with another world; its links are checked.
+    pub fn with_world(mut self, world: WorldDef) -> Result<Self> {
+        self.check_world(&world)?;
+        self.world = Arc::new(world);
+        Ok(self)
+    }
+
+    pub(crate) fn check_world(&self, w: &WorldDef) -> Result<()> {
+        w.check().map_err(CoreError::Invalid)?;
+        for id in w.nodes() {
+            if !matches!(self.scene.node(NodeId(id))?.kind, NodeKind::Mesh { .. } | NodeKind::Group) {
+                return Err(CoreError::Invalid(format!("node {id} cannot have a body")));
+            }
+        }
+        let clips = &self.timeline.clips;
+        for (name, s) in &w.simulations {
+            if let Some(c) = [Some(name), s.follow.as_ref()].into_iter().flatten().find(|c| !clips.contains_key(*c)) {
+                return Err(CoreError::Invalid(format!("simulate {name:?}: clip {c:?} does not exist")));
+            }
+        }
+        Ok(())
     }
 
     pub fn name(&self) -> &str {
@@ -152,6 +193,12 @@ impl Project {
     }
     pub fn timeline(&self) -> &Timeline {
         &self.timeline
+    }
+    pub fn world(&self) -> &WorldDef {
+        &self.world
+    }
+    pub fn shared_world(&self) -> Arc<WorldDef> {
+        self.world.clone()
     }
     /// For drags that need the timeline as it was at their start.
     pub fn shared_timeline(&self) -> Arc<Timeline> {
@@ -238,6 +285,24 @@ impl Project {
         let id = self.next_asset_id();
         self.meshes.insert(id, mesh);
         id
+    }
+
+    /// Shows a mesh under a fixed id, so that the graphics card keeps it from
+    /// frame to frame although other shown meshes come and go.
+    pub fn show_mesh_at(&mut self, id: AssetId, mesh: Arc<MeshAsset>) {
+        self.meshes.insert(id, mesh);
+    }
+
+    /// Changes the look of a copy made for one picture.
+    pub fn show_settings(&mut self, to: RenderSettings) {
+        self.settings = to;
+    }
+
+    /// Changes a light of a copy made for one picture.
+    pub fn show_light(&mut self, id: NodeId, light: crate::Light, transform: crate::Transform) {
+        if let Some(n) = self.scene.nodes.get_mut(&id) {
+            (n.kind, n.transform) = (NodeKind::Light(light), transform);
+        }
     }
 
     /// See [`Project::show_mesh`].

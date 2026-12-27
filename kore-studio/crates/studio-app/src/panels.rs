@@ -299,6 +299,9 @@ fn mesh_section(ui: &mut egui::Ui, e: &mut Editor, id: AssetId) {
             slider(ui, "Size", size, 0.01..=500.0);
             count(ui, "Divisions", subdivisions, 1..=256);
         }
+        Primitive::Piece { size, .. } => {
+            size.iter_mut().zip(["Width", "Height", "Depth"]).for_each(|(v, l)| slider(ui, l, v, 0.05..=20.0));
+        }
     });
     if p != before && p.validate().is_ok() {
         let to = MeshAsset { name: asset.name.clone(), ..MeshAsset::primitive(p) };
