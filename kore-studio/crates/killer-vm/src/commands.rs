@@ -138,7 +138,11 @@ fn scan(src: &str, file: &str) -> Result<Vec<Raw>> {
                         in_str = !in_str;
                     }
                     if c[i] == '\n' {
-                        return Err(err(file, head_line, format!("'{kind}' header must end with '{{' on the same line")));
+                        return Err(err(
+                            file,
+                            head_line,
+                            format!("'{kind}' header must end with '{{' on the same line"),
+                        ));
                     }
                     head.push(c[i]);
                     i += 1;
@@ -198,7 +202,8 @@ fn quoted(s: &str) -> Option<(String, &str)> {
 }
 
 fn parse_param(text: &str, line: u32, file: &str) -> Result<ParamDef> {
-    let bad = |m: &str| err(file, line, format!("param: {m} (param NAME: int|float|bool|text = DEFAULT [in MIN..MAX])"));
+    let bad =
+        |m: &str| err(file, line, format!("param: {m} (param NAME: int|float|bool|text = DEFAULT [in MIN..MAX])"));
     let (name, rest) = text.split_once(':').ok_or_else(|| bad("missing ':'"))?;
     let name = name.trim().to_string();
     if name.is_empty() || !name.chars().all(|ch| ch.is_alphanumeric() || ch == '_') {
@@ -305,14 +310,27 @@ fn parse_panel(raw: &Raw, file: &str) -> Result<PanelDef> {
             "label" => Widget::Label(quoted(arg).ok_or_else(|| err(file, line, "label \"text\""))?.0),
             "button" => {
                 let (label, tail) = quoted(arg).ok_or_else(|| err(file, line, "button \"Label\" run COMMAND"))?;
-                let command = tail.trim().strip_prefix("run ").ok_or_else(|| err(file, line, "button \"Label\" run COMMAND"))?;
+                let command =
+                    tail.trim().strip_prefix("run ").ok_or_else(|| err(file, line, "button \"Label\" run COMMAND"))?;
                 Widget::Button { label, command: command.trim().to_string() }
             }
-            other => return Err(err(file, line, format!("unknown widget '{other}' (slider, checkbox, text, label, button, separator)"))),
+            other => {
+                return Err(err(
+                    file,
+                    line,
+                    format!("unknown widget '{other}' (slider, checkbox, text, label, button, separator)"),
+                ))
+            }
         };
         widgets.push((w, line));
     }
-    Ok(PanelDef { name: name.to_string(), title, command, widgets: widgets.into_iter().map(|(w, _)| w).collect(), line: raw.head_line })
+    Ok(PanelDef {
+        name: name.to_string(),
+        title,
+        command,
+        widgets: widgets.into_iter().map(|(w, _)| w).collect(),
+        line: raw.head_line,
+    })
 }
 
 /// Parses a library file; every error names the line.
@@ -331,11 +349,10 @@ pub fn parse_library(src: &str, file: &str) -> Result<Library> {
     }
     // Panels may only bind to parameters and commands that exist.
     for p in &lib.panels {
-        let cmd = lib
-            .commands
-            .iter()
-            .find(|c| c.name == p.command)
-            .ok_or_else(|| err(file, p.line, format!("panel '{}' is for unknown command '{}'", p.name, p.command)))?;
+        let cmd =
+            lib.commands.iter().find(|c| c.name == p.command).ok_or_else(|| {
+                err(file, p.line, format!("panel '{}' is for unknown command '{}'", p.name, p.command))
+            })?;
         for w in &p.widgets {
             let param = match w {
                 Widget::Slider(n) | Widget::Checkbox(n) | Widget::Text(n) => Some(n),
@@ -344,7 +361,9 @@ pub fn parse_library(src: &str, file: &str) -> Result<Library> {
             if let Some(n) = param {
                 let def = cmd.params.iter().find(|q| &q.name == n);
                 let ok = match (w, def.map(|d| d.kind)) {
-                    (Widget::Slider(_), Some(ParamKind::Int | ParamKind::Float)) => def.is_some_and(|d| d.range.is_some()),
+                    (Widget::Slider(_), Some(ParamKind::Int | ParamKind::Float)) => {
+                        def.is_some_and(|d| d.range.is_some())
+                    }
                     (Widget::Checkbox(_), Some(ParamKind::Bool)) | (Widget::Text(_), Some(ParamKind::Text)) => true,
                     _ => false,
                 };
@@ -354,7 +373,11 @@ pub fn parse_library(src: &str, file: &str) -> Result<Library> {
             }
             if let Widget::Button { command, .. } = w {
                 if !lib.commands.iter().any(|c| &c.name == command) {
-                    return Err(err(file, p.line, format!("panel '{}': button runs unknown command '{command}'", p.name)));
+                    return Err(err(
+                        file,
+                        p.line,
+                        format!("panel '{}': button runs unknown command '{command}'", p.name),
+                    ));
                 }
             }
         }
@@ -372,7 +395,11 @@ impl CommandDef {
         for k in args.keys() {
             if !self.params.iter().any(|p| &p.name == k) {
                 let known: Vec<_> = self.params.iter().map(|p| p.name.as_str()).collect();
-                return Err(ScriptError(format!("command '{}' has no parameter '{k}' (has: {})", self.name, known.join(", "))));
+                return Err(ScriptError(format!(
+                    "command '{}' has no parameter '{k}' (has: {})",
+                    self.name,
+                    known.join(", ")
+                )));
             }
         }
         let mut out = self.defaults();
@@ -470,8 +497,13 @@ pub enum Op {
         scale: [f32; 3],
         color: [f32; 3],
     },
-    SetPosition { name: String, position: [f32; 3] },
-    Remove { name: String },
+    SetPosition {
+        name: String,
+        position: [f32; 3],
+    },
+    Remove {
+        name: String,
+    },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -587,10 +619,14 @@ impl State {
                 }
                 "mesh_tri" | "mesh_quad" => {
                     let k = if name == "mesh_tri" { 3 } else { 4 };
-                    let ids: Vec<u32> = (1..=k).map(|i| n(pos.get(i), name, i).map(|v| v as u32)).collect::<Result<_>>()?;
+                    let ids: Vec<u32> =
+                        (1..=k).map(|i| n(pos.get(i), name, i).map(|v| v as u32)).collect::<Result<_>>()?;
                     let m = self.mesh(pos.first(), name)?;
                     if ids.iter().any(|i| *i as usize >= m.positions.len()) {
-                        return Err(ScriptError(format!("{name}: vertex index out of range (mesh has {})", m.positions.len())));
+                        return Err(ScriptError(format!(
+                            "{name}: vertex index out of range (mesh has {})",
+                            m.positions.len()
+                        )));
                     }
                     m.indices.extend([ids[0], ids[1], ids[2]]);
                     if k == 4 {
@@ -599,7 +635,8 @@ impl State {
                     Value::None
                 }
                 "mesh_box" => {
-                    let v: Vec<f32> = (1..=6).map(|i| n(pos.get(i), name, i).map(|x| x as f32)).collect::<Result<_>>()?;
+                    let v: Vec<f32> =
+                        (1..=6).map(|i| n(pos.get(i), name, i).map(|x| x as f32)).collect::<Result<_>>()?;
                     let m = self.mesh(pos.first(), name)?;
                     let (a, b) = ([v[0], v[1], v[2]], [v[3], v[4], v[5]]);
                     let c = |x: usize, y: usize, z: usize| [[a[0], b[0]][x], [a[1], b[1]][y], [a[2], b[2]][z]];
@@ -623,7 +660,11 @@ impl State {
                     Value::None
                 }
                 "mesh_translate" | "mesh_scale" => {
-                    let (x, y, z) = (n(pos.get(1), name, 1)? as f32, n(pos.get(2), name, 2)? as f32, n(pos.get(3), name, 3)? as f32);
+                    let (x, y, z) = (
+                        n(pos.get(1), name, 1)? as f32,
+                        n(pos.get(2), name, 2)? as f32,
+                        n(pos.get(3), name, 3)? as f32,
+                    );
                     let scale = name == "mesh_scale";
                     for p in &mut self.mesh(pos.first(), name)?.positions {
                         if scale {
@@ -638,7 +679,13 @@ impl State {
                     // Seeded jitter of every vertex: modifies geometry that already exists.
                     let amount = n(pos.get(1), name, 1)?;
                     let i = n(pos.first(), name, 0)? as usize;
-                    let len = self.out.meshes.get(i).ok_or_else(|| ScriptError(format!("{name}: no mesh {i}")))?.positions.len();
+                    let len = self
+                        .out
+                        .meshes
+                        .get(i)
+                        .ok_or_else(|| ScriptError(format!("{name}: no mesh {i}")))?
+                        .positions
+                        .len();
                     let noise: Vec<[f32; 3]> = (0..len)
                         .map(|_| {
                             let mut d = [0.0f32; 3];
@@ -680,13 +727,22 @@ impl State {
                     let position = named.get("at").map(|v| vec3(v, name)).transpose()?.unwrap_or([0.0; 3]);
                     let scale = named.get("scale").map(|v| vec3(v, name)).transpose()?.unwrap_or([1.0; 3]);
                     let color = named.get("color").map(|v| vec3(v, name)).transpose()?.unwrap_or([0.72, 0.72, 0.74]);
-                    let rotate_y_degrees = named.get("rotate_y").map(|v| n(Some(v), name, 1)).transpose()?.unwrap_or(0.0) as f32;
+                    let rotate_y_degrees =
+                        named.get("rotate_y").map(|v| n(Some(v), name, 1)).transpose()?.unwrap_or(0.0) as f32;
                     for k in named.keys() {
                         if !["mesh", "parent", "at", "scale", "color", "rotate_y"].contains(k) {
                             return Err(ScriptError(format!("node_add: unknown argument '{k}'")));
                         }
                     }
-                    self.out.ops.push(Op::AddNode { name: label, mesh, parent, position, rotate_y_degrees, scale, color });
+                    self.out.ops.push(Op::AddNode {
+                        name: label,
+                        mesh,
+                        parent,
+                        position,
+                        rotate_y_degrees,
+                        scale,
+                        color,
+                    });
                     Value::Num((self.out.ops.iter().filter(|o| matches!(o, Op::AddNode { .. })).count() - 1) as f64)
                 }
                 "node_exists" => {
@@ -695,7 +751,13 @@ impl State {
                 }
                 "node_position" => {
                     let want = text(pos.first(), name)?;
-                    let p = self.ctx.nodes.iter().find(|(nm, _)| *nm == want).ok_or_else(|| ScriptError(format!("node_position: no node named '{want}'")))?.1;
+                    let p = self
+                        .ctx
+                        .nodes
+                        .iter()
+                        .find(|(nm, _)| *nm == want)
+                        .ok_or_else(|| ScriptError(format!("node_position: no node named '{want}'")))?
+                        .1;
                     Value::List(p.iter().map(|v| Value::Num(f64::from(*v))).collect())
                 }
                 "node_move" => {
@@ -703,7 +765,8 @@ impl State {
                     if !self.ctx.nodes.iter().any(|(nm, _)| *nm == want) {
                         return Err(ScriptError(format!("node_move: no node named '{want}'")));
                     }
-                    let position = vec3(pos.get(1).ok_or_else(|| ScriptError("node_move(name, [x, y, z])".into()))?, name)?;
+                    let position =
+                        vec3(pos.get(1).ok_or_else(|| ScriptError("node_move(name, [x, y, z])".into()))?, name)?;
                     self.out.ops.push(Op::SetPosition { name: want, position });
                     Value::None
                 }
@@ -873,19 +936,25 @@ panel box_panel "Box" for box {
 
     #[test]
     fn cancel_timeout_and_limits_stop_the_run() {
-        let long = "command l \"L\" {\n for i in range(0, 100000) {\n  for j in range(0, 1000) { let z = i + j }\n }\n}";
+        let long =
+            "command l \"L\" {\n for i in range(0, 100000) {\n  for j in range(0, 1000) { let z = i + j }\n }\n}";
         let lib = parse_library(long, "").unwrap();
         let t = CancelToken::new();
         t.cancel();
-        let e = run_command(&lib.commands[0], &BTreeMap::new(), &Context::default(), &t, Limits::default()).unwrap_err().0;
+        let e =
+            run_command(&lib.commands[0], &BTreeMap::new(), &Context::default(), &t, Limits::default()).unwrap_err().0;
         assert!(e.contains("cancelled") && e.starts_with("line "), "{e}");
         let limits = Limits { timeout: Duration::from_millis(50), ..Limits::default() };
         let start = Instant::now();
-        let e = run_command(&lib.commands[0], &BTreeMap::new(), &Context::default(), &CancelToken::new(), limits).unwrap_err().0;
+        let e = run_command(&lib.commands[0], &BTreeMap::new(), &Context::default(), &CancelToken::new(), limits)
+            .unwrap_err()
+            .0;
         assert!(e.contains("timed out"), "{e}");
         assert!(start.elapsed() < Duration::from_secs(1));
         let limits = Limits { max_steps: 1000, ..Limits::default() };
-        let e = run_command(&lib.commands[0], &BTreeMap::new(), &Context::default(), &CancelToken::new(), limits).unwrap_err().0;
+        let e = run_command(&lib.commands[0], &BTreeMap::new(), &Context::default(), &CancelToken::new(), limits)
+            .unwrap_err()
+            .0;
         assert!(e.contains("steps"), "{e}");
     }
 
@@ -894,7 +963,9 @@ panel box_panel "Box" for box {
         let src = "command big \"B\" {\n let m = mesh_new(\"M\")\n for i in range(0, 100) { mesh_box(m, 0, 0, 0, 1, 1, 1) }\n}";
         let lib = parse_library(src, "").unwrap();
         let limits = Limits { max_vertices: 1000, ..Limits::default() };
-        let e = run_command(&lib.commands[0], &BTreeMap::new(), &Context::default(), &CancelToken::new(), limits).unwrap_err().0;
+        let e = run_command(&lib.commands[0], &BTreeMap::new(), &Context::default(), &CancelToken::new(), limits)
+            .unwrap_err()
+            .0;
         assert!(e.contains("more than 1000 vertices"), "{e}");
     }
 }

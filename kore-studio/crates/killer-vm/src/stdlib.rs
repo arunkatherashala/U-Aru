@@ -6,7 +6,19 @@
 use crate::{Result, ScriptError, Value};
 
 const NAMES: &[&str] = &[
-    "floor", "ceil", "round", "min", "max", "pow", "clamp", "lerp", "pi", "radians", "len", "seed", "rand",
+    "floor",
+    "ceil",
+    "round",
+    "min",
+    "max",
+    "pow",
+    "clamp",
+    "lerp",
+    "pi",
+    "radians",
+    "len",
+    "seed",
+    "rand",
     "rand_range",
 ];
 

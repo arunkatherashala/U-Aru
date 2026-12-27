@@ -4,6 +4,7 @@
 //! working copy in memory. [`describe`] writes a project as a Killer stage and
 //! [`build`] makes a project from one.
 
+pub mod commands;
 pub mod film;
 
 use killer_vm::stage::{
