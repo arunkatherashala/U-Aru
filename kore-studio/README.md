@@ -3,8 +3,8 @@
 Movie-making software: one app, one project, one scene. Movie content is written in **Killer**; Rust is the
 engine room (window, GPU, files, video, maths, the Killer VM).
 
-State: milestone M1, work packages P1 (app shell, project) and P2 (viewport). Targets and results are in
-`docs/M1_P1_P2.md` and `docs/M1_P1_P2_RESULTS.md`.
+State: milestone M1, work packages P1 (app shell, project), P2 (viewport) and P3 (timeline). Targets and results
+are in `docs/M1_P1_P2.md`, `docs/M1_P1_P2_RESULTS.md`, `docs/M1_P3.md` and `docs/M1_P3_RESULTS.md`.
 
 ## Use
 
@@ -13,10 +13,10 @@ cargo run --release -p studio-app                     # the desktop app
 cargo run --release -p studio-cli                     # help of the command-line version
 
 kore-studio-cli new film
-kore-studio-cli new battle --from examples/fruit_wars_battle10s.killer --at 3.3
+kore-studio-cli new battle --from examples/fruit_wars_battle10s.killer
+kore-studio-cli movie battle --avi battle.avi --size 1280x720
 kore-studio-cli import film model.glb
 kore-studio-cli render film --out frames --frames 48 --orbit 360 --avi turn.avi
-kore-studio-cli play examples/fruit_wars_battle10s.killer --out frames --avi battle.avi
 kore-studio-cli script film film.killer
 ```
 
@@ -24,13 +24,44 @@ In the viewport: middle or right drag turns, with Shift it pans, the wheel zooms
 `W` `E` `R` choose move, rotate, scale; Ctrl snaps; `F` frames; `C` looks through the film camera; `1` `3` `7`
 are front, side and top. The *Killer script* tab shows the scene as text and applies edits as one undo step.
 
+## Timeline
+
+`Space` plays, the arrow keys step one frame, `K` sets keys for the selection, `Del` deletes chosen keys. With
+*Auto-key* on, every change of an object, light, camera or material becomes a key at the playhead. *Keys* shows the
+keys of the current shot (of the selection, or all): drag a diamond to retime it, double-click a line to add one.
+*Curves* edits the values and bezier handles of one track. The shot strip selects shots; drag an edge to change the
+length; the *Shot* menu has name, camera, dissolve and order. Ctrl + wheel zooms, Shift + wheel moves.
+
+The same in Killer (the *Killer script* tab, or a `.killer` file):
+
+```
+clip "Hop" {
+  duration 1.2
+  track position of 3 {
+    key 0, [0, 0, 0], ease_out
+    key 0.6, [0, 1, 0], bezier(0.4, 0, 0.8, 1)
+    key 1.2, [0, 0, 0]
+  }
+}
+shot "Hello" {
+  duration 4
+  camera 7
+  play "Hop", loop
+}
+movie {
+  shot "Hello"
+}
+```
+
+Sets, character bodies, clips and effects are files in `killer/`; see `docs/KILLER_LANGUAGE_CHANGES.md`, number 6.
+
 ## Crates
 
 | Crate | Job |
 |---|---|
 | `killer-core`, `killer-vm` | the Killer language and its kernels (imported, see `docs/PROVENANCE.md`; changes in `docs/KILLER_LANGUAGE_CHANGES.md`) |
-| `studio-core` | scene graph, assets, undoable commands, camera, picking and gizmo maths |
-| `studio-killer` | projects to and from Killer text; the starter scene |
+| `studio-core` | scene graph, assets, undoable commands, animation, camera, picking and gizmo maths |
+| `studio-killer` | projects to and from Killer text; the starter scene; film frames with simulated effects |
 | `studio-project` | project files, atomic saves, autosave; `ProjectStore` is the seam for the KORE engine |
 | `studio-import` | OBJ, glTF, Killer scenes |
 | `studio-render` | wgpu renderer, the same for viewport and final frames |

@@ -422,8 +422,10 @@ mod tests {
         Key { time, value, ease: Ease::Linear }
     }
 
+    type Tracks = Vec<(TrackId, Vec<Key>)>;
+
     /// The sample scene with one clip per track list, played by one shot.
-    fn film(clips: Vec<(Play, Vec<(TrackId, Vec<Key>)>)>) -> Project {
+    fn film(clips: Vec<(Play, Tracks)>) -> Project {
         let mut p = sample_project("film");
         let mut shot = Shot::new(4.0);
         for (play, tracks) in clips {
