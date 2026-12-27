@@ -55,6 +55,27 @@ movie {
 
 Sets, character bodies, clips and effects are files in `killer/`; see `docs/KILLER_LANGUAGE_CHANGES.md`, number 6.
 
+## World and physics
+
+The *World* tab makes ground from a recipe, sets the sky, scatters or places props and gives bodies to the selection.
+*Break* turns a cube (stretched to a wall) into pieces. *Run* simulates once and writes the movement as keys, so playing,
+scrubbing and rendering never simulate. In Killer:
+
+```
+world {
+  terrain "Valley" { from "meadow"  seed 7  hill [0, -20], radius = 25, height = 9 }
+  sky "sunset"
+  scatter "Trees" { prop "tree"  density 0.01  avoid [0, 0, 12] }
+  weather "rain"
+}
+body ball { bounce 0.3  velocity [0, 0, 4] }
+simulate "Fall" { duration 6 }
+shot "One" { duration 6  play "Fall" }
+```
+
+`examples/rolling_fruit.killer` is a whole film of it; `kore-studio-cli world film.killer` shows what it consists of.
+Results are in `docs/P5_world_RESULTS.md`.
+
 ## Crates
 
 | Crate | Job |
@@ -62,6 +83,8 @@ Sets, character bodies, clips and effects are files in `killer/`; see `docs/KILL
 | `killer-core`, `killer-vm` | the Killer language and its kernels (imported, see `docs/PROVENANCE.md`; changes in `docs/KILLER_LANGUAGE_CHANGES.md`) |
 | `studio-core` | scene graph, assets, undoable commands, animation, camera, picking and gizmo maths |
 | `studio-killer` | projects to and from Killer text; the starter scene; film frames with simulated effects |
+| `studio-world` | terrain, sky, props, scatter, weather from the world recipe; physics baked into keys |
+| `studio-physics` | rigid bodies, joints, terrain contacts, breaking boxes; deterministic |
 | `studio-project` | project files, atomic saves, autosave; `ProjectStore` is the seam for the KORE engine |
 | `studio-import` | OBJ, glTF, Killer scenes |
 | `studio-render` | wgpu renderer, the same for viewport and final frames |
@@ -71,7 +94,7 @@ Sets, character bodies, clips and effects are files in `killer/`; see `docs/KILL
 ## Checks
 
 ```
-S="-p studio-core -p studio-killer -p studio-project -p studio-import -p studio-render -p studio-app -p studio-cli"
+S="-p studio-core -p studio-killer -p studio-project -p studio-import -p studio-render -p studio-app -p studio-cli -p studio-world -p studio-physics"
 cargo test --workspace
 cargo clippy $S --all-targets --no-deps -- -D warnings
 cargo fmt $S --check

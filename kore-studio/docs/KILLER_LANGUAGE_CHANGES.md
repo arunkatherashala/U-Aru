@@ -94,3 +94,11 @@ full plan and scene with digests recorded from the unmodified crates.
 - **Compatibility:** the words have a meaning only at the start of a block (`world {`, `body x {`, `constraint "x"`,
   `simulate "x"`), where every script failed before, and inside these blocks. Variables with these names still work.
   A script with only a world is now accepted.
+
+## 8. Shape `piece`
+
+- **What:** `studio.object("Piece " + i, shape = "piece", size = [8, 2.6, 0.45], pieces = 60, seed = 5, piece = i)` is one
+  convex piece of a box broken into `pieces`, at its place in the box. A loop over `piece` gives the whole box.
+- **Why:** a wall that falls is text, not stored triangles.
+- **Tests:** `w14_the_film_is_saved_and_loaded_without_a_change` (studio-cli), `w11_pieces_fill_the_box...` (studio-physics).
+- **Compatibility:** a new value of `shape`; it was an error before.
