@@ -1,0 +1,50 @@
+=== KORE STUDIO - COMPLETE BRANCH LIST ===
+Generated: 2026-12-27
+Total Branches: 37 (25 feature + 10 studio + 2 main)
+
+FEATURE BRANCHES (25):
+  1. feature/anim-tools
+  2. feature/animation
+  3. feature/assetlib
+  4. feature/audio
+  5. feature/camera
+  6. feature/characters
+  7. feature/compositing
+  8. feature/crowds
+  9. feature/dynamics
+  10. feature/foundation
+  11. feature/graph
+  12. feature/hair-cloth
+  13. feature/lighting
+  14. feature/lighting-opt
+  15. feature/materials
+  16. feature/modeling
+  17. feature/particle-inst
+  18. feature/pipeline
+  19. feature/procgen
+  20. feature/rendering-compositing
+  21. feature/rigging
+  22. feature/sculpting
+  23. feature/sim-cache
+  24. feature/story
+  25. feature/usd
+  26. feature/worlds
+
+STUDIO/MAIN BRANCHES (12):
+  27. kore-studio (main studio implementation)
+  28. main (master branch)
+  29. studio-killer-l2 (worktree)
+  30. studio-merge-wave1 (worktree)
+  31. studio-merge-wave2 (worktree)
+  32. studio-p4a-audio-mp4 (worktree)
+  33. studio-p4b-layers-ui (worktree)
+  34. studio-p5-light (worktree)
+  35. studio-p5-rig (worktree)
+  36. studio-p5-world (worktree)
+  37. studio-story-previs (worktree)
+  38. studio-uses-killer-scene (worktree)
+
+Current branch: feature/lighting-opt
+
+PUSH TARGET: origin (https://github.com/arunkatherashala/U-Aru.git)
+PUSH STATUS: Requires GitHub authentication

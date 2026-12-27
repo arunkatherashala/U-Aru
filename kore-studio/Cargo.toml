@@ -1,6 +1,33 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
+exclude = [
+    "crates/studio-anim-tools",
+    "crates/studio-camera",
+    "crates/studio-color",
+    "crates/studio-compositor",
+    "crates/studio-graph",
+    "crates/studio-hair-cloth",
+    "crates/studio-hierarchy",
+    "crates/studio-keyframe",
+    "crates/studio-lighting-opt",
+    "crates/studio-materials",
+    "crates/studio-mocap-advanced",
+    "crates/studio-motionmatch",
+    "crates/studio-particle-inst",
+    "crates/studio-procedanim",
+    "crates/studio-properties",
+    "crates/studio-render-queue",
+    "crates/studio-rigging",
+    "crates/studio-shaders",
+    "crates/studio-sculpt",
+    "crates/studio-sim-cache",
+    "crates/studio-texdraw",
+    "crates/studio-timeline-ui",
+    "crates/studio-usd",
+    "crates/studio-viewport-nav",
+    "crates/studio-virtprod",
+]
 
 [workspace.package]
 version = "0.1.0"

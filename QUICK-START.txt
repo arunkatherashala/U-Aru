@@ -1,0 +1,75 @@
+================================================================================
+KORE STUDIO - CONTINUOUS PUSH SYSTEM - QUICK START CARD
+================================================================================
+
+⚡ FASTEST WAY TO GET STARTED (2 MINUTES)
+
+1. Configure GitHub Auth (Choose One):
+
+   SSH (Best):
+   $ ssh-keygen -t ed25519 -C "you@example.com"
+   (Add public key to: https://github.com/settings/keys)
+   $ git remote set-url origin git@github.com:arunkatherashala/U-Aru.git
+
+   OR Token:
+   $ bash .kore-auth-setup.sh
+   (Follow prompts)
+
+2. Test Authentication:
+   $ git ls-remote origin
+   (Should show branches if working)
+
+3. Push All 38 Branches:
+   $ bash .kore-push-all.sh
+   (Takes 5-20 minutes)
+
+4. Done! Check logs:
+   $ tail -50 .kore-push-record.txt
+
+================================================================================
+ONE-LINER COMMANDS
+================================================================================
+
+Push all branches: bash .kore-push-all.sh
+Test auth: git ls-remote origin
+Check logs: tail .kore-push-record.txt
+Setup Windows automation: .\.kore-push-setup.ps1
+
+================================================================================
+KEY FILES
+================================================================================
+
+.KORE-PUSH-README.md          Full documentation (READ THIS)
+.kore-push-all.sh             Push all branches NOW
+.kore-auth-setup.sh           Configure GitHub auth
+.kore-push-setup.ps1          Enable hourly automation (Windows)
+PUSH-SYSTEM-SUMMARY.txt       Detailed setup report
+.kore-all-branches.txt        List of 38 branches
+
+================================================================================
+TROUBLESHOOTING (30 seconds)
+================================================================================
+
+Error: "Repository not found"
+→ Fix: bash .kore-auth-setup.sh
+
+Error: "SSH connection refused"
+→ Fix: ssh-add ~/.ssh/id_ed25519
+
+Error: "token expired"
+→ Fix: bash .kore-auth-setup.sh (regenerate)
+
+Command times out/hangs
+→ Fix: git config --global http.postBuffer 157286400
+
+================================================================================
+BRANCH COUNT: 38 (26 feature + 12 studio)
+TARGET: GitHub (https://github.com/arunkatherashala/U-Aru.git)
+PUSH FREQUENCY: 1 hour (after setup)
+SAFETY: All branches, no force push, auto-logged
+
+================================================================================
+START HERE → bash .kore-auth-setup.sh
+THEN → bash .kore-push-all.sh
+OPTIONAL → .\.kore-push-setup.ps1 (hourly automation)
+================================================================================
