@@ -1,0 +1,8 @@
+[package]
+name = "killer-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "ClickNMix Studio core: scene graph, math, characters, animation"
+
+[dependencies]
