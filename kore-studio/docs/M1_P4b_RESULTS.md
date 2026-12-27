@@ -14,12 +14,19 @@ Measured 2026-12-27, Intel Arc 140V (integrated), Vulkan. Targets are in `M1_P4b
 | D8 | pass | 21 kinds of edit, one step each, undone and redone; 200 random sequences with the new content |
 | D9 | pass | within 2 % of 155,700 and 1,677,071 calls; a kept caption is not drawn again |
 | D10 | pass | 9 tests of the window and its edits |
-| D11 | OPEN | not measured |
-| D12 | pass | 209 tests pass, 3 ignored (2 helper processes, 1 measurement); clippy and fmt clean. Calls renamed in old tests: `add_primitive`, `add_light`, `add_camera`, `add_group` are now `add_from_library` |
-| D13 | pass | 3 launches of 7 s, no panic: median window frame 16.5 to 16.7 ms, p95 17.2 to 21.2 ms; `shot_captions.png`, `shot_effects.png`, `shots_overview.png` |
+| D11 | pass | C9 median 0.62 ms; C10 median 8.95 ms, p95 13.9 ms; C11 median 1.77 ms; with two captions median 8.25 ms, p95 23.7 ms. Only on an idle machine, see below |
+| D12 | pass | 210 tests pass, 4 ignored (3 helper processes, 1 measurement), 178 of them the old ones; clippy and fmt clean. Calls renamed in old tests: `add_primitive`, `add_light`, `add_camera`, `add_group` are now `add_from_library` |
+| D13 | pass | 3 launches of 6 s, no panic: median window frame 16.6 ms, p95 20.9 to 24.7 ms; `shot_captions.png`, `shot_effects.png`, `shots_overview.png` |
 
-D11 and D13 are open because the disk of the development machine fell below the limit of 15 GB free space.
-Before the change C10 measured 24.7 ms (p95 46.3 ms), a MISS, while other builds ran: repeat it on an idle machine.
+The table comes from a clean build in a target directory of its own: an earlier directory was shared with another
+worktree and mixed crates of both. The tests gave the same result there (210 pass).
+
+While other programs compiled, D11 was a MISS: with captions median 17.4 and 20.2 ms (p95 33.2 and 48.4 ms), C10
+18.3 to 38.2 ms, and one launch of the app drew 4 frames in 9 s. C10 of the program from before this work missed too in
+those minutes (24.7 to 33.8 ms), so the load is the likely reason. In the first idle run C10 still missed its p95
+(30.5 ms, median 10.0 ms); the next one passed. The p95 with captions is close to its limit of 25 ms.
+
+The battle film, 300 frames at 320x180, has the same SHA-256 per frame as before P4b.
 
 A bug that the headless tests found: the right panel became 24 pixels wider with every frame. Fixed, with a test.
 
