@@ -10,6 +10,7 @@ mod obj_file;
 mod rigs;
 mod stage_film;
 mod stage_timeline;
+pub mod usd;
 
 pub use movie::set_look;
 

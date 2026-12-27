@@ -21,6 +21,7 @@ mod emitter;
 pub mod evaluation;
 mod host;
 mod parts;
+pub mod nodes;
 pub mod stdlib;
 pub mod rigging;
 pub mod stage;

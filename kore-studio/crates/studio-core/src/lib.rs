@@ -9,9 +9,12 @@
 
 pub mod animation;
 pub mod asset;
+pub mod assets;
 pub mod captions;
 pub mod command;
 pub mod gizmo;
+pub mod graph;
+pub mod modifiers;
 pub mod pick;
 pub mod project;
 pub mod rig;
@@ -22,7 +25,10 @@ pub mod testkit;
 pub mod view;
 
 pub use asset::{Aabb, Material, MeshAsset, MeshData, MeshSource, Primitive};
+pub use assets::{Asset, AssetError, AssetFilter, AssetLibrary, AssetType, AssetVersion};
 pub use command::{Command, History, Subtree};
+pub use graph::Graph;
+pub use modifiers::Modifier;
 pub use glam;
 pub use killer_core::optics::{FilmLook, Lamp, Lens};
 pub use killer_core::particles;
