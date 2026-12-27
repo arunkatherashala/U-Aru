@@ -21,6 +21,15 @@ impl Image {
         [self.rgb[i], self.rgb[i + 1], self.rgb[i + 2]]
     }
 
+    /// This picture with `amount` (0 to 1) of another one of the same size.
+    pub fn mixed(mut self, other: &Image, amount: f32) -> Image {
+        let part = (amount.clamp(0.0, 1.0) * 256.0).round() as u32;
+        for (a, b) in self.rgb.iter_mut().zip(&other.rgb) {
+            *a = ((u32::from(*a) * (256 - part) + u32::from(*b) * part + 128) >> 8) as u8;
+        }
+        self
+    }
+
     /// PNG bytes. No dates or other varying chunks: equal pictures give equal
     /// files.
     pub fn to_png(&self) -> Result<Vec<u8>> {

@@ -2103,6 +2103,7 @@ version = "0.1.0"
 dependencies = [
  "jpeg-decoder",
  "jpeg-encoder",
+ "killer-vm",
  "log",
  "studio-core",
  "studio-import",

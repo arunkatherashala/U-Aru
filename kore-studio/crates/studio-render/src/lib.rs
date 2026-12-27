@@ -13,6 +13,7 @@ pub use image::{sha256_hex, Image};
 pub use renderer::{Overlay, Renderer, Stats, Target};
 pub use wgpu;
 
+use studio_core::animation::Frame;
 use studio_core::Project;
 
 #[derive(Debug)]
@@ -84,6 +85,15 @@ impl Offscreen {
         let stats = self.renderer.render(&self.gpu.device, &self.gpu.queue, project, view, target, overlay);
         self.gpu.wait()?;
         Ok(stats)
+    }
+
+    /// Renders a moment of the film; both shots of a dissolve are mixed.
+    pub fn render_frame(&mut self, frame: &Frame, size: (u32, u32)) -> Result<Image> {
+        let first = self.render_camera(&frame.first, size)?;
+        Ok(match &frame.second {
+            Some((p, amount)) => first.mixed(&self.render_camera(p, size)?, *amount),
+            None => first,
+        })
     }
 
     /// Renders the project's own camera at the given size.

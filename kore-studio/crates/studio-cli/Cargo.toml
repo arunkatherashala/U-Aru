@@ -22,3 +22,4 @@ log = "0.4"
 
 [dev-dependencies]
 jpeg-decoder = { version = "0.3", default-features = false }
+killer-vm = { path = "../killer-vm" }
