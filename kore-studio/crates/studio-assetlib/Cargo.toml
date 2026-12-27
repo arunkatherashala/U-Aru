@@ -1,0 +1,20 @@
+[package]
+name = "studio-assetlib"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+studio-core = { path = "../studio-core" }
+studio-import = { path = "../studio-import" }
+parking_lot = "0.12"
+rayon = "1.8"
+image = "0.25"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "1.0"
+anyhow = "1.0"
+uuid = { version = "1.0", features = ["v4", "serde"] }
+walkdir = "2.4"
+sha2 = "0.10"
+tar = "0.4"

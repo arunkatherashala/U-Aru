@@ -1,0 +1,36 @@
+[2026-12-27 15:29:55] [4/37] FAILED: feature/audio
+  Error: remote: Repository not found.
+fatal: repository 'https://github.com/arunkatherashala/U-Aru.git/' not found
+[2026-12-27 15:29:55] [5/37] FAILED: feature/camera
+  Error: remote: Repository not found.
+fatal: repository 'https://github.com/arunkatherashala/U-Aru.git/' not found
+[2026-12-27 15:29:55] [6/37] FAILED: feature/characters
+  Error: remote: Repository not found.
+fatal: repository 'https://github.com/arunkatherashala/U-Aru.git/' not found
+[2026-12-27 15:29:55] [7/37] FAILED: feature/compositing
+  Error: remote: Repository not found.
+fatal: repository 'https://github.com/arunkatherashala/U-Aru.git/' not found
+[2026-12-27 15:29:55] [8/37] FAILED: feature/crowds
+  Error: remote: Repository not found.
+fatal: repository 'https://github.com/arunkatherashala/U-Aru.git/' not found
+[2026-12-27 15:29:55] [9/37] FAILED: feature/dynamics
+  Error: remote: Repository not found.
+fatal: repository 'https://github.com/arunkatherashala/U-Aru.git/' not found
+[2026-12-27 15:29:55] [10/37] FAILED: feature/foundation
+  Error: remote: Repository not found.
+fatal: repository 'https://github.com/arunkatherashala/U-Aru.git/' not found
+[2026-12-27 15:29:55] [11/37] FAILED: feature/graph
+  Error: remote: Repository not found.
+fatal: repository 'https://github.com/arunkatherashala/U-Aru.git/' not found
+[2026-12-27 15:29:55] [12/37] FAILED: feature/hair-cloth
+  Error: remote: Repository not found.
+fatal: repository 'https://github.com/arunkatherashala/U-Aru.git/' not found
+[2026-12-27 15:29:55] [13/37] FAILED: feature/lighting
+  Error: remote: Repository not found.
+fatal: repository 'https://github.com/arunkatherashala/U-Aru.git/' not found
+[2026-12-27 15:29:55] [14/37] FAILED: feature/lighting-opt
+  Error: remote: Repository not found.
+fatal: repository 'https://github.com/arunkatherashala/U-Aru.git/' not found
+[2026-12-27 15:29:55] [15/37] FAILED: feature/materials
+  Error: remote: Repository not found.
+fatal: repository 'https://github.com/arunkatherashala/U-Aru.git/' not found
