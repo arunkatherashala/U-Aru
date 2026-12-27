@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
-use studio_cli::{avi::AviWriter, bench};
+use studio_cli::{avi::AviWriter, bench, bench_light};
 use studio_core::{animation, view::View, Project, Transform};
 use studio_import::killer::KillerScene;
 use studio_killer::film;
@@ -23,6 +23,7 @@ kore-studio-cli: KORE Studio without a window
   play <script.killer> --out DIR         the same as movie
   avi <png-dir> <out.avi> [--fps N]      join PNG files into a video
   bench [battle.killer]                  measure the targets in docs/M1_P1_P2.md and M1_P3.md
+  bench-light                            measure lamps and particles (docs/P5_light.md)
 
   new and import bring a movie with its shots and keys; with --at only the
   pose at that moment.
@@ -123,13 +124,14 @@ fn run(args: &[String]) -> Result<(), Error> {
                 None => studio_killer::starter_project(&name)?,
                 Some(script) => {
                     let mut p = Project::new(&name);
-                    let k = KillerScene::open(Path::new(script))?;
-                    let import = match a.number("--at")? {
-                        Some(t) => k.import(&p, t)?,
-                        None => k.import_movie(&p)?,
-                    };
-                    import.command.apply(&mut p)?;
-                    say!("{}", import.report);
+                    match a.number("--at")? {
+                        Some(t) => {
+                            let import = KillerScene::open(Path::new(script))?.import(&p, t)?;
+                            import.command.apply(&mut p)?;
+                            say!("{}", import.report);
+                        }
+                        None => p = film_of_script(Path::new(script), &name)?,
+                    }
                     p
                 }
             };
@@ -190,9 +192,7 @@ fn run(args: &[String]) -> Result<(), Error> {
         "movie" | "play" => {
             let source = a.path(0, "project-dir or script.killer")?;
             let p = if source.extension().is_some_and(|e| e.eq_ignore_ascii_case("killer")) {
-                let mut p = Project::new("play");
-                KillerScene::open(&source)?.import_movie(&p)?.command.apply(&mut p)?;
-                p
+                film_of_script(&source, "play")?
             } else {
                 open()?.1
             };
@@ -233,10 +233,27 @@ fn run(args: &[String]) -> Result<(), Error> {
             let _ = std::fs::remove_dir_all(&scratch);
             result?;
         }
+        "bench-light" => bench_light::run()?,
         "help" | "--help" | "-h" => say!("{HELP}"),
         other => return Err(format!("unknown command {other:?}; run without arguments for help").into()),
     }
     Ok(())
+}
+
+/// The film of a script: one with its own `movie { }` block is the project
+/// itself, any other is imported.
+fn film_of_script(path: &Path, name: &str) -> Result<Project, Error> {
+    let text = std::fs::read_to_string(path)?;
+    if text.lines().any(|l| l.trim_start().starts_with("movie {")) {
+        let mut p = studio_killer::project_from_script(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        studio_core::Command::SetProjectName(name.into()).apply(&mut p)?;
+        return Ok(p);
+    }
+    let mut p = Project::new(name);
+    let import = KillerScene::open(path)?.import_movie(&p)?;
+    import.command.apply(&mut p)?;
+    say!("{}", import.report);
+    Ok(p)
 }
 
 /// The project camera, turned around the vertical axis through the scene centre.
