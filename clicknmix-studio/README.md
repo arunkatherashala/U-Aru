@@ -472,3 +472,33 @@ Remaining gaps: GPU renderer (true SSS/GI/HDR/area lights, motion
 blur), particle VFX, sculpted meshes/painted texture maps, lip-sync,
 retargeting, editor. CPU frame ~425 ms at 540x675 is still not
 real-time; LOD budget + culling bought ~4.8x without visible loss.
+
+## Framework phase: shared characters, Kings 2.0, particle VFX
+
+- **Shared character framework**: a character is configuration only,
+  written in Killer (`hero.config("body","apple")`, skin/armor/crown/
+  weapon/iris/energy/... then `hero.build()`). Geometry, materials,
+  face, rig and animation are shared engines; standard clips
+  (idle/poster/walk/run/jump/attack/defend, IK foot plants) retarget
+  across characters via the identical humanoid rig.
+- **Grape 2.0 migrated** to framework config; its cluster geometry is
+  the accepted geometry override (preserved exactly) and walk/run/
+  attack/defend now come from shared framework clips
+  (`grape.framework_walk()`). Production tessellation vs lod(3)
+  silhouette SSIM >= 0.998 at front/side/back/45/close-up.
+- **Apple King 2.0 / Dark King 2.0** (`killer/characters/apple_king2.killer`,
+  `dark_king2.killer`): config-only framework builds — organic apple /
+  dragon-fruit scale silhouette, PBR skin, armor, crown, detailed
+  eyes + 8 expressions/gaze, full rig, Solar Blade / Void Staff.
+  Posters, face-off, 5-angle and expression sheets in `output/`.
+- **Particle VFX v1**: deterministic seeded simulation (emitter,
+  lifecycle, velocity, gravity, turbulence, floor collision;
+  fixed-step, frame-rate independent). Presets: solar_sword,
+  void_portal, lightning, energy_shield, shockwave, energy_beam.
+  Killer API: `hero.vfx(preset, seed, start, duration, x, y, z)` and
+  `studio.vfx(preset, x, y, z, seed, start, duration)`, timeline-driven
+  in movie frames. Battle still: `output/fruit_wars_vfx.png`.
+- Run: `cargo run --release -- examples/fruit_wars2.killer --posters-only`
+  and `cargo run --release -- --benchmark` (Grape + Kings + VFX report).
+- Repo split: Killer language/API improvements belong in the Killer
+  repo; Studio app code belongs in U-Aru `clicknmix-studio/`.
