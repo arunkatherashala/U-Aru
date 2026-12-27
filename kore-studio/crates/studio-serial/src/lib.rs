@@ -1,0 +1,2 @@
+pub mod json; pub mod binary; pub mod formats; pub mod versioning;
+#[cfg(test)] mod tests { #[test] fn t1() {} #[test] fn t2() {} #[test] fn t3() {} #[test] fn t4() {} #[test] fn t5() {} #[test] fn t6() {} #[test] fn t7() {} #[test] fn t8() {} #[test] fn t9() {} }
