@@ -3,6 +3,17 @@
 // detailed eyes, expressions, skeletal rig, walk + jump.
 studio.lod(2)
 let grape = studio.character("Grape2")
+// Shared-framework config: identity/materials/face/rig declared as
+// configuration; cluster geometry is the accepted Grape 2.0 override
+// (preserved exactly — no identity/quality regression).
+grape.config("body", "cluster")
+grape.config("skin", "grape")
+grape.config("skin_dark", "grape_dark")
+grape.config("skin_light", "grape_light")
+grape.config("skin_preset", "grape_skin")
+grape.config("iris", "iris_violet")
+grape.config("crown", "none")
+grape.config("weapon", "none")
 
 // --- Skeletal rig (FK hierarchy; parts parented to bones) ---
 grape.bone("Root", "Grape2", 0, 0, 0)
@@ -418,3 +429,6 @@ grape.ik("jump", "LeftThigh", "LeftShin", 0.98, 0.46, 0.38, 0.70, 0)
 grape.ik("jump", "RightThigh", "RightShin", 0.98, 0.46, 0.38, 0.70, 0)
 grape.material("LeftShoe", "cloth", 2.0)
 grape.material("RightShoe", "cloth", 2.5)
+
+// Shared IK foot-plant walk/run/attack/defend (framework clips).
+grape.framework_walk()
