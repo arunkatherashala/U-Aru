@@ -310,11 +310,17 @@ enum Token {
     Percent,
 }
 
-fn lex(src: &str) -> Result<Vec<Token>> {
+/// Tokens and, for each token, the source line it starts on.
+fn lex(src: &str) -> Result<(Vec<Token>, Vec<u32>)> {
     let chars: Vec<char> = src.chars().collect();
     let mut i = 0;
     let mut tokens = Vec::new();
+    let mut lines: Vec<u32> = Vec::new();
+    let (mut line, mut counted) = (1u32, 0usize);
     while i < chars.len() {
+        lines.resize(tokens.len(), line);
+        line += chars[counted..i].iter().filter(|c| **c == '\n').count() as u32;
+        counted = i;
         let c = chars[i];
         match c {
             c if c.is_whitespace() => i += 1,
@@ -355,7 +361,7 @@ fn lex(src: &str) -> Result<Vec<Token>> {
                     i += 1;
                 }
                 if i >= chars.len() {
-                    return Err(ScriptError("unterminated string".into()));
+                    return Err(ScriptError(format!("line {line}: unterminated string")));
                 }
                 i += 1;
                 tokens.push(Token::Str(s));
@@ -366,7 +372,7 @@ fn lex(src: &str) -> Result<Vec<Token>> {
                     i += 1;
                 }
                 let text: String = chars[start..i].iter().collect();
-                let n: f64 = text.parse().map_err(|_| ScriptError(format!("bad number {text}")))?;
+                let n: f64 = text.parse().map_err(|_| ScriptError(format!("line {line}: bad number {text}")))?;
                 tokens.push(Token::Num(n));
             }
             c if c.is_alphabetic() || c == '_' => {
@@ -376,10 +382,11 @@ fn lex(src: &str) -> Result<Vec<Token>> {
                 }
                 tokens.push(Token::Ident(chars[start..i].iter().collect()));
             }
-            other => return Err(ScriptError(format!("unexpected character '{other}'"))),
+            other => return Err(ScriptError(format!("line {line}: unexpected character '{other}'"))),
         }
     }
-    Ok(tokens)
+    lines.resize(tokens.len(), line);
+    Ok((tokens, lines))
 }
 
 // ---------------------------------------------------------------- parser
@@ -402,14 +409,25 @@ enum Stmt {
     Expr(Expr),
     Block(Vec<Stmt>),
     For { name: String, iterable: Expr, body: Vec<Stmt> },
+    /// A statement with its source line, for error messages.
+    At(u32, Box<Stmt>),
 }
 
 struct Parser {
     tokens: Vec<Token>,
+    lines: Vec<u32>,
     pos: usize,
 }
 
 impl Parser {
+    fn new(source: &str) -> Result<Parser> {
+        let (tokens, lines) = lex(source)?;
+        Ok(Parser { tokens, lines, pos: 0 })
+    }
+    /// Line of the token at `pos`; the last line when at the end.
+    fn line_at(&self, pos: usize) -> u32 {
+        self.lines.get(pos).or(self.lines.last()).copied().unwrap_or(1)
+    }
     fn peek(&self) -> Option<&Token> {
         self.tokens.get(self.pos)
     }
@@ -436,12 +454,25 @@ impl Parser {
                 self.next();
                 continue;
             }
-            stmts.push(self.parse_stmt()?);
+            let stmt = self.parse_stmt().map_err(|e| {
+                // The offending token is the last one read.
+                let line = self.line_at(self.pos.saturating_sub(1));
+                ScriptError(format!("line {line}: {}", e.0))
+            })?;
+            stmts.push(stmt);
         }
         Ok(stmts)
     }
 
     fn parse_stmt(&mut self) -> Result<Stmt> {
+        let line = self.line_at(self.pos);
+        Ok(match self.parse_bare_stmt()? {
+            block @ Stmt::Block(_) => block,
+            other => Stmt::At(line, Box::new(other)),
+        })
+    }
+
+    fn parse_bare_stmt(&mut self) -> Result<Stmt> {
         match self.peek().cloned() {
             Some(Token::LBrace) => {
                 self.next();
@@ -1428,15 +1459,59 @@ impl StudioApi for PlanBuilder {
                 Ok(Value::None)
             }
             (obj, "cape") if obj.starts_with("hero:") => Ok(Value::None),
-            (obj, m) => Err(ScriptError(format!("unknown Studio call {obj}.{m}()"))),
+            (obj, m) => {
+                let known = if obj == "studio" { STUDIO_METHODS } else { HERO_METHODS };
+                let hint = suggest(m, known.iter().copied());
+                Err(ScriptError(format!("unknown Studio call {obj}.{m}(){hint}")))
+            }
         }
     }
+}
+
+/// Method names, for "did you mean" hints.
+const STUDIO_METHODS: &[&str] = &[
+    "title", "environment", "background", "hero_poster", "team_poster", "faceoff_poster", "lod",
+    "watermelon_hero", "camera", "orbit", "focus", "focus_at", "poster", "play", "also",
+    "render_movie", "character", "physics", "debris", "lens", "aperture", "camera_key", "shake",
+    "composite", "vfx",
+];
+const HERO_METHODS: &[&str] = &[
+    "place", "scale", "part", "part_scale", "part_rot", "part_finish", "clip", "key", "key_scale",
+    "material", "pbr", "bone", "bind", "expression", "blendshape", "gaze", "ik", "state", "visible",
+    "cloth", "config", "build", "framework_walk", "vfx", "cape",
+];
+
+/// `, did you mean 'x'?` when a known name is close enough, else nothing.
+fn suggest<'a>(name: &str, known: impl Iterator<Item = &'a str>) -> String {
+    let distance = |a: &str, b: &str| {
+        let b: Vec<char> = b.chars().collect();
+        let mut row: Vec<usize> = (0..=b.len()).collect();
+        for (i, ca) in a.chars().enumerate() {
+            let mut diagonal = row[0];
+            row[0] = i + 1;
+            for (j, cb) in b.iter().enumerate() {
+                let next = (diagonal + usize::from(ca != *cb)).min(row[j] + 1).min(row[j + 1] + 1);
+                diagonal = std::mem::replace(&mut row[j + 1], next);
+            }
+        }
+        row[b.len()]
+    };
+    known
+        .map(|k| (distance(name, k), k))
+        .filter(|(d, k)| *d <= 2 && *d < k.chars().count())
+        .min()
+        .map(|(_, k)| format!(", did you mean '{k}'?"))
+        .unwrap_or_default()
 }
 
 struct Interpreter {
     vars: HashMap<String, Value>,
     api: PlanBuilder,
     base_dir: std::path::PathBuf,
+    /// Name of the included file being run; empty for the main script.
+    file: String,
+    /// The error on its way up already names its line.
+    located: bool,
 }
 
 impl Interpreter {
@@ -1458,6 +1533,13 @@ impl Interpreter {
                 Ok(())
             }
             Stmt::Block(inner) => self.run(inner),
+            Stmt::At(line, inner) => self.stmt(inner).map_err(|e| {
+                if std::mem::replace(&mut self.located, true) {
+                    return e;
+                }
+                let file = if self.file.is_empty() { String::new() } else { format!("{}, ", self.file) };
+                ScriptError(format!("{file}line {line}: {}", e.0))
+            }),
             Stmt::For { name, iterable, body } => {
                 // for i in range(0, 12) { ... } — Killer loops build
                 // grape clusters, strawberry seeds, stripes, teams.
@@ -1484,7 +1566,10 @@ impl Interpreter {
                 self.vars
                     .get(name)
                     .cloned()
-                    .ok_or_else(|| ScriptError(format!("unknown variable '{name}'")))
+                    .ok_or_else(|| {
+                        let hint = suggest(name, self.vars.keys().map(String::as_str));
+                        ScriptError(format!("unknown variable '{name}'{hint}"))
+                    })
             }
             Expr::Member { .. } => Err(ScriptError("member access must be a call, e.g. studio.play(...)".into())),
             Expr::Neg(inner) => match self.expr(inner)? {
@@ -1541,9 +1626,11 @@ impl Interpreter {
                         let path = self.base_dir.join(&rel);
                         let source = std::fs::read_to_string(&path)
                             .map_err(|e| ScriptError(format!("include {rel}: {e}")))?;
-                        let tokens = lex(&source)?;
-                        let mut parser = Parser { tokens, pos: 0 };
-                        let program = parser.parse_program()?;
+                        let program = Parser::new(&source).and_then(|mut p| p.parse_program()).map_err(|e| {
+                            self.located = true;
+                            ScriptError(format!("{rel}, {}", e.0))
+                        })?;
+                        let outer = std::mem::replace(&mut self.file, rel.clone());
                         let saved = self.base_dir.clone();
                         if let Some(parent) = path.parent() {
                             self.base_dir = parent.to_path_buf();
@@ -1551,6 +1638,7 @@ impl Interpreter {
                         let result = self.run(&program);
                         self.base_dir = saved;
                         result?;
+                        self.file = outer;
                         Ok(Value::None)
                     }
                     Expr::Member { object, name } => {
@@ -1574,13 +1662,13 @@ pub fn run_killer_script(source: &str) -> Result<MoviePlan> {
 
 /// Runs a Killer script; `include(...)` paths resolve from `base_dir`.
 pub fn run_killer_script_in(source: &str, base_dir: &std::path::Path) -> Result<MoviePlan> {
-    let tokens = lex(source)?;
-    let mut parser = Parser { tokens, pos: 0 };
-    let program = parser.parse_program()?;
+    let program = Parser::new(source)?.parse_program()?;
     let mut interp = Interpreter {
         vars: HashMap::new(),
         api: PlanBuilder { plan: MoviePlan::default(), lod: 2, camera_angle: 0.0, camera_radius: 7.5, camera_target: (0.0, 1.6), background: "magic_forest".into() },
         base_dir: base_dir.to_path_buf(),
+        file: String::new(),
+        located: false,
     };
     interp.run(&program)?;
     if interp.api.plan.segments.is_empty() {
@@ -1636,6 +1724,32 @@ mod tests {
         assert!(run_killer_script("studio.play(hero, \"nope\", 1.0)").is_err());
         assert!(run_killer_script("let x = ").is_err());
         assert!(run_killer_script("studio.title(\"x\")").is_err()); // no segments
+    }
+
+    #[test]
+    fn errors_name_the_line_and_suggest_a_name() {
+        let error = |src: &str| run_killer_script(src).unwrap_err().0;
+        assert_eq!(
+            error("let studio = Studio()\n\nstudio.enviroment(\"x\")"),
+            "line 3: unknown Studio call studio.enviroment(), did you mean 'environment'?"
+        );
+        assert_eq!(error("let hero = 1\nlet b = hera"), "line 2: unknown variable 'hera', did you mean 'hero'?");
+        assert_eq!(error("let a = 1\nlet b = = 2"), "line 2: expected expression, found Some(Equals)");
+        assert_eq!(error("\n\"open"), "line 2: unterminated string");
+        assert!(error("for i in range(3) {\n  let a = i\n  let b = zzzzzz\n}").starts_with("line 3: "));
+        assert!(!error("studio.zzzzzz()").contains("did you mean"));
+    }
+
+    #[test]
+    fn errors_in_included_files_name_the_file() {
+        let dir = std::env::temp_dir().join(format!("killer-include-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.killer"), "let x = 1\nlet y = nope").unwrap();
+        std::fs::write(dir.join("b.killer"), "\nlet = 1").unwrap();
+        let run = |src: &str| run_killer_script_in(src, &dir).unwrap_err().0;
+        assert_eq!(run("\ninclude(\"a.killer\")"), "a.killer, line 2: unknown variable 'nope'");
+        assert_eq!(run("include(\"b.killer\")"), "b.killer, line 2: expected variable name, found Some(Equals)");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
