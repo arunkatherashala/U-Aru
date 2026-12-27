@@ -21,7 +21,12 @@ test("keys are replaced, sorted and removed", () => {
 
 test("parse keeps the written order", () => {
   assert.deepEqual(parse("kick then jump"), ["kick", "jump"]);
-  assert.deepEqual(parse("dance"), []);
+  assert.deepEqual(parse("dance"), ["dance"]); // Phase 2 body move
+  assert.deepEqual(parse("hello there"), ["wave"]);
+  // Longer phrases win: "flying kick" is one move, not flying-kick + kick.
+  assert.deepEqual(parse("flying kick then dance"), ["flying-kick", "dance"]);
+  assert.deepEqual(parse("spin kick"), ["roundhouse"]);
+  assert.deepEqual(parse("power blast and fruit rain"), ["blast", "fruit-rain"]);
 });
 
 test("build keeps every key inside the timeline and keeps scale", () => {
