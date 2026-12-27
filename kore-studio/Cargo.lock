@@ -2135,6 +2135,7 @@ dependencies = [
 name = "studio-killer"
 version = "0.1.0"
 dependencies = [
+ "killer-core",
  "killer-vm",
  "studio-core",
 ]

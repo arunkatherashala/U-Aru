@@ -2,6 +2,8 @@ use killer_core::scene::Node as KNode;
 use std::path::PathBuf;
 use studio_core::glam::Vec3;
 use studio_core::testkit::sample_project;
+use studio_core::timeline::Property;
+use studio_core::{animation, NodeId};
 use studio_core::{History, NodeKind, Project};
 use studio_import::killer::KillerScene;
 use studio_import::{import_file, Import, ImportError};
@@ -178,4 +180,144 @@ fn stage_content_comes_in_and_an_exported_script_goes_back() {
     let e = import_file(&Project::new("other"), &file).err().unwrap().to_string();
     assert!(e.contains("its triangles are not here"), "{e}");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn example(name: &str) -> KillerScene {
+    KillerScene::open(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(name)).unwrap()
+}
+
+/// World places of a character's parts, in tree order.
+fn killer_places(n: &KNode, above: studio_core::glam::Mat4, out: &mut Vec<(String, Vec3, Vec3)>) {
+    let world = above * studio_killer::film::placed(&n.transform).matrix();
+    // The end of the X axis shows turns and sizes as well.
+    out.push((n.name.clone(), world.w_axis.truncate(), world.transform_point3(Vec3::X)));
+    n.children.iter().for_each(|c| killer_places(c, world, out));
+}
+
+/// Largest distance of any character part, and camera errors (place, direction, degrees).
+fn compare(k: &KillerScene, p: &Project, t: f32) -> (f32, [f32; 3], usize) {
+    let want = k.posed_at(t);
+    let got = animation::frame_at(p, t).first;
+    let mut far = 0.0f32;
+    let mut parts = 0;
+    for hero in want.root.children.iter().filter(|n| k.plan.character(&n.name).is_some()) {
+        let mut places = Vec::new();
+        killer_places(hero, Default::default(), &mut places);
+        let top = got.scene().find_by_name(&hero.name).unwrap();
+        let ids: Vec<NodeId> = got.scene().descendants(top);
+        assert_eq!(ids.len(), places.len());
+        for (id, (name, place, end)) in ids.iter().zip(&places) {
+            let world = got.scene().world(*id);
+            if !place.is_finite() {
+                assert!(!got.scene().get(*id).unwrap().visible, "{name}");
+                continue;
+            }
+            assert_eq!(got.scene().get(*id).unwrap().name, *name);
+            far = far.max((world.w_axis.truncate() - *place).length());
+            far = far.max((world.transform_point3(Vec3::X) - *end).length());
+            parts += 1;
+        }
+    }
+    let (id, c) = got.render_camera().unwrap();
+    let w = got.scene().world(id);
+    let v = |v: killer_core::math::Vec3| Vec3::new(v.x, v.y, v.z);
+    let (eye, target) = (v(want.camera.position), v(want.camera.target));
+    let direction = (-w.z_axis.truncate().normalize() - (target - eye).normalize()).length();
+    (far, [(w.w_axis.truncate() - eye).length(), direction, (c.fov_y_degrees - want.camera.fov_degrees).abs()], parts)
+}
+
+#[test]
+fn c7_the_battle_movie_moves_like_the_original_at_every_frame() {
+    let k = battle();
+    let i = k.import_movie(&Project::new("t")).unwrap();
+    println!("{}", i.report);
+    assert_eq!((i.report.shots, i.report.cameras), (6, 1));
+    assert!(i.report.tracks > 60 && i.report.keys > 300);
+    assert!(!i.report.skipped.iter().any(|s| s.contains("movement") || s.contains("camera path")));
+    let mut p = Project::new("battle");
+    i.command.apply(&mut p).unwrap();
+    let effects = k.plan.cloths.len() + k.plan.debris.len() + k.plan.vfx.len();
+    assert_eq!((animation::film_frames(&p), p.timeline().cuts.len(), p.timeline().effects.len()), (300, 6, effects));
+    let mut worst = (0.0f32, [0.0f32; 3]);
+    let mut moved = 0;
+    let mut last = None;
+    for f in 0..300 {
+        let (far, camera, parts) = compare(&k, &p, f as f32 / 30.0);
+        assert!(parts > 200, "{parts}");
+        worst.0 = worst.0.max(far);
+        (0..3).for_each(|i| worst.1[i] = worst.1[i].max(camera[i]));
+        let hand = p.scene().find_by_name("RightHand").unwrap();
+        let at = animation::frame_at(&p, f as f32 / 30.0).first.scene().world(hand).w_axis;
+        moved += usize::from(last.replace(at) != Some(at));
+    }
+    println!("worst part {:e}, camera {:?}; the hand moved in {moved} frames", worst.0, worst.1);
+    assert!(worst.0 <= 1e-3 && worst.1[0] <= 1e-3 && worst.1[1] <= 1e-3 && worst.1[2] <= 0.01, "{worst:?}");
+    assert!(moved > 100, "{moved}");
+}
+
+#[test]
+fn c7_other_examples_move_like_the_original_too() {
+    for name in ["fruit_heroes", "fruit_wars2", "fruit_wars_ep01", "grape2_benchmark", "watermelon_hero"] {
+        let k = example(&format!("{name}.killer"));
+        let mut p = Project::new(name);
+        k.import_movie(&p).unwrap().command.apply(&mut p).unwrap();
+        let frames = animation::film_frames(&p);
+        for f in (0..frames).step_by(7) {
+            let (far, camera, _) = compare(&k, &p, f as f32 / 30.0);
+            assert!(
+                far <= 1e-3 && camera[0] <= 1e-3 && camera[1] <= 1e-3 && camera[2] <= 0.01,
+                "{name} {f}: {far} {camera:?}"
+            );
+        }
+        // Text, model and text again.
+        let text = studio_killer::to_killer(&p);
+        assert_eq!(killer_vm::run_killer_stage(&text).unwrap().to_killer(), text, "{name}");
+    }
+}
+
+#[test]
+fn c2_battle_movie_text_is_byte_stable() {
+    let mut p = Project::new("battle");
+    battle().import_movie(&p).unwrap().command.apply(&mut p).unwrap();
+    let text = studio_killer::to_killer(&p);
+    let stage = killer_vm::run_killer_stage(&text).unwrap();
+    assert_eq!(stage, studio_killer::describe(&p));
+    assert!(stage.to_killer() == text);
+    assert!(text.contains("shot \"Solar Blade!\" {\n  duration 1.6\n  camera "), "readable");
+}
+
+#[test]
+fn a_second_movie_goes_after_the_first() {
+    let k = example("fruit_wars2.killer");
+    let mut p = Project::new("two");
+    k.import_movie(&p).unwrap().command.apply(&mut p).unwrap();
+    let one = animation::film_seconds(&p);
+    let i = k.import_movie(&p).unwrap();
+    let (mut h, before) = (History::default(), p.clone());
+    h.run(&mut p, "Import", i.command).unwrap();
+    assert!((animation::film_seconds(&p) - 2.0 * one).abs() < 1e-3);
+    let look = |t: f32| {
+        let f = animation::frame_at(&p, t).first;
+        let camera = f.render_camera().unwrap().0;
+        (f.scene().world(camera).w_axis, *f.settings())
+    };
+    let (a, b) = (look(0.4), look(one + 0.4));
+    assert!((a.0 - b.0).length() < 1e-3 && a.1.background == b.1.background);
+    assert!(p.timeline().clips.values().any(|c| c.tracks.keys().any(|t| t.property == Property::Lens)));
+    h.undo(&mut p);
+    assert_eq!(p, before);
+}
+
+#[test]
+fn effects_of_the_battle_match_the_original_scene() {
+    let k = battle();
+    let mut p = Project::new("battle");
+    k.import_movie(&p).unwrap().command.apply(&mut p).unwrap();
+    for t in [1.0, 3.3, 6.5, 8.6] {
+        let want = k.scene_at(t);
+        let frame = studio_killer::film::frame_at(&p, t).first;
+        let mut c = (0, 0, 0);
+        want.root.children.iter().for_each(|n| count(n, &mut c));
+        assert_eq!(frame.visible_triangles(), c.2, "t = {t}");
+    }
 }

@@ -1,23 +1,22 @@
 //! Killer scenes (`.killer`), run by killer-vm.
 //!
-//! The scene is taken at one moment: characters are posed by their clips,
-//! capes and debris are simulated up to it, effects become meshes. Keyframes
-//! are not imported yet; the timeline (P3) will do that.
+//! [`KillerScene::import`] takes the scene at one moment: characters are posed
+//! by their clips, capes and debris are simulated up to it, effects become
+//! meshes. `import_movie` (module `movie`) brings the whole movie with its
+//! movement.
 
+use crate::movie::{add_lights, backdrop};
 use crate::{Builder, Import, ImportError, Result};
 use killer_core::animation::capture_rest;
 use killer_core::math::Vec3 as KVec3;
 use killer_core::physics::{debris_node, spawn_debris, Cloth, World};
-use killer_core::scene::{Color, Material as KMaterial, Node as KNode, Scene as KScene};
+use killer_core::scene::{Camera, Node as KNode, Scene as KScene};
 use killer_vm::stage::{StageDef, StageShape};
 use killer_vm::{color_named, MoviePlan};
 use std::collections::HashMap;
 use std::path::Path;
-use studio_core::glam::{Quat, Vec3};
-use studio_core::{
-    AssetId, Background, CameraData, Light, LightKind, Material, MeshData, MeshSource, NodeId, NodeKind, Project,
-    RenderSettings, Transform,
-};
+use studio_core::{AssetId, CameraData, MeshSource, NodeId, NodeKind, Project, RenderSettings, Transform};
+use studio_killer::film::{mesh_data, painted, placed, rgb, vec3};
 
 pub struct KillerScene {
     pub plan: MoviePlan,
@@ -39,6 +38,27 @@ impl KillerScene {
     /// The killer-core scene at time `t`. Follows the frame loop of the
     /// original command-line studio; depends only on the plan and `t`.
     pub fn scene_at(&self, t: f32) -> KScene {
+        let mut scene = self.posed_at(t);
+        if !self.plan.segments.is_empty() {
+            self.add_effects(&mut scene, t);
+        }
+        scene
+    }
+
+    /// Characters without the movie: what `build_scene` puts on the set.
+    pub(crate) fn cast_nodes(&self) -> Vec<KNode> {
+        let plan = &self.plan;
+        if !plan.characters.is_empty() {
+            plan.characters.iter().map(|c| c.node.clone()).collect()
+        } else if plan.hero == "watermelon" {
+            vec![killer_vm::content::watermelon_superhero()]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The scene without particles, debris and capes.
+    pub fn posed_at(&self, t: f32) -> KScene {
         let plan = &self.plan;
         let Some((index, local)) = plan.locate(t) else { return plan.build_scene() };
         let segment = &plan.segments[index];
@@ -66,8 +86,8 @@ impl KillerScene {
                 }
             }
         }
-        self.add_effects(&mut scene, t);
-        self.set_camera(&mut scene, index, t);
+        scene.root.children.retain(|n| !n.name.starts_with("VFX_"));
+        scene.camera = self.camera_at(index, t);
         scene
     }
 
@@ -77,7 +97,6 @@ impl KillerScene {
 
     fn add_effects(&self, scene: &mut KScene, t: f32) {
         let plan = &self.plan;
-        scene.root.children.retain(|n| !n.name.starts_with("VFX_"));
         for v in &plan.vfx {
             let local = t - v.start;
             if !(0.0..=v.duration).contains(&local) {
@@ -91,8 +110,7 @@ impl KillerScene {
         for c in &plan.cloths {
             let shape = &plan.cape;
             let anchor = self.hero_position(&c.hero) + shape.at;
-            let mut cloth =
-                Cloth::cape(anchor, shape.width, shape.height, shape.columns as usize, shape.rows as usize);
+            let mut cloth = Cloth::cape(anchor, shape.width, shape.height, shape.columns as usize, shape.rows as usize);
             cloth.wind = c.wind;
             cloth.simulate_to(t, |_| anchor);
             if let Some(cape) = scene.root.find_mut(&c.hero).and_then(|h| h.find_mut("Cape")) {
@@ -111,27 +129,35 @@ impl KillerScene {
         }
     }
 
-    fn set_camera(&self, scene: &mut KScene, index: usize, t: f32) {
+    /// Camera path or orbit, without hand-held wander and shakes.
+    pub(crate) fn camera_base(&self, index: usize, t: f32) -> Camera {
         let plan = &self.plan;
         let segment = &plan.segments[index];
         if let Some(camera) = plan.camera_path.as_ref().and_then(|p| p.sample(t)) {
-            scene.camera = camera;
-        } else {
-            let start: f32 = plan.segments[..index].iter().map(|s| s.seconds).sum();
-            let u = ((t - start) / segment.seconds.max(1e-3)).clamp(0.0, 1.0);
-            let eased = u * u * (3.0 - 2.0 * u);
-            let angle = segment.camera_from + (segment.camera_to - segment.camera_from) * eased;
-            scene.camera.target.x = segment.camera_target.0;
-            scene.camera.target.y = segment.camera_target.1;
-            scene.camera.orbit(angle, segment.camera_radius, 0.55);
-            scene.camera.set_lens(plan.lens_mm);
+            return camera;
         }
+        let start: f32 = plan.segments[..index].iter().map(|s| s.seconds).sum();
+        let u = ((t - start) / segment.seconds.max(1e-3)).clamp(0.0, 1.0);
+        let eased = u * u * (3.0 - 2.0 * u);
+        let angle = segment.camera_from + (segment.camera_to - segment.camera_from) * eased;
+        let mut camera = Camera::default();
+        camera.target.x = segment.camera_target.0;
+        camera.target.y = segment.camera_target.1;
+        camera.orbit(angle, segment.camera_radius, 0.55);
+        camera.set_lens(plan.lens_mm);
+        camera
+    }
+
+    pub(crate) fn camera_at(&self, index: usize, t: f32) -> Camera {
+        let plan = &self.plan;
+        let mut camera = self.camera_base(index, t);
         let mut offset = killer_core::camera::handheld_offset(t, plan.handheld.0, plan.handheld.1);
         for s in &plan.shakes {
             offset = offset + killer_core::camera::shake_offset(t, s.time, s.amplitude, s.seed);
         }
-        scene.camera.position = scene.camera.position + offset;
-        scene.camera.target = scene.camera.target + offset * 0.6;
+        camera.position = camera.position + offset;
+        camera.target = camera.target + offset * 0.6;
+        camera
     }
 
     /// Imports the scene at time `t` with its look (backdrop, ambient, probe).
@@ -152,32 +178,10 @@ impl KillerScene {
         let mut stack: Vec<_> = scene.root.children.iter().rev().map(|n| (n, root)).collect();
         while let Some((node, parent)) = stack.pop() {
             let kind = mesh_kind(b, node)?;
-            let t = &node.transform;
-            let r = t.rotation;
-            let transform = Transform {
-                translation: vec3(t.position),
-                rotation: Quat::from_xyzw(r.x, r.y, r.z, r.w),
-                scale: vec3(t.scale),
-            };
-            let id = b.node(parent, &node.name, kind, transform, node.visible);
+            let id = b.node(parent, &node.name, kind, placed(&node.transform), node.visible);
             stack.extend(node.children.iter().rev().map(|c| (c, id)));
         }
-        for (i, l) in scene.lights.iter().enumerate() {
-            let direction = vec3(l.direction);
-            // Directional lights have no place; put the node where it is easy to find.
-            let eye = l.position.map_or(-direction * 12.0, vec3);
-            let light = Light {
-                kind: if l.position.is_some() { LightKind::Point } else { LightKind::Directional },
-                color: rgb(l.color),
-                intensity: l.intensity,
-                radius: l.area_radius,
-                // The original renderer treats light 1 as fill and shadows light 0 only.
-                specular: i != 1,
-                casts_shadow: i == 0,
-            };
-            let name = ["Key light", "Fill light", "Rim light"].get(i).copied().unwrap_or("Light");
-            b.node(root, name, NodeKind::Light(light), Transform::looking_at(eye, eye + direction), true);
-        }
+        add_lights(b, root, &scene);
         let c = &scene.camera;
         let camera = b.node(
             root,
@@ -186,13 +190,16 @@ impl KillerScene {
             Transform::looking_at(vec3(c.position), vec3(c.target)),
             true,
         );
+        b.skip(format!(
+            "movement over time: {} play segments are imported as the pose at one moment",
+            self.plan.segments.len()
+        ));
+        if let Some(path) = &self.plan.camera_path {
+            b.skip(format!("camera path ({} keys): only the camera at that moment", path.keys.len()));
+        }
         self.list_skipped(b);
         Ok(RenderSettings {
-            background: if scene.studio_backdrop {
-                Background::Radial { center: rgb(scene.backdrop_center), edge: rgb(scene.backdrop_edge) }
-            } else {
-                Background::Vertical { top: rgb(scene.sky_top), bottom: rgb(scene.sky_bottom) }
-            },
+            background: backdrop(&scene),
             ambient: scene.ambient,
             env_top: rgb(scene.env_top),
             env_horizon: rgb(scene.env_horizon),
@@ -204,30 +211,15 @@ impl KillerScene {
         })
     }
 
-    fn list_skipped(&self, b: &mut Builder) {
+    pub(crate) fn list_skipped(&self, b: &mut Builder) {
         let p = &self.plan;
-        b.skip(format!(
-            "movement over time: {} play segments are imported as the pose at one moment",
-            p.segments.len()
-        ));
-        if let Some(path) = &p.camera_path {
-            b.skip(format!("camera path ({} keys): only the camera at that moment", path.keys.len()));
-        }
-        if !p.characters.is_empty() {
-            let clips: usize = p.characters.iter().map(|c| c.clips.len()).sum();
-            b.skip(format!("{} rigs and {clips} animation clips as editable data", p.characters.len()));
-        }
-        if !p.vfx.is_empty() || !p.debris.is_empty() || !p.cloths.is_empty() {
-            b.skip(format!(
-                "live simulation: {} effects, {} debris bursts, {} capes become fixed meshes when active",
-                p.vfx.len(),
-                p.debris.len(),
-                p.cloths.len()
-            ));
+        let rigs = p.characters.iter().filter(|c| !c.rig.bindings.is_empty()).count();
+        if rigs > 0 {
+            b.skip(format!("skin weights of {rigs} characters: parts move with their bones as solid pieces"));
         }
         let captions = p.segments.iter().filter(|s| s.caption.is_some()).count();
         if captions > 0 {
-            b.skip(format!("{captions} captions"));
+            b.skip(format!("{captions} captions as titles in the picture"));
         }
         let c = &p.composite;
         if [c.bloom, c.glare, c.fog, c.grain, c.temperature].iter().any(|v| *v != 0.0) || c.saturation != 1.0 {
@@ -243,7 +235,12 @@ impl KillerScene {
 }
 
 /// Adds what the script placed with stage calls (`studio.object`, `light`, ...).
-fn add_stage(b: &mut Builder, stage: &StageDef, project: &Project, base: RenderSettings) -> Result<RenderSettings> {
+pub(crate) fn add_stage(
+    b: &mut Builder,
+    stage: &StageDef,
+    project: &Project,
+    base: RenderSettings,
+) -> Result<RenderSettings> {
     let fail = |e: studio_killer::Error| ImportError::Parse(e.0);
     // Script ids to project ids.
     let mut assets: HashMap<AssetId, AssetId> = HashMap::new();
@@ -278,41 +275,9 @@ fn add_stage(b: &mut Builder, stage: &StageDef, project: &Project, base: RenderS
     Ok(settings)
 }
 
-fn mesh_kind(b: &mut Builder, node: &KNode) -> Result<NodeKind> {
+pub(crate) fn mesh_kind(b: &mut Builder, node: &KNode) -> Result<NodeKind> {
     let (Some(mesh), Some(material)) = (&node.mesh, &node.material) else { return Ok(NodeKind::Group) };
-    let data = MeshData {
-        positions: mesh.positions.iter().map(|v| [v.x, v.y, v.z]).collect(),
-        normals: mesh.normals.iter().map(|v| [v.x, v.y, v.z]).collect(),
-        uvs: (0..mesh.positions.len()).map(|i| mesh.uv(i)).collect(),
-        indices: mesh.indices.iter().flatten().copied().collect(),
-    };
+    let data = mesh_data(mesh);
     data.validate().map_err(|e| ImportError::Parse(format!("mesh {:?}: {e}", node.name)))?;
-    Ok(NodeKind::Mesh { mesh: b.mesh(&node.name, data)?, material: b.material(convert(&node.name, material)) })
-}
-
-fn convert(name: &str, m: &KMaterial) -> Material {
-    Material {
-        name: name.into(),
-        color: rgb(m.color),
-        emissive: rgb(m.emissive),
-        roughness: m.roughness,
-        metallic: m.metallic,
-        specular: m.specular,
-        clearcoat: m.clearcoat,
-        subsurface: m.subsurface,
-        ao: m.ao,
-        normal_strength: m.normal_strength,
-        height: m.height,
-        variation: m.variation,
-        noise_scale: m.noise_scale,
-        seed: m.seed,
-    }
-}
-
-fn vec3(v: KVec3) -> Vec3 {
-    Vec3::new(v.x, v.y, v.z)
-}
-
-fn rgb(c: Color) -> [f32; 3] {
-    [c.r, c.g, c.b]
+    Ok(NodeKind::Mesh { mesh: b.mesh(&node.name, data)?, material: b.material(painted(&node.name, material)) })
 }

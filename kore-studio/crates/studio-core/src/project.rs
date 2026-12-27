@@ -1,6 +1,6 @@
 //! Project model: scene + assets + render settings.
 
-use crate::{Aabb, AssetId, CameraData, CoreError, Material, MeshAsset, NodeId, NodeKind, Result, Scene};
+use crate::{Aabb, AssetId, CameraData, CoreError, Material, MeshAsset, Node, NodeId, NodeKind, Result, Scene};
 use killer_core::timeline::{Backdrop, EffectKind, Target, Timeline, TrackId};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -231,6 +231,31 @@ impl Project {
         self.scene
             .iter()
             .any(|(_, n)| matches!(n.kind, NodeKind::Mesh { mesh, material } if mesh == id || material == id))
+    }
+
+    /// Adds a mesh to a copy made for one picture, without undo and checks.
+    pub fn show_mesh(&mut self, mesh: Arc<MeshAsset>) -> AssetId {
+        let id = self.next_asset_id();
+        self.meshes.insert(id, mesh);
+        id
+    }
+
+    /// See [`Project::show_mesh`].
+    pub fn show_material(&mut self, m: Material) -> AssetId {
+        let id = self.next_asset_id();
+        self.materials.insert(id, m);
+        id
+    }
+
+    /// Adds a node at the end of its parent. See [`Project::show_mesh`].
+    pub fn show_node(&mut self, parent: Option<NodeId>, mut node: Node) -> NodeId {
+        let id = self.scene.next_id();
+        node.parent = parent.filter(|p| self.scene.contains(*p));
+        if let Ok(siblings) = self.scene.siblings_mut(node.parent) {
+            siblings.push(id);
+        }
+        self.scene.nodes.insert(id, node);
+        id
     }
 
     /// Triangles of all visible mesh nodes.

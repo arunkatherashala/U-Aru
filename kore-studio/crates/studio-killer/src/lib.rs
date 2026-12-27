@@ -4,6 +4,8 @@
 //! working copy in memory. [`describe`] writes a project as a Killer stage and
 //! [`build`] makes a project from one.
 
+pub mod film;
+
 use killer_vm::stage::{
     StageDef, StageKind, StageLight, StageMaterial, StageMesh, StageNode, StagePicture, StageShape, StageWorldLight,
 };
@@ -14,9 +16,6 @@ use studio_core::{
     AssetId, CameraData, Light, LightKind, Material, MeshAsset, MeshData, MeshSource, Node, NodeId, NodeKind,
     Primitive, Project, RenderSettings, Scene, Transform,
 };
-
-/// The scene of a new project.
-pub const STARTER: &str = include_str!("../../../killer/studio/starter.killer");
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Error(pub String);
@@ -37,8 +36,11 @@ impl From<studio_core::CoreError> for Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// A new project, from `killer/studio/starter.killer`.
 pub fn starter_project(name: &str) -> Result<Project> {
-    let mut stage = killer_vm::run_killer_stage(STARTER).map_err(|e| Error(format!("starter.killer: {}", e.0)))?;
+    let fail = |e: killer_vm::ScriptError| Error(format!("starter.killer: {}", e.0));
+    let text = killer_vm::content::text("studio/starter.killer").map_err(fail)?;
+    let mut stage = killer_vm::run_killer_stage(&text).map_err(fail)?;
     stage.title = Some(name.into());
     build(&stage, BTreeMap::new())
 }

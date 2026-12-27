@@ -5,6 +5,7 @@
 
 mod gltf_file;
 pub mod killer;
+mod movie;
 mod obj_file;
 
 use std::collections::HashMap;
@@ -50,6 +51,11 @@ pub struct Report {
     /// Distinct meshes and materials stored.
     pub meshes: usize,
     pub materials: usize,
+    /// Movement on the timeline.
+    pub shots: usize,
+    pub clips: usize,
+    pub tracks: usize,
+    pub keys: usize,
     /// Content of the file that the studio cannot hold yet.
     pub skipped: Vec<String>,
 }
@@ -61,6 +67,10 @@ impl std::fmt::Display for Report {
             "{} nodes ({} with meshes, {} lights, {} cameras), {} triangles, {} meshes and {} materials stored",
             self.nodes, self.mesh_nodes, self.lights, self.cameras, self.triangles, self.meshes, self.materials
         )?;
+        if self.shots > 0 {
+            let (shots, clips) = (self.shots, self.clips);
+            write!(f, "; {shots} shots, {clips} clips, {} tracks and {} keys", self.tracks, self.keys)?;
+        }
         for s in &self.skipped {
             write!(f, "\nnot imported: {s}")?;
         }
@@ -83,7 +93,7 @@ pub fn import_file(project: &Project, path: &Path) -> Result<Import> {
     match ext.as_str() {
         "obj" => obj_file::import(project, path),
         "gltf" | "glb" => gltf_file::import(project, path),
-        "killer" => killer::KillerScene::open(path)?.import(project, 0.0),
+        "killer" => killer::KillerScene::open(path)?.import_movie(project),
         _ => Err(ImportError::UnknownType(path.to_path_buf())),
     }
 }
@@ -101,6 +111,8 @@ struct Builder {
     meshes: HashMap<Vec<u32>, AssetId>,
     materials: HashMap<Vec<u32>, AssetId>,
     report: Report,
+    /// Commands that need the new nodes.
+    after: Vec<Command>,
 }
 
 impl Builder {
@@ -118,6 +130,7 @@ impl Builder {
             meshes: HashMap::new(),
             materials: HashMap::new(),
             report: Report::default(),
+            after: Vec::new(),
         }
     }
 
@@ -187,8 +200,13 @@ impl Builder {
             NodeKind::Camera(_) => self.report.cameras += 1,
             NodeKind::Group => {}
         }
-        let mut n = Node::new(name, kind).with_transform(transform);
-        n.visible = visible;
+        // Such a part was never drawn; keep it, hidden, so that the tree stays complete.
+        let placed = transform.is_finite();
+        if !placed {
+            self.skip(format!("place of part {name:?}: the script gives no usable number (hidden)"));
+        }
+        let mut n = Node::new(name, kind).with_transform(if placed { transform } else { Transform::default() });
+        n.visible = visible && placed;
         n.parent = Some(parent);
         self.index.insert(id, self.nodes.len());
         self.nodes.push((id, n));
@@ -211,6 +229,7 @@ impl Builder {
             index: self.root_position,
             tree: Subtree { root: self.root, nodes: self.nodes },
         });
+        self.commands.append(&mut self.after);
         self.commands.extend(settings.map(Command::SetSettings));
         Import { command: Command::Batch(self.commands), root: self.root, report: self.report }
     }
