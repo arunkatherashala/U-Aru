@@ -184,7 +184,7 @@ const CAMERA: (f32, f32) = (37.8, 0.1);
 /// Arguments of one call; every argument must be used.
 pub(crate) struct Args<'a> {
     method: &'a str,
-    positional: std::slice::Iter<'a, Value>,
+    pub(crate) positional: std::slice::Iter<'a, Value>,
     named: Vec<(&'a str, &'a Value)>,
     asked: Vec<&'static str>,
 }
@@ -223,7 +223,7 @@ impl<'a> Args<'a> {
         Some(self.named.remove(i).1)
     }
 
-    fn text(&mut self, name: &'static str) -> Result<Option<&'a str>> {
+    pub(crate) fn text(&mut self, name: &'static str) -> Result<Option<&'a str>> {
         match self.get(name) {
             None => Ok(None),
             Some(Value::Str(s)) => Ok(Some(s)),
@@ -264,7 +264,7 @@ impl<'a> Args<'a> {
         }
     }
 
-    fn count(&mut self, name: &'static str, default: u32) -> Result<u32> {
+    pub(crate) fn count(&mut self, name: &'static str, default: u32) -> Result<u32> {
         match self.get(name) {
             None => Ok(default),
             Some(Value::Num(n)) if n.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(n) => Ok(*n as u32),
@@ -272,7 +272,7 @@ impl<'a> Args<'a> {
         }
     }
 
-    fn vector<const N: usize>(&mut self, name: &'static str) -> Result<Option<[f32; N]>> {
+    pub(crate) fn vector<const N: usize>(&mut self, name: &'static str) -> Result<Option<[f32; N]>> {
         let Some(v) = self.get(name) else { return Ok(None) };
         self.as_vector(name, v).map(Some)
     }
@@ -294,7 +294,7 @@ impl<'a> Args<'a> {
     }
 
     /// `[r, g, b]` or a colour name.
-    fn color(&mut self, name: &'static str, default: [f32; 3]) -> Result<[f32; 3]> {
+    pub(crate) fn color(&mut self, name: &'static str, default: [f32; 3]) -> Result<[f32; 3]> {
         match self.get(name) {
             None => Ok(default),
             Some(Value::Str(s)) => {
@@ -412,7 +412,7 @@ impl Builder {
         let (particles, debris, cape) = (a.text("particles")?, a.get("debris"), a.vector::<2>("cape")?);
         let kind = match (particles, debris, cape) {
             (Some(p), None, None) => {
-                killer_core::vfx::Emitter::preset(p).map_err(ScriptError)?;
+                crate::content::emitter(p)?;
                 EffectKind::Particles { preset: p.into() }
             }
             (None, Some(Value::Num(n)), None) => EffectKind::Debris {

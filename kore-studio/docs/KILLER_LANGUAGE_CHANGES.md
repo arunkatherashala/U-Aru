@@ -59,3 +59,24 @@ full plan and scene with digests recorded from the unmodified crates.
 - **Why:** needed to describe character bodies in Killer.
 - **Tests:** `if_else_and_comparisons`.
 - **Compatibility:** these characters were errors before. Variables named `if`, `or`, `and` can still be assigned.
+
+## 6. Shapes, surfaces, parts and content files
+
+- **What:** `Scene()` starts a set (`sky`, `world_light`, `backdrop`, `light`, `part`); `hero.node("Head")` finds a part
+  and `.part("Name", shape, surface, at =, euler =, scale =)` adds one below it. Shapes: `sphere`, `ball`, `box`,
+  `cone`, `capsule`, `torus`, `cylinder`, `disc`. Surfaces: `matte`, `shiny`, `glowing`, `surface("preset", colour)`,
+  each with named changes; `shade(colour, factor)`. Clip rows: `hero.keys`, `shifts`, `turns`, `grows`, `ik_walk`.
+  `studio.handheld`, `studio.cape_shape`, `studio.effect_preset`, `effect_ring`, `effect_beam`, `effect_bolt`.
+  `list[number]` reads a list. Modules `killer-vm/src/parts.rs` and `content.rs`.
+- **Why:** Killer-first rule. The castle, forest and hero stages, the character body with its crowns and weapons, both
+  clip libraries, the effect presets, the cape and the hand-held camera were Rust; now they are files in
+  `killer/sets`, `killer/bodies`, `killer/animations` and `killer/studio`, read when the program runs
+  (`KORE_STUDIO_KILLER`, then a `killer` folder next to the program, then the source folder, then a built-in copy).
+  A new set, body, crown or weapon is a new file.
+- **Tests:** `tests/content.rs`: 67 digests, recorded from the Rust code before the move, are unchanged.
+  `tests/moved_content.rs`: the 13 killer-core tests of that content, same names and assertions.
+- **Compatibility:** all names keep their meaning; an unknown environment is still the forest. Content files
+  calculate with 32-bit numbers so that formulas give the same bits as before; other scripts still use 64-bit ones.
+- **Removed from killer-core:** `clip_library`, `find_clip`, `standard_clips`, `standard_rig`, `build_character`,
+  `watermelon_superhero`, `Scene::studio`, `magic_forest`, `dark_castle`, `Emitter::preset` (now in
+  `killer_vm::content`). `build_vfx_node` takes an emitter instead of a name.

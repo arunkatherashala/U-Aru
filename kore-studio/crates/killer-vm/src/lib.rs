@@ -14,22 +14,25 @@
 //! `hero.*`) and produces the same `MoviePlan` — scripts do not change.
 
 pub mod content;
+mod parts;
 pub mod stage;
 pub mod timeline;
 
 use std::collections::HashMap;
 use std::fmt;
 
-use killer_core::animation::{find_clip, Clip, Key, Track};
+use content::{find_clip, watermelon_superhero};
+use killer_core::animation::{Clip, Key, Track};
 use killer_core::math::{Quat, Vec3};
 use killer_core::animation::{AnimState, StateMachine};
 use killer_core::facial::FacialController;
 use killer_core::rig::{ik_pose, Rig};
-use killer_core::framework::{build_character, standard_clips, CharacterConfig};
+use killer_core::framework::CharacterConfig;
 use killer_core::scene::{Color, Material, Mesh, Node, Scene};
-use killer_core::vfx::build_vfx_node;
+use killer_core::vfx::Emitter;
 use killer_core::camera::{CameraKey, CameraPath};
-use killer_core::watermelon_superhero;
+pub use content::backdrop_scene;
+pub use parts::PartRef;
 
 // ---------------------------------------------------------------- plan
 
@@ -117,6 +120,20 @@ pub struct MoviePlan {
     pub aperture: f32,
     /// Nodes, lights and cameras placed one by one (see [`stage`]).
     pub stage: stage::StageDef,
+    /// Hand-held camera wander: amount and seed (studio.handheld).
+    pub handheld: (f32, u64),
+    /// Measures of simulated capes (studio.cape_shape).
+    pub cape: CapeShape,
+}
+
+/// A hanging cape; `at` is its top centre, seen from the character.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CapeShape {
+    pub width: f32,
+    pub height: f32,
+    pub columns: u32,
+    pub rows: u32,
+    pub at: Vec3,
 }
 
 /// Destruction debris burst on the timeline (physics engine).
@@ -197,6 +214,8 @@ impl Default for MoviePlan {
             lens_mm: 35.0,
             aperture: 0.35,
             stage: stage::StageDef::default(),
+            handheld: (0.0, 0),
+            cape: CapeShape::default(),
         }
     }
 }
@@ -233,7 +252,7 @@ impl MoviePlan {
                 }
                 None => vfx.origin,
             };
-            if let Ok(node) = build_vfx_node(&vfx.preset, vfx.seed,
+            if let Ok(node) = content::effect_node(&vfx.preset, vfx.seed,
                                              vfx.duration * 0.62, origin) {
                 scene.root.children.push(node);
             }
@@ -427,6 +446,8 @@ enum Expr {
     Binary { op: String, left: Box<Expr>, right: Box<Expr> },
     Neg(Box<Expr>),
     List(Vec<Expr>),
+    /// `list[number]`, counted from 0.
+    Index(Box<Expr>, Box<Expr>),
     /// `name = value` inside the parentheses of a call.
     Named { name: String, value: Box<Expr> },
 }
@@ -725,6 +746,13 @@ impl Parser {
                     };
                     expr = Expr::Member { object: Box::new(expr), name };
                 }
+                // Only on the same line: the next one may start with a list.
+                Some(Token::LBracket) if self.line_at(self.pos) == self.line_at(self.pos - 1) => {
+                    self.next();
+                    let index = self.parse_expr()?;
+                    self.expect(&Token::RBracket)?;
+                    expr = Expr::Index(Box::new(expr), Box::new(index));
+                }
                 Some(Token::LParen) => {
                     self.next();
                     let mut args = Vec::new();
@@ -795,6 +823,10 @@ pub enum Value {
     List(Vec<Value>),
     /// A named argument of a call: `size = 2`.
     Named(String, Box<Value>),
+    /// Shape, surface and placed part of a set or character (see `parts`).
+    Mesh(std::sync::Arc<Mesh>),
+    Material(Box<Material>),
+    Part(PartRef),
     None,
 }
 
@@ -926,31 +958,6 @@ fn mesh_named_lod(shape: &str, size: f32, lod: u32) -> Mesh {
     }
 }
 
-/// Reference-style studio backdrops (the owner's hero images: clean radial
-/// gradient in the hero's signature color).
-pub fn backdrop_scene(name: &str) -> Scene {
-    match name {
-        "purple" => Scene::studio(
-            Color::rgb(0.72, 0.38, 1.0), Color::rgb(0.34, 0.06, 0.68), Color::rgb(0.44, 0.14, 0.80)),
-        "green" => Scene::studio(
-            Color::rgb(0.55, 0.98, 0.35), Color::rgb(0.10, 0.62, 0.12), Color::rgb(0.22, 0.78, 0.20)),
-        "yellow" => Scene::studio(
-            Color::rgb(1.0, 0.82, 0.25), Color::rgb(0.96, 0.55, 0.04), Color::rgb(0.98, 0.66, 0.10)),
-        "red" => Scene::studio(
-            Color::rgb(1.0, 0.42, 0.38), Color::rgb(0.78, 0.05, 0.10), Color::rgb(0.88, 0.16, 0.18)),
-        "team" => Scene::studio(
-            Color::rgb(0.42, 0.30, 0.95), Color::rgb(0.10, 0.06, 0.42), Color::rgb(0.20, 0.14, 0.58)),
-        // FRUIT WARS: solar red-gold vs void magenta-dark, and the
-        // dark castle battlefield environment.
-        "apple_king" => Scene::studio(
-            Color::rgb(1.0, 0.52, 0.28), Color::rgb(0.55, 0.04, 0.14), Color::rgb(0.72, 0.12, 0.16)),
-        "dark_king" => Scene::studio(
-            Color::rgb(0.55, 0.18, 0.72), Color::rgb(0.10, 0.02, 0.24), Color::rgb(0.24, 0.06, 0.40)),
-        "dark_castle" => Scene::dark_castle(),
-        _ => Scene::magic_forest(),
-    }
-}
-
 struct PlanBuilder {
     plan: MoviePlan,
     stage: stage::Builder,
@@ -959,6 +966,12 @@ struct PlanBuilder {
     camera_radius: f32,
     camera_target: (f32, f32),
     background: String,
+    /// Set made with `Scene()`.
+    scene: Option<Scene>,
+    own_lights: bool,
+    presets: Vec<Emitter>,
+    /// Running a file of [`content`].
+    is_content: bool,
 }
 
 fn hero_name(object: &str) -> String {
@@ -975,12 +988,14 @@ impl StudioApi for PlanBuilder {
             }
             ("studio", "environment") => {
                 self.plan.environment = args.first().ok_or_else(|| ScriptError("environment(name)".into()))?.as_str()?;
+                content::check_set(&self.plan.environment)?;
                 self.background = self.plan.environment.clone();
                 Ok(Value::None)
             }
             ("studio", "background") => {
                 // background("purple") — studio gradient for next shots.
                 self.background = args.first().ok_or_else(|| ScriptError("background(name)".into()))?.as_str()?;
+                content::check_set(&self.background)?;
                 Ok(Value::None)
             }
             ("studio", "hero_poster") => {
@@ -1547,7 +1562,7 @@ impl StudioApi for PlanBuilder {
             ("studio", "vfx") => {
                 // studio.vfx("void_portal", x, y, z, seed, start, duration)
                 let preset = args.first().ok_or_else(|| ScriptError("vfx(preset,x,y,z,seed,start,duration)".into()))?.as_str()?;
-                killer_core::vfx::Emitter::preset(&preset).map_err(ScriptError)?;
+                content::emitter(&preset)?;
                 let n = |i: usize, d: f32| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
                 self.plan.vfx.push(VfxDef { preset, hero: None,
                     origin: Vec3::new(n(1,0.0)?, n(2,1.5)?, n(3,0.0)?),
@@ -1584,6 +1599,9 @@ impl StudioApi for PlanBuilder {
                     other => return Err(ScriptError(format!("unknown config key '{other}'"))),
                 }
                 cfg.validate().map_err(ScriptError)?;
+                if ["body", "crown", "weapon"].contains(&key.as_str()) {
+                    parts::check_choice(&key, &args[1].as_str()?)?;
+                }
                 Ok(Value::None)
             }
             (obj, "build") if obj.starts_with("hero:") => {
@@ -1595,12 +1613,12 @@ impl StudioApi for PlanBuilder {
                     .map(|c| c.node.transform.position).unwrap_or(Vec3::ZERO);
                 let cfg = self.plan.character(&cname)
                     .ok_or_else(|| ScriptError("no character".into()))?.config.clone();
-                let (mut node, rig) = build_character(&cfg).map_err(ScriptError)?;
+                let (mut node, rig) = content::character(&cfg)?;
                 node.transform.position = pos;
                 let c = self.plan.character_mut(&cname).unwrap();
                 c.node = node;
                 c.rig = rig;
-                for (name, clip) in standard_clips() { c.clips.insert(name, clip); }
+                for (name, clip) in content::standard_clips()? { c.clips.insert(name.clone(), clip.clone()); }
                 Ok(Value::None)
             }
             (obj, "framework_walk") if obj.starts_with("hero:") => {
@@ -1608,7 +1626,7 @@ impl StudioApi for PlanBuilder {
                 // IK foot-plant clips (Grape migration, no identity change).
                 let cname = hero_name(obj);
                 let c = self.plan.character_mut(&cname).ok_or_else(|| ScriptError("no character".into()))?;
-                let std_clips = standard_clips();
+                let std_clips = content::standard_clips()?;
                 for name in ["walk", "run", "attack", "defend"] {
                     if let Some(clip) = std_clips.get(name) {
                         c.clips.insert(name.into(), clip.clone());
@@ -1619,7 +1637,7 @@ impl StudioApi for PlanBuilder {
             (obj, "vfx") if obj.starts_with("hero:") => {
                 // hero.vfx("solar_sword", seed, start, duration [, x,y,z])
                 let preset = args.first().ok_or_else(|| ScriptError("vfx(preset,seed,start,duration)".into()))?.as_str()?;
-                killer_core::vfx::Emitter::preset(&preset).map_err(ScriptError)?;
+                content::emitter(&preset)?;
                 let n = |i: usize, d: f32| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
                 self.plan.vfx.push(VfxDef { preset, hero: Some(hero_name(obj)),
                     origin: Vec3::new(n(4,0.9)?, n(5,2.2)?, n(6,0.45)?),
@@ -1628,11 +1646,14 @@ impl StudioApi for PlanBuilder {
             }
             (obj, "cape") if obj.starts_with("hero:") => Ok(Value::None),
             ("studio", m) if stage::METHODS.contains(&m) => self.stage.call(m, args),
+            ("studio", m) if parts::STUDIO.contains(&m) => parts::studio_call(self, m, args),
+            ("scene", m) => parts::scene_call(self, m, args),
+            (obj, m) if obj.starts_with("hero:") && parts::HERO.contains(&m) => parts::hero_call(self, obj, m, args),
             (obj, m) => {
                 let hint = if obj == "studio" {
-                    suggest(m, STUDIO_METHODS.iter().chain(stage::METHODS).copied())
+                    suggest(m, STUDIO_METHODS.iter().chain(stage::METHODS).chain(&parts::STUDIO).copied())
                 } else {
-                    suggest(m, HERO_METHODS.iter().copied())
+                    suggest(m, HERO_METHODS.iter().chain(&parts::HERO).copied())
                 };
                 Err(ScriptError(format!("unknown Studio call {obj}.{m}(){hint}")))
             }
@@ -1734,6 +1755,10 @@ impl Interpreter {
             }
         }
     }
+    /// Content files calculate with 32-bit numbers.
+    fn num(&self, n: f64) -> Value {
+        Value::Num(if self.api.is_content { f64::from(n as f32) } else { n })
+    }
     fn truth(&mut self, e: &Expr) -> Result<bool> {
         match self.expr(e)? {
             Value::Num(n) => Ok(n != 0.0),
@@ -1743,7 +1768,7 @@ impl Interpreter {
     fn expr(&mut self, expr: &Expr) -> Result<Value> {
         match expr {
             Expr::Str(s) => Ok(Value::Str(s.clone())),
-            Expr::Num(n) => Ok(Value::Num(*n)),
+            Expr::Num(n) => Ok(self.num(*n)),
             Expr::Var(name) => {
                 if name == "studio" {
                     return Ok(Value::Object("studio".into()));
@@ -1764,6 +1789,13 @@ impl Interpreter {
                     })
             }
             Expr::List(items) => Ok(Value::List(items.iter().map(|e| self.expr(e)).collect::<Result<_>>()?)),
+            Expr::Index(list, index) => match (self.expr(list)?, self.expr(index)?) {
+                (Value::List(items), Value::Num(n)) => {
+                    let item = if n >= 0.0 && n.fract() == 0.0 { items.get(n as usize) } else { None };
+                    item.cloned().ok_or_else(|| ScriptError(format!("there is no item {n} in a list of {}", items.len())))
+                }
+                (l, i) => Err(ScriptError(format!("expected list[number], got {l:?}[{i:?}]"))),
+            },
             Expr::Named { name, value } => Ok(Value::Named(name.clone(), Box::new(self.expr(value)?))),
             Expr::Member { .. } => Err(ScriptError("member access must be a call, e.g. studio.play(...)".into())),
             Expr::Neg(inner) => match self.expr(inner)? {
@@ -1790,11 +1822,11 @@ impl Interpreter {
                     ("+", Value::Str(a), Value::Str(b)) => Ok(Value::Str(a + &b)),
                     ("+", Value::Str(a), Value::Num(b)) => Ok(Value::Str(format!("{a}{}", fmt_num(b)))),
                     ("+", Value::Num(a), Value::Str(b)) => Ok(Value::Str(format!("{}{b}", fmt_num(a)))),
-                    ("+", Value::Num(a), Value::Num(b)) => Ok(Value::Num(a + b)),
-                    ("-", Value::Num(a), Value::Num(b)) => Ok(Value::Num(a - b)),
-                    ("*", Value::Num(a), Value::Num(b)) => Ok(Value::Num(a * b)),
-                    ("/", Value::Num(a), Value::Num(b)) => Ok(Value::Num(a / b)),
-                    ("%", Value::Num(a), Value::Num(b)) => Ok(Value::Num(a % b)),
+                    ("+", Value::Num(a), Value::Num(b)) => Ok(self.num(a + b)),
+                    ("-", Value::Num(a), Value::Num(b)) => Ok(self.num(a - b)),
+                    ("*", Value::Num(a), Value::Num(b)) => Ok(self.num(a * b)),
+                    ("/", Value::Num(a), Value::Num(b)) => Ok(self.num(a / b)),
+                    ("%", Value::Num(a), Value::Num(b)) => Ok(self.num(a % b)),
                     (op, l, r) => Err(ScriptError(format!("bad operands for '{op}': {l:?} and {r:?}"))),
                 }
             }
@@ -1820,22 +1852,30 @@ impl Interpreter {
                     Expr::Var(name) if ["sin", "cos", "abs", "sqrt"].contains(&name.as_str()) => {
                         let x = arg_values.first().ok_or_else(|| ScriptError(format!("{name}(x)")))?.as_f32()? as f64;
                         let y = match name.as_str() {
+                            "sin" if self.api.is_content => (x as f32).sin().into(),
+                            "cos" if self.api.is_content => (x as f32).cos().into(),
                             "sin" => x.sin(),
                             "cos" => x.cos(),
                             "abs" => x.abs(),
                             _ => x.sqrt(),
                         };
-                        Ok(Value::Num(y))
+                        Ok(self.num(y))
+                    }
+                    Expr::Var(name) if parts::FUNCTIONS.contains(&name.as_str()) => {
+                        parts::call(&mut self.api, name, &arg_values)
                     }
                     Expr::Var(name) if name == "include" => {
-                        if !self.may_include {
+                        if !self.may_include && !self.api.is_content {
                             return Err(ScriptError("include is not allowed here".into()));
                         }
                         // include("killer/characters/watermelon_hero.killer")
                         let rel = arg_values.first().ok_or_else(|| ScriptError("include(path)".into()))?.as_str()?;
                         let path = self.base_dir.join(&rel);
-                        let source = std::fs::read_to_string(&path)
-                            .map_err(|e| ScriptError(format!("include {rel}: {e}")))?;
+                        let source = if self.api.is_content {
+                            content::text(&rel)?
+                        } else {
+                            std::fs::read_to_string(&path).map_err(|e| ScriptError(format!("include {rel}: {e}")))?
+                        };
                         let program = Parser::new(&source).and_then(|mut p| p.parse_program()).map_err(|e| {
                             self.located = true;
                             ScriptError(format!("{rel}, {}", e.0))
@@ -1855,6 +1895,7 @@ impl Interpreter {
                         let obj = self.expr(object)?;
                         match obj {
                             Value::Object(kind) => self.api.call(&kind, name, &arg_values),
+                            Value::Part(p) if name == "part" => parts::add_part(&mut self.api, &p, &arg_values),
                             other => Err(ScriptError(format!("cannot call method on {other:?}"))),
                         }
                     }
@@ -1890,19 +1931,47 @@ pub fn run_killer_stage(source: &str) -> Result<stage::StageDef> {
 }
 
 fn run_plan(source: &str, base_dir: Option<&std::path::Path>) -> Result<MoviePlan> {
-    let program = Parser::new(source)?.parse_program()?;
+    if base_dir.is_some() {
+        content::check()?;
+    }
+    let mut api = interpret(source, "", base_dir, false, HashMap::new())?;
+    api.plan.stage = api.stage.stage;
+    Ok(api.plan)
+}
+
+/// `file` is the name used in error messages; empty for the main script.
+fn interpret(
+    source: &str,
+    file: &str,
+    base_dir: Option<&std::path::Path>,
+    is_content: bool,
+    vars: HashMap<String, Value>,
+) -> Result<PlanBuilder> {
+    let named = |e: ScriptError| if file.is_empty() { e } else { ScriptError(format!("{file}, {}", e.0)) };
+    let program = Parser::new(source).and_then(|mut p| p.parse_program()).map_err(named)?;
+    let plan = if base_dir.is_some() { content::film()? } else { MoviePlan::default() };
     let mut interp = Interpreter {
-        vars: HashMap::new(),
-        api: PlanBuilder { plan: MoviePlan::default(), stage: Default::default(), lod: 2, camera_angle: 0.0, camera_radius: 7.5, camera_target: (0.0, 1.6), background: "magic_forest".into() },
+        vars,
+        api: PlanBuilder {
+            plan,
+            stage: Default::default(),
+            lod: 2,
+            camera_angle: 0.0,
+            camera_radius: 7.5,
+            camera_target: (0.0, 1.6),
+            background: "magic_forest".into(),
+            scene: None,
+            own_lights: false,
+            presets: Vec::new(),
+            is_content,
+        },
         base_dir: base_dir.map(|d| d.to_path_buf()).unwrap_or_default(),
         may_include: base_dir.is_some(),
-        file: String::new(),
+        file: file.into(),
         located: false,
     };
     interp.run(&program)?;
-    let mut plan = interp.api.plan;
-    plan.stage = interp.api.stage.stage;
-    Ok(plan)
+    Ok(interp.api)
 }
 
 #[cfg(test)]

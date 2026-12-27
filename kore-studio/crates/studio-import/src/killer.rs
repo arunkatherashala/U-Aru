@@ -84,14 +84,15 @@ impl KillerScene {
                 continue;
             }
             let origin = v.hero.as_ref().map_or(KVec3::ZERO, |h| self.hero_position(h)) + v.origin;
-            if let Ok(node) = killer_core::vfx::build_vfx_node(&v.preset, v.seed, local, origin) {
+            if let Ok(node) = killer_vm::content::effect_node(&v.preset, v.seed, local, origin) {
                 scene.root.children.push(node);
             }
         }
         for c in &plan.cloths {
-            // Cape size and anchor are those of the original studio.
-            let anchor = self.hero_position(&c.hero) + KVec3::new(0.0, 2.72, -0.30);
-            let mut cloth = Cloth::cape(anchor, 1.7, 2.3, 9, 11);
+            let shape = &plan.cape;
+            let anchor = self.hero_position(&c.hero) + shape.at;
+            let mut cloth =
+                Cloth::cape(anchor, shape.width, shape.height, shape.columns as usize, shape.rows as usize);
             cloth.wind = c.wind;
             cloth.simulate_to(t, |_| anchor);
             if let Some(cape) = scene.root.find_mut(&c.hero).and_then(|h| h.find_mut("Cape")) {
@@ -125,7 +126,7 @@ impl KillerScene {
             scene.camera.orbit(angle, segment.camera_radius, 0.55);
             scene.camera.set_lens(plan.lens_mm);
         }
-        let mut offset = killer_core::camera::handheld_offset(t, 0.018, 5);
+        let mut offset = killer_core::camera::handheld_offset(t, plan.handheld.0, plan.handheld.1);
         for s in &plan.shakes {
             offset = offset + killer_core::camera::shake_offset(t, s.time, s.amplitude, s.seed);
         }

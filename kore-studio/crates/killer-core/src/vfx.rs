@@ -2,15 +2,12 @@
 //! simulation — emitter, lifecycle (spawn/update/collide/expire),
 //! velocity, gravity, turbulence, floor collision. Same seed +
 //! preset + time always yields identical particles (visual
-//! regression safe). Presets are reusable, configurable, and
+//! regression safe). Presets are `killer/studio/effects.killer`,
 //! timeline-driven from Killer: hero.vfx("solar_sword", seed, t)
 //! and studio.vfx("void_portal", x, y, z, seed, t).
 
 use crate::math::{Quat, Vec3};
 use crate::scene::{Color, Material, Mesh, Node};
-
-pub const PRESETS: [&str; 6] = ["solar_sword", "void_portal", "lightning",
-    "energy_shield", "shockwave", "energy_beam"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Particle {
@@ -21,7 +18,25 @@ pub struct Particle {
     pub color: Color,
 }
 
-#[derive(Clone, Debug)]
+/// Where particles are born.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start { Point, Ring, Shell, Ground }
+
+/// How they leave.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Motion { Burst, Spiral, Outward }
+
+/// Fixed geometry of an effect. `core` takes the core colour.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Look {
+    /// The radius goes from `radius` to `radius + grow`; `spin` turns around Z.
+    Ring { name: String, radius: f32, grow: f32, tube: f32, segments: u32, sides: u32, core: bool,
+           at: Vec3, euler: Vec3, spin: f32, on_ground: bool },
+    Beam { name: String, radius: f32, length: f32, core: bool, lift: f32, tilt: f32 },
+    Bolt { name: String, parts: u32, radius: f32, top: f32, drop: f32, sway: f32, depth: f32 },
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Emitter {
     pub preset: String,
     pub count: usize,
@@ -34,41 +49,9 @@ pub struct Emitter {
     pub color: Color,
     pub core_color: Color,
     pub direction: Vec3,
-}
-
-impl Emitter {
-    pub fn preset(name: &str) -> Result<Emitter, String> {
-        let base = Emitter { preset: name.into(), count: 90, speed: 2.2, spread: 0.55,
-            gravity: -1.6, turbulence: 0.7, lifetime: 1.4, size: 0.055,
-            color: Color::rgb(1.0,0.82,0.25), core_color: Color::rgb(1.0,0.96,0.72),
-            direction: Vec3::new(0.0, 1.0, 0.25) };
-        Ok(match name {
-            "solar_sword" => Emitter { count: 110, speed: 2.8, spread: 0.4,
-                gravity: -0.9, turbulence: 0.9, ..base },
-            "void_portal" => Emitter { count: 140, speed: 1.1, spread: 1.0,
-                gravity: 0.35, turbulence: 1.6, lifetime: 2.2, size: 0.065,
-                color: Color::rgb(0.62,0.22,1.0), core_color: Color::rgb(0.88,0.62,1.0),
-                direction: Vec3::new(0.0, 0.25, 1.0), ..base },
-            "lightning" => Emitter { count: 70, speed: 4.2, spread: 0.3,
-                gravity: -0.4, turbulence: 2.4, lifetime: 0.7, size: 0.045,
-                color: Color::rgb(0.65,0.85,1.0), core_color: Color::rgb(1.0,1.0,1.0),
-                direction: Vec3::new(0.35, -1.0, 0.2), ..base },
-            "energy_shield" => Emitter { count: 100, speed: 0.8, spread: 1.0,
-                gravity: 0.15, turbulence: 0.5, lifetime: 1.8, size: 0.05,
-                color: Color::rgb(0.30,0.85,1.0), core_color: Color::rgb(0.85,0.98,1.0),
-                direction: Vec3::new(0.0, 0.4, 1.0), ..base },
-            "shockwave" => Emitter { count: 130, speed: 3.6, spread: 1.0,
-                gravity: -2.6, turbulence: 0.8, lifetime: 1.1, size: 0.07,
-                color: Color::rgb(1.0,0.62,0.25), core_color: Color::rgb(1.0,0.90,0.60),
-                direction: Vec3::new(0.0, 0.55, 0.0), ..base },
-            "energy_beam" => Emitter { count: 120, speed: 5.0, spread: 0.12,
-                gravity: 0.0, turbulence: 0.35, lifetime: 0.9, size: 0.05,
-                color: Color::rgb(0.62,0.22,1.0), core_color: Color::rgb(0.95,0.85,1.0),
-                direction: Vec3::new(1.0, 0.12, 0.0), ..base },
-            other => return Err(format!(
-                "unknown VFX preset '{other}' (solar_sword|void_portal|lightning|energy_shield|shockwave|energy_beam)")),
-        })
-    }
+    pub start: Start,
+    pub motion: Motion,
+    pub looks: Vec<Look>,
 }
 
 /// Deterministic xorshift64* RNG (seeded; no system randomness).
@@ -100,27 +83,27 @@ pub fn simulate(emitter: &Emitter, seed: u64, t: f32, origin: Vec3) -> Vec<Parti
         let spread = emitter.spread;
         let vel_dir = (dir + u * rng.range(-spread, spread) + v * rng.range(-spread, spread)).normalize();
         // Radial presets start on a ring/disc around the origin.
-        let start = match emitter.preset.as_str() {
-            "void_portal" => {
+        let start = match emitter.start {
+            Start::Ring => {
                 let a = rng.range(0.0, std::f32::consts::TAU);
                 let r = rng.range(0.75, 1.25);
                 origin + Vec3::new(a.cos() * r, a.sin() * r, rng.range(-0.08, 0.08))
             }
-            "energy_shield" => {
+            Start::Shell => {
                 let a = rng.range(0.0, std::f32::consts::TAU);
                 let b = rng.range(-0.9, 0.9);
                 origin + Vec3::new(a.cos() * b.cos() * 1.25, b.sin() * 1.25, a.sin() * b.cos() * 0.55 + 0.45)
             }
-            "shockwave" => {
+            Start::Ground => {
                 let a = rng.range(0.0, std::f32::consts::TAU);
                 origin + Vec3::new(a.cos() * 0.25, 0.05, a.sin() * 0.25)
             }
-            _ => origin + u * rng.range(-0.08, 0.08) + v * rng.range(-0.08, 0.08),
+            Start::Point => origin + u * rng.range(-0.08, 0.08) + v * rng.range(-0.08, 0.08),
         };
-        let vel = if emitter.preset == "shockwave" {
+        let vel = if emitter.motion == Motion::Outward {
             let radial = Vec3::new(start.x - origin.x, 0.0, start.z - origin.z).normalize();
             radial * emitter.speed * rng.range(0.7, 1.25) + Vec3::new(0.0, rng.range(0.6, 2.0), 0.0)
-        } else if emitter.preset == "void_portal" {
+        } else if emitter.motion == Motion::Spiral {
             // Spiral inward/upward around portal center.
             let rel = start - origin;
             Vec3::new(-rel.y, rel.x, 0.0).normalize() * emitter.speed + Vec3::new(0.0, 0.25, 0.35)
@@ -174,115 +157,46 @@ fn glow(color: Color) -> Material {
 /// Build a renderable VFX node: particles as emissive billboards
 /// (low-poly spheres) + preset signature geometry (rings, beam
 /// core, lightning bolts, shield shell rings).
-pub fn build_vfx_node(preset: &str, seed: u64, t: f32, origin: Vec3) -> Result<Node, String> {
-    let emitter = Emitter::preset(preset)?;
-    let mut root = Node::new(&format!("VFX_{preset}"));
-    let particles = simulate(&emitter, seed, t, origin);
+pub fn build_vfx_node(emitter: &Emitter, seed: u64, t: f32, origin: Vec3) -> Node {
+    let mut root = Node::new(&format!("VFX_{}", emitter.preset));
+    let particles = simulate(emitter, seed, t, origin);
     for (i, p) in particles.iter().enumerate() {
         root.children.push(Node::new(&format!("Particle{i}"))
             .with_mesh(Mesh::sphere(p.size, 10, 7), glow(p.color)).at(p.pos));
     }
-    let grow = (t / emitter.lifetime).clamp(0.15, 1.0);
-    match preset {
-        "void_portal" => {
-            for (i, (r, tube)) in [(1.25f32, 0.07f32), (0.95, 0.05), (0.62, 0.04)].iter().enumerate() {
-                let ring = Node::new(&format!("PortalRing{i}"))
-                    .with_mesh(Mesh::torus(r * grow, *tube, 56, 8),
-                               glow(if i == 1 { emitter.core_color } else { emitter.color }))
-                    .at(origin).rotated(Quat::from_euler(0.12, 0.25, t * (0.6 + i as f32 * 0.35)));
-                root.children.push(ring);
+    let grown = (t / emitter.lifetime).clamp(0.15, 1.0);
+    let paint = |core: bool| glow(if core { emitter.core_color } else { emitter.color });
+    for look in &emitter.looks {
+        match look {
+            Look::Ring { name, radius, grow, tube, segments, sides, core, at, euler, spin, on_ground } => {
+                let place = if *on_ground { Vec3::new(origin.x, at.y, origin.z) } else { origin + *at };
+                root.children.push(Node::new(name)
+                    .with_mesh(Mesh::torus(radius + grown * grow, *tube, *segments, *sides), paint(*core))
+                    .at(place).rotated(Quat::from_euler(euler.x, euler.y, euler.z + t * spin)));
+            }
+            Look::Beam { name, radius, length, core, lift, tilt } => {
+                let len = length * grown;
+                root.children.push(Node::new(name)
+                    .with_mesh(Mesh::cylinder(*radius, len, 18), paint(*core))
+                    .at(origin + Vec3::new(len * 0.5, *lift, 0.0))
+                    .rotated(Quat::from_euler(0.0, 0.0, -std::f32::consts::FRAC_PI_2 + tilt)));
+            }
+            Look::Bolt { name, parts, radius, top, drop, sway, depth } => {
+                // Jagged bolt: deterministic segments from origin downward.
+                let mut rng = Rng(seed ^ 0xABCDEF);
+                let mut p = origin + Vec3::new(0.0, *top, 0.0);
+                for i in 0..*parts {
+                    let next = p + Vec3::new(rng.range(-sway, *sway), -drop, rng.range(-depth, *depth));
+                    let mid = (p + next) * 0.5;
+                    let len = (next - p).length();
+                    let d = (next - p).normalize();
+                    root.children.push(Node::new(&format!("{name}{i}"))
+                        .with_mesh(Mesh::cylinder(*radius, len, 8), paint(true)).at(mid)
+                        .rotated(Quat::from_euler(d.z.atan2(-d.y), 0.0, (-d.x).atan2(-d.y))));
+                    p = next;
+                }
             }
         }
-        "energy_shield" => {
-            for i in 0..3 {
-                let ring = Node::new(&format!("ShieldRing{i}"))
-                    .with_mesh(Mesh::torus(1.28 * grow, 0.035, 56, 8), glow(emitter.color))
-                    .at(origin + Vec3::new(0.0, 0.0, 0.45))
-                    .rotated(Quat::from_euler(i as f32 * 1.05, i as f32 * 0.7, t * 0.8));
-                root.children.push(ring);
-            }
-        }
-        "shockwave" => {
-            let ring = Node::new("ShockRing")
-                .with_mesh(Mesh::torus(0.4 + grow * 2.3, 0.06, 64, 8), glow(emitter.color))
-                .at(Vec3::new(origin.x, 0.10, origin.z))
-                .rotated(Quat::from_euler(std::f32::consts::FRAC_PI_2, 0.0, 0.0));
-            root.children.push(ring);
-        }
-        "energy_beam" => {
-            let len = 3.4 * grow;
-            let mut beam = Node::new("BeamCore")
-                .with_mesh(Mesh::cylinder(0.11, len, 18), glow(emitter.core_color))
-                .at(origin + Vec3::new(len * 0.5, 0.2, 0.0));
-            beam.transform.rotation = Quat::from_euler(0.0, 0.0, -std::f32::consts::FRAC_PI_2 + 0.12);
-            root.children.push(beam);
-            let mut halo = Node::new("BeamHalo")
-                .with_mesh(Mesh::cylinder(0.24, len, 18), glow(emitter.color))
-                .at(origin + Vec3::new(len * 0.5, 0.2, 0.0));
-            halo.transform.rotation = Quat::from_euler(0.0, 0.0, -std::f32::consts::FRAC_PI_2 + 0.12);
-            root.children.push(halo);
-        }
-        "lightning" => {
-            // Jagged bolt: deterministic segments from origin downward.
-            let mut rng = Rng(seed ^ 0xABCDEF);
-            let mut p = origin + Vec3::new(0.0, 1.9, 0.0);
-            for i in 0..9 {
-                let next = p + Vec3::new(rng.range(-0.34, 0.34), -0.42, rng.range(-0.15, 0.15));
-                let mid = (p + next) * 0.5;
-                let len = (next - p).length();
-                let mut seg_node = Node::new(&format!("Bolt{i}"))
-                    .with_mesh(Mesh::cylinder(0.035, len, 8), glow(emitter.core_color)).at(mid);
-                let d = (next - p).normalize();
-                seg_node.transform.rotation = Quat::from_euler(d.z.atan2(-d.y), 0.0, (-d.x).atan2(-d.y));
-                root.children.push(seg_node);
-                p = next;
-            }
-        }
-        "solar_sword" => {
-            // Arc trail ring around the blade swing.
-            let ring = Node::new("SwordTrail")
-                .with_mesh(Mesh::torus(1.15 * grow, 0.05, 56, 8), glow(emitter.color))
-                .at(origin).rotated(Quat::from_euler(0.5, 0.3, t * 1.4));
-            root.children.push(ring);
-        }
-        _ => {}
     }
-    Ok(root)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn vfx_deterministic_and_lifecycle() {
-        for preset in PRESETS {
-            let e = Emitter::preset(preset).unwrap();
-            let a = simulate(&e, 42, 0.8, Vec3::new(0.0, 1.5, 0.0));
-            let b = simulate(&e, 42, 0.8, Vec3::new(0.0, 1.5, 0.0));
-            assert_eq!(a, b, "{preset} must be deterministic");
-            assert!(!a.is_empty(), "{preset} alive at 0.8s");
-            assert!(a.iter().all(|p| p.pos.y >= 0.02), "{preset} floor collision");
-            assert!(a.iter().all(|p| p.life > 0.0 && p.life <= 1.0));
-            let c = simulate(&e, 43, 0.8, Vec3::new(0.0, 1.5, 0.0));
-            assert_ne!(a, c, "{preset} seed changes particles");
-            let late = simulate(&e, 42, 30.0, Vec3::new(0.0, 1.5, 0.0));
-            assert!(late.is_empty(), "{preset} expires");
-            let node = build_vfx_node(preset, 7, 0.8, Vec3::new(0.0, 1.5, 0.0)).unwrap();
-            assert!(node.count_nodes() > 20, "{preset} node");
-        }
-        assert!(Emitter::preset("nope").is_err());
-        assert!(build_vfx_node("nope", 1, 0.5, Vec3::ZERO).is_err());
-    }
-
-    #[test]
-    fn vfx_gravity_and_motion() {
-        let e = Emitter::preset("shockwave").unwrap();
-        let early = simulate(&e, 9, 0.25, Vec3::ZERO);
-        let later = simulate(&e, 9, 0.9, Vec3::ZERO);
-        let spread = |ps: &[Particle]| ps.iter()
-            .map(|p| (p.pos.x * p.pos.x + p.pos.z * p.pos.z).sqrt())
-            .fold(0.0f32, f32::max);
-        assert!(spread(&later) > spread(&early), "shockwave expands");
-    }
+    root
 }

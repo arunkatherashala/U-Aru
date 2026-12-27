@@ -110,7 +110,7 @@ fn digests() -> Vec<(String, u64)> {
     let mut library = content::clip_library();
     library.sort_by(|a, b| a.name.cmp(&b.name));
     library.iter().for_each(|c| add(format!("clip {}", c.name), format!("{c:?}")));
-    let standard = content::standard_clips();
+    let standard = content::standard_clips().unwrap();
     let mut names: Vec<_> = standard.keys().collect();
     names.sort();
     names.iter().for_each(|n| add(format!("standard clip {n}"), format!("{:?}", standard[*n])));
