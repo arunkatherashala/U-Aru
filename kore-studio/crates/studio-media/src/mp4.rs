@@ -4,13 +4,18 @@
 //! (Rust); the file structure is written here. AAC starts with 1024 samples of
 //! run-in, which the file tells players to skip, so sound and pictures start
 //! together.
+//!
+//! Every second of film is coded for itself, several at the same time. How many
+//! has no influence on the file.
 
 use crate::boxes::{self, Piece, Sound, Video};
-use crate::h264::{H264, LARGEST};
+use crate::h264::{encode_group, planes, Group, Planes, LARGEST};
 use ruaac::{AacEncoder, EncoderOptions};
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::Path;
+use std::thread::JoinHandle;
 use studio_render::Image;
 
 #[derive(Debug)]
@@ -76,7 +81,17 @@ pub struct Mp4Writer<W: Write + Seek> {
     out: W,
     size: (u32, u32),
     fps: u32,
-    video: H264,
+    quality: u8,
+    /// Pictures of the second that is being collected.
+    group: Vec<Planes>,
+    /// Seconds being coded, oldest first, and how many there may be.
+    coding: VecDeque<JoinHandle<Result<Group, String>>>,
+    most: usize,
+    /// Sound of each picture that is not written yet.
+    sound: VecDeque<Vec<[f32; 2]>>,
+    sps: Vec<u8>,
+    pps: Vec<u8>,
+    count: u64,
     pieces: Vec<Piece>,
     keys: Vec<u32>,
     audio: Option<AudioPart>,
@@ -97,6 +112,12 @@ impl Mp4Writer<BufWriter<File>> {
         check(size, fps)?;
         Mp4Writer::new(BufWriter::new(File::create(path)?), size, fps, quality, audio)
     }
+}
+
+/// Pictures per group: one second, so that players can jump to every second.
+/// Two neighbours that both stand alone would need different numbers, hence 2.
+fn group_length(fps: u32) -> usize {
+    fps.max(2) as usize
 }
 
 fn check(size: (u32, u32), fps: u32) -> Result<(), Mp4Error> {
@@ -128,7 +149,6 @@ impl<W: Write + Seek> Mp4Writer<W> {
                 Some(AudioPart { encoder, rate: a.rate, waiting: Vec::new(), pieces: Vec::new(), samples: 0 })
             }
         };
-        let video = H264::new(size, fps, quality).map_err(Mp4Error::Encoder)?;
         let head = boxes::file_type();
         out.write_all(&head)?;
         let data = head.len() as u64;
@@ -136,7 +156,27 @@ impl<W: Write + Seek> Mp4Writer<W> {
         out.write_all(&1u32.to_be_bytes())?;
         out.write_all(b"mdat")?;
         out.write_all(&[0; 8])?;
-        Ok(Mp4Writer { out, size, fps, video, pieces: Vec::new(), keys: Vec::new(), audio, data, position: data + 16 })
+        // As many as there are processors, but not more than about 500 MB of pictures.
+        let bytes = size.0 as usize * size.1 as usize * 3 / 2 * group_length(fps);
+        let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+        Ok(Mp4Writer {
+            out,
+            size,
+            fps,
+            quality,
+            group: Vec::new(),
+            coding: VecDeque::new(),
+            most: processors.min(500_000_000 / bytes).max(1),
+            sound: VecDeque::new(),
+            sps: Vec::new(),
+            pps: Vec::new(),
+            count: 0,
+            pieces: Vec::new(),
+            keys: Vec::new(),
+            audio,
+            data,
+            position: data + 16,
+        })
     }
 
     /// Adds one picture and the sound heard during it.
@@ -144,21 +184,57 @@ impl<W: Write + Seek> Mp4Writer<W> {
         if (frame.width, frame.height) != self.size {
             return Err(Mp4Error::PictureSize(frame.width, frame.height));
         }
-        let samples = self.audio.as_ref().map_or(0, |a| a.samples + sound.len() as u64 + 4096);
-        if !boxes::fits(self.pieces.len() as u64 + 1, self.fps, samples) {
-            return Err(Mp4Error::TooLong);
-        }
-        let picture = self.video.encode(frame).map_err(Mp4Error::Encoder)?;
-        if picture.key {
-            self.keys.push(self.pieces.len() as u32);
-        }
-        let piece = self.write(&picture.data)?;
-        self.pieces.push(piece);
+        self.count += 1;
+        let mut samples = 0;
         if let Some(a) = &mut self.audio {
             a.samples += sound.len() as u64;
-            a.waiting.extend(sound);
+            samples = a.samples + 4096;
         }
-        self.write_sound(false)
+        if !boxes::fits(self.count, self.fps, samples) {
+            return Err(Mp4Error::TooLong);
+        }
+        self.group.push(planes(frame));
+        self.sound.push_back(sound.to_vec());
+        if self.group.len() == group_length(self.fps) {
+            self.start_group()?;
+        }
+        Ok(())
+    }
+
+    /// Starts to code the collected pictures; waits if too much is going on.
+    fn start_group(&mut self) -> Result<(), Mp4Error> {
+        while self.coding.len() >= self.most {
+            self.write_group()?;
+        }
+        let frames = std::mem::take(&mut self.group);
+        let (size, fps, quality) = (self.size, self.fps, self.quality);
+        self.coding.push_back(std::thread::spawn(move || encode_group(&frames, size, fps, quality)));
+        Ok(())
+    }
+
+    /// Writes the oldest group, each picture followed by its sound.
+    fn write_group(&mut self) -> Result<(), Mp4Error> {
+        let Some(job) = self.coding.pop_front() else { return Ok(()) };
+        let group = job.join().map_err(|_| Mp4Error::Encoder("stopped without a result".into()))?;
+        let group = group.map_err(Mp4Error::Encoder)?;
+        if self.sps.is_empty() {
+            (self.sps, self.pps) = (group.sps, group.pps);
+        } else if (&self.sps, &self.pps) != (&group.sps, &group.pps) {
+            return Err(Mp4Error::Encoder("the settings of the video changed in the middle".into()));
+        }
+        for picture in group.pictures {
+            if picture.key {
+                self.keys.push(self.pieces.len() as u32);
+            }
+            let piece = self.write(&picture.data)?;
+            self.pieces.push(piece);
+            let sound = self.sound.pop_front().unwrap_or_default();
+            if let Some(a) = &mut self.audio {
+                a.waiting.extend(sound);
+            }
+            self.write_sound(false)?;
+        }
+        Ok(())
     }
 
     fn write(&mut self, data: &[u8]) -> Result<Piece, Mp4Error> {
@@ -192,8 +268,14 @@ impl<W: Write + Seek> Mp4Writer<W> {
     }
 
     pub fn finish(mut self) -> Result<W, Mp4Error> {
-        if self.pieces.is_empty() {
+        if self.count == 0 {
             return Err(Mp4Error::NoFrames);
+        }
+        if !self.group.is_empty() {
+            self.start_group()?;
+        }
+        while !self.coding.is_empty() {
+            self.write_group()?;
         }
         self.write_sound(true)?;
         let config = self.audio.as_ref().map(|a| a.encoder.config().to_bytes());
@@ -209,8 +291,8 @@ impl<W: Write + Seek> Mp4Writer<W> {
             fps: self.fps,
             pieces: &self.pieces,
             keys: &self.keys,
-            sps: &self.video.sps,
-            pps: &self.video.pps,
+            sps: &self.sps,
+            pps: &self.pps,
         };
         self.out.write_all(&boxes::movie(&video, sound.as_ref()))?;
         self.out.seek(SeekFrom::Start(self.data + 8))?;

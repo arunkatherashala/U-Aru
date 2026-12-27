@@ -72,7 +72,7 @@ fn d9_structure_pictures_and_sound() {
         assert_eq!(table.len(), frames as usize);
         for (i, s) in table.iter().enumerate() {
             assert_eq!(s.start_composition.0, i as i64 * 1000);
-            assert_eq!(s.sync, i as u32 % fps == 0, "picture {i}");
+            assert_eq!(s.sync, (i as u32).is_multiple_of(fps), "picture {i}");
         }
         let SampleEntry::Video(entry) = &v.stsd.as_ref().unwrap().descriptions[0] else { panic!() };
         assert_eq!((u32::from(entry.width), u32::from(entry.height)), SIZE);
@@ -135,6 +135,10 @@ fn d6_the_same_film_gives_the_same_bytes() {
     let pcm = sound(24_000, 48_000);
     let a = write(15, 30, Some((48_000, &pcm)));
     assert!(a == write(15, 30, Some((48_000, &pcm))));
+    // Many seconds, coded at the same time in changing order.
+    let pcm = sound(48_000 * 12, 48_000);
+    let a = write(12 * 6, 6, Some((48_000, &pcm)));
+    assert!((0..4).all(|_| a == write(12 * 6, 6, Some((48_000, &pcm)))));
 }
 
 #[test]

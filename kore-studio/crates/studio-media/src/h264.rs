@@ -18,80 +18,99 @@ pub struct Picture {
     pub key: bool,
 }
 
-pub struct H264 {
-    encoder: Encoder,
-    size: (usize, usize),
-    planes: [Vec<u8>; 3],
-    /// Stream settings (SPS and PPS), the same for the whole film.
+/// A picture in the colours of the video: brightness, then two colour planes.
+pub type Planes = [Vec<u8>; 3];
+
+/// Pictures that belong together: the first can be shown alone, the others
+/// build on it.
+#[derive(Default)]
+pub struct Group {
+    pub pictures: Vec<Picture>,
+    /// Stream settings (SPS and PPS), the same for every group of a film.
     pub sps: Vec<u8>,
     pub pps: Vec<u8>,
 }
 
-/// Lower numbers are finer; OpenH264 takes 0 to 51.
+/// Lower numbers are finer; OpenH264 takes 0 to 51. The usual quality of 92
+/// gives 24, where more bits hardly show; above it every step is one finer.
 fn quantizer(quality: u8) -> u8 {
-    let q = u32::from(quality.clamp(1, 100));
-    (51 - (q * 32 + 50) / 100) as u8
+    match quality.clamp(1, 100) {
+        q @ 93.. => 116 - q,
+        q => 51 - (u32::from(q) * 27 / 92) as u8,
+    }
 }
 
-impl H264 {
-    /// `size` must be even. A picture that can be jumped to comes every second.
-    pub fn new(size: (u32, u32), fps: u32, quality: u8) -> Result<Self, String> {
-        let q = quantizer(quality);
-        let config = EncoderConfig::new()
-            // The same quality for every picture: no limit on the bit rate, and
-            // no picture is ever left out.
-            .rate_control_mode(RateControlMode::Bufferbased)
-            .qp(QpRange::new(q, q))
-            .bitrate(openh264::encoder::BitRate::from_bps(100_000_000))
-            .skip_frames(false)
-            .max_frame_rate(FrameRate::from_hz(fps as f32))
-            .intra_frame_period(IntraFramePeriod::from_num_frames(fps.clamp(1, 300)))
-            .usage_type(UsageType::CameraVideoRealTime)
-            .complexity(Complexity::High)
-            .adaptive_quantization(false)
-            .background_detection(false)
-            .scene_change_detect(true)
-            // One thread: the result cannot depend on the number of processors.
-            .num_threads(1)
-            .vui(VuiConfig::bt709());
-        let encoder = Encoder::with_api_config(OpenH264API::from_source(), config).map_err(|e| e.to_string())?;
-        let (w, h) = (size.0 as usize, size.1 as usize);
-        let planes = [vec![0; w * h], vec![0; w * h / 4], vec![0; w * h / 4]];
-        Ok(H264 { encoder, size: (w, h), planes, sps: Vec::new(), pps: Vec::new() })
-    }
+pub fn planes(image: &Image) -> Planes {
+    let (w, h) = (image.width as usize, image.height as usize);
+    let mut out = [vec![0; w * h], vec![0; w * h / 4], vec![0; w * h / 4]];
+    to_yuv(&image.rgb, w, &mut out);
+    out
+}
 
-    pub fn encode(&mut self, image: &Image) -> Result<Picture, String> {
-        let (w, h) = self.size;
-        to_yuv(&image.rgb, w, &mut self.planes);
-        let [y, u, v] = &self.planes;
+/// Codes one group with an encoder of its own. The result depends on nothing
+/// but the arguments, so groups can be coded at the same time.
+pub fn encode_group(frames: &[Planes], size: (u32, u32), fps: u32, quality: u8) -> Result<Group, String> {
+    let q = quantizer(quality);
+    let config = EncoderConfig::new()
+        // The same quality for every picture: no limit on the bit rate, and
+        // no picture is ever left out.
+        .rate_control_mode(RateControlMode::Bufferbased)
+        .qp(QpRange::new(q, q))
+        .bitrate(openh264::encoder::BitRate::from_bps(100_000_000))
+        .skip_frames(false)
+        .max_frame_rate(FrameRate::from_hz(fps as f32))
+        // Only the first picture of a group stands alone.
+        .intra_frame_period(IntraFramePeriod::from_num_frames(0))
+        .scene_change_detect(false)
+        .usage_type(UsageType::CameraVideoRealTime)
+        // The slower settings save about 2 % of the size.
+        .complexity(Complexity::Low)
+        .adaptive_quantization(false)
+        .background_detection(false)
+        .num_threads(1)
+        .vui(VuiConfig::bt709());
+    let mut encoder = Encoder::with_api_config(OpenH264API::from_source(), config).map_err(|e| e.to_string())?;
+    let (w, h) = (size.0 as usize, size.1 as usize);
+    let mut out = Group::default();
+    for [y, u, v] in frames {
         let source = YUVSlices::new((y, u, v), (w, h), (w, w / 2, w / 2));
-        let stream = self.encoder.encode(&source).map_err(|e| e.to_string())?.to_vec();
-        let mut out = Picture { data: Vec::with_capacity(stream.len() + 16), key: false };
-        for part in nal_units(&stream) {
-            // Between start codes "00 00 01"; a fourth zero belongs to the start code.
-            let part = part.strip_prefix(&[0, 0, 0, 1]).or(part.strip_prefix(&[0, 0, 1])).unwrap_or(part);
-            let Some(first) = part.first() else { continue };
-            let settings = match first & 31 {
-                7 => &mut self.sps,
-                8 => &mut self.pps,
-                kind => {
-                    out.key |= kind == 5;
-                    out.data.extend((part.len() as u32).to_be_bytes());
-                    out.data.extend(part);
-                    continue;
-                }
-            };
-            if settings.is_empty() {
-                settings.extend(part);
-            } else if settings != part {
-                return Err("the settings of the video changed in the middle".into());
-            }
-        }
-        if out.data.is_empty() || self.sps.len() < 4 || self.pps.is_empty() {
-            return Err("OpenH264 gave no picture".into());
-        }
-        Ok(out)
+        let stream = encoder.encode(&source).map_err(|e| e.to_string())?.to_vec();
+        let picture = split(&stream, &mut out)?;
+        out.pictures.push(picture);
     }
+    if out.sps.len() < 4 || out.pps.is_empty() || !out.pictures.first().is_some_and(|p| p.key) {
+        return Err("OpenH264 gave no picture to start with".into());
+    }
+    Ok(out)
+}
+
+/// Takes the settings out of a coded picture and puts lengths before its parts.
+fn split(stream: &[u8], group: &mut Group) -> Result<Picture, String> {
+    let mut out = Picture { data: Vec::with_capacity(stream.len() + 16), key: false };
+    for part in nal_units(stream) {
+        // A start code is "00 00 01", with a zero before it or not.
+        let part = part.strip_prefix(&[0, 0, 0, 1]).or(part.strip_prefix(&[0, 0, 1])).unwrap_or(part);
+        let Some(first) = part.first() else { continue };
+        let settings = match first & 31 {
+            7 => &mut group.sps,
+            8 => &mut group.pps,
+            kind => {
+                out.key |= kind == 5;
+                out.data.extend((part.len() as u32).to_be_bytes());
+                out.data.extend(part);
+                continue;
+            }
+        };
+        if settings.is_empty() {
+            settings.extend(part);
+        } else if settings != part {
+            return Err("the settings of the video changed in the middle".into());
+        }
+    }
+    if out.data.is_empty() {
+        return Err("OpenH264 left out a picture".into());
+    }
+    Ok(out)
 }
 
 /// RGB to BT.709 with 16 to 235 for brightness; colour at half size. Whole
@@ -141,6 +160,6 @@ mod tests {
 
     #[test]
     fn quality_maps_to_the_quantizer() {
-        assert_eq!([1, 50, 92, 100].map(quantizer), [51, 35, 22, 19]);
+        assert_eq!([1, 50, 92, 93, 100].map(quantizer), [51, 37, 24, 23, 16]);
     }
 }
