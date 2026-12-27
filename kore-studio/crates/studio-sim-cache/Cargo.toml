@@ -1,0 +1,12 @@
+[package]
+name = "studio-sim-cache"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+glam = "0.34"
+studio-core = { path = "../studio-core" }
+studio-physics = { path = "../studio-physics" }
+
+[dev-dependencies]
