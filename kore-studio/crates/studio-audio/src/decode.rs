@@ -3,6 +3,7 @@
 
 use crate::{AudioError, Pcm, Result, Samples};
 use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use symphonia::core::audio::GenericAudioBufferRef;
 use symphonia::core::codecs::audio::AudioDecoderOptions;
@@ -18,11 +19,87 @@ const RATES: std::ops::RangeInclusive<u32> = 4_000..=384_000;
 pub fn load(path: &Path) -> Result<Pcm> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let made = if ext == "wav" { wav(path) } else { packed(path, &ext) };
-    let pcm = made.map_err(|e| AudioError::File(path.to_path_buf(), e))?;
+    let mut pcm = made.map_err(|e| AudioError::File(path.to_path_buf(), e))?;
+    if ext == "m4a" || ext == "mp4" {
+        if let Some((skip, length)) = shown_part(path, pcm.rate) {
+            match &mut pcm.samples {
+                Samples::Float(v) => cut(v, skip, length),
+                Samples::Whole(v) => cut(v, skip, length),
+            }
+        }
+    }
     if !RATES.contains(&pcm.rate) {
         return Err(AudioError::File(path.to_path_buf(), format!("{} samples per second", pcm.rate)));
     }
     Ok(pcm)
+}
+
+fn cut<T>(v: &mut Vec<T>, skip: u64, length: u64) {
+    v.drain(..v.len().min(skip as usize));
+    v.truncate(length as usize);
+}
+
+/// Boxes of an MP4 file: name and content. Stops at the first broken one.
+fn boxes(mut data: &[u8]) -> Vec<(&[u8], &[u8])> {
+    let mut out = Vec::new();
+    while let Some(size) = number(data, 0) {
+        let Some(body) = data.get(8..size as usize) else { break };
+        out.push((&data[4..8], body));
+        data = &data[size as usize..];
+    }
+    out
+}
+
+fn inside<'a>(data: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
+    boxes(data).into_iter().find(|(n, _)| *n == name).map(|(_, b)| b)
+}
+
+/// The 32-bit number at a place.
+fn number(data: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?))
+}
+
+/// The part of the sound track that an MP4 file says is heard (its edit list):
+/// samples to skip, and how many follow. The decoder library leaves this out,
+/// and without it the sound would come late by the run-in of the AAC encoder.
+fn shown_part(path: &Path, rate: u32) -> Option<(u64, u64)> {
+    let mut file = File::open(path).ok()?;
+    let mut head = [0u8; 16];
+    let mut at = 0u64;
+    let movie = loop {
+        file.seek(SeekFrom::Start(at)).ok()?;
+        file.read_exact(&mut head[..8]).ok()?;
+        let mut size = u64::from(number(&head, 0)?);
+        if size == 1 {
+            file.read_exact(&mut head[8..]).ok()?;
+            size = u64::from_be_bytes(head[8..].try_into().ok()?);
+        }
+        if &head[4..8] == b"moov" {
+            let mut body = Vec::new();
+            file.take(size.checked_sub(8)?.min(1 << 28)).read_to_end(&mut body).ok()?;
+            break body;
+        }
+        at = at.checked_add(size.max(8))?;
+    };
+    // The clock stands after two dates, which take 4 or (version 1) 8 bytes each.
+    let clock = |b: &[u8]| number(b, if b.first() == Some(&1) { 20 } else { 12 }).filter(|c| *c > 0);
+    let film_clock = clock(inside(&movie, b"mvhd")?)?;
+    let sound =
+        boxes(&movie).into_iter().filter(|(n, _)| *n == b"trak").map(|(_, t)| t).find(|t| {
+            inside(t, b"mdia").and_then(|m| inside(m, b"hdlr")).and_then(|h| h.get(8..12)) == Some(b"soun")
+        })?;
+    let own_clock = clock(inside(inside(sound, b"mdia")?, b"mdhd")?)?;
+    let list = inside(inside(sound, b"edts")?, b"elst")?;
+    // One edit in 32-bit form is what encoders write; others play as they are.
+    if list.first() != Some(&0) || number(list, 4)? != 1 {
+        return None;
+    }
+    let (length, skip) = (number(list, 8)?, number(list, 12)?);
+    if skip > i32::MAX as u32 {
+        return None;
+    }
+    let samples = |v: u32, clock: u32| (u64::from(v) * u64::from(rate) + u64::from(clock) / 2) / u64::from(clock);
+    Some((samples(skip, own_clock), if length == 0 { u64::MAX } else { samples(length, film_clock) }))
 }
 
 /// Left and right of each sample; mono goes to both.

@@ -3,10 +3,12 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
-use studio_cli::{avi::AviWriter, bench};
-use studio_core::{animation, view::View, Project, Transform};
+use studio_cli::bench;
+use studio_cli::export::{export, Format, Settings, Sound};
+use studio_core::{animation, view::View, Command, Project, Transform};
 use studio_import::killer::KillerScene;
 use studio_killer::film;
+use studio_media::avi::AviWriter;
 use studio_project::{create, project_dir, ContainerStore, ProjectStore};
 use studio_render::{sha256_hex, AdapterChoice, Image, Offscreen, Overlay, RenderError};
 
@@ -18,7 +20,9 @@ kore-studio-cli: KORE Studio without a window
   info <project-dir>                     show what is inside
   import <project-dir> <file> [--at SEC] add an .obj, .gltf, .glb or .killer file
   script <project-dir> [out.killer]      write the project as a Killer script
-  movie <project-dir | script.killer>    render the film, all shots in order
+  export <project-dir | script.killer> <out.mp4 | out.avi | out.wav>
+                                         the film with its sound in one file
+  movie <project-dir | script.killer>    render the film, all shots in order, silent
   render <project-dir> --out DIR         render one moment to PNG files
   play <script.killer> --out DIR         the same as movie
   avi <png-dir> <out.avi> [--fps N]      join PNG files into a video
@@ -37,6 +41,14 @@ Options of movie, render and play (movie: give --avi, --out or both):
   --avi FILE      also write a Motion-JPEG video
   --hash          print the SHA-256 of every PNG file, or without --out of the pixels
   --software      use the software rasteriser
+
+Options of export, besides --size, --frames, --fps, --from and --software:
+  --format F      mp4 (H.264 + AAC), avi (Motion-JPEG + PCM) or wav (only sound);
+                  default: from the name of the file
+  --audio FILE    this sound file instead of the sound of the film; none: silent
+  --quality N     pictures, 1 to 100 (default: 92)
+  --rate HZ       samples per second, 44100 or 48000 (default: 48000)
+  --hash          print the SHA-256 of the sound (16-bit PCM) and of the file
 ";
 
 /// Prints a line. A closed pipe (`... | head -1`) is not an error.
@@ -68,8 +80,21 @@ struct Args {
 
 impl Args {
     const FLAGS: [&'static str; 2] = ["--hash", "--software"];
-    const VALUES: [&'static str; 9] =
-        ["--name", "--at", "--out", "--size", "--frames", "--fps", "--from", "--orbit", "--avi"];
+    const VALUES: [&'static str; 13] = [
+        "--name",
+        "--at",
+        "--out",
+        "--size",
+        "--frames",
+        "--fps",
+        "--from",
+        "--orbit",
+        "--avi",
+        "--format",
+        "--audio",
+        "--quality",
+        "--rate",
+    ];
 
     fn parse(args: &[String]) -> Result<Args, Error> {
         let mut out = Args { plain: Vec::new(), options: Vec::new() };
@@ -121,19 +146,24 @@ fn run(args: &[String]) -> Result<(), Error> {
             let name = a.text("--name").map(str::to_string).or(folder).unwrap_or_else(|| "Untitled".into());
             let p = match a.text("--from") {
                 None => studio_killer::starter_project(&name)?,
+                Some(script) if a.text("--at").is_none() => {
+                    let (mut p, report) = open_script(Path::new(script))?;
+                    Command::SetProjectName(name).apply(&mut p)?;
+                    say!("{report}");
+                    p
+                }
                 Some(script) => {
                     let mut p = Project::new(&name);
                     let k = KillerScene::open(Path::new(script))?;
-                    let import = match a.number("--at")? {
-                        Some(t) => k.import(&p, t)?,
-                        None => k.import_movie(&p)?,
-                    };
+                    let import = k.import(&p, a.number("--at")?.unwrap_or(0.0))?;
                     import.command.apply(&mut p)?;
                     say!("{}", import.report);
                     p
                 }
             };
+            let sounds = a.text("--from").map(|f| sounds_to_copy(&p, Path::new(f), &dir)).transpose()?;
             create(&store, &dir, &p)?;
+            copy_sounds(sounds.unwrap_or_default())?;
             say!("made {}", ContainerStore::project_file(&dir).display());
         }
         "info" => {
@@ -152,6 +182,8 @@ fn run(args: &[String]) -> Result<(), Error> {
             let keys: usize = t.clips.values().flat_map(|c| c.tracks.values()).map(Vec::len).sum();
             let (shots, seconds) = (t.cuts.len(), animation::film_seconds(&p));
             say!("film: {shots} shots, {seconds:.2} s; {} clips, {tracks} tracks, {keys} keys", t.clips.len());
+            let (tracks, clips) = (t.audio.tracks.len(), t.audio.clips().count());
+            say!("sound: {tracks} audio tracks, {clips} pieces, {} files", t.audio.files().len());
         }
         "import" => {
             let (dir, mut p) = open()?;
@@ -161,6 +193,7 @@ fn run(args: &[String]) -> Result<(), Error> {
                 None => studio_import::import_file(&p, &file)?,
             };
             import.command.apply(&mut p)?;
+            copy_sounds(sounds_to_copy(&p, &file, &dir)?)?;
             store.save(&dir, &p)?;
             say!("{}", import.report);
         }
@@ -189,13 +222,7 @@ fn run(args: &[String]) -> Result<(), Error> {
         }
         "movie" | "play" => {
             let source = a.path(0, "project-dir or script.killer")?;
-            let p = if source.extension().is_some_and(|e| e.eq_ignore_ascii_case("killer")) {
-                let mut p = Project::new("play");
-                KillerScene::open(&source)?.import_movie(&p)?.command.apply(&mut p)?;
-                p
-            } else {
-                open()?.1
-            };
+            let p = if is_script(&source) { open_script(&source)?.0 } else { open()?.1 };
             if a.text("--out").is_none() && a.text("--avi").is_none() && !a.has("--hash") {
                 return Err("movie: give --avi FILE, --out DIR or --hash".into());
             }
@@ -210,6 +237,78 @@ fn run(args: &[String]) -> Result<(), Error> {
             }
             out.finish()?;
         }
+        "export" => {
+            let source = a.path(0, "project-dir or script.killer")?;
+            let to = a.path(1, "out.mp4, out.avi or out.wav")?;
+            let ending = to.extension().and_then(|e| e.to_str()).unwrap_or("");
+            let name = a.text("--format").unwrap_or(ending);
+            let format = Format::named(name).ok_or_else(|| format!("format {name:?} is not mp4, avi or wav"))?;
+            let (p, folder) = if is_script(&source) {
+                (open_script(&source)?.0, source.parent().unwrap_or(Path::new("")).to_path_buf())
+            } else {
+                let (dir, p) = open()?;
+                (p, dir)
+            };
+            let sound = match a.text("--audio") {
+                None => Sound::Film(folder),
+                Some("none") => Sound::None,
+                Some(file) => Sound::File(file.into()),
+            };
+            let fps = a.number("--fps")?.unwrap_or(p.settings().fps);
+            let from: f64 = a.number("--from")?.unwrap_or(0.0);
+            let quality = a.number("--quality")?.unwrap_or(studio_media::QUALITY);
+            let rate = a.number("--rate")?.unwrap_or(48_000);
+            if !(1..=100).contains(&quality) {
+                return Err("--quality must be 1 to 100".into());
+            }
+            if !studio_audio::RATES.contains(&rate) {
+                return Err("--rate must be 44100 or 48000".into());
+            }
+            let settings = Settings {
+                format,
+                sound,
+                size: picture_size(&a, &p)?,
+                fps,
+                first: (from.max(0.0) * f64::from(fps)).round() as u64,
+                frames: a.number("--frames")?,
+                quality,
+                rate,
+            };
+            let done = export(&p, &to, &settings, || {
+                let renderer = Offscreen::new(adapter(&a))?;
+                say!("adapter: {}", renderer.gpu.description);
+                Ok(renderer)
+            })?;
+            if let Some(m) = &done.sound {
+                if m.clipped > 0 {
+                    let db = 20.0 * m.peak.log10();
+                    say!("warning: the sound is {db:.1} dB too loud in {} samples; lower 'master' in mix", m.clipped);
+                }
+                if a.has("--hash") {
+                    let pcm: Vec<u8> =
+                        studio_audio::to_i16(&m.samples).iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+                    say!("{}  sound", sha256_hex(&pcm));
+                }
+            }
+            if a.has("--hash") {
+                say!("{}  file", sha256_hex(&std::fs::read(&to)?));
+            }
+            let seconds = done.frames as f64 / f64::from(fps);
+            say!(
+                "{}: {} frames, {seconds:.2} s, {}, {:.2} MB",
+                to.display(),
+                done.frames,
+                if done.sound.is_some() { "with sound" } else { "silent" },
+                done.bytes as f64 / 1e6
+            );
+            let per = |d: std::time::Duration| d.as_secs_f64() / seconds;
+            say!(
+                "per second of film: mix {:.4} s, render {:.3} s, encode {:.3} s",
+                per(done.mix),
+                per(done.render),
+                per(done.encode)
+            );
+        }
         "avi" => {
             let (dir, out) = (a.path(0, "png-dir")?, a.path(1, "out.avi")?);
             let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)?
@@ -219,7 +318,7 @@ fn run(args: &[String]) -> Result<(), Error> {
             files.sort();
             let first = Image::load_png(files.first().ok_or("the folder holds no PNG files")?)?;
             let fps = a.number("--fps")?.unwrap_or(30);
-            let mut w = AviWriter::create(&out, (first.width, first.height), fps, 92)?;
+            let mut w = AviWriter::create(&out, (first.width, first.height), fps, 92, None)?;
             for f in &files {
                 w.push(&Image::load_png(f)?)?;
             }
@@ -237,6 +336,69 @@ fn run(args: &[String]) -> Result<(), Error> {
         other => return Err(format!("unknown command {other:?}; run without arguments for help").into()),
     }
     Ok(())
+}
+
+fn is_script(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("killer"))
+}
+
+/// A script as a project: a movie of `studio.play` lines is converted, a stage
+/// with its own shots or sound is taken as it is.
+fn open_script(path: &Path) -> Result<(Project, String), Error> {
+    let k = KillerScene::open(path)?;
+    let stage = &k.plan.stage;
+    if k.plan.segments.is_empty() && !stage.timeline.is_empty() {
+        let p = studio_killer::build(stage, Default::default()).map_err(|e| format!("{}: {e}", path.display()))?;
+        let report = format!("{} nodes, {} shots", p.scene().len(), p.timeline().cuts.len());
+        return Ok((p, report));
+    }
+    let mut p = Project::new("play");
+    let import = k.import_movie(&p)?;
+    import.command.apply(&mut p)?;
+    Ok((p, import.report.to_string()))
+}
+
+/// Sound files that a script names and the project folder does not have yet.
+fn sounds_to_copy(p: &Project, script: &Path, dir: &Path) -> Result<Vec<(PathBuf, PathBuf)>, Error> {
+    let mut out = Vec::new();
+    for name in p.timeline().audio.files() {
+        let (from, to) = (script.parent().unwrap_or(Path::new("")).join(name), dir.join(name));
+        if to.exists() {
+            continue;
+        }
+        if !from.is_file() {
+            return Err(format!("sound file {} is missing", from.display()).into());
+        }
+        out.push((from, to));
+    }
+    Ok(out)
+}
+
+fn copy_sounds(files: Vec<(PathBuf, PathBuf)>) -> Result<(), Error> {
+    for (from, to) in files {
+        std::fs::create_dir_all(to.parent().ok_or("bad sound path")?)?;
+        std::fs::copy(from, to)?;
+    }
+    Ok(())
+}
+
+fn picture_size(a: &Args, p: &Project) -> Result<(u32, u32), Error> {
+    match a.text("--size") {
+        None => Ok((p.settings().width, p.settings().height)),
+        Some(s) => s
+            .split_once('x')
+            .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+            .filter(|(w, h)| *w > 0 && *h > 0)
+            .ok_or_else(|| format!("--size: expected WxH, got {s:?}").into()),
+    }
+}
+
+fn adapter(a: &Args) -> AdapterChoice {
+    if a.has("--software") {
+        AdapterChoice::Software
+    } else {
+        AdapterChoice::HighPerformance
+    }
 }
 
 /// The project camera, turned around the vertical axis through the scene centre.
@@ -264,21 +426,13 @@ struct Output {
 impl Output {
     fn new(a: &Args, p: &Project, fps: u32) -> Result<Output, Error> {
         let dir = a.text("--out").map(PathBuf::from);
-        let size = match a.text("--size") {
-            None => (p.settings().width, p.settings().height),
-            Some(s) => s
-                .split_once('x')
-                .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
-                .filter(|(w, h)| *w > 0 && *h > 0)
-                .ok_or_else(|| format!("--size: expected WxH, got {s:?}"))?,
-        };
-        let choice = if a.has("--software") { AdapterChoice::Software } else { AdapterChoice::HighPerformance };
+        let size = picture_size(a, p)?;
         if let Some(d) = &dir {
             std::fs::create_dir_all(d)?;
         }
-        let renderer = Offscreen::new(choice)?;
+        let renderer = Offscreen::new(adapter(a))?;
         say!("adapter: {}", renderer.gpu.description);
-        let video = a.text("--avi").map(|f| AviWriter::create(Path::new(f), size, fps, 92)).transpose()?;
+        let video = a.text("--avi").map(|f| AviWriter::create(Path::new(f), size, fps, 92, None)).transpose()?;
         Ok(Output { dir, size, renderer, video, hash: a.has("--hash"), count: 0, start: Instant::now() })
     }
 
