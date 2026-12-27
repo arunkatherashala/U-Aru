@@ -46,7 +46,8 @@ impl Transform {
 
     pub fn euler_degrees(&self) -> Vec3 {
         let (y, x, z) = self.rotation.to_euler(EulerRot::YXZ);
-        Vec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees())
+        // Adding zero turns -0 into 0.
+        Vec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees()) + Vec3::ZERO
     }
 
     pub fn set_euler_degrees(&mut self, e: Vec3) {

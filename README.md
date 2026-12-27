@@ -13,7 +13,8 @@ cargo run --release -p studio-app                     # the desktop app
 cargo run --release -p studio-cli                     # help of the command-line version
 
 kore-studio-cli new film
-kore-studio-cli import film examples/fruit_wars_battle10s.killer --at 3.3
+kore-studio-cli new battle --from examples/fruit_wars_battle10s.killer --at 3.3
+kore-studio-cli import film model.glb
 kore-studio-cli render film --out frames --frames 48 --orbit 360 --avi turn.avi
 kore-studio-cli play examples/fruit_wars_battle10s.killer --out frames --avi battle.avi
 kore-studio-cli script film film.killer

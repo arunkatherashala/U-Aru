@@ -13,6 +13,7 @@ const HELP: &str = "\
 kore-studio-cli: KORE Studio without a window
 
   new <project-dir> [--name NAME]        make a project from starter.killer
+      [--from FILE.killer [--at SEC]]    or from a Killer movie or scene
   info <project-dir>                     show what is inside
   import <project-dir> <file> [--at SEC] add an .obj, .gltf, .glb or .killer file
   script <project-dir> [out.killer]      write the project as a Killer script
@@ -31,6 +32,14 @@ Options of render and play:
   --hash          print the SHA-256 of every PNG file
   --software      use the software rasteriser
 ";
+
+/// Prints a line. A closed pipe (`... | head -1`) is not an error.
+macro_rules! say {
+    ($($t:tt)*) => {{
+        use std::io::Write;
+        let _ = writeln!(std::io::stdout(), $($t)*);
+    }};
+}
 
 type Error = Box<dyn std::error::Error>;
 
@@ -89,7 +98,7 @@ impl Args {
 
 fn run(args: &[String]) -> Result<(), Error> {
     let Some(command) = args.first() else {
-        print!("{HELP}");
+        say!("{HELP}");
         return Ok(());
     };
     let a = Args::parse(&args[1..])?;
@@ -104,14 +113,25 @@ fn run(args: &[String]) -> Result<(), Error> {
             let dir = a.path(0, "project-dir")?;
             let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned());
             let name = a.text("--name").map(str::to_string).or(folder).unwrap_or_else(|| "Untitled".into());
-            create(&store, &dir, &studio_killer::starter_project(&name)?)?;
-            println!("made {}", ContainerStore::project_file(&dir).display());
+            let p = match a.text("--from") {
+                None => studio_killer::starter_project(&name)?,
+                Some(script) => {
+                    let mut p = Project::new(&name);
+                    let t = a.number("--at")?.unwrap_or(0.0);
+                    let import = KillerScene::open(Path::new(script))?.import(&p, t)?;
+                    import.command.apply(&mut p)?;
+                    say!("{}", import.report);
+                    p
+                }
+            };
+            create(&store, &dir, &p)?;
+            say!("made {}", ContainerStore::project_file(&dir).display());
         }
         "info" => {
             let (_, p) = open()?;
             let s = p.settings();
-            println!("{:?}: {}x{} at {} fps, {} frames", p.name(), s.width, s.height, s.fps, s.frames);
-            println!(
+            say!("{:?}: {}x{} at {} fps, {} frames", p.name(), s.width, s.height, s.fps, s.frames);
+            say!(
                 "{} nodes, {} meshes, {} materials, {} visible triangles",
                 p.scene().len(),
                 p.meshes().len(),
@@ -128,14 +148,14 @@ fn run(args: &[String]) -> Result<(), Error> {
             };
             import.command.apply(&mut p)?;
             store.save(&dir, &p)?;
-            println!("{}", import.report);
+            say!("{}", import.report);
         }
         "script" => {
             let (_, p) = open()?;
             let text = studio_killer::to_killer(&p);
             match a.plain.get(1) {
                 Some(out) => std::fs::write(out, text)?,
-                None => print!("{text}"),
+                None => say!("{text}"),
             }
         }
         "render" => {
@@ -180,7 +200,7 @@ fn run(args: &[String]) -> Result<(), Error> {
                 w.push(&Image::load_png(f)?)?;
             }
             w.finish()?;
-            println!("{}: {} frames at {fps} fps", out.display(), files.len());
+            say!("{}: {} frames at {fps} fps", out.display(), files.len());
         }
         "bench" => {
             let battle = a.plain.first().map_or("examples/fruit_wars_battle10s.killer", String::as_str);
@@ -189,7 +209,7 @@ fn run(args: &[String]) -> Result<(), Error> {
             let _ = std::fs::remove_dir_all(&scratch);
             result?;
         }
-        "help" | "--help" | "-h" => print!("{HELP}"),
+        "help" | "--help" | "-h" => say!("{HELP}"),
         other => return Err(format!("unknown command {other:?}; run without arguments for help").into()),
     }
     Ok(())
@@ -231,7 +251,7 @@ impl Output {
         let choice = if a.has("--software") { AdapterChoice::Software } else { AdapterChoice::HighPerformance };
         std::fs::create_dir_all(&dir)?;
         let renderer = Offscreen::new(choice)?;
-        println!("adapter: {}", renderer.gpu.description);
+        say!("adapter: {}", renderer.gpu.description);
         let video = a.text("--avi").map(|f| AviWriter::create(Path::new(f), size, fps, 92)).transpose()?;
         Ok(Output { dir, size, renderer, video, hash: a.has("--hash"), count: 0, start: Instant::now() })
     }
@@ -244,7 +264,7 @@ impl Output {
         let png = image.to_png()?;
         let name = format!("frame_{:05}.png", self.count);
         if self.hash {
-            println!("{}  {name}", sha256_hex(&png));
+            say!("{}  {name}", sha256_hex(&png));
         }
         std::fs::write(self.dir.join(name), png)?;
         if let Some(v) = &mut self.video {
@@ -259,7 +279,7 @@ impl Output {
             v.finish()?;
         }
         let s = self.start.elapsed().as_secs_f64();
-        println!("{} frames in {s:.1} s ({:.3} s per frame)", self.count, s / self.count.max(1) as f64);
+        say!("{} frames in {s:.1} s ({:.3} s per frame)", self.count, s / self.count.max(1) as f64);
         Ok(())
     }
 }

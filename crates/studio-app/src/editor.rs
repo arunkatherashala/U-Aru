@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use studio_core::gizmo::{top_level, Mode};
 use studio_core::glam::{Quat, Vec3};
-use studio_core::view::{OrbitCamera, View};
+use studio_core::pick::pick;
+use studio_core::view::{OrbitCamera, Ray, View};
 use studio_core::{
     AssetId, CameraData, Command, History, Light, LightKind, Material, MeshAsset, MeshSource, Node, NodeId, NodeKind,
     Primitive, Project, Subtree, Transform,
@@ -109,7 +110,7 @@ impl Editor {
         self.recovery = None;
         self.closed = self.big_groups();
         self.camera = OrbitCamera::default();
-        self.frame(false);
+        self.look_from_film_camera();
         let folder = dir.clone().unwrap_or_else(|| self.unsaved_dir.clone());
         self.autosaver = Autosaver::new(self.store.clone(), folder, AUTOSAVE_EVERY);
         self.dir = dir;
@@ -285,6 +286,12 @@ impl Editor {
 
     /// `add` keeps the current selection and toggles `id`.
     pub fn select(&mut self, id: Option<NodeId>, add: bool) {
+        // Show it in the outliner.
+        let mut above = id.and_then(|i| self.project.scene().get(i)?.parent);
+        while let Some(p) = above {
+            self.closed.remove(&p);
+            above = self.project.scene().get(p).and_then(|n| n.parent);
+        }
         match id {
             Some(id) if add => match self.selection.iter().position(|s| *s == id) {
                 Some(i) => drop(self.selection.remove(i)),
@@ -417,6 +424,26 @@ impl Editor {
         }
         self.camera.frame(&b);
         self.through_camera = false;
+    }
+
+    /// Puts the editor camera where the film camera is, turning around what
+    /// that one looks at; without a film camera, shows everything.
+    fn look_from_film_camera(&mut self) {
+        let bounds = self.project.bounds(&[]);
+        let Some((id, c)) = self.project.render_camera().filter(|_| !bounds.is_empty()) else {
+            return self.frame(false);
+        };
+        let world = self.project.scene().world(id);
+        let (eye, back) = (world.w_axis.truncate(), world.z_axis.truncate().normalize_or(Vec3::Z));
+        let ray = Ray { origin: eye, dir: -back };
+        let distance = pick(&self.project, ray).map_or_else(|| (bounds.center() - eye).length(), |h| h.distance);
+        self.camera = OrbitCamera {
+            target: ray.at(distance),
+            yaw: back.x.atan2(back.z),
+            pitch: back.y.clamp(-1.0, 1.0).asin(),
+            distance: distance.max(0.1),
+            fov_y_degrees: c.fov_y_degrees,
+        };
     }
 
     /// Current viewport camera for a picture of the given aspect.
@@ -572,6 +599,22 @@ mod tests {
         assert_eq!(*e.project(), start);
     }
 
+    #[test]
+    fn a_project_opens_at_its_film_camera_and_selection_opens_parents() {
+        let f = Fixture::new("look");
+        let mut e = Editor::new(&f.0);
+        let (id, _) = e.project().render_camera().unwrap();
+        let film = e.project().scene().world(id);
+        assert!((e.camera.eye() - film.w_axis.truncate()).length() < 1e-3);
+        assert!(e.camera.world().abs_diff_eq(film, 1e-3));
+        e.add_group();
+        let group = e.selection[0];
+        let cube = self::id(&e, "Cube");
+        e.reparent(cube, Some(group));
+        e.closed.insert(group);
+        e.select(Some(cube), false);
+        assert!(!e.closed.contains(&group));
+    }
     #[test]
     fn typed_angles_do_not_jump() {
         let f = Fixture::new("euler");

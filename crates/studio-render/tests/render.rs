@@ -68,7 +68,7 @@ fn b7_a_shadow_falls_away_from_the_sun() {
 fn sphere_picture(r: &mut Offscreen, m: Material, light: Light) -> Image {
     let mut p = Project::new("sphere");
     let sphere = Primitive::Sphere { radius: 1.0, segments: 96, rings: 48 };
-    let mut add = |id: u64, n: Node| Command::Insert {
+    let add = |id: u64, n: Node| Command::Insert {
         parent: None,
         index: id as usize - 1,
         tree: Subtree::single(NodeId(id), n),
