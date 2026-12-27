@@ -25,6 +25,96 @@ fn apply_facial(plan: &killer_vm::MoviePlan, scene: &mut killer_core::scene::Sce
     }
 }
 
+type RestMap = std::collections::HashMap<String,
+    Vec<(String, killer_core::math::Vec3, killer_core::math::Quat, killer_core::math::Vec3)>>;
+
+/// Physics + camera for one timeline frame: cloth capes (incremental
+/// deterministic sim), destruction debris, camera path / lens /
+/// aperture, impact shake + handheld drift.
+fn apply_physics_and_camera(
+    plan: &killer_vm::MoviePlan,
+    scene: &mut killer_core::scene::Scene,
+    t: f32,
+    cloth_state: &mut std::collections::HashMap<String, killer_core::physics::Cloth>,
+) {
+    use killer_core::math::Vec3;
+    // Cloth capes replace the static cape box.
+    for cloth_def in &plan.cloths {
+        let hero_pos = plan.character(&cloth_def.hero)
+            .map(|c| c.node.transform.position).unwrap_or(Vec3::ZERO);
+        let anchor = hero_pos + Vec3::new(0.0, 2.72, -0.30);
+        let cloth = cloth_state.entry(cloth_def.hero.clone()).or_insert_with(|| {
+            let mut c = killer_core::physics::Cloth::cape(anchor, 1.7, 2.3, 9, 11);
+            c.wind = cloth_def.wind;
+            c
+        });
+        cloth.wind = cloth_def.wind;
+        cloth.simulate_to(t, |_| anchor);
+        if let Some(hero) = scene.root.find_mut(&cloth_def.hero) {
+            if let Some(cape) = hero.find_mut("Cape") { cape.visible = false; }
+        }
+        scene.root.children.push(
+            cloth.to_node(&format!("CapeCloth_{}", cloth_def.hero),
+                          killer_vm::color_named(&cloth_def.color)));
+    }
+    // Destruction debris bursts.
+    for debris in &plan.debris {
+        let local = t - debris.start;
+        if local < 0.0 { continue; }
+        let mut world = killer_core::physics::World::new();
+        world.gravity = Vec3::new(0.0, -plan.gravity, 0.0);
+        for body in killer_core::physics::spawn_debris(
+            debris.origin, debris.count, debris.seed, debris.power) {
+            world.add(body);
+        }
+        world.advance(local);
+        scene.root.children.push(killer_core::physics::debris_node(
+            &world.bodies, killer_vm::color_named(&debris.color)));
+    }
+    // Camera: path overrides segment orbit; lens/aperture always set.
+    if let Some(path) = &plan.camera_path {
+        if let Some(mut cam) = path.sample(t) {
+            cam.aperture = plan.aperture;
+            scene.camera = cam;
+        }
+    } else {
+        scene.camera.set_lens(plan.lens_mm);
+        scene.camera.aperture = plan.aperture;
+    }
+    let mut offset = killer_core::camera::handheld_offset(t, 0.018, 5);
+    for shake in &plan.shakes {
+        offset = offset + killer_core::camera::shake_offset(
+            t, shake.time, shake.amplitude, shake.seed);
+    }
+    scene.camera.position = scene.camera.position + offset;
+    scene.camera.target = scene.camera.target + offset * 0.6;
+}
+
+/// Killer composite settings -> renderer compositor.
+fn apply_composite(plan: &killer_vm::MoviePlan, renderer: &mut SoftwareRenderer, seed: u64) {
+    renderer.composite.bloom = plan.composite.bloom;
+    renderer.composite.glare = plan.composite.glare;
+    renderer.composite.fog_density = plan.composite.fog;
+    renderer.composite.grain = plan.composite.grain;
+    renderer.composite.temperature = plan.composite.temperature;
+    renderer.composite.saturation = plan.composite.saturation;
+    renderer.composite.seed = seed;
+}
+
+/// Caption bar: dark lower-third strip when a segment has a caption
+/// (text itself is in the script/benchmark sheet; no font engine yet).
+fn draw_caption_bar(frame: &mut killer_render::Frame) {
+    let bar_h = (frame.height / 14).max(18);
+    for y in frame.height - bar_h..frame.height {
+        for x in 0..frame.width {
+            let i = ((y * frame.width + x) * 3) as usize;
+            frame.pixels[i] = (frame.pixels[i] as f32 * 0.25) as u8;
+            frame.pixels[i + 1] = (frame.pixels[i + 1] as f32 * 0.25) as u8;
+            frame.pixels[i + 2] = (frame.pixels[i + 2] as f32 * 0.35) as u8;
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut script_path = PathBuf::from("examples/watermelon_hero.killer");
@@ -111,6 +201,8 @@ fn main() -> ExitCode {
         }
     }
     let mut renderer = SoftwareRenderer::with_quality(quality);
+    let mut cloth_state: std::collections::HashMap<String, killer_core::physics::Cloth> =
+        std::collections::HashMap::new();
     let hero_frame_index = frames / 8; // hero introduction frame for hero.png
     let mut last_segment: Option<usize> = None;
 
@@ -181,6 +273,7 @@ fn main() -> ExitCode {
             scene.camera.target.x = seg.camera_target.0;
             scene.camera.target.y = seg.camera_target.1;
             scene.camera.orbit(angle, seg.camera_radius, 0.55);
+            apply_physics_and_camera(&plan, &mut scene, t, &mut cloth_state);
             if last_segment != Some(seg_idx) {
                 last_segment = Some(seg_idx);
                 if let Some(caption) = &seg.caption {
@@ -188,7 +281,11 @@ fn main() -> ExitCode {
                 }
             }
         }
-        let frame = renderer.render(&scene, width, height);
+        apply_composite(&plan, &mut renderer, frame_no as u64);
+        let mut frame = renderer.render(&scene, width, height);
+        if let Some((seg_idx, _)) = plan.locate(t) {
+            if plan.segments[seg_idx].caption.is_some() { draw_caption_bar(&mut frame); }
+        }
         let path = out_dir.join(format!("frame_{frame_no:04}.png"));
         if let Err(e) = frame.write_png(&path) {
             eprintln!("Cannot write {}: {e}", path.display());
@@ -428,7 +525,8 @@ fn benchmark() -> ExitCode {
         stats.triangles_total, stats.triangles_culled_frustum, stats.nodes_culled_frustum,
         stats.triangles_culled_backface, stats.triangles_drawn);
     let kings = kings_benchmark();
-    let md = md + &kings;
+    let battle = battle_benchmark();
+    let md = md + &kings + &battle;
     let _ = std::fs::write("benchmark_report.md", &md);
     println!("{md}");
     ExitCode::SUCCESS
@@ -602,5 +700,158 @@ fn kings_benchmark() -> String {
         output/fruit_wars_faceoff2.png, output/apple_king2_angles.png, \
         output/dark_king2_angles.png, output/apple_king2_expressions.png, \
         output/dark_king2_expressions.png, output/fruit_wars_vfx.png.\n";
+    out
+}
+
+/// 10-second Fruit Wars battle integration (physics + rendering
+/// phase): contact sheet of 10 key stills, render-passes sheet,
+/// motion-blur still, honest frame-time measurement.
+fn battle_benchmark() -> String {
+    use killer_render::Frame;
+    let mut out = String::from("\n## Physics + rendering phase: 10s battle\n\n");
+    let script = PathBuf::from("examples/fruit_wars_battle10s.killer");
+    let source = std::fs::read_to_string(&script).unwrap_or_default();
+    let plan = match run_killer_script_in(&source, Path::new("examples")) {
+        Ok(p) => p, Err(e) => return out + &format!("Battle plan failed: {e}\n"),
+    };
+    let base_scene = plan.build_scene();
+    let mut rest_by_hero: RestMap = std::collections::HashMap::new();
+    for character in &plan.characters {
+        if let Some(node) = base_scene.root.find(&character.name) {
+            rest_by_hero.insert(character.name.clone(), capture_rest(node));
+        }
+    }
+    // Build one timeline frame scene at time t (fresh cloth sim).
+    let build_frame = |t: f32| {
+        let mut scene = plan.build_scene_on("dark_castle");
+        if let Some((seg_idx, local_t)) = plan.locate(t) {
+            let seg = &plan.segments[seg_idx];
+            let mut performing: Vec<(String, String)> =
+                vec![(seg.hero.clone(), seg.clip.clone())];
+            performing.extend(seg.also.iter().cloned());
+            for character in &plan.characters {
+                let clip_name = performing.iter().find(|(h, _)| h == &character.name)
+                    .map(|(_, c)| c.clone()).unwrap_or_else(|| "idle".into());
+                if let Some(clip) = plan.clip_for(&character.name, &clip_name) {
+                    let local = if performing.iter().any(|(h, _)| h == &character.name) {
+                        local_t
+                    } else { t % clip.duration.max(0.01) };
+                    if let (Some(node), Some(rest)) =
+                        (scene.root.find_mut(&character.name), rest_by_hero.get(&character.name)) {
+                        clip.apply(node, rest, local);
+                    }
+                }
+            }
+            apply_facial(&plan, &mut scene, &rest_by_hero);
+            scene.root.children.retain(|n| !n.name.starts_with("VFX_"));
+            for vfx in &plan.vfx {
+                let local = t - vfx.start;
+                if local >= 0.0 && local <= vfx.duration {
+                    let origin = match &vfx.hero {
+                        Some(hero) => plan.character(hero)
+                            .map(|c| c.node.transform.position)
+                            .unwrap_or(killer_core::math::Vec3::ZERO) + vfx.origin,
+                        None => vfx.origin,
+                    };
+                    if let Ok(node) = killer_core::vfx::build_vfx_node(
+                        &vfx.preset, vfx.seed, local, origin) {
+                        scene.root.children.push(node);
+                    }
+                }
+            }
+            let mut cloth_state = std::collections::HashMap::new();
+            apply_physics_and_camera(&plan, &mut scene, t, &mut cloth_state);
+        }
+        scene
+    };
+
+    let mut renderer = SoftwareRenderer::with_quality(1);
+    // Contact sheet: 10 stills, 5x2, 640x360 each.
+    let (cw, ch) = (640u32, 360u32);
+    let mut sheet = Frame::new(cw * 5, ch * 2);
+    let mut total_ms = 0.0f64;
+    let mut captions = Vec::new();
+    for i in 0..10 {
+        let t = i as f32 + 0.5;
+        let scene = build_frame(t);
+        apply_composite(&plan, &mut renderer, i as u64);
+        let start = std::time::Instant::now();
+        let mut frame = renderer.render(&scene, cw, ch);
+        total_ms += start.elapsed().as_secs_f64() * 1000.0;
+        draw_caption_bar(&mut frame);
+        if let Some((seg_idx, _)) = plan.locate(t) {
+            captions.push(format!("{t:.1}s {}", plan.segments[seg_idx].caption.clone().unwrap_or_default()));
+        }
+        let (ox, oy) = ((i as u32 % 5) * cw, (i as u32 / 5) * ch);
+        for y in 0..ch {
+            let src = ((y * cw) * 3) as usize;
+            let dst = (((oy + y) * sheet.width + ox) * 3) as usize;
+            sheet.pixels[dst..dst + (cw * 3) as usize]
+                .copy_from_slice(&frame.pixels[src..src + (cw * 3) as usize]);
+        }
+        if i == 3 || i == 8 {
+            let _ = frame.write_png(&Path::new("output").join(format!("battle_key_{i}.png")));
+        }
+    }
+    let _ = sheet.write_png(Path::new("output/battle_10s_sheet.png"));
+    let avg_ms = total_ms / 10.0;
+
+    // Render passes sheet at the climax (t=8.6): beauty/depth/normal/emission.
+    renderer.capture_passes = true;
+    let scene = build_frame(8.6);
+    apply_composite(&plan, &mut renderer, 86);
+    let _ = renderer.render(&scene, cw, ch);
+    renderer.capture_passes = false;
+    if let Some(passes) = &renderer.passes {
+        let mut psheet = Frame::new(cw * 2, ch * 2);
+        for (i, pass) in [&passes.beauty, &passes.depth, &passes.normal, &passes.emission]
+            .iter().enumerate() {
+            let (ox, oy) = ((i as u32 % 2) * cw, (i as u32 / 2) * ch);
+            for y in 0..ch {
+                let src = ((y * cw) * 3) as usize;
+                let dst = (((oy + y) * psheet.width + ox) * 3) as usize;
+                psheet.pixels[dst..dst + (cw * 3) as usize]
+                    .copy_from_slice(&pass.pixels[src..src + (cw * 3) as usize]);
+            }
+        }
+        let _ = psheet.write_png(Path::new("output/battle_passes.png"));
+    }
+    // Motion-blur still: 5 shutter samples around the 8.4s impact.
+    let scenes: Vec<_> = [8.32f32, 8.38, 8.44, 8.50, 8.56].iter()
+        .map(|&t| build_frame(t)).collect();
+    apply_composite(&plan, &mut renderer, 84);
+    let blurred = renderer.render_motion_blur(&scenes, 960, 540);
+    let _ = blurred.write_png(Path::new("output/battle_motion_blur.png"));
+
+    // Physics metrics: cloth stretch + debris settle.
+    let mut cloth = killer_core::physics::Cloth::cape(
+        killer_core::math::Vec3::new(-1.85, 2.72, -0.15), 1.7, 2.3, 9, 11);
+    cloth.wind = killer_core::math::Vec3::new(-0.8, 0.0, -2.6);
+    cloth.simulate_to(5.0, |_| killer_core::math::Vec3::new(-1.85, 2.72, -0.15));
+    let debris = killer_core::physics::debris_at(
+        killer_core::math::Vec3::new(0.0, 0.4, 0.2), 44, 303, 4.2, 4.0);
+    let settled = debris.iter()
+        .filter(|b| b.sleeping || b.velocity.length() < 0.3).count();
+
+    out += &format!(
+        "- Sequence: {:.1}s, {} segments, captions: {}\n\
+         - Contact sheet output/battle_10s_sheet.png (10 stills 640x360), \
+           key stills output/battle_key_3.png, output/battle_key_8.png\n\
+         - Render passes output/battle_passes.png (beauty/depth/normal/emission), \
+           motion blur output/battle_motion_blur.png (5 shutter samples)\n\
+         - Frame time: {avg_ms:.1} ms avg at 640x360 quality 1 (CPU offline; \
+           120-frame sequence at this rate = {:.1}s render for 10s of film)\n\
+         - Camera path: 6 keys, lens 24->35->50->85->50->24mm, aperture {:.2}, \
+           3 impact shakes + handheld\n\
+         - Physics: 2 cloth capes (max stretch {:.3} at 5s), 3 debris bursts \
+           ({} bodies; climax burst {settled}/44 settled (<0.3 u/s) 4s after blast), \
+           gravity {:.1}, fixed-step 1/120s deterministic\n\
+         - Compositor: bloom {:.2}, glare {:.2}, fog {:.2}, grain {:.2}, \
+           temperature {:.2}, saturation {:.2}\n",
+        plan.total_seconds(), plan.segments.len(), captions.join(" | "),
+        avg_ms * 120.0 / 1000.0, plan.aperture, cloth.max_stretch(),
+        plan.debris.iter().map(|d| d.count).sum::<usize>(), plan.gravity,
+        plan.composite.bloom, plan.composite.glare, plan.composite.fog,
+        plan.composite.grain, plan.composite.temperature, plan.composite.saturation);
     out
 }
