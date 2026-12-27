@@ -171,7 +171,8 @@ pub struct Bent {
     /// Mesh of its own for this object, holding the triangles at rest.
     pub mesh: AssetId,
     pub weights: Arc<Vec<Influence>>,
-    pub palette: Vec<Mat4>,
+    /// Rows of the matrix of each bone; or turn, shift and size when `dual`.
+    pub bones: Vec<[[f32; 4]; 3]>,
     pub dual: bool,
 }
 
@@ -206,7 +207,13 @@ pub fn bends(p: &mut Project) -> Vec<Bent> {
         }
         let dual = rig.skins[&node].dual;
         if let Some(mesh) = give_mesh(p, node, mesh) {
-            out.push(Bent { mesh, weights, palette, dual });
+            let bones = match Bender::new(&palette, dual) {
+                Bender::Linear(all) => all.iter().map(|m| [0, 1, 2].map(|i| m.row(i).to_array())).collect(),
+                Bender::Dual(all) => {
+                    all.iter().map(|d| [d.turn.into(), d.shift.into(), d.scale.extend(0.0).into()]).collect()
+                }
+            };
+            out.push(Bent { mesh, weights, bones, dual });
         }
     }
     out

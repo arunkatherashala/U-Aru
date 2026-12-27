@@ -165,6 +165,7 @@ pub struct Renderer {
     meshes: HashMap<AssetId, GpuMesh>,
     instances: wgpu::Buffer,
     instance_capacity: u64,
+    pub(crate) skins: crate::skin::Skins,
 }
 
 /// Instances of one mesh, as ranges in the instance buffer.
@@ -224,6 +225,7 @@ impl Renderer {
             shadow_group,
             meshes: HashMap::new(),
             instance_capacity,
+            skins: crate::skin::Skins::new(device),
         }
     }
 
@@ -238,6 +240,7 @@ impl Renderer {
         overlay: &Overlay,
     ) -> Stats {
         self.sync_meshes(device, project);
+        self.skins.bend(device, queue, project);
         let (instances, draws, mut stats) = self.collect(project, overlay);
         if instances.len() as u64 > self.instance_capacity {
             self.instance_capacity = (instances.len() as u64).next_power_of_two();
@@ -344,7 +347,7 @@ impl Renderer {
                 continue;
             }
             let m = &self.meshes[&d.mesh];
-            pass.set_vertex_buffer(0, m.vertices.slice(..));
+            pass.set_vertex_buffer(0, self.skins.vertices(d.mesh).unwrap_or(&m.vertices).slice(..));
             pass.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..m.count, 0, r);
         }
