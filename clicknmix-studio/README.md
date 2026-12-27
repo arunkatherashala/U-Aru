@@ -421,3 +421,54 @@ Inspect-first review of Killer 2.0; top concrete fixes:
   the performance frontier), VFX particles not yet, motion blur not
   yet. Visual scores remain self-assessed; benchmark metrics are the
   objective regression signal.
+
+### Next engineering phase — performance, UV, facial, IK/state, acceptance
+
+Measured on the fixed Grape benchmark (540x675, quality 1):
+
+| Metric | Before | After |
+|---|---|---|
+| Faces | 1,139,232 | 72,964 |
+| Frame time | 2,024.9 ms | ~425 ms |
+| UV errors | 571,160 | 0 |
+| Memory estimate | 28.54 MB | ~4.5 MB |
+| SSIM vs baseline | 0.8245 | ~0.813 (UV texture change) |
+
+- **Performance**: size-aware tessellation budget per part
+  (`seg_budget` in the Killer API: silhouette error held constant,
+  no blanket subdivision), node frustum culling (off-screen casters
+  still shadow), backface culling (36,468 of 69,640 triangles),
+  front-to-back sort for early-z, row-band triangle binning,
+  transform-each-vertex-once. Culling stats in `benchmark_report.json`.
+- **UV channel**: every primitive (sphere/capsule/box/torus/cone/
+  cylinder/disc/rounded) generates 0..1 UVs with duplicated seams;
+  subdivision interpolates UVs. Renderer samples procedural
+  albedo/roughness/normal texture in UV space (seamless cylinder
+  embedding + tangent-frame normal perturbation). Validation UV
+  errors: 0.
+- **Facial blendshapes** (`crates/killer-core/src/facial.rs`):
+  per-vertex `MorphMesh` targets + `FacialController` channels
+  (blink/smile/frown/brow_raise/brow_angry/jaw_open/cheek_raise),
+  gaze, 8 expression presets, smooth expression lerp. Killer API:
+  `hero.expression("laugh")`, `hero.blendshape("smile", 0.8)`,
+  `hero.gaze(x, y)`.
+- **IK + state machine**: `hero.ik(clip, upper, lower, time, l1, l2,
+  reach, direction_deg)` writes two-bone IK keys (FK-verified to hit
+  the target); Grape walk rebuilt with IK foot plants — foot-slide
+  metric 2.90/2.01 -> 0.64/0.61 units/s. Animation state machine
+  (idle/walk/run/jump/fall/land/attack/defend) with validated
+  transitions + crossfade blending (no-pop test); Killer API
+  `hero.state("walk")`. New stdlib clips: walk/run/fall/land/
+  attack/defend.
+- **Grape 2.0 acceptance**: `--benchmark` also renders
+  `output/grape2_1080p.png` (1920x1080), `grape2_walk.png`,
+  `grape2_jump.png`, `grape2_land.png` (IK plant) and
+  `grape2_expressions.png` (8 expressions, 4x2 sheet); checklist +
+  metrics in `benchmark_report.md/json`. Acceptance criteria met;
+  Apple King/Dark King 2.0 migration is next.
+- Tests: 34/34 (`cargo test --release`).
+
+Remaining gaps: GPU renderer (true SSS/GI/HDR/area lights, motion
+blur), particle VFX, sculpted meshes/painted texture maps, lip-sync,
+retargeting, editor. CPU frame ~425 ms at 540x675 is still not
+real-time; LOD budget + culling bought ~4.8x without visible loss.
