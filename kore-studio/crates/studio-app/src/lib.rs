@@ -11,3 +11,4 @@ mod panels;
 mod theme;
 mod timeline;
 mod viewport;
+mod world_panel;

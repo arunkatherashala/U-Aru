@@ -21,6 +21,8 @@ kore-studio-cli: KORE Studio without a window
   movie <project-dir | script.killer>    render the film, all shots in order
   render <project-dir> --out DIR         render one moment to PNG files
   play <script.killer> --out DIR         the same as movie
+  world <project-dir | script.killer>    show terrain and props, run the physics again
+                                         (a project keeps the new keys); --hash for digests
   avi <png-dir> <out.avi> [--fps N]      join PNG files into a video
   bench [battle.killer]                  measure the targets in docs/M1_P1_P2.md and M1_P3.md
 
@@ -190,9 +192,7 @@ fn run(args: &[String]) -> Result<(), Error> {
         "movie" | "play" => {
             let source = a.path(0, "project-dir or script.killer")?;
             let p = if source.extension().is_some_and(|e| e.eq_ignore_ascii_case("killer")) {
-                let mut p = Project::new("play");
-                KillerScene::open(&source)?.import_movie(&p)?.command.apply(&mut p)?;
-                p
+                from_script(&source)?
             } else {
                 open()?.1
             };
@@ -209,6 +209,16 @@ fn run(args: &[String]) -> Result<(), Error> {
                 out.frame(&image)?;
             }
             out.finish()?;
+        }
+        "world" => {
+            let source = a.path(0, "project-dir or script.killer")?;
+            let is_script = source.extension().is_some_and(|e| e.eq_ignore_ascii_case("killer"));
+            let (dir, mut p) = if is_script { (source.clone(), from_script(&source)?) } else { open()? };
+            say!("{}", studio_cli::world::run(&mut p, a.has("--hash"))?.trim_end());
+            if !is_script && !p.world().simulations.is_empty() {
+                store.save(&dir, &p)?;
+                say!("saved");
+            }
         }
         "avi" => {
             let (dir, out) = (a.path(0, "png-dir")?, a.path(1, "out.avi")?);
@@ -237,6 +247,13 @@ fn run(args: &[String]) -> Result<(), Error> {
         other => return Err(format!("unknown command {other:?}; run without arguments for help").into()),
     }
     Ok(())
+}
+
+/// The film a script describes.
+fn from_script(source: &Path) -> Result<Project, Error> {
+    let mut p = Project::new("play");
+    KillerScene::open(source)?.import_movie(&p)?.command.apply(&mut p)?;
+    Ok(p)
 }
 
 /// The project camera, turned around the vertical axis through the scene centre.

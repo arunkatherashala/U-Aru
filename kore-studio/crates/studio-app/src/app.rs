@@ -19,6 +19,7 @@ pub struct Options {
     pub import: Option<PathBuf>,
     pub select: Option<String>,
     pub script_tab: bool,
+    pub world_tab: bool,
     pub through_camera: bool,
     /// Playhead at the start, in seconds.
     pub time: Option<f32>,
@@ -88,7 +89,11 @@ impl StudioApp {
             viewport: Viewport::default(),
             script: ScriptPanel::default(),
             timeline: TimelinePanel::with_curves(options.curves),
-            tab: if options.script_tab { Tab::Script } else { Tab::Timeline },
+            tab: match (options.script_tab, options.world_tab) {
+                (true, _) => Tab::Script,
+                (_, true) => Tab::World,
+                _ => Tab::Timeline,
+            },
             filter: String::new(),
             generation: 0,
             asking: None,
@@ -442,10 +447,12 @@ impl StudioApp {
         egui::Panel::bottom("bottom").resizable(true).default_size(250.0).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.tab, Tab::Timeline, "Timeline");
+                ui.selectable_value(&mut self.tab, Tab::World, "World");
                 ui.selectable_value(&mut self.tab, Tab::Script, "Killer script");
             });
             match self.tab {
                 Tab::Timeline => self.timeline.show(ui, &mut self.editor),
+                Tab::World => crate::world_panel::show(ui, &mut self.editor),
                 Tab::Script => self.script.show(ui, &mut self.editor, self.generation),
             }
             // Fills the panel, so that it keeps the height the user gave it.
@@ -904,5 +911,81 @@ mod tests {
         e.delete_selected();
         assert!(!e.project().scene().contains(hero), "{}", e.message.as_ref().unwrap().text);
         w.frame(Vec::new());
+    }
+
+    /// Runs one edit of the world panel and checks that it is one undo step.
+    fn one_step(w: &mut Window, what: &str, edit: impl FnOnce(&mut Editor) -> bool) {
+        let (before, steps) = (w.app.editor.project().clone(), w.app.editor.history().undo_len());
+        assert!(edit(&mut w.app.editor), "{what}: {:?}", w.app.editor.message.as_ref().map(|m| &m.text));
+        (0..2).for_each(|_| w.frame(Vec::new()));
+        let after = w.app.editor.project().clone();
+        assert_ne!(after, before, "{what}");
+        assert_eq!(w.app.editor.history().undo_len(), steps + 1, "{what}: drawing the panel changes nothing");
+        w.press(Key::Z, Modifiers::COMMAND);
+        assert_eq!(*w.app.editor.project(), before, "{what}");
+        w.press(Key::Z, Modifiers::COMMAND.plus(Modifiers::SHIFT));
+        assert_eq!(*w.app.editor.project(), after, "{what}");
+    }
+
+    #[test]
+    fn w17_the_world_panel() {
+        use crate::world_panel as panel;
+        use studio_core::world::BodyKind;
+        let mut w = Window::new("world");
+        w.app.tab = Tab::World;
+        (0..3).for_each(|_| w.frame(Vec::new()));
+        one_step(&mut w, "terrain", |e| panel::set_terrain(e, "meadow"));
+        one_step(&mut w, "sky", |e| panel::set_sky(e, "sunset"));
+        one_step(&mut w, "scatter", |e| panel::add_scatter(e, "tree"));
+        one_step(&mut w, "placed prop", |e| panel::place_prop(e, "house"));
+        let shown = |w: &Window, n: &str| w.app.editor.posed().scene().find_by_name(n).is_some();
+        assert!(["Ground", "tree field", "house"].iter().all(|n| shown(&w, n)));
+
+        let id = |w: &Window, n: &str| w.app.editor.project().scene().find_by_name(n);
+        w.app.editor.select(id(&w, "Sphere"), false);
+        let ball = id(&w, "Sphere").unwrap();
+        one_step(&mut w, "body", |e| panel::add_bodies(e, BodyKind::Free));
+        w.app.editor.select(id(&w, "Cube"), false);
+        one_step(&mut w, "break", |e| panel::break_selected(e, 12, 3));
+        assert_eq!(w.app.editor.project().world().bodies.len(), 13);
+        one_step(&mut w, "bake", panel::run_physics);
+        let y = |w: &Window, t: f32| animation::frame_at(w.app.editor.project(), t).first.scene().world(ball).w_axis.y;
+        assert!((y(&w, 0.0) - y(&w, 2.0)).abs() > 0.01, "it moved: {} {}", y(&w, 0.0), y(&w, 2.0));
+        // Run again: the same keys, so nothing to undo but the step itself.
+        let before = w.app.editor.project().clone();
+        assert!(panel::run_physics(&mut w.app.editor));
+        assert_eq!(*w.app.editor.project(), before);
+
+        // Deleting something with a body takes the body away too.
+        w.app.editor.select(Some(ball), false);
+        w.press(Key::Delete, Modifiers::NONE);
+        assert_eq!(w.app.editor.project().world().bodies.len(), 12);
+        w.press(Key::Z, Modifiers::COMMAND);
+        assert_eq!(*w.app.editor.project(), before);
+    }
+
+    #[test]
+    fn w17_a_slider_of_the_world_panel_is_one_undo_step() {
+        let mut w = Window::new("world slider");
+        w.app.tab = Tab::World;
+        crate::world_panel::set_sky(&mut w.app.editor, "day");
+        w.app.editor.end_drag();
+        (0..3).for_each(|_| w.frame(Vec::new()));
+        let (before, steps) = (w.app.editor.project().clone(), w.app.editor.history().undo_len());
+        // Finds the handle of any slider of the tab by trying places below it.
+        let mut moved = false;
+        'search: for x in (320..620).step_by(20) {
+            for y in (590..770).step_by(12) {
+                w.drag(egui::pos2(x as f32, y as f32), egui::vec2(30.0, 0.0));
+                if w.app.editor.project().world() != before.world() {
+                    moved = true;
+                    break 'search;
+                }
+            }
+        }
+        assert!(moved, "a slider was found");
+        assert_eq!(w.app.editor.history().undo_len(), steps + 1);
+        w.press(Key::Z, Modifiers::COMMAND);
+        assert_eq!(*w.app.editor.project(), before);
     }
 }

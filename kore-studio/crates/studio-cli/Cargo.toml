@@ -17,6 +17,7 @@ studio-killer = { path = "../studio-killer" }
 studio-project = { path = "../studio-project" }
 studio-import = { path = "../studio-import" }
 studio-render = { path = "../studio-render" }
+studio-world = { path = "../studio-world" }
 jpeg-encoder = "0.7"
 log = "0.4"
 

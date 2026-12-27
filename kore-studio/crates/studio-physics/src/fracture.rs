@@ -14,7 +14,12 @@ fn sites(size: Vec3, pieces: u32, seed: u32) -> Vec<Vec3> {
     };
     // Pieces of a wall go through its whole thickness; slanted cuts would let
     // them slide off each other.
-    let spread = Vec3::from_array(size.to_array().map(|s| if s < 0.35 * size.max_element() { s * 0.02 } else { s }));
+    let mut spread = size;
+    let thin = size.min_position();
+    let next = (0..3).filter(|i| *i != thin).map(|i| size[i]).fold(f32::MAX, f32::min);
+    if size[thin] < 0.35 * next {
+        spread[thin] *= 0.02;
+    }
     let mut out: Vec<Vec3> = Vec::new();
     for _ in 0..pieces {
         // The best of a few tries keeps pieces of similar size.

@@ -419,6 +419,7 @@ pub enum Tab {
     #[default]
     Timeline,
     Script,
+    World,
 }
 
 /// The project as Killer text, editable.

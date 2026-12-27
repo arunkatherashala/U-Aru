@@ -341,6 +341,37 @@ fn a_ball_wakes_and_breaks_the_wall() {
     assert!(w.deepest_overlap() <= 0.02, "{}", w.deepest_overlap());
 }
 
+/// Edges of long pieces that cross each other were once missed, and the pieces
+/// stuck up to 38 cm deep in each other.
+#[test]
+fn pieces_of_many_walls_do_not_stay_in_each_other() {
+    let mut worst = 0.0f32;
+    for seed in 0..30 {
+        let mut w = World::default();
+        w.add(floor(0.7));
+        // Every second wall breaks into long thin pieces.
+        let (size, count, turn) = if seed % 2 == 1 {
+            (Vec3::new(8.0, 0.45, 2.6), 40, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))
+        } else {
+            (Vec3::new(8.0, 2.6, 0.45), 60, Quat::IDENTITY)
+        };
+        for h in fracture::pieces(size, count, seed) {
+            let shape = Shape::Convex(Arc::new(h));
+            let piece = BodyDef::new(Kind::Free, shape, Vec3::Y * 1.3);
+            w.add(BodyDef { asleep: true, friction: 0.7, density: 900.0, rotation: turn, ..piece });
+        }
+        for k in 0..3 {
+            let at = Vec3::new(k as f32 * 2.1 - 2.1, 0.9, -4.0 - k as f32);
+            let ball = BodyDef::new(Kind::Free, Shape::Sphere { radius: 0.85 }, at);
+            w.add(BodyDef { velocity: Vec3::Z * 11.0, density: 900.0, bounce: 0.15, ..ball });
+        }
+        run(&mut w, 6.0);
+        worst = worst.max(w.deepest_overlap());
+    }
+    println!("30 broken walls: overlap {:.2} mm", worst * 1e3);
+    assert!(worst <= 0.02);
+}
+
 #[test]
 fn a_moved_body_pushes_others_and_ends_where_it_was_told() {
     let mut w = World::default();

@@ -2095,6 +2095,7 @@ dependencies = [
  "studio-killer",
  "studio-project",
  "studio-render",
+ "studio-world",
 ]
 
 [[package]]
@@ -2110,6 +2111,7 @@ dependencies = [
  "studio-killer",
  "studio-project",
  "studio-render",
+ "studio-world",
 ]
 
 [[package]]

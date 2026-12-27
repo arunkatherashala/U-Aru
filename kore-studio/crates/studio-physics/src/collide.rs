@@ -332,12 +332,13 @@ fn hulls((a, ha): (&Body, &Hull), (b, hb): (&Body, &Hull), apart: Vec3, margin: 
     };
 
     // Everything about the edges of `b` once, in the space of `a`.
-    let edges_b: Vec<(Vec3, Vec3, Vec3, Vec3)> = hb
+    let edges_b: Vec<[Vec3; 5]> = hb
         .edges
         .iter()
         .map(|e| {
             let at = sb.vertices[e.a as usize];
-            (at, sb.vertices[e.b as usize] - at, -sb.normals[e.left as usize], -sb.normals[e.right as usize])
+            let (m1, m2) = (-sb.normals[e.left as usize], -sb.normals[e.right as usize]);
+            [at, sb.vertices[e.b as usize] - at, m1, m2, m2.cross(m1)]
         })
         .collect();
     let mut edge: Option<(f32, Vec3, usize, usize)> = None;
@@ -345,10 +346,12 @@ fn hulls((a, ha): (&Body, &Hull), (b, hb): (&Body, &Hull), apart: Vec3, margin: 
         let (n1, n2) = (ha.faces[ea.left as usize].normal, ha.faces[ea.right as usize].normal);
         let a0 = ha.vertices[ea.a as usize];
         let da = ha.vertices[ea.b as usize] - a0;
-        let out_a = n1 + n2;
-        for (j, (b0, db, m1, m2)) in edges_b.iter().enumerate() {
+        let (out_a, cross_a) = (n1 + n2, n2.cross(n1));
+        for (j, [b0, db, m1, m2, cross_b]) in edges_b.iter().enumerate() {
             // Do the arcs of both edges cross on the ball of normals?
-            if m1.dot(da) * m2.dot(da) >= 0.0 || n1.dot(*db) * n2.dot(*db) >= 0.0 || out_a.dot(*m1 + *m2) <= 0.0 {
+            let (c, d) = (m1.dot(cross_a), m2.dot(cross_a));
+            let (e, f) = (n1.dot(*cross_b), n2.dot(*cross_b));
+            if c * d >= 0.0 || e * f >= 0.0 || c * f <= 0.0 {
                 continue;
             }
             let n = da.cross(*db);
