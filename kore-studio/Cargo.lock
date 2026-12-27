@@ -2118,6 +2118,7 @@ version = "0.1.0"
 dependencies = [
  "glam",
  "killer-core",
+ "studio-physics",
 ]
 
 [[package]]
@@ -2129,6 +2130,7 @@ dependencies = [
  "killer-vm",
  "studio-core",
  "studio-killer",
+ "studio-world",
  "tobj",
 ]
 
@@ -2139,6 +2141,14 @@ dependencies = [
  "killer-core",
  "killer-vm",
  "studio-core",
+ "studio-world",
+]
+
+[[package]]
+name = "studio-physics"
+version = "0.1.0"
+dependencies = [
+ "glam",
 ]
 
 [[package]]
@@ -2161,6 +2171,16 @@ dependencies = [
  "pollster",
  "studio-core",
  "wgpu",
+]
+
+[[package]]
+name = "studio-world"
+version = "0.1.0"
+dependencies = [
+ "killer-core",
+ "killer-vm",
+ "studio-core",
+ "studio-physics",
 ]
 
 [[package]]

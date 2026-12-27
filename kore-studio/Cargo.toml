@@ -13,5 +13,11 @@ opt-level = 3
 # Simulations and picture code are too slow for tests without it.
 [profile.dev.package.killer-core]
 opt-level = 2
+[profile.dev.package.studio-physics]
+opt-level = 2
+[profile.dev.package.studio-world]
+opt-level = 2
+[profile.dev.package.glam]
+opt-level = 2
 [profile.dev.package.jpeg-encoder]
 opt-level = 2
