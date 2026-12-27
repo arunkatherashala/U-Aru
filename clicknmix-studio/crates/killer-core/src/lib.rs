@@ -4,6 +4,8 @@
 //! Scripted from Sai's own language, Killer (see `studio-script`).
 
 pub mod animation;
+pub mod camera;
+pub mod physics;
 pub mod character;
 pub mod facial;
 pub mod framework;
@@ -22,3 +24,5 @@ pub use math::{Mat4, Quat, Vec3};
 pub use rig::{ik_pose, limb_fk, two_bone_ik, Bone, Rig, SkinBinding};
 pub use validate::{validate_mesh, validate_scene, MeshReport};
 pub use scene::{Camera, Color, Light, Material, Mesh, Node, Scene, Transform};
+pub use camera::{handheld_offset, lens_fov_degrees, shake_offset, CameraKey, CameraPath, LENS_PRESETS};
+pub use physics::{debris_at, debris_node, spawn_debris, Cloth, Constraint, RigidBody, Shape, World, FIXED_DT};

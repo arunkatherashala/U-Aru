@@ -478,6 +478,12 @@ pub struct Camera {
     pub position: Vec3,
     pub target: Vec3,
     pub fov_degrees: f32,
+    /// Focal length preset (24/35/50/85mm); fov derives from it.
+    pub lens_mm: f32,
+    /// DOF focus distance; 0 = track target distance.
+    pub focus_distance: f32,
+    /// DOF strength 0..1 (0 = everything sharp).
+    pub aperture: f32,
 }
 
 impl Default for Camera {
@@ -486,6 +492,9 @@ impl Default for Camera {
             position: Vec3::new(0.0, 2.2, 7.5),
             target: Vec3::new(0.0, 1.6, 0.0),
             fov_degrees: 42.0,
+            lens_mm: 35.0,
+            focus_distance: 0.0,
+            aperture: 0.35,
         }
     }
 }
@@ -506,6 +515,11 @@ pub struct Light {
     pub direction: Vec3,
     pub color: Color,
     pub intensity: f32,
+    /// Area-light approximation: angular radius of the emitter.
+    /// Widens specular highlights + softens shadow sampling.
+    pub area_radius: f32,
+    /// World position for point/area falloff; None = directional.
+    pub position: Option<Vec3>,
 }
 
 impl Light {
@@ -514,6 +528,8 @@ impl Light {
             direction: Vec3::new(-0.5, -1.0, -0.35).normalize(),
             color: Color::rgb(1.0, 0.96, 0.88),
             intensity: 1.15,
+            area_radius: 0.06,
+            position: None,
         }
     }
 }
@@ -533,6 +549,12 @@ pub struct Scene {
     pub backdrop_center: Color,
     pub backdrop_edge: Color,
     pub floor_color: Color,
+    /// Reflection-probe / environment approximation: gradient env
+    /// sampled by reflection direction (image-based lighting approx).
+    pub env_top: Color,
+    pub env_horizon: Color,
+    pub env_bottom: Color,
+    pub env_intensity: f32,
 }
 
 impl Scene {
@@ -548,6 +570,10 @@ impl Scene {
             backdrop_center: Color::rgb(0.62, 0.35, 0.95),
             backdrop_edge: Color::rgb(0.32, 0.08, 0.62),
             floor_color: Color::rgb(0.40, 0.14, 0.72),
+            env_top: Color::rgb(0.45, 0.65, 1.0),
+            env_horizon: Color::rgb(0.90, 0.95, 1.0),
+            env_bottom: Color::rgb(0.30, 0.45, 0.28),
+            env_intensity: 0.55,
         }
     }
 
@@ -556,17 +582,21 @@ impl Scene {
     pub fn studio(center: Color, edge: Color, floor: Color) -> Scene {
         let mut scene = Scene::new();
         scene.studio_backdrop = true;
+        scene.env_top = center;
+        scene.env_horizon = center.scaled(0.75);
+        scene.env_bottom = floor;
+        scene.env_intensity = 0.65;
         scene.backdrop_center = center;
         scene.backdrop_edge = edge;
         scene.floor_color = floor;
         scene.ambient = 0.34;
         scene.lights = vec![
             Light { direction: Vec3::new(-0.45, -0.85, -0.55).normalize(),
-                    color: Color::rgb(1.0, 0.97, 0.90), intensity: 1.25 },
+                    color: Color::rgb(1.0, 0.97, 0.90), intensity: 1.25, area_radius: 0.16, position: None },
             Light { direction: Vec3::new(0.65, -0.35, -0.75).normalize(),
-                    color: Color::rgb(0.75, 0.85, 1.0), intensity: 0.42 },
+                    color: Color::rgb(0.75, 0.85, 1.0), intensity: 0.42, area_radius: 0.10, position: None },
             Light { direction: Vec3::new(0.25, -0.55, 0.85).normalize(),
-                    color: Color::rgb(1.0, 1.0, 1.0), intensity: 0.85 },
+                    color: Color::rgb(1.0, 1.0, 1.0), intensity: 0.85, area_radius: 0.10, position: None },
         ];
         let mut floor_mat = Material::matte(edge.scaled(0.30));
         floor_mat.emissive = edge.scaled(0.42);
@@ -645,14 +675,18 @@ impl Scene {
         let mut scene = Scene::new();
         scene.sky_top = Color::rgb(0.05, 0.06, 0.18);
         scene.sky_bottom = Color::rgb(0.32, 0.20, 0.42);
+        scene.env_top = Color::rgb(0.16, 0.20, 0.45);
+        scene.env_horizon = Color::rgb(0.55, 0.35, 0.70);
+        scene.env_bottom = Color::rgb(0.10, 0.08, 0.16);
+        scene.env_intensity = 0.70;
         scene.ambient = 0.36;
         scene.lights = vec![
             Light { direction: Vec3::new(-0.45, -0.85, -0.45).normalize(),
-                    color: Color::rgb(0.75, 0.82, 1.0), intensity: 0.95 },
+                    color: Color::rgb(0.75, 0.82, 1.0), intensity: 0.95, area_radius: 0.14, position: None },
             Light { direction: Vec3::new(0.55, -0.35, -0.8).normalize(),
-                    color: Color::rgb(1.0, 0.82, 0.55), intensity: 0.55 },
+                    color: Color::rgb(1.0, 0.82, 0.55), intensity: 0.55, area_radius: 0.10, position: None },
             Light { direction: Vec3::new(0.2, -0.5, 0.85).normalize(),
-                    color: Color::rgb(0.72, 0.45, 1.0), intensity: 0.80 },
+                    color: Color::rgb(0.72, 0.45, 1.0), intensity: 0.80, area_radius: 0.10, position: None },
         ];
         let stone = Material::matte(Color::rgb(0.30, 0.30, 0.40));
         let stone_dark = Material::matte(Color::rgb(0.18, 0.18, 0.28));
