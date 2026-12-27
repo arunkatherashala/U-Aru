@@ -16,6 +16,7 @@
 pub mod commands;
 pub(crate) mod audio;
 pub mod content;
+mod emitter;
 #[cfg(feature = "evaluation")]
 pub mod evaluation;
 mod host;

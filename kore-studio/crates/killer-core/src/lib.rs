@@ -11,6 +11,8 @@ pub mod facial;
 pub mod framework;
 pub mod vfx;
 pub mod math;
+pub mod optics;
+pub mod particles;
 pub mod rig;
 pub mod skeleton;
 pub mod timeline;

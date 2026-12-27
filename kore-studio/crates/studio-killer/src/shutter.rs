@@ -1,0 +1,25 @@
+//! Where the film camera was when the shutter opened, for motion blur.
+
+use studio_core::animation::{self, Frame};
+use studio_core::{NodeKind, Project};
+
+pub(crate) fn open(project: &Project, t: f32, frame: &mut Frame) {
+    let timeline = project.timeline();
+    let Some(moment) = timeline.locate(t) else { return };
+    let before = |p: &mut Project, cut: usize, local: f32| {
+        let Some((id, camera)) = p.render_camera() else { return };
+        if camera.lens.shutter <= 0.0 {
+            return;
+        }
+        let Some(shot) = timeline.cuts.get(cut).and_then(|c| timeline.shots.get(&c.shot)) else { return };
+        let open = camera.lens.shutter / 360.0 / project.settings().fps as f32;
+        let posed = animation::pose(project, shot, (local - open).max(0.0));
+        if let Some(NodeKind::Camera(c)) = posed.scene().get(id).map(|n| n.kind) {
+            p.shown.camera_before = Some((posed.scene().world(id), c));
+        }
+    };
+    before(&mut frame.first, moment.cut, moment.local);
+    if let (Some((p, _)), Some((cut, local, _))) = (&mut frame.second, moment.next) {
+        before(p, cut, local);
+    }
+}

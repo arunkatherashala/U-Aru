@@ -2,6 +2,8 @@
 
 use crate::{Aabb, CoreError, Result};
 use glam::{EulerRot, Mat4, Quat, Vec3};
+pub use killer_core::optics::LightKind;
+use killer_core::optics::{Lamp, Lens};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -67,14 +69,6 @@ pub fn rotation_from_forward(forward: Vec3) -> Quat {
     Quat::from_mat3(&glam::Mat3::from_cols(right, back.cross(right), back)).normalize()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LightKind {
-    /// Parallel light along the node's -Z axis.
-    Directional,
-    /// Light from the node's position, fading with distance.
-    Point,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Light {
     pub kind: LightKind,
@@ -85,6 +79,8 @@ pub struct Light {
     /// False for a fill light that adds only diffuse light.
     pub specular: bool,
     pub casts_shadow: bool,
+    /// Physical units, temperature, cone and size.
+    pub lamp: Lamp,
 }
 
 impl Default for Light {
@@ -96,6 +92,7 @@ impl Default for Light {
             radius: 0.06,
             specular: true,
             casts_shadow: true,
+            lamp: Lamp::default(),
         }
     }
 }
@@ -104,11 +101,12 @@ impl Default for Light {
 pub struct CameraData {
     pub fov_y_degrees: f32,
     pub near: f32,
+    pub lens: Lens,
 }
 
 impl Default for CameraData {
     fn default() -> Self {
-        CameraData { fov_y_degrees: 37.8, near: 0.1 }
+        CameraData { fov_y_degrees: 37.8, near: 0.1, lens: Lens::default() }
     }
 }
 

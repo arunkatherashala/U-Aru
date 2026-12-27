@@ -2,7 +2,7 @@
 //!
 //! Projection is right-handed with reversed, infinite depth (near = 1, far = 0).
 
-use crate::{Aabb, CameraData};
+use crate::{Aabb, CameraData, Lens};
 use glam::{Mat4, Vec2, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,6 +23,8 @@ pub struct View {
     pub view: Mat4,
     pub proj: Mat4,
     pub eye: Vec3,
+    pub fov_y_degrees: f32,
+    pub lens: Lens,
 }
 
 impl View {
@@ -30,7 +32,8 @@ impl View {
         // Ignore scale on camera nodes.
         let (_, r, eye) = world.to_scale_rotation_translation();
         let view = Mat4::from_rotation_translation(r, eye).inverse();
-        View { view, proj: projection(camera.fov_y_degrees, aspect, camera.near), eye }
+        let CameraData { fov_y_degrees, near, lens } = camera;
+        View { view, proj: projection(fov_y_degrees, aspect, near), eye, fov_y_degrees, lens }
     }
 
     pub fn view_proj(&self) -> Mat4 {
@@ -104,7 +107,7 @@ impl OrbitCamera {
 
     pub fn view(&self, aspect: f32) -> View {
         let near = (self.distance * 0.01).clamp(0.005, 0.1);
-        View::new(self.world(), CameraData { fov_y_degrees: self.fov_y_degrees, near }, aspect)
+        View::new(self.world(), CameraData { fov_y_degrees: self.fov_y_degrees, near, ..CameraData::default() }, aspect)
     }
 
     /// Turns by radians.

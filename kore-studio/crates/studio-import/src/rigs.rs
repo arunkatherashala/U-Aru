@@ -7,17 +7,15 @@ use std::sync::Arc;
 use studio_core::animation::free_name;
 use studio_core::glam::{Mat4, Vec3};
 use studio_core::skeleton::{Bone, Influence, Place, Rig, Skin, Weights};
-use studio_core::timeline::{Cut, EffectKind, Target};
-use studio_core::{AssetId, Command, NodeId, Project, Transform};
+use studio_core::{Command, NodeId, Project, Transform};
 
-/// Rigs, clips, shots, cuts and effects of a stage, with the ids and names they
-/// get in the project. Shots go after the ones the project has.
+/// Rigs of a stage, with the ids they get in the project (clips, shots and
+/// effects go through `stage_timeline`).
 pub(crate) fn add_motion(
     b: &mut Builder,
     stage: &StageDef,
     project: &Project,
     nodes: &HashMap<u64, NodeId>,
-    assets: &HashMap<AssetId, AssetId>,
 ) {
     let node = |id: u64| nodes.get(&id).map_or(id, |n| n.0);
     for (name, r) in &stage.rigs {
@@ -30,61 +28,6 @@ pub(crate) fn add_motion(
         }
         r.skins = r.skins.into_iter().map(|(n, s)| (node(n), s)).collect();
         add_rig(b, project, name, r);
-    }
-    let (old, new) = (project.timeline(), &stage.timeline);
-    if new.is_empty() {
-        return;
-    }
-    let begin = old.seconds();
-    let mut clips: HashMap<&String, String> = HashMap::new();
-    for (name, c) in &new.clips {
-        let mut c = c.clone();
-        let moved = |mut id: studio_core::timeline::TrackId| {
-            id.target = match id.target {
-                Target::Node(n) => Target::Node(node(n)),
-                Target::Material(m) => Target::Material(assets.get(&AssetId(m)).map_or(m, |a| a.0)),
-            };
-            id
-        };
-        c.tracks = c.tracks.into_iter().map(|(id, keys)| (moved(id), keys)).collect();
-        b.report.clips += 1;
-        b.report.tracks += c.tracks.len();
-        b.report.keys += c.tracks.values().map(Vec::len).sum::<usize>();
-        let to = free_name(|n| old.clips.contains_key(n), name);
-        b.after.push(Command::PutClip { name: to.clone(), to: Some(Box::new(c)) });
-        clips.insert(name, to);
-    }
-    let mut shots: HashMap<&String, String> = HashMap::new();
-    for (name, s) in &new.shots {
-        let mut s = s.clone();
-        s.camera = s.camera.map(node);
-        for p in &mut s.plays {
-            if let Some(to) = clips.get(&p.clip) {
-                p.clip = to.clone();
-            }
-        }
-        b.report.shots += 1;
-        let to = free_name(|n| old.shots.contains_key(n), name);
-        b.after.push(Command::PutShot { name: to.clone(), to: Some(Box::new(s)) });
-        shots.insert(name, to);
-    }
-    if !new.cuts.is_empty() {
-        let mut cuts = old.cuts.clone();
-        cuts.extend(new.cuts.iter().map(|c| Cut { shot: shots.get(&c.shot).unwrap_or(&c.shot).clone(), ..*c }));
-        b.after.push(Command::SetCuts(cuts));
-    }
-    if !new.effects.is_empty() {
-        let mut all = old.effects.clone();
-        for e in &new.effects {
-            let mut e = e.clone();
-            e.start += begin;
-            e.follow = e.follow.map(node);
-            if let EffectKind::Cape { hides, .. } = &mut e.kind {
-                *hides = hides.map(node);
-            }
-            all.push(e);
-        }
-        b.after.push(Command::SetEffects(all));
     }
 }
 

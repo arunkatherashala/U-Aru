@@ -1,5 +1,6 @@
 //! Render pipelines and bind group layouts.
 
+use crate::post_dof::{uniform, LINEAR};
 use std::mem::size_of;
 
 pub const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -32,7 +33,11 @@ const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array!
     3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4,
     7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Float32x4];
 
+/// One module, so that all passes share the same functions.
+const SHADER: &str = concat!(include_str!("shader.wgsl"), include_str!("lights.wgsl"), include_str!("film.wgsl"));
+
 pub struct Pipelines {
+    pub shader: wgpu::ShaderModule,
     pub globals: wgpu::BindGroupLayout,
     pub shadow_input: wgpu::BindGroupLayout,
     pub mask_input: wgpu::BindGroupLayout,
@@ -42,6 +47,10 @@ pub struct Pipelines {
     pub grid: wgpu::RenderPipeline,
     pub mask: wgpu::RenderPipeline,
     pub outline: wgpu::RenderPipeline,
+    /// The same, into linear buffers (see `post_dof`).
+    pub backdrop_film: wgpu::RenderPipeline,
+    pub mesh_film: wgpu::RenderPipeline,
+    pub grid_film: wgpu::RenderPipeline,
 }
 
 /// What differs between the pipelines.
@@ -59,7 +68,10 @@ struct Spec<'a> {
 
 impl Pipelines {
     pub fn new(device: &wgpu::Device) -> Self {
-        let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("studio"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
         let layout = |label, entries: &[wgpu::BindGroupLayoutEntry]| {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries })
         };
@@ -87,6 +99,16 @@ impl Pipelines {
             &[
                 entry(0, fragment, texture(wgpu::TextureSampleType::Depth)),
                 entry(1, fragment, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
+                entry(
+                    2,
+                    fragment,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                ),
+                entry(3, fragment, uniform()),
             ],
         );
         let mask_input =
@@ -207,6 +229,37 @@ impl Pipelines {
             color: Some((COLOR, alpha)),
             ..base
         });
-        Pipelines { globals, shadow_input, mask_input, shadow, backdrop, mesh, grid, mask, outline }
+        let film = |label, vertex, fragment, has_mesh, blend, depth| {
+            build(Spec {
+                label,
+                vertex,
+                fragment: Some(fragment),
+                second_group: Some(&shadow_input),
+                has_mesh,
+                color: Some((LINEAR, blend)),
+                depth: Some(depth),
+                samples: SAMPLES,
+                ..base
+            })
+        };
+        use wgpu::CompareFunction::{Always, Greater, GreaterEqual};
+        let backdrop_film = film("backdrop film", "vs_screen", "fs_backdrop_film", false, None, (false, Always));
+        let mesh_film = film("mesh film", "vs_mesh", "fs_mesh_film", true, None, (true, Greater));
+        let grid_film = film("grid film", "vs_grid", "fs_grid_film", false, alpha, (false, GreaterEqual));
+        Pipelines {
+            shader,
+            globals,
+            shadow_input,
+            mask_input,
+            shadow,
+            backdrop,
+            mesh,
+            grid,
+            mask,
+            outline,
+            backdrop_film,
+            mesh_film,
+            grid_film,
+        }
     }
 }

@@ -723,6 +723,30 @@ impl Editor {
         }
     }
 
+    /// Inserts one node under the scene root and selects it.
+    pub(crate) fn add(&mut self, node: Node, mut assets: Vec<Command>) {
+        let id = self.project.scene().next_id();
+        let label = format!("Add {}", node.name);
+        let index = self.project.scene().roots().len();
+        assets.push(Command::Insert { parent: None, index, tree: Subtree::single(id, node) });
+        if self.run(&label, Command::Batch(assets)) {
+            self.selection = vec![id];
+        }
+    }
+
+    /// Spot and area lights of the Add menu (the sun and the lamp come from the library file).
+    pub fn add_light(&mut self, kind: studio_core::LightKind) {
+        use studio_core::{Light, LightKind};
+        let t = self.camera.target;
+        let (name, light) = match kind {
+            LightKind::Directional => ("Sun", Light::default()),
+            LightKind::Point => ("Lamp", Light { kind, intensity: 3.0, casts_shadow: false, ..Light::default() }),
+            LightKind::Spot | LightKind::Area => crate::light_panel::new_lamp(kind),
+        };
+        let transform = Transform::looking_at(t + Vec3::new(2.0, 4.0, 2.0), t);
+        self.add(Node::new(name, NodeKind::Light(light)).with_transform(transform), Vec::new());
+    }
+
     pub fn delete_selected(&mut self) {
         let ids = top_level(self.project.scene(), &self.selection);
         if !ids.is_empty() {
@@ -829,7 +853,12 @@ impl Editor {
     pub fn view(&self, aspect: f32) -> View {
         match self.posed().render_camera() {
             Some((id, c)) if self.through_camera => View::new(self.posed().scene().world(id), c, aspect),
-            _ => self.camera.view(aspect),
+            // The free view shows the brightness of the film, but not its blur.
+            film => {
+                let mut view = self.camera.view(aspect);
+                view.lens.exposure = film.map_or(0.0, |(_, c)| c.lens.exposure);
+                view
+            }
         }
     }
 

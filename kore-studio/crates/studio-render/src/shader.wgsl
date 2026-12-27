@@ -138,6 +138,9 @@ fn shadow(world: vec3<f32>, normal: vec3<f32>, to_light: vec3<f32>) -> f32 {
     if g.params.w < 0.5 {
         return 1.0;
     }
+    if f.counts.y > 1.5 {
+        return cascade_shadow(world, normal, 0.0, 0.0);
+    }
     let slope = 1.0 - clamp(dot(normal, to_light), 0.0, 1.0);
     let p = g.shadow_proj * vec4(world + normal * g.params.z * (1.0 + 2.5 * slope), 1.0);
     let uv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
@@ -195,6 +198,11 @@ fn dither(pixel: vec2<f32>) -> f32 {
 
 @fragment
 fn fs_mesh(v: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return vec4(grade(surface(v, front)) + dither(v.clip.xy), 1.0);
+}
+
+/// Linear light from a surface towards the eye.
+fn surface(v: VertexOut, front: bool) -> vec3<f32> {
     let color = v.color_roughness.rgb;
     let emissive = v.emissive_metallic.rgb;
     let metallic = v.emissive_metallic.a;
@@ -278,14 +286,22 @@ fn fs_mesh(v: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec
         lit += radiance * light.color.rgb * light.color.a * fade;
     }
 
+    let flat_n = normalize(v.normal) * facing;
+    let place = Place(v.world, n, flat_n, view, base, f0, metallic, alpha, coat, subsurface, pattern_turn(v.clip.xy));
+    lit += lamp_light(place);
+    if f.counts.z > 0.5 {
+        // `lit` started with the simple ambient light: put the sky in its place.
+        lit -= base * g.params.x * (0.55 + 0.45 * n.y) * (1.0 - 0.6 * ao * (1.0 - up));
+        return max(lit, vec3(0.0)) + sky_light(place, roughness, 1.0 - 0.6 * ao * (1.0 - up)) + emissive;
+    }
+
     let mirror = environment(reflect(-view, n), roughness);
     let strength = (0.04 + 0.96 * pow(1.0 - ndv, 5.0)) * (1.0 - roughness * 0.82) * g.params.y
         * (0.35 + 0.65 * max(coat, metallic));
     lit += mirror * strength * mix(vec3(1.0), base * 1.8, metallic);
     // Rim from the environment: separates glossy figures from the backdrop.
     lit += g.env_horizon.rgb * edge * coat * 0.24 * g.params.y;
-    lit += emissive;
-    return vec4(grade(lit) + dither(v.clip.xy), 1.0);
+    return lit + emissive;
 }
 
 // ------------------------------------------------------------ backdrop, grid, outline
@@ -305,13 +321,18 @@ fn vs_screen(@builtin(vertex_index) i: u32) -> Screen {
 
 @fragment
 fn fs_backdrop(s: Screen) -> @location(0) vec4<f32> {
+    // Shown as authored: no tone curve.
+    return vec4(backdrop(s) + dither(s.clip.xy), 1.0);
+}
+
+fn backdrop(s: Screen) -> vec3<f32> {
     var t = s.uv.y;
     if g.back_a.a > 0.5 {
         let d = clamp(length(vec2((s.uv.x - 0.5) * 1.25, s.uv.y - 0.40)) * 1.55, 0.0, 1.0);
         t = d * d * (3.0 - 2.0 * d);
     }
-    // Shown as authored: no tone curve. Blended in sRGB, as the colours are picked.
-    return vec4(mix(to_srgb(g.back_a.rgb), to_srgb(g.back_b.rgb), t) + dither(s.clip.xy), 1.0);
+    // Blended in sRGB, as the colours are picked.
+    return mix(to_srgb(g.back_a.rgb), to_srgb(g.back_b.rgb), t);
 }
 
 struct GridOut {
@@ -342,6 +363,10 @@ fn grid_lines(at: vec2<f32>, step: f32, width: vec2<f32>) -> f32 {
 
 @fragment
 fn fs_grid(v: GridOut) -> @location(0) vec4<f32> {
+    return grid(v);
+}
+
+fn grid(v: GridOut) -> vec4<f32> {
     let w = fwidth(v.at);
     let reach = 1.0 - smoothstep(0.25, 1.0, length(v.at - g.grid.xz) / g.grid.w);
     var a = max(grid_lines(v.at, 1.0, w) * 0.22, grid_lines(v.at, 10.0, w) * 0.42);

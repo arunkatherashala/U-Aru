@@ -168,7 +168,12 @@ impl KillerScene {
         if !self.plan.segments.is_empty() {
             settings = self.add_movie(&mut b, settings, t)?;
         }
-        settings = add_stage(&mut b, &self.plan.stage, project, settings)?.0;
+        let (made, ids) = add_stage(&mut b, &self.plan.stage, project, settings)?;
+        settings = made;
+        crate::stage_timeline::add(&mut b, &self.plan.stage.timeline, project, &ids);
+        if !self.plan.stage.timeline.audio.is_empty() {
+            b.skip("its sound: make a new project from this script to have it");
+        }
         Ok(b.finish(Some(settings)))
     }
 
@@ -203,7 +208,7 @@ impl KillerScene {
         let camera = b.node(
             root,
             "Killer camera",
-            NodeKind::Camera(CameraData { fov_y_degrees: c.fov_degrees, near: 0.15 }),
+            NodeKind::Camera(CameraData { fov_y_degrees: c.fov_degrees, near: 0.15, ..CameraData::default() }),
             Transform::looking_at(vec3(c.position), vec3(c.target)),
             true,
         );
@@ -295,7 +300,7 @@ pub(crate) fn add_stage(
         Some(c) => nodes.get(&c).copied(),
         None => base.active_camera,
     };
-    crate::rigs::add_motion(b, stage, project, &nodes, &assets);
+    crate::rigs::add_motion(b, stage, project, &nodes);
     Ok((settings, Ids { nodes, assets }))
 }
 

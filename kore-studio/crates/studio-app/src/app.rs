@@ -366,6 +366,8 @@ impl StudioApp {
                             self.editor.add_from_library(name);
                         }
                     }
+                    ui.separator();
+                    crate::light_panel::add_menu(ui, &mut self.editor);
                 }
                 Err(e) => drop(ui.colored_label(ERROR, e)),
             });

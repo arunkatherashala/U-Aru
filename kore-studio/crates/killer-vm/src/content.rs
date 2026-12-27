@@ -13,6 +13,7 @@ use crate::{interpret, parts, PlanBuilder, Result, ScriptError, Value};
 use killer_core::animation::Clip;
 use killer_core::framework::CharacterConfig;
 use killer_core::math::Vec3;
+use killer_core::particles::Layer;
 use killer_core::rig::Rig;
 use killer_core::scene::{Color, Material, Node, Scene};
 use killer_core::vfx::{build_vfx_node, Emitter};
@@ -69,6 +70,7 @@ const EMBEDDED: &[(&str, &str)] = embedded![
     "studio/backdrop.killer"
     "studio/effects.killer"
     "studio/film.killer"
+    "studio/particles.killer"
     "studio/sounds.killer"
     "studio/starter.killer"
 ];
@@ -339,6 +341,27 @@ pub fn sounds() -> Result<&'static Sounds> {
 /// Names of the particle presets, in the order of their file.
 pub fn preset_names() -> Result<Vec<&'static str>> {
     Ok(presets()?.iter().map(|e| e.preset.as_str()).collect())
+}
+
+pub type Recipes = BTreeMap<String, Vec<Layer>>;
+
+/// The recipes of `studio/particles.killer`.
+pub fn recipes() -> Result<&'static Recipes> {
+    static STORE: OnceLock<Result<Recipes>> = OnceLock::new();
+    let load = || Ok(run("studio/particles.killer", Vec::new())?.stage.stage.timeline.recipes);
+    STORE.get_or_init(load).as_ref().map_err(Clone::clone)
+}
+
+/// A particle recipe: one of the film's own, else of the content files.
+pub fn recipe<'a>(own: &'a Recipes, name: &str) -> Result<&'a Vec<Layer>> {
+    if let Some(r) = own.get(name) {
+        return Ok(r);
+    }
+    let all = recipes()?;
+    all.get(name).ok_or_else(|| {
+        let hint = crate::suggest(name, own.keys().chain(all.keys()).map(String::as_str));
+        ScriptError(format!("unknown emitter {name:?}{hint}"))
+    })
 }
 
 /// The effect `t` seconds after its start.

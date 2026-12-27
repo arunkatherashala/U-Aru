@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
-use studio_cli::bench;
 use studio_cli::export::{export, Format, Settings, Sound};
+use studio_cli::{bench, bench_light};
 use studio_core::{animation, view::View, Command, Project, Transform};
 use studio_import::killer::KillerScene;
 use studio_killer::film;
@@ -27,6 +27,7 @@ kore-studio-cli: KORE Studio without a window
   play <script.killer> --out DIR         the same as movie
   avi <png-dir> <out.avi> [--fps N]      join PNG files into a video
   bench [battle.killer]                  measure the targets in docs/M1_P1_P2.md and M1_P3.md
+  bench-light                            measure lamps and particles (docs/P5_light.md)
 
   new and import bring a movie with its shots and keys; with --at only the
   pose at that moment.
@@ -332,6 +333,7 @@ fn run(args: &[String]) -> Result<(), Error> {
             let _ = std::fs::remove_dir_all(&scratch);
             result?;
         }
+        "bench-light" => bench_light::run()?,
         "help" | "--help" | "-h" => say!("{HELP}"),
         other => return Err(format!("unknown command {other:?}; run without arguments for help").into()),
     }

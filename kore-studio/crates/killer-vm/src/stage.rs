@@ -17,6 +17,7 @@ use crate::timeline::Open;
 use crate::{suggest, Result, ScriptError, Value};
 use killer_core::math::{Quat, Vec3};
 use killer_core::skeleton::{Capsules, Place, Rig};
+use killer_core::optics::{FilmLook, Lamp, Lens, LightKind, LAMP, LENS, LIGHT_KINDS, LOOK};
 pub use killer_core::timeline::{Backdrop as StageBackdrop, WorldLight as StageWorldLight};
 use killer_core::timeline::{Effect, EffectKind, NodeType, Timeline};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -40,6 +41,8 @@ pub(crate) const METHODS: &[&str] = &[
     "cycle_seconds",
     "turn_key",
     "move_key",
+    "film_look",
+    "emitter",
 ];
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -49,6 +52,7 @@ pub struct StageDef {
     pub picture: Option<StagePicture>,
     pub backdrop: Option<StageBackdrop>,
     pub world_light: Option<StageWorldLight>,
+    pub look: Option<FilmLook>,
     pub render_camera: Option<u64>,
     pub meshes: Vec<StageMesh>,
     pub materials: Vec<StageMaterial>,
@@ -163,29 +167,31 @@ pub enum StageKind {
     Camera {
         fov: f32,
         near: f32,
+        lens: Lens,
     },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StageLight {
-    /// Light from a point instead of parallel light.
-    pub point: bool,
+    pub kind: LightKind,
     pub color: [f32; 3],
     pub intensity: f32,
     pub radius: f32,
     pub specular: bool,
     pub shadow: bool,
+    pub lamp: Lamp,
 }
 
 impl Default for StageLight {
     fn default() -> Self {
         StageLight {
-            point: false,
+            kind: LightKind::Directional,
             color: [1.0, 0.96, 0.88],
             intensity: 1.15,
             radius: 0.06,
             specular: true,
             shadow: true,
+            lamp: LAMP,
         }
     }
 }
@@ -220,7 +226,7 @@ impl<'a> Args<'a> {
         Ok(Args { method, positional: positional.iter(), named, asked: Vec::new(), given: Vec::new() })
     }
 
-    fn fail<T>(&self, name: &str, want: &str, got: &Value) -> Result<T> {
+    pub(crate) fn fail<T>(&self, name: &str, want: &str, got: &Value) -> Result<T> {
         Err(ScriptError(format!("{}: '{name}' must be {want}, got {got:?}", self.method)))
     }
 
@@ -322,11 +328,17 @@ impl<'a> Args<'a> {
         }
     }
 
-    pub(crate) fn finish(mut self) -> Result<()> {
+    /// Reported before wrong values: a misspelt name is the likelier reason.
+    pub(crate) fn no_unknown(&self) -> Result<()> {
         if let Some((name, _)) = self.named.first() {
             let hint = suggest(name, self.asked.iter().copied());
             return Err(ScriptError(format!("{}: unknown setting '{name}'{hint}", self.method)));
         }
+        Ok(())
+    }
+
+    pub(crate) fn finish(mut self) -> Result<()> {
+        self.no_unknown()?;
         match self.positional.next() {
             Some(v) => Err(ScriptError(format!("{}: one value too many: {v:?}", self.method))),
             None => Ok(()),
@@ -390,6 +402,20 @@ impl Builder {
                 self.stage.timeline.effects.push(e);
                 None
             }
+            "film_look" => {
+                let look = FilmLook {
+                    bloom: a.number("bloom", LOOK.bloom)?,
+                    threshold: a.number("threshold", LOOK.threshold)?,
+                    sky_light: a.flag("sky_light", LOOK.sky_light)?,
+                };
+                look.check().map_err(|m| ScriptError(format!("film_look: {m}")))?;
+                self.stage.look = Some(look);
+                None
+            }
+            "emitter" => {
+                crate::emitter::layer(&mut a, &mut self.stage.timeline.recipes)?;
+                None
+            }
             "render_camera" => {
                 match a.positional.next() {
                     Some(Value::Num(n)) if is_id(*n) => self.stage.render_camera = Some(*n as u64),
@@ -430,11 +456,23 @@ impl Builder {
         is_id(id) && self.materials.contains(&(id as u64))
     }
 
-    /// `particles = "preset"`, `debris = count` or `cape = [width, height]`.
+    /// `particles = "preset"`, `emitter = "recipe"`, `debris = count` or
+    /// `cape = [width, height]`.
     pub(crate) fn effect(&self, a: &mut Args) -> Result<Effect> {
         let name = a.name()?;
         let (particles, debris, cape) = (a.text("particles")?, a.get("debris"), a.vector::<2>("cape")?);
+        let recipe = a.text("emitter")?;
         let kind = match (particles, debris, cape) {
+            (None, None, None) if recipe.is_some() => {
+                let recipe = recipe.unwrap_or_default();
+                crate::content::recipe(&self.stage.timeline.recipes, recipe)?;
+                EffectKind::Emitter {
+                    recipe: recipe.into(),
+                    scale: a.number("scale", 1.0)?,
+                    strength: a.number("strength", 1.0)?,
+                }
+            }
+            _ if recipe.is_some() => return Err(ScriptError("effect: emitter goes alone, without particles, debris or cape".into())),
             (Some(p), None, None) => {
                 crate::content::emitter(p)?;
                 EffectKind::Particles { preset: p.into() }
@@ -452,7 +490,7 @@ impl Builder {
                 color: a.color("color", COLOR)?,
                 hides: a.id("hides")?,
             },
-            _ => return Err(ScriptError("effect: give one of particles = \"...\", debris = 20, cape = [1, 2]".into())),
+            _ => return Err(ScriptError("effect: give one of particles = \"...\", emitter = \"...\", debris = 20, cape = [1, 2]".into())),
         };
         let e = Effect {
             name,
@@ -533,23 +571,8 @@ impl Builder {
         let kind = match method {
             "group" => StageKind::Group,
             "object" => self.object(&name, a)?,
-            "light" => {
-                let d = StageLight::default();
-                let point = match a.text("kind")? {
-                    None | Some("sun") => false,
-                    Some("point") => true,
-                    Some(k) => return Err(ScriptError(format!("light: kind is \"sun\" or \"point\", got {k:?}"))),
-                };
-                StageKind::Light(StageLight {
-                    point,
-                    color: a.color("color", d.color)?,
-                    intensity: a.number("intensity", d.intensity)?,
-                    radius: a.number("radius", d.radius)?,
-                    specular: a.flag("specular", d.specular)?,
-                    shadow: a.flag("shadow", d.shadow)?,
-                })
-            }
-            _ => StageKind::Camera { fov: a.number("fov", CAMERA.0)?, near: a.number("near", CAMERA.1)? },
+            "light" => StageKind::Light(light(a)?),
+            _ => camera(a, position, rotation)?,
         };
         self.nodes.insert(id, node_type(&kind));
         self.last_node = self.last_node.max(id);
@@ -598,6 +621,85 @@ fn node_type(kind: &StageKind) -> NodeType {
         StageKind::Light(_) => NodeType::Light,
         StageKind::Camera { .. } => NodeType::Camera,
     }
+}
+
+/// Strength is `intensity` (as in films made so far), `lumens` or, for a sun,
+/// `lux`. Spot and area lights always have lumens.
+fn light(a: &mut Args) -> Result<StageLight> {
+    let d = StageLight::default();
+    let fail = |m: &str| Err(ScriptError(format!("light: {m}")));
+    let kind = match a.text("kind")? {
+        None => LightKind::Directional,
+        Some(k) => match LIGHT_KINDS.iter().find(|(n, _)| *n == k) {
+            Some((_, kind)) => *kind,
+            None => {
+                let hint = suggest(k, LIGHT_KINDS.iter().map(|(n, _)| *n));
+                return fail(&format!("kind is \"sun\", \"point\", \"spot\" or \"area\", got {k:?}{hint}"));
+            }
+        },
+    };
+    let sun = kind == LightKind::Directional;
+    let (intensity, lumens, lux) = (a.optional("intensity")?, a.optional("lumens")?, a.optional("lux")?);
+    let (intensity, physical) = match (intensity, lumens, lux) {
+        (None, Some(v), None) if !sun => (v, true),
+        (None, None, Some(v)) if sun => (v, true),
+        (Some(v), None, None) if matches!(kind, LightKind::Directional | LightKind::Point) => (v, false),
+        (None, None, None) if matches!(kind, LightKind::Directional | LightKind::Point) => (d.intensity, false),
+        (None, None, None) => (1500.0, true),
+        _ if sun => return fail("a sun has one of intensity = ... and lux = ..."),
+        _ if kind == LightKind::Point => return fail("a point light has one of intensity = ... and lumens = ..."),
+        _ => return fail("spot and area lights have lumens = ..."),
+    };
+    let lamp = Lamp {
+        physical,
+        kelvin: a.number("kelvin", LAMP.kelvin)?,
+        range: a.number("range", LAMP.range)?,
+        cone: a.number("cone", LAMP.cone)?,
+        soft: a.number("soft", LAMP.soft)?,
+        size: a.vector("size")?.unwrap_or(LAMP.size),
+        cascades: a.count("cascades", LAMP.cascades)?,
+    };
+    lamp.check(kind).map_err(|m| ScriptError(format!("light: {m}")))?;
+    Ok(StageLight {
+        kind,
+        color: a.color("color", d.color)?,
+        intensity,
+        radius: a.number("radius", d.radius)?,
+        specular: a.flag("specular", d.specular)?,
+        shadow: a.flag("shadow", d.shadow)?,
+        lamp,
+    })
+}
+
+/// `lens` in mm or `fov` in degrees; `focus` is a distance or a place.
+fn camera(a: &mut Args, position: [f32; 3], turn: [f32; 4]) -> Result<StageKind> {
+    let mut lens = Lens {
+        sensor: a.number("sensor", LENS.sensor)?,
+        f_stop: a.number("fstop", LENS.f_stop)?,
+        shutter: a.number("shutter", LENS.shutter)?,
+        vignette: a.number("vignette", LENS.vignette)?,
+        exposure: a.number("exposure", LENS.exposure)?,
+        ..LENS
+    };
+    match a.get("focus") {
+        None => {}
+        Some(Value::Num(n)) if (*n as f32).is_finite() => lens.focus = *n as f32,
+        Some(v @ Value::List(_)) => {
+            let p: [f32; 3] = a.as_vector("focus", v)?;
+            let q = Quat { x: turn[0], y: turn[1], z: turn[2], w: turn[3] };
+            let ahead = q.rotate(Vec3::new(0.0, 0.0, -1.0));
+            lens.focus = ahead.dot(Vec3::new(p[0] - position[0], p[1] - position[1], p[2] - position[2]));
+        }
+        Some(v) => return a.fail("focus", "a distance or a place [x, y, z] in front of the camera", v),
+    }
+    lens.check().map_err(|m| ScriptError(format!("stage_camera: {m}")))?;
+    let fov = match (a.optional("fov")?, a.optional("lens")?) {
+        (Some(_), Some(_)) => return Err(ScriptError("stage_camera: give fov or lens, not both".into())),
+        (None, Some(mm)) if mm > 0.0 => lens.fov(mm),
+        (None, Some(mm)) => return Err(ScriptError(format!("stage_camera: lens must be more than 0 mm, got {mm}"))),
+        (fov, None) => fov.unwrap_or(CAMERA.0),
+    };
+    Ok(StageKind::Camera { fov, near: a.number("near", CAMERA.1)?, lens })
 }
 
 pub(crate) fn backdrop(a: &mut Args) -> Result<StageBackdrop> {
@@ -703,6 +805,15 @@ impl StageDef {
         if let Some(w) = &self.world_light {
             let _ = writeln!(o, "studio.world_light({})", world_light_text(w));
         }
+        if let Some(l) = &self.look {
+            let _ = writeln!(
+                o,
+                "studio.film_look(bloom = {}, threshold = {}, sky_light = {})",
+                number(l.bloom),
+                number(l.threshold),
+                l.sky_light
+            );
+        }
         section(&mut o, "Materials", self.materials.is_empty());
         for m in &self.materials {
             let mut c = Line::new("material", &m.name, m.id);
@@ -770,18 +881,37 @@ impl StageDef {
                 }
                 StageKind::Light(l) => {
                     let d = StageLight::default();
-                    if l.point {
-                        c.set("kind", "\"point\"");
+                    if l.kind != d.kind {
+                        let name = LIGHT_KINDS.iter().find(|(_, k)| *k == l.kind).map_or("sun", |(n, _)| n);
+                        c.set("kind", &quoted(name));
                     }
                     c.list("color", &l.color, &d.color);
-                    c.number("intensity", l.intensity, d.intensity);
+                    match (l.lamp.physical, l.kind) {
+                        (false, _) => c.number("intensity", l.intensity, d.intensity),
+                        (true, LightKind::Directional) => c.set("lux", &number(l.intensity)),
+                        (true, _) => c.set("lumens", &number(l.intensity)),
+                    }
+                    c.number("kelvin", l.lamp.kelvin, LAMP.kelvin);
+                    c.number("range", l.lamp.range, LAMP.range);
+                    c.number("cone", l.lamp.cone, LAMP.cone);
+                    c.number("soft", l.lamp.soft, LAMP.soft);
+                    c.list("size", &l.lamp.size, &LAMP.size);
+                    if l.lamp.cascades != LAMP.cascades {
+                        c.set("cascades", &l.lamp.cascades.to_string());
+                    }
                     c.number("radius", l.radius, d.radius);
                     c.flag("specular", l.specular, d.specular);
                     c.flag("shadow", l.shadow, d.shadow);
                 }
-                StageKind::Camera { fov, near } => {
+                StageKind::Camera { fov, near, lens } => {
                     c.number("fov", fov, CAMERA.0);
                     c.number("near", near, CAMERA.1);
+                    c.number("sensor", lens.sensor, LENS.sensor);
+                    c.number("fstop", lens.f_stop, LENS.f_stop);
+                    c.number("focus", lens.focus, LENS.focus);
+                    c.number("shutter", lens.shutter, LENS.shutter);
+                    c.number("vignette", lens.vignette, LENS.vignette);
+                    c.number("exposure", lens.exposure, LENS.exposure);
                 }
             }
             c.list("at", &n.position, &[0.0; 3]);
@@ -794,6 +924,7 @@ impl StageDef {
         if let Some(id) = self.render_camera {
             let _ = writeln!(o, "\nstudio.render_camera({id})");
         }
+        crate::emitter::write(&mut o, &self.timeline.recipes);
         section(&mut o, "Effects", self.timeline.effects.is_empty());
         for e in &self.timeline.effects {
             effect_line("studio.effect(", e).end(&mut o, 0);
@@ -810,6 +941,11 @@ fn effect_line(start: &str, e: &Effect) -> Line {
     let mut c = Line(format!("{start}{}", quoted(&e.name)));
     match &e.kind {
         EffectKind::Particles { preset } => c.set("particles", &quoted(preset)),
+        EffectKind::Emitter { recipe, scale, strength } => {
+            c.set("emitter", &quoted(recipe));
+            c.number("scale", *scale, 1.0);
+            c.number("strength", *strength, 1.0);
+        }
         EffectKind::Debris { count, power, gravity, color } => {
             c.set("debris", &count.to_string());
             c.set("power", &number(*power));
@@ -864,31 +1000,31 @@ pub(crate) fn section(o: &mut String, title: &str, empty: bool) {
 }
 
 /// One `studio.method("name", id = ..., ...)` line.
-struct Line(String);
+pub(crate) struct Line(pub(crate) String);
 
 impl Line {
     fn new(method: &str, name: &str, id: u64) -> Line {
         Line(format!("studio.{method}({}, id = {id}", quoted(name)))
     }
-    fn set(&mut self, key: &str, value: &str) {
+    pub(crate) fn set(&mut self, key: &str, value: &str) {
         let _ = write!(self.0, ", {key} = {value}");
     }
-    fn number(&mut self, key: &str, v: f32, default: f32) {
+    pub(crate) fn number(&mut self, key: &str, v: f32, default: f32) {
         if v.to_bits() != default.to_bits() {
             self.set(key, &number(v));
         }
     }
-    fn flag(&mut self, key: &str, v: bool, default: bool) {
+    pub(crate) fn flag(&mut self, key: &str, v: bool, default: bool) {
         if v != default {
             self.set(key, if v { "true" } else { "false" });
         }
     }
-    fn list(&mut self, key: &str, v: &[f32], default: &[f32]) {
+    pub(crate) fn list(&mut self, key: &str, v: &[f32], default: &[f32]) {
         if v.iter().zip(default).any(|(a, b)| a.to_bits() != b.to_bits()) {
             self.set(key, &list(v));
         }
     }
-    fn end(self, o: &mut String, level: usize) {
+    pub(crate) fn end(self, o: &mut String, level: usize) {
         let _ = writeln!(o, "{}{})", "  ".repeat(level), self.0);
     }
 }
@@ -996,6 +1132,55 @@ mod tests {
             if v.is_finite() {
                 assert_eq!((number(v).parse::<f64>().unwrap() as f32).to_bits(), x);
             }
+        }
+    }
+
+    #[test]
+    fn lamps_lenses_and_the_look_are_text() {
+        let src = r#"
+            studio.film_look(bloom = 0.2, sky_light = true)
+            studio.light("Spot", kind = "spot", lumens = 900, kelvin = 3200, cone = 30, soft = 0.5, at = [0, 4, 0])
+            studio.light("Window", kind = "area", lumens = 4000, size = [2, 1.5])
+            studio.light("Fire", kind = "point", lumens = 1200, kelvin = 1900, range = 12, radius = 0.2)
+            studio.light("Day", lux = 20000, cascades = 4)
+            studio.stage_camera("A", at = [0, 1, 5], lens = 85, fstop = 1.8, focus = [0, 1, 2], exposure = -1.5)
+            studio.stage_camera("B", lens = 50, sensor = 13.2, shutter = 180, vignette = 0.5, focus = 2.5)
+        "#;
+        let s = run_killer_stage(src).unwrap();
+        let StageKind::Light(l) = s.nodes[0].kind else { panic!() };
+        assert_eq!((l.kind, l.lamp.physical, l.intensity, l.lamp.cone), (LightKind::Spot, true, 900.0, 30.0));
+        let StageKind::Camera { fov, lens, .. } = s.nodes[4].kind else { panic!() };
+        assert!((lens.focus - 3.0).abs() < 1e-5 && (lens.focal(fov) - 85.0).abs() < 1e-3);
+        assert!(s.look.unwrap().sky_light);
+        let text = s.to_killer();
+        let back = run_killer_stage(&text).unwrap();
+        assert_eq!((&back, back.to_killer()), (&s, text));
+    }
+
+    #[test]
+    fn mistakes_with_lamps_and_lenses_are_explained() {
+        let e = |src: &str| run_killer_stage(&format!("\n{src}")).unwrap_err().0;
+        for (src, want) in [
+            ("studio.light(\"a\", kind = \"spt\")", "did you mean 'spot'?"),
+            ("studio.light(\"a\", kind = \"spot\", intensity = 2)", "lumens"),
+            ("studio.light(\"a\", lumens = 2)", "a sun has one of"),
+            ("studio.light(\"a\", kind = \"point\", lumens = 2, intensity = 1)", "one of"),
+            ("studio.light(\"a\", kelvin = 90)", "kelvin must be"),
+            ("studio.light(\"a\", kind = \"spot\", cone = 200)", "cone must be"),
+            ("studio.light(\"a\", kind = \"area\", size = 3)", "a list of 2 numbers"),
+            ("studio.light(\"a\", cascades = 9)", "cascades must be"),
+            ("studio.stage_camera(\"a\", fov = 30, lens = 50)", "not both"),
+            ("studio.stage_camera(\"a\", lens = 0)", "more than 0 mm"),
+            ("studio.stage_camera(\"a\", fstp = 2)", "did you mean 'fstop'?"),
+            ("studio.stage_camera(\"a\", fstop = 0.1)", "fstop must be"),
+            ("studio.stage_camera(\"a\", focus = [0, 0, 9])", "focus must be"),
+            ("studio.stage_camera(\"a\", focus = \"x\")", "a distance or a place"),
+            ("studio.stage_camera(\"a\", exposure = 40)", "exposure must be"),
+            ("studio.film_look(bloom = 2)", "bloom must be"),
+            ("studio.film_look(blom = 1)", "did you mean 'bloom'?"),
+        ] {
+            let got = e(src);
+            assert!(got.starts_with("line 2: ") && got.contains(want), "{src}: {got}");
         }
     }
 

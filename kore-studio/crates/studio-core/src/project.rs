@@ -1,6 +1,8 @@
 //! Project model: scene + assets + render settings.
 
+use crate::shown::Shown;
 use crate::{Aabb, AssetId, CameraData, CoreError, Material, MeshAsset, Node, NodeId, NodeKind, Result, Scene};
+use killer_core::optics::FilmLook;
 use killer_core::timeline::{Backdrop, EffectKind, Target, Timeline, TrackId};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -43,6 +45,7 @@ pub struct RenderSettings {
     pub env_horizon: [f32; 3],
     pub env_bottom: [f32; 3],
     pub env_intensity: f32,
+    pub look: FilmLook,
     /// Camera used for final renders; the first camera when unset.
     pub active_camera: Option<NodeId>,
 }
@@ -60,6 +63,7 @@ impl Default for RenderSettings {
             env_horizon: [0.85, 0.88, 0.92],
             env_bottom: [0.24, 0.23, 0.22],
             env_intensity: 0.55,
+            look: FilmLook::default(),
             active_camera: None,
         }
     }
@@ -79,7 +83,7 @@ impl RenderSettings {
             && self.ambient.is_finite()
             && self.env_intensity.is_finite();
         if ok && finite {
-            Ok(())
+            self.look.check().map_err(CoreError::Invalid)
         } else {
             Err(CoreError::Invalid("render settings out of range".into()))
         }
@@ -97,6 +101,8 @@ pub struct Project {
     /// Shared, because every shown frame is a posed copy of the project.
     pub(crate) timeline: Arc<Timeline>,
     pub(crate) rigs: crate::rig::Rigs,
+    /// Only in copies made for one picture; never saved.
+    pub shown: Shown,
 }
 
 impl Project {
@@ -109,6 +115,7 @@ impl Project {
             settings: RenderSettings::default(),
             timeline: Arc::default(),
             rigs: Default::default(),
+            shown: Shown::default(),
         }
     }
 
@@ -121,6 +128,7 @@ impl Project {
         settings: RenderSettings,
         timeline: Timeline,
     ) -> Result<Self> {
+        let shown = Shown::default();
         let p = Project {
             name,
             scene,
@@ -129,6 +137,7 @@ impl Project {
             settings,
             timeline: Arc::new(timeline),
             rigs: Default::default(),
+            shown,
         };
         p.settings.validate()?;
         for (id, n) in p.scene.iter() {
@@ -226,11 +235,13 @@ impl Project {
                 if !(l.color.iter().all(|c| c.is_finite()) && l.intensity.is_finite() && l.radius.is_finite()) {
                     return Err(CoreError::Invalid("light holds a non-finite number".into()));
                 }
+                l.lamp.check(l.kind).map_err(|m| CoreError::Invalid(format!("light: {m}")))?;
             }
             NodeKind::Camera(c) => {
                 if !(c.fov_y_degrees > 0.1 && c.fov_y_degrees < 179.0 && c.near > 0.0 && c.near.is_finite()) {
                     return Err(CoreError::Invalid("camera field of view or near plane out of range".into()));
                 }
+                c.lens.check().map_err(|m| CoreError::Invalid(format!("camera: {m}")))?;
             }
             NodeKind::Group => {}
         }

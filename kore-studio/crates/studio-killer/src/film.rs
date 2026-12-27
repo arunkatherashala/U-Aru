@@ -60,6 +60,7 @@ pub fn frame_at(project: &Project, t: f32) -> Frame {
     if let Some((p, _)) = &mut f.second {
         studio_rig::bend_meshes(p);
     }
+    crate::shutter::open(project, t, &mut f);
     f
 }
 
@@ -89,6 +90,9 @@ pub fn posed_at(project: &Project, t: f32) -> Frame {
 fn add_effects(p: &mut Project, effects: &[Effect], t: f32) {
     for e in effects {
         let local = t - e.start;
+        if matches!(e.kind, EffectKind::Emitter { .. }) {
+            continue;
+        }
         if !(0.0..=e.seconds).contains(&local) {
             continue;
         }
@@ -101,6 +105,7 @@ fn add_effects(p: &mut Project, effects: &[Effect], t: f32) {
             show(p, e, &node);
         }
     }
+    crate::particles::show(p, t);
 }
 
 /// A surface of `killer/libs/materials.killer` in a colour.
@@ -119,6 +124,7 @@ fn killer_color(c: [f32; 3]) -> Color {
 
 fn simulate(e: &Effect, local: f32, at: KVec3) -> Option<KNode> {
     match &e.kind {
+        EffectKind::Emitter { .. } => None,
         // The project was loaded, so the preset exists; if not, nothing is shown.
         EffectKind::Particles { preset } => killer_vm::content::effect_node(preset, e.seed, local, at).ok(),
         EffectKind::Debris { color, .. } => match state_at(e, at, debris_steps(local)) {
@@ -166,7 +172,7 @@ impl State {
                 }
                 State::Debris(world)
             }
-            EffectKind::Particles { .. } => State::Debris(World::new()),
+            EffectKind::Particles { .. } | EffectKind::Emitter { .. } => State::Debris(World::new()),
         }
     }
 
@@ -321,7 +327,7 @@ studio.effect(\"Cloak\", cape = [1.7, 2.3], wind = [1, 0, -2], of = hero, hides 
                 let (local, at) = (rng.range(0.0, 4.0), KVec3::new(1.0, 2.0, 0.5));
                 let got = simulate(e, local, at).unwrap();
                 let fresh = match &e.kind {
-                    EffectKind::Particles { .. } => continue,
+                    EffectKind::Particles { .. } | EffectKind::Emitter { .. } => continue,
                     EffectKind::Debris { count, power, gravity, color } => {
                         let mut world = World::new();
                         world.gravity = KVec3::new(0.0, -gravity, 0.0);

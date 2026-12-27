@@ -1,6 +1,7 @@
 //! Outliner, inspector and the bottom panel.
 
 use crate::editor::Editor;
+use crate::light_panel;
 use crate::theme::{ACCENT, AXES, ERROR, MUTED};
 use eframe::egui::{self, Align2, Color32, DragValue, FontId, RichText, Sense, Slider, Stroke};
 use std::sync::Arc;
@@ -8,8 +9,8 @@ use studio_core::animation::{self, on_material, on_node};
 use studio_core::glam::Vec3;
 use studio_core::timeline::{number, Property};
 use studio_core::{
-    AssetId, Background, CameraData, Command, Light, LightKind, Material, MeshAsset, MeshSource, NodeId, NodeKind,
-    Primitive, RenderSettings,
+    AssetId, Background, CameraData, Command, Material, MeshAsset, MeshSource, NodeId, NodeKind, Primitive,
+    RenderSettings,
 };
 
 // ------------------------------------------------------------ outliner
@@ -172,6 +173,7 @@ pub fn inspector(ui: &mut egui::Ui, e: &mut Editor) {
         egui::CollapsingHeader::new("Film and world").default_open(e.selection.is_empty()).show(ui, |ui| {
             settings_section(ui, e);
         });
+        egui::CollapsingHeader::new("Particles").show(ui, |ui| light_panel::emitters(ui, e));
     });
 }
 
@@ -213,47 +215,19 @@ fn node_section(ui: &mut egui::Ui, e: &mut Editor, id: NodeId) {
             ui.separator();
             material_section(ui, e, material);
         }
-        NodeKind::Light(mut l) => {
-            let before = l;
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut l.kind, LightKind::Directional, "Sun");
-                ui.selectable_value(&mut l.kind, LightKind::Point, "Lamp");
-            });
-            fields(ui, "light", |ui| {
-                color(ui, "Colour", &mut l.color);
-                slider(ui, "Intensity", &mut l.intensity, 0.0..=20.0);
-                slider(ui, "Size", &mut l.radius, 0.0..=1.0);
-            });
-            ui.checkbox(&mut l.specular, "Highlights");
-            ui.add_enabled(l.kind == LightKind::Directional, egui::Checkbox::new(&mut l.casts_shadow, "Shadow"))
-                .on_hover_text("The first sun with this option casts the shadow");
-            let values: Vec<_> =
-                animation::light_changes(&before, &l).into_iter().map(|(p, v)| (on_node(id, p), v)).collect();
-            e.edit_values("Edit light", &values, key("light", id.0));
-            // What cannot be animated goes into the scene.
-            let Some(NodeKind::Light(own)) = e.project().scene().get(id).map(|n| n.kind) else { return };
-            let to = Light { kind: l.kind, specular: l.specular, casts_shadow: l.casts_shadow, ..own };
-            if to != own {
-                e.run_merged(
-                    "Edit light",
-                    Command::SetKind { node: id, to: NodeKind::Light(to) },
-                    key("light kind", id.0),
-                );
-            }
-        }
+        NodeKind::Light(l) => light_panel::light(ui, e, id, l),
         NodeKind::Camera(mut c) => {
             let before = c;
             fields(ui, "camera", |ui| {
                 slider(ui, "View angle", &mut c.fov_y_degrees, 5.0..=120.0);
                 slider(ui, "Near limit", &mut c.near, 0.01..=5.0);
             });
-            // 24 mm sensor height, as in the Killer lens presets.
-            let lens = 12.0 / (c.fov_y_degrees.to_radians() * 0.5).tan();
+            let lens = animation::focal(&c);
             ui.label(RichText::new(format!("{lens:.0} mm lens")).color(MUTED));
             if c.fov_y_degrees != before.fov_y_degrees {
                 let lens = on_node(id, Property::Lens);
                 let value = if e.is_animated(lens) {
-                    (lens, number(animation::lens_of_fov(c.fov_y_degrees)))
+                    (lens, number(animation::focal(&c)))
                 } else {
                     (on_node(id, Property::Fov), number(c.fov_y_degrees))
                 };
@@ -264,6 +238,7 @@ fn node_section(ui: &mut egui::Ui, e: &mut Editor, id: NodeId) {
                 let to = NodeKind::Camera(CameraData { near: c.near, ..own });
                 e.run_merged("Edit camera", Command::SetKind { node: id, to }, key("camera near", id.0));
             }
+            light_panel::lens(ui, e, id, &before);
             let active = e.posed().render_camera().is_some_and(|(a, _)| a == id);
             if ui.add_enabled(!active, egui::Button::new("Use for the film")).clicked() {
                 let s = RenderSettings { active_camera: Some(id), ..*e.project().settings() };
@@ -363,6 +338,7 @@ fn settings_section(ui: &mut egui::Ui, e: &mut Editor) {
         count(ui, "Frames", &mut s.frames, 1..=1_000_000);
         slider(ui, "Ambient", &mut s.ambient, 0.0..=2.0);
         slider(ui, "Reflections", &mut s.env_intensity, 0.0..=2.0);
+        light_panel::look(ui, &mut s);
         color(ui, "Sky light", &mut s.env_top);
         color(ui, "Horizon light", &mut s.env_horizon);
         color(ui, "Ground light", &mut s.env_bottom);

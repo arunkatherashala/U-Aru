@@ -6,6 +6,8 @@
 
 pub mod commands;
 pub mod film;
+mod particles;
+mod shutter;
 
 use killer_vm::stage::{
     StageDef, StageKind, StageLight, StageMaterial, StageMesh, StageNode, StagePicture, StageShape, StageWorldLight,
@@ -14,8 +16,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use studio_core::glam::{Quat, Vec3};
 use studio_core::{
-    AssetId, CameraData, Light, LightKind, Material, MeshAsset, MeshData, MeshSource, Node, NodeId, NodeKind,
-    Primitive, Project, RenderSettings, Scene, Transform,
+    AssetId, CameraData, Light, Material, MeshAsset, MeshData, MeshSource, Node, NodeId, NodeKind, Primitive, Project,
+    RenderSettings, Scene, Transform,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -46,6 +48,12 @@ pub fn starter_project(name: &str) -> Result<Project> {
     build(&stage, BTreeMap::new())
 }
 
+/// A whole project from a script that writes its scene node by node, with its
+/// own clips, shots and movie. Not for scripts that use `studio.play`.
+pub fn project_from_script(text: &str) -> Result<Project> {
+    build(&killer_vm::run_killer_stage(text).map_err(|e| Error(e.0))?, BTreeMap::new())
+}
+
 /// The whole project as Killer text. Imported meshes appear as `"stored"`;
 /// their triangles are not in the text.
 pub fn to_killer(p: &Project) -> String {
@@ -65,6 +73,7 @@ pub fn describe(p: &Project) -> StageDef {
             bottom: s.env_bottom,
             intensity: s.env_intensity,
         }),
+        look: Some(s.look).filter(|l| *l != Default::default()),
         render_camera: s.active_camera.map(|c| c.0),
         meshes: p
             .meshes()
@@ -116,14 +125,15 @@ fn describe_node(id: NodeId, n: &Node) -> StageNode {
             NodeKind::Group => StageKind::Group,
             NodeKind::Mesh { mesh, material } => StageKind::Object { mesh: mesh.0, material: material.0 },
             NodeKind::Light(l) => StageKind::Light(StageLight {
-                point: l.kind == LightKind::Point,
+                kind: l.kind,
                 color: l.color,
                 intensity: l.intensity,
                 radius: l.radius,
                 specular: l.specular,
                 shadow: l.casts_shadow,
+                lamp: l.lamp,
             }),
-            NodeKind::Camera(c) => StageKind::Camera { fov: c.fov_y_degrees, near: c.near },
+            NodeKind::Camera(c) => StageKind::Camera { fov: c.fov_y_degrees, near: c.near, lens: c.lens },
         },
     }
 }
@@ -187,6 +197,7 @@ pub fn settings(stage: &StageDef, base: RenderSettings) -> RenderSettings {
         (s.env_top, s.env_horizon, s.env_bottom) = (w.top, w.horizon, w.bottom);
         s.env_intensity = w.intensity;
     }
+    s.look = stage.look.unwrap_or(s.look);
     s.active_camera = stage.render_camera.map(NodeId).or(s.active_camera);
     s
 }
@@ -224,14 +235,15 @@ pub fn node_kind(k: &StageKind) -> NodeKind {
         StageKind::Group => NodeKind::Group,
         StageKind::Object { mesh, material } => NodeKind::Mesh { mesh: AssetId(mesh), material: AssetId(material) },
         StageKind::Light(l) => NodeKind::Light(Light {
-            kind: if l.point { LightKind::Point } else { LightKind::Directional },
+            kind: l.kind,
             color: l.color,
             intensity: l.intensity,
             radius: l.radius,
             specular: l.specular,
             casts_shadow: l.shadow,
+            lamp: l.lamp,
         }),
-        StageKind::Camera { fov, near } => NodeKind::Camera(CameraData { fov_y_degrees: fov, near }),
+        StageKind::Camera { fov, near, lens } => NodeKind::Camera(CameraData { fov_y_degrees: fov, near, lens }),
     }
 }
 

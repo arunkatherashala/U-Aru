@@ -8,6 +8,7 @@ mod caption_layer;
 pub mod editor;
 pub mod handles;
 mod killer_panel;
+pub mod light_panel;
 pub mod log_file;
 mod overview;
 mod panels;

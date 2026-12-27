@@ -5,10 +5,14 @@
 
 mod gpu;
 mod image;
+mod lights;
+mod particles;
 mod pipelines;
+mod post_dof;
 mod renderer;
-mod text;
+mod shadows;
 mod skin;
+mod text;
 
 pub use gpu::{AdapterChoice, Gpu};
 pub use image::{sha256_hex, Image};
@@ -78,6 +82,21 @@ impl Offscreen {
     /// Skins of the next picture; see [`Renderer::set_skins`].
     pub fn set_skins(&mut self, skins: Vec<SkinDraw>) {
         self.renderer.set_skins(skins);
+}
+
+    /// The picture before exposure and tone curve: linear light and, as fourth
+    /// number, the distance. Rows from the top.
+    pub fn render_linear(
+        &mut self,
+        project: &Project,
+        view: &studio_core::view::View,
+        size: (u32, u32),
+    ) -> Result<Vec<[f32; 4]>> {
+        self.renderer.always_linear = true;
+        let drawn = self.draw(project, view, size, &Overlay::default());
+        self.renderer.always_linear = false;
+        drawn?;
+        self.renderer.read_linear(&self.gpu)
     }
 
     /// Renders and waits for the GPU, without reading the picture back.

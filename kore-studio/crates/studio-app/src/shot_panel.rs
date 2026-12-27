@@ -283,6 +283,13 @@ fn effect_fields(ui: &mut egui::Ui, e: &mut Editor, item: Item) {
                     });
                     ui.end_row();
                 }
+                EffectKind::Emitter { recipe, scale, strength } => {
+                    ui.label("Recipe");
+                    ui.label(readable(recipe));
+                    ui.end_row();
+                    slider(ui, "Size", scale, 0.1..=5.0);
+                    slider(ui, "Strength", strength, 0.0..=1.0);
+                }
                 EffectKind::Debris { count: n, power, gravity, color: c } => {
                     count(ui, "Pieces", n, 1..=400);
                     slider(ui, "Power", power, 0.0..=20.0);
