@@ -20,3 +20,4 @@ mod shot_tests;
 mod theme;
 mod timeline;
 mod viewport;
+mod world_panel;

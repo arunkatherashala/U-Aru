@@ -18,6 +18,7 @@ studio-project = { path = "../studio-project" }
 studio-import = { path = "../studio-import" }
 studio-render = { path = "../studio-render" }
 studio-rig = { path = "../studio-rig" }
+studio-world = { path = "../studio-world" }
 killer-vm = { path = "../killer-vm" }
 eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts"] }
 rfd = "0.18"

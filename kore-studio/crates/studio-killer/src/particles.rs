@@ -27,7 +27,7 @@ pub(crate) fn show(p: &mut Project, t: f32) {
         emit(layers, e.seed, local, e.seconds, &place, &mut sprites);
     }
     if !sprites.is_empty() {
-        p.shown.sprites = Arc::new(sprites);
+        Arc::make_mut(&mut p.shown.sprites).extend(sprites);
     }
 }
 

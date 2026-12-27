@@ -170,27 +170,21 @@ impl KillerScene {
         }
         let (made, ids) = add_stage(&mut b, &self.plan.stage, project, settings)?;
         settings = made;
-        crate::stage_timeline::add(&mut b, &self.plan.stage.timeline, project, &ids);
-        if !self.plan.stage.timeline.audio.is_empty() {
-            b.skip("its sound: make a new project from this script to have it");
-        }
-        Ok(b.finish(Some(settings)))
+        add_film(&mut b, &self.plan.stage, project, &ids);
+        crate::stage_film::bake(b.finish(Some(settings)), project)
     }
 
-    /// Imports a script without play segments: its scene, clips, shots and film.
+    /// Imports a script without play segments: its scene, clips, shots, film and world.
     pub(crate) fn import_stage(&self, project: &Project) -> Result<Import> {
         let stage = &self.plan.stage;
         let mut b = Builder::new(project, stage.title.as_deref().unwrap_or("Killer scene"));
         let (mut settings, ids) = add_stage(&mut b, stage, project, *project.settings())?;
-        crate::stage_timeline::add(&mut b, &stage.timeline, project, &ids);
-        if !stage.timeline.audio.is_empty() {
-            b.skip("its sound: make a new project from this script to have it");
-        }
+        add_film(&mut b, stage, project, &ids);
         if !stage.timeline.cuts.is_empty() {
             let seconds = project.timeline().seconds() + stage.timeline.seconds();
             settings.frames = ((seconds * settings.fps as f32).round() as u32).max(1);
         }
-        Ok(b.finish(Some(settings)))
+        crate::stage_film::bake(b.finish(Some(settings)), project)
     }
 
     /// Set, cast, effects, lights and camera of the script's play segments.
@@ -302,6 +296,15 @@ pub(crate) fn add_stage(
     };
     crate::rigs::add_motion(b, stage, project, &nodes);
     Ok((settings, Ids { nodes, assets }))
+}
+
+/// Clips, shots and effects of the script, its sound (not kept) and its world.
+fn add_film(b: &mut Builder, stage: &StageDef, project: &Project, ids: &Ids) {
+    let clips = crate::stage_timeline::add(b, &stage.timeline, project, ids);
+    if !stage.timeline.audio.is_empty() {
+        b.skip("its sound: make a new project from this script to have it");
+    }
+    crate::stage_film::add_world(b, stage, project, ids, &clips);
 }
 
 pub(crate) fn mesh_kind(b: &mut Builder, node: &KNode) -> Result<NodeKind> {

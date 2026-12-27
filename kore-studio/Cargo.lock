@@ -2203,6 +2203,7 @@ dependencies = [
  "studio-project",
  "studio-render",
  "studio-rig",
+ "studio-world",
 ]
 
 [[package]]
@@ -2222,6 +2223,7 @@ version = "0.1.0"
 dependencies = [
  "hound",
  "jpeg-decoder",
+ "jpeg-encoder",
  "killer-vm",
  "log",
  "mp4parse",
@@ -2234,6 +2236,7 @@ dependencies = [
  "studio-media",
  "studio-project",
  "studio-render",
+ "studio-world",
 ]
 
 [[package]]
@@ -2242,6 +2245,7 @@ version = "0.1.0"
 dependencies = [
  "glam",
  "killer-core",
+ "studio-physics",
 ]
 
 [[package]]
@@ -2254,6 +2258,7 @@ dependencies = [
  "studio-core",
  "studio-killer",
  "studio-rig",
+ "studio-world",
  "tobj",
 ]
 
@@ -2266,6 +2271,7 @@ dependencies = [
  "studio-core",
  "studio-project",
  "studio-rig",
+ "studio-world",
 ]
 
 [[package]]
@@ -2279,6 +2285,13 @@ dependencies = [
  "ruaac",
  "studio-audio",
  "studio-render",
+]
+
+[[package]]
+name = "studio-physics"
+version = "0.1.0"
+dependencies = [
+ "glam",
 ]
 
 [[package]]
@@ -2317,6 +2330,16 @@ dependencies = [
  "studio-killer",
  "studio-project",
  "studio-render",
+]
+
+[[package]]
+name = "studio-world"
+version = "0.1.0"
+dependencies = [
+ "killer-core",
+ "killer-vm",
+ "studio-core",
+ "studio-physics",
 ]
 
 [[package]]

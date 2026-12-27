@@ -140,9 +140,25 @@ impl MeshData {
 /// Parametric shapes. They are saved as parameters and rebuilt on load.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Primitive {
-    Cube { size: f32 },
-    Sphere { radius: f32, segments: u32, rings: u32 },
-    Plane { size: f32, subdivisions: u32 },
+    Cube {
+        size: f32,
+    },
+    Sphere {
+        radius: f32,
+        segments: u32,
+        rings: u32,
+    },
+    Plane {
+        size: f32,
+        subdivisions: u32,
+    },
+    /// Piece number `piece` of a box broken into `pieces`, where it was in the box.
+    Piece {
+        size: [f32; 3],
+        pieces: u32,
+        seed: u32,
+        piece: u32,
+    },
 }
 
 impl Primitive {
@@ -151,6 +167,7 @@ impl Primitive {
             Primitive::Cube { .. } => "Cube",
             Primitive::Sphere { .. } => "Sphere",
             Primitive::Plane { .. } => "Plane",
+            Primitive::Piece { .. } => "Piece",
         }
     }
 
@@ -161,6 +178,11 @@ impl Primitive {
                 (radius, (3..=1024).contains(&segments) && (2..=1024).contains(&rings))
             }
             Primitive::Plane { size, subdivisions } => (size, (1..=1024).contains(&subdivisions)),
+            Primitive::Piece { size, pieces, piece, .. } => {
+                let least = size.iter().fold(f32::INFINITY, |a, b| if b.is_nan() { *b } else { a.min(*b) });
+                let finite = size.iter().all(|v| v.is_finite());
+                (least, finite && (2..=500).contains(&pieces) && piece < pieces)
+            }
         };
         if ok && size.is_finite() && size > 0.0 {
             Ok(())
@@ -172,6 +194,20 @@ impl Primitive {
     pub fn build(&self) -> MeshData {
         let mut m = MeshData::default();
         match *self {
+            Primitive::Piece { size, pieces, seed, piece } => {
+                let hull = studio_physics::fracture::piece(Vec3::from(size), pieces, seed, piece);
+                for (h, f) in hull.iter().flat_map(|h| h.faces.iter().map(move |f| (h, f))) {
+                    let (u, v) = f.normal.any_orthonormal_pair();
+                    let first = m.positions.len() as u32;
+                    for c in &f.corners {
+                        let p = h.vertices[*c as usize] + h.center;
+                        m.push(p, f.normal, [p.dot(u), p.dot(v)]);
+                    }
+                    for k in 1..f.corners.len() as u32 - 1 {
+                        m.indices.extend([first, first + k, first + k + 1]);
+                    }
+                }
+            }
             Primitive::Cube { size } => {
                 let h = size * 0.5;
                 for (n, u) in [

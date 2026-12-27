@@ -192,3 +192,24 @@ so a merge with other language branches touches `lib.rs` only at the points belo
   start.
 - **Tests:** `particles::tests`, `emitter::tests`.
 - **Compatibility:** new method and new setting only; `particles = "preset"` effects are unchanged.
+## 7. World, bodies and simulations
+
+- **What:** blocks `world { terrain, sky, scatter, prop, weather }`, `body node { ... }`, `constraint "name" { between a, b
+  ball | hinge }` and `simulate "clip" { ... }` (module `killer-vm/src/world.rs`, with an example at its top; model and
+  checks in `killer-core/src/world.rs`). Results are in `StageDef::world`; `to_killer()` writes them back.
+  `terrain` can start `from "meadow"`, a file in `killer/terrains`. Props are files in `killer/props`; each gets the
+  list `r` of 64 random numbers and its `variant`. Sky colours, skies and weather are in `killer/studio/world.killer`
+  (`studio.sky_key`, `sky_preset`, `weather_preset`, for that file only).
+- **Why:** Killer-first rule: environments, placement of props, weather and physics setups are text.
+- **Tests:** `world::tests` (write-back, 21 mistakes with their line, text cut at every place, every content file).
+- **Compatibility:** the words have a meaning only at the start of a block (`world {`, `body x {`, `constraint "x"`,
+  `simulate "x"`), where every script failed before, and inside these blocks. Variables with these names still work.
+  A script with only a world is now accepted.
+
+## 8. Shape `piece`
+
+- **What:** `studio.object("Piece " + i, shape = "piece", size = [8, 2.6, 0.45], pieces = 60, seed = 5, piece = i)` is one
+  convex piece of a box broken into `pieces`, at its place in the box. A loop over `piece` gives the whole box.
+- **Why:** a wall that falls is text, not stored triangles.
+- **Tests:** `w14_the_film_is_saved_and_loaded_without_a_change` (studio-cli), `w11_pieces_fill_the_box...` (studio-physics).
+- **Compatibility:** a new value of `shape`; it was an error before.

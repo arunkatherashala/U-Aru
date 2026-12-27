@@ -41,8 +41,8 @@ Nothing here is a claim of film quality: quality is shown only by rendered shots
 | 6 | Camera and Cinematography | PARTIAL | Cameras per shot, camera animation, fov. Missing: depth of field, tracking, crane/dolly rigs |
 | 7 | Lighting | PARTIAL | Ambient and directional light with shadow map. Missing: point, spot, area, global illumination, volumetrics, HDR sky |
 | 8 | Rendering | PARTIAL | Real-time wgpu renderer (GGX, shadows, selection outline) and deterministic offline frame render. Missing: path tracing, ray tracing, GI, denoise, 4K/8K tests (720p tested) |
-| 9 | Environment Creation | NOT STARTED | Backdrop colours/sky as text only. No terrain, city, forest, weather |
-| 10 | Physics | NOT STARTED | Old physics code exists in the inherited Killer crates but is not wired into the studio |
+| 9 | Environment Creation | PARTIAL | Terrain, sky, fog, water, scatter, props, house generator, rain and snow (P5_world_RESULTS.md). No textures, clouds, city tools |
+| 10 | Physics | PARTIAL | Rigid bodies, joints, terrain, broken walls, baked to keys. No soft bodies, fluids, breaking on impact |
 | 11 | VFX Simulation | PARTIAL | Inherited effect presets (text-editable). No fire, smoke, fluids, destruction simulation. UI for effects IN PROGRESS |
 | 12 | Cloth, Hair, Grooming | NOT STARTED | Nothing |
 | 13 | Facial Performance | NOT STARTED | Nothing in the studio |
@@ -67,8 +67,8 @@ Count: DONE 1 (basic) | PARTIAL 9 | IN PROGRESS 1 | NOT STARTED 9.
 | 5 | Character rigging | NOT STARTED |
 | 6 | Animation | DONE (basic). Mocap, blending extras, facial animation not done |
 | 7 | Cinematic rendering | NOT STARTED (no path tracing or GI yet) |
-| 8 | Physics and VFX | NOT STARTED in the studio |
-| 9 | Environment creation | NOT STARTED |
+| 8 | Physics and VFX | PARTIAL (rigid bodies) |
+| 9 | Environment creation | PARTIAL |
 | 10 | Movie production | PARTIAL (shots, render to AVI). Audio and MP4 IN PROGRESS. Compositing and color not started |
 | 11 | AI integration | NOT STARTED |
 | 12 | Professional platform | NOT STARTED |

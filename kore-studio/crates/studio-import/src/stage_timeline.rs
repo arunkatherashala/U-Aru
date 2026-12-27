@@ -7,10 +7,10 @@ use studio_core::animation::free_name;
 use studio_core::timeline::{Effect, EffectKind, Shot, Target, Timeline, TrackId};
 use studio_core::{AssetId, Command, Project};
 
-/// Clips, shots and effects of the script; its film goes after the project's.
-pub(crate) fn add(b: &mut Builder, t: &Timeline, project: &Project, ids: &Ids) {
+/// Clips, shots and effects of the script; its film goes after the project's. Returns the new name of each clip.
+pub(crate) fn add(b: &mut Builder, t: &Timeline, project: &Project, ids: &Ids) -> BTreeMap<String, String> {
     if t.is_empty() {
-        return;
+        return BTreeMap::new();
     }
     let old = project.timeline();
     // The script was checked: everything it names is in the maps.
@@ -68,4 +68,5 @@ pub(crate) fn add(b: &mut Builder, t: &Timeline, project: &Project, ids: &Ids) {
         effects.extend(t.effects.iter().map(|e| effect(e, old.seconds())));
         b.after.push(Command::SetEffects(effects));
     }
+    clip_names.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
 }

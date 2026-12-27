@@ -90,6 +90,9 @@ pub fn describe(p: &Project) -> StageDef {
                     MeshSource::Primitive(Primitive::Plane { size, subdivisions }) => {
                         StageShape::Plane { size, subdivisions }
                     }
+                    MeshSource::Primitive(Primitive::Piece { size, pieces, seed, piece }) => {
+                        StageShape::Piece { size, pieces, seed, piece }
+                    }
                 },
             })
             .collect(),
@@ -108,6 +111,7 @@ pub fn describe(p: &Project) -> StageDef {
         rigs: p.rigs().iter().map(|(name, r)| (name.clone(), (**r).clone())).collect(),
         // Generated bodies have become stored triangles.
         capsules: BTreeMap::new(),
+        world: p.world().clone(),
         nodes: p.scene().walk().iter().filter_map(|v| p.scene().get(v.id).map(|n| describe_node(v.id, n))).collect(),
     }
 }
@@ -175,7 +179,7 @@ pub fn build(stage: &StageDef, mut stored: BTreeMap<u64, MeshData>) -> Result<Pr
         settings,
         stage.timeline.clone(),
     )?;
-    Ok(p.with_rigs(stage.rigs.iter().map(|(name, r)| (name.clone(), Arc::new(r.clone()))).collect())?)
+    Ok(p.with_rigs(stage.rigs.iter().map(|(name, r)| (name.clone(), Arc::new(r.clone()))).collect())?.with_world(stage.world.clone())?)
 }
 
 /// Triangles of a mesh with the shape `"capsules"`.
@@ -212,6 +216,7 @@ pub fn mesh(m: &StageMesh, stored: Option<MeshData>) -> Result<MeshAsset> {
         (StageShape::Cube { size }, None) => Primitive::Cube { size },
         (StageShape::Sphere { radius, segments, rings }, None) => Primitive::Sphere { radius, segments, rings },
         (StageShape::Plane { size, subdivisions }, None) => Primitive::Plane { size, subdivisions },
+        (StageShape::Piece { size, pieces, seed, piece }, None) => Primitive::Piece { size, pieces, seed, piece },
     };
     primitive.validate()?;
     Ok(MeshAsset { name: m.name.clone(), ..MeshAsset::primitive(primitive) })

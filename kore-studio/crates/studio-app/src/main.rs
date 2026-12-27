@@ -60,6 +60,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<(Options, PathBuf), Strin
             "--shots" => o.shots_tab = true,
             "--shot" => o.shot_side = true,
             "--item" => o.item = Some(value()?.parse().map_err(|_| "--item needs a number".to_string())?),
+            "--world" => o.world_tab = true,
             "--film-camera" => o.through_camera = true,
             "--time" => o.time = Some(value()?.parse().map_err(|_| "--time needs seconds".to_string())?),
             "--play" => o.play = true,

@@ -346,8 +346,10 @@ impl Renderer {
                 ),
             };
             let p = &self.pipelines;
+            let hazy = project.settings().atmosphere.is_some_and(|a| a.fog > 0.0);
+            let film_mesh = if hazy { &p.mesh_film_haze } else { &p.mesh_film };
             let (backdrop, mesh, grid) =
-                if linear { (&p.backdrop_film, &p.mesh_film, &p.grid_film) } else { (&p.backdrop, &p.mesh, &p.grid) };
+                if linear { (&p.backdrop_film, film_mesh, &p.grid_film) } else { (&p.backdrop, &p.mesh, &p.grid) };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("main"),
                 color_attachments: &[colors],
@@ -650,6 +652,11 @@ fn globals(project: &Project, view: &View, chosen: &Chosen) -> Globals {
         Background::Vertical { top, bottom } => (linear(top, 0.0), linear(bottom, 0.0)),
         Background::Radial { center, edge } => (linear(center, 1.0), linear(edge, 0.0)),
     };
+    let air = s.atmosphere.unwrap_or_default();
+    let (mut back_a, mut back_b) = (back_a, back_b);
+    if air.sky {
+        (back_a[3], back_b[3]) = (2.0, air.stars);
+    }
     let shadow = chosen.sun.map(|s| s.travel());
     let mut lights = Vec::new();
     // Lamps in physical units are in `Film`.
@@ -690,8 +697,8 @@ fn globals(project: &Project, view: &View, chosen: &Chosen) -> Globals {
             2.0 * radius / SHADOW_SIZE as f32,
             if shadow.is_some() { 1.0 } else { 0.0 },
         ],
-        env_top: linear(s.env_top, 0.0),
-        env_horizon: linear(s.env_horizon, 0.0),
+        env_top: linear(s.env_top, air.fog),
+        env_horizon: linear(s.env_horizon, air.fog_start),
         env_bottom: linear(s.env_bottom, 0.0),
         back_a,
         back_b,

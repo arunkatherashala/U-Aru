@@ -198,7 +198,7 @@ fn dither(pixel: vec2<f32>) -> f32 {
 
 @fragment
 fn fs_mesh(v: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    return vec4(grade(surface(v, front)) + dither(v.clip.xy), 1.0);
+    return vec4(haze(grade(surface(v, front)), v.world) + dither(v.clip.xy), 1.0);
 }
 
 /// Linear light from a surface towards the eye.
@@ -326,6 +326,9 @@ fn fs_backdrop(s: Screen) -> @location(0) vec4<f32> {
 }
 
 fn backdrop(s: Screen) -> vec3<f32> {
+    if g.back_a.a > 1.5 {
+        return sky(s.uv);
+    }
     var t = s.uv.y;
     if g.back_a.a > 0.5 {
         let d = clamp(length(vec2((s.uv.x - 0.5) * 1.25, s.uv.y - 0.40)) * 1.55, 0.0, 1.0);

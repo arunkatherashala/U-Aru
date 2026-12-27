@@ -34,7 +34,10 @@ const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array!
     7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Float32x4];
 
 /// One module, so that all passes share the same functions.
-const SHADER: &str = concat!(include_str!("shader.wgsl"), include_str!("lights.wgsl"), include_str!("film.wgsl"));
+const SHADER: &str = concat!(include_str!("shader.wgsl"), include_str!("lights.wgsl"),
+    include_str!("film.wgsl"),
+    include_str!("atmosphere.wgsl")
+);
 
 pub struct Pipelines {
     pub shader: wgpu::ShaderModule,
@@ -50,6 +53,8 @@ pub struct Pipelines {
     /// The same, into linear buffers (see `post_dof`).
     pub backdrop_film: wgpu::RenderPipeline,
     pub mesh_film: wgpu::RenderPipeline,
+    /// The same with distance haze: only for films that have fog, so that all others keep their bits.
+    pub mesh_film_haze: wgpu::RenderPipeline,
     pub grid_film: wgpu::RenderPipeline,
 }
 
@@ -245,6 +250,7 @@ impl Pipelines {
         use wgpu::CompareFunction::{Always, Greater, GreaterEqual};
         let backdrop_film = film("backdrop film", "vs_screen", "fs_backdrop_film", false, None, (false, Always));
         let mesh_film = film("mesh film", "vs_mesh", "fs_mesh_film", true, None, (true, Greater));
+        let mesh_film_haze = film("mesh film haze", "vs_mesh", "fs_mesh_film_haze", true, None, (true, Greater));
         let grid_film = film("grid film", "vs_grid", "fs_grid_film", false, alpha, (false, GreaterEqual));
         Pipelines {
             shader,
@@ -259,6 +265,7 @@ impl Pipelines {
             outline,
             backdrop_film,
             mesh_film,
+            mesh_film_haze,
             grid_film,
         }
     }

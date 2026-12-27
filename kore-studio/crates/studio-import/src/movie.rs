@@ -282,7 +282,7 @@ impl KillerScene {
         }
         // Cameras and lights placed by the script are kept; the movie has its own camera.
         let settings = RenderSettings { active_camera: film.active_camera, frames: film.frames, ..stage };
-        Ok(b.finish(Some(settings)))
+        crate::stage_film::bake(b.finish(Some(settings)), project)
     }
 
     /// Camera orbit of one play segment.

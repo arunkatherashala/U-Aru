@@ -26,8 +26,9 @@ pub use command::{Command, History, Subtree};
 pub use glam;
 pub use killer_core::optics::{FilmLook, Lamp, Lens};
 pub use killer_core::particles;
+pub use killer_core::world;
 pub use killer_core::{audio, skeleton, timeline};
-pub use project::{Background, Project, RenderSettings};
+pub use project::{Atmosphere, Background, Project, RenderSettings};
 pub use scene::{AssetId, CameraData, Light, LightKind, Node, NodeId, NodeKind, Scene, Transform};
 
 /// Errors from editing or validating a project.

@@ -19,6 +19,8 @@ studio-import = { path = "../studio-import" }
 studio-render = { path = "../studio-render" }
 studio-audio = { path = "../studio-audio" }
 studio-media = { path = "../studio-media" }
+studio-world = { path = "../studio-world" }
+jpeg-encoder = "0.7"
 log = "0.4"
 
 [dev-dependencies]

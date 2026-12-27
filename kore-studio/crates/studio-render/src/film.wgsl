@@ -28,6 +28,12 @@ fn fs_mesh_film(v: VertexOut, @builtin(front_facing) front: bool) -> @location(0
     return vec4(min(surface(v, front), vec3(FAR_AWAY)), 1.0);
 }
 
+// With haze (a world with fog): a separate entry, so that films without fog stay as they were.
+@fragment
+fn fs_mesh_film_haze(v: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return vec4(min(haze_linear(surface(v, front), v.world), vec3(FAR_AWAY)), 1.0);
+}
+
 @fragment
 fn fs_backdrop_film(s: Screen) -> @location(0) vec4<f32> {
     return vec4(ungrade(backdrop(s)), 1.0);

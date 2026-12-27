@@ -7,6 +7,7 @@ use killer_core::timeline::{
     Caption, Clip, Cut, Ease, Effect, EffectKind, Entrance, Key, Motion, Play, Property, Shot, Target, Timeline,
     TrackId, ALIGNS, EASES, MOTIONS,
 };
+use killer_core::world::*;
 use std::sync::Arc;
 
 /// Shapes for tests. Those of the app are in `killer/libs/primitives.killer`.
@@ -179,7 +180,8 @@ pub fn random_command(p: &Project, r: &mut Rng) -> Command {
     if r.below(3) == 0 {
         return random_timeline_command(p, r);
     }
-    match r.below(14) {
+    match r.below(16) {
+        14 | 15 => Command::SetWorld(Box::new(random_world(p, r))),
         0 | 1 => Command::SetTransform { node, to: random_transform(r) },
         2 => Command::SetName { node, to: name },
         3 => Command::SetVisible { node, to: r.below(2) == 0 },
@@ -216,6 +218,107 @@ pub fn random_command(p: &Project, r: &mut Rng) -> Command {
             Command::Reparent { node, parent, index: 0 },
         ]),
     }
+}
+
+/// A world with everything in it now and then; some links are wrong on purpose.
+pub fn random_world(p: &Project, r: &mut Rng) -> WorldDef {
+    const PROPS: [&str; 4] = ["tree", "rock", "house", "fruit_stand"];
+    let mut w = p.world().clone();
+    let pair = |r: &mut Rng, lo: f32, hi: f32| {
+        let a = r.range(lo, hi);
+        [a, a + r.unit()]
+    };
+    for _ in 0..1 + r.below(3) {
+        match r.below(8) {
+            0 => {
+                w.terrain = (r.below(5) > 0).then(|| Terrain {
+                    name: NAMES[r.below(NAMES.len())].into(),
+                    seed: r.below(1000) as u32,
+                    size: r.range(10.0, 60.0),
+                    cells: CHUNK * (1 + r.below(2) as u32),
+                    height: r.range(0.0, 9.0),
+                    base: r.range(-3.0, 3.0),
+                    noise: world::NOISES[r.below(2)].1,
+                    octaves: 1 + r.below(5) as u32,
+                    hills: vec![Hill { at: pair(r, -9.0, 9.0), radius: r.range(1.0, 9.0), height: r.range(-3.0, 3.0) }],
+                    flats: vec![Flat {
+                        at: pair(r, -9.0, 9.0),
+                        radius: 3.0,
+                        blend: r.range(0.1, 4.0),
+                        level: r.unit(),
+                    }],
+                    layers: vec![world::Layer {
+                        color: r.color(),
+                        slope: pair(r, 0.0, 60.0),
+                        ..world::Layer::new(NAMES[r.below(5)])
+                    }],
+                    water: (r.below(2) == 0).then(|| Water { level: r.unit(), color: r.color(), roughness: r.unit() }),
+                    ..Terrain::default()
+                });
+            }
+            1 => {
+                let preset = ["day", "sunset", "night"][r.below(3)].into();
+                let sun = [r.range(-90.0, 90.0), r.range(0.0, 360.0)];
+                let (fog, fog_start) = (r.unit() * 0.1, r.range(0.0, 50.0));
+                w.sky = Some(Sky { preset, sun, haze: r.unit(), fog, fog_start, stars: r.unit(), power: r.unit() });
+            }
+            2 => {
+                let mut s = Scatter::new(NAMES[r.below(NAMES.len())], PROPS[r.below(4)]);
+                (s.density, s.spacing, s.seed) = (r.unit() * 0.1, r.range(0.0, 3.0), r.below(99) as u32);
+                (s.slope, s.scale, s.lean) = (pair(r, 0.0, 40.0), pair(r, 0.1, 2.0), r.unit());
+                s.avoid = (0..r.below(3)).map(|_| r.vec3(5.0).to_array()).collect();
+                w.scatters.push(s);
+            }
+            3 => {
+                let mut q = PropPlace::new(NAMES[r.below(NAMES.len())], PROPS[r.below(4)], pair(r, -9.0, 9.0));
+                (q.variant, q.turn, q.solid) = (r.below(5) as u32, r.range(0.0, 360.0), r.below(2) == 0);
+                w.props.push(q);
+            }
+            4 => {
+                w.weather = vec![Weather {
+                    preset: ["rain", "snow"][r.below(2)].into(),
+                    count: r.below(900) as u32,
+                    fall: r.range(0.5, 12.0),
+                    wind: pair(r, -2.0, 2.0),
+                    sway: r.unit(),
+                    size: pair(r, 0.01, 0.1),
+                    color: r.color(),
+                    area: pair(r, 5.0, 30.0),
+                    start: r.unit(),
+                    seconds: r.unit() * 4.0,
+                    seed: r.below(9) as u32,
+                }];
+            }
+            5 | 6 => {
+                let Some(node) = random_node(p, r) else { continue };
+                let body = Body {
+                    kind: BODY_KINDS[r.below(3)].1,
+                    collider: COLLIDERS[r.below(5)].1,
+                    density: r.range(1.0, 900.0),
+                    bounce: r.unit(),
+                    velocity: r.color(),
+                    asleep: r.below(2) == 0,
+                    ..Body::default()
+                };
+                if let (Some(first), true) = (w.bodies.keys().next().copied(), r.below(2) == 0) {
+                    let axis = (r.below(2) == 0).then(|| r.color());
+                    let tie =
+                        Constraint { name: "tie".into(), first: node.0, second: Some(first), at: r.color(), axis };
+                    w.constraints.push(tie);
+                }
+                w.bodies.insert(node.0, body);
+            }
+            _ => {
+                let clips: Vec<&String> = p.timeline().clips.keys().collect();
+                if !clips.is_empty() {
+                    let follow = (r.below(3) == 0).then(|| clips[r.below(clips.len())].clone());
+                    let s = Simulation { seconds: r.range(0.1, 4.0), follow, ..Simulation::default() };
+                    w.simulations.insert(clips[r.below(clips.len())].clone(), s);
+                }
+            }
+        }
+    }
+    w
 }
 
 fn random_track(p: &Project, r: &mut Rng) -> Option<TrackId> {
@@ -358,14 +461,14 @@ fn random_audio(t: &Timeline, r: &mut Rng) -> Audio {
             let source = match r.below(2) {
                 0 => Source::Tone { wave: WAVES[r.below(4)].1, from: r.range(20.0, 9000.0), to: r.range(20.0, 9000.0) },
                 _ => Source::Noise {
-                    color: NOISES[r.below(3)].1,
+                    color: audio::NOISES[r.below(3)].1,
                     seed: r.below(1000) as u32,
                     above: (r.below(2) == 0).then(|| r.range(20.0, 900.0)),
                     below: Some(r.range(900.0, 9000.0)),
                     below_to: (r.below(2) == 0).then(|| r.range(900.0, 9000.0)),
                 },
             };
-            s.layers.push(Layer {
+            s.layers.push(audio::Layer {
                 source,
                 at: r.unit(),
                 seconds: (r.below(2) == 0).then(|| r.range(0.1, 1.0)),
