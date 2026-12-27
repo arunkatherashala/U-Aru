@@ -67,3 +67,21 @@ A target missed is reported as missed with the number; it is not edited.
 User-defined functions, structs, static types, GPU compilation, plugins and permissions, a real
 dependency graph over the whole scene (only the prototype), live editing of a scene property from a panel
 (widgets bind to command parameters only), concurrency inside Killer, reflection of scene nodes.
+
+## Results (2026-12-27)
+
+All tests T1-T14 pass. Numbers from `cargo test -p studio-killer --release --test commands -- --ignored --nocapture`:
+
+| id | measured | target | met |
+|---|---|---|---|
+| B1 | 0.016 ms | <= 1 ms | yes |
+| B2 | 1.89 ms (10,080 vertices) | <= 50 ms | yes |
+| B3 | 1.57 ms | <= 120 ms | yes |
+| B4 | 42.3 ms | <= 100 ms | yes |
+| B5 | 3.9 million steps/s | information | - |
+
+Notes. The pinned digest in `generator_is_deterministic` was recorded from the first working run (the pre-registered text
+said "a recorded digest", the value could not be known before the generator existed). Two expectations in my first test drafts
+were wrong and were corrected before any result was recorded (default `rails` adds 48 vertices; a panel header line number);
+no target or threshold was changed. Not built: a Cancel button in the panel (commands run synchronously with a 5 s timeout),
+panel widgets bound to scene properties.

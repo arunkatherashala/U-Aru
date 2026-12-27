@@ -80,3 +80,35 @@ full plan and scene with digests recorded from the unmodified crates.
 - **Removed from killer-core:** `clip_library`, `find_clip`, `standard_clips`, `standard_rig`, `build_character`,
   `watermelon_superhero`, `Scene::studio`, `magic_forest`, `dark_castle`, `Emitter::preset` (now in
   `killer_vm::content`). `build_vfx_node` takes an emitter instead of a name.
+
+## Branch studio-killer-l2: embedding hook, range limit, new modules
+
+Merge note: everything except the first two items is in NEW files (`host.rs`, `stdlib.rs`, `commands.rs`, `evaluation.rs`),
+so a merge with other language branches touches `lib.rs` only at the points below.
+
+### L2.1 Host hook (the only syntax-free language change)
+
+- **What:** `pub trait Host { call(name, args) -> Option<Result<Value>>; tick() -> Result<()> }` and
+  `run_hosted(source, vars, host)`. `Interpreter` has one new field `host: Option<Box<dyn Host>>`; unknown function
+  calls go to the host (just before the final "unsupported call" error); `tick()` runs at every `for` iteration and every call.
+  `interpret()` takes a `host` argument (`None` from the two existing callers).
+- **Lines in `lib.rs`:** module list (`commands`, `evaluation` behind the feature, `host`, `stdlib`), the `pub use`, the field, `tick`,
+  two `self.tick()?` calls, one match arm, the `interpret` signature and constructor.
+- **Why:** editor commands need Rust functions, cancel and time limits without making the language know the Studio.
+- **Tests:** `killer-vm/src/commands.rs` tests, `studio-killer/tests/commands.rs`.
+- **Compatibility:** movie and stage scripts pass `None`; behaviour and the six example digests are unchanged (`compat_examples`).
+
+### L2.2 `range` is limited to 10,000,000 items
+
+- **What:** `range(a, b)` with more items is the error `range is limited to 10000000 items`.
+- **Why:** a range is a list in memory; `range(0, 1e12)` froze the process before any tick could run.
+- **Test:** `audit_capabilities::supported_range_is_bounded`. **Compatibility:** no existing script comes near the limit.
+
+### L2.3 New modules (no change to the movie grammar)
+
+- `stdlib.rs`: `floor ceil round min max pow clamp lerp pi radians len seed rand rand_range` for hosted scripts only.
+- `commands.rs`: file-level `command NAME "Label" { param ...; body }` and `panel NAME "Title" for COMMAND { widgets }`, parsed by
+  a separate scanner that keeps file line numbers; functions `mesh_new mesh_vertex mesh_tri mesh_quad mesh_box mesh_translate
+  mesh_scale mesh_displace mesh_vertex_count node_add node_exists node_position node_move node_remove log fail`.
+- `evaluation.rs` (feature `evaluation`): `input NAME { number }` and `computed NAME { depends_on a, b; ... emit(x) }`.
+- **Rule followed:** no new syntax inside the movie grammar; functions, types and loops were not added (see `KILLER_AUDIT.md`, missing 1-4).
