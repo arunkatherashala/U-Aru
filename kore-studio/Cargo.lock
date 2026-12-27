@@ -1015,14 +1015,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
-name = "killer-core"
+name = "killer-scene"
 version = "0.1.0"
 
 [[package]]
-name = "killer-vm"
+name = "killer-scene-vm"
 version = "0.1.0"
 dependencies = [
- "killer-core",
+ "killer-scene",
 ]
 
 [[package]]
@@ -2194,7 +2194,7 @@ name = "studio-app"
 version = "0.1.0"
 dependencies = [
  "eframe",
- "killer-vm",
+ "killer-scene-vm",
  "log",
  "rfd",
  "studio-core",
@@ -2211,8 +2211,8 @@ name = "studio-audio"
 version = "0.1.0"
 dependencies = [
  "hound",
- "killer-core",
- "killer-vm",
+ "killer-scene",
+ "killer-scene-vm",
  "libm",
  "symphonia",
 ]
@@ -2224,7 +2224,7 @@ dependencies = [
  "hound",
  "jpeg-decoder",
  "jpeg-encoder",
- "killer-vm",
+ "killer-scene-vm",
  "log",
  "mp4parse",
  "openh264",
@@ -2244,7 +2244,7 @@ name = "studio-core"
 version = "0.1.0"
 dependencies = [
  "glam",
- "killer-core",
+ "killer-scene",
  "studio-physics",
 ]
 
@@ -2253,8 +2253,8 @@ name = "studio-import"
 version = "0.1.0"
 dependencies = [
  "gltf",
- "killer-core",
- "killer-vm",
+ "killer-scene",
+ "killer-scene-vm",
  "studio-core",
  "studio-killer",
  "studio-rig",
@@ -2266,8 +2266,8 @@ dependencies = [
 name = "studio-killer"
 version = "0.1.0"
 dependencies = [
- "killer-core",
- "killer-vm",
+ "killer-scene",
+ "killer-scene-vm",
  "studio-core",
  "studio-project",
  "studio-rig",
@@ -2298,7 +2298,7 @@ dependencies = [
 name = "studio-project"
 version = "0.1.0"
 dependencies = [
- "killer-vm",
+ "killer-scene-vm",
  "log",
  "studio-core",
  "studio-killer",
@@ -2311,7 +2311,7 @@ dependencies = [
  "bytemuck",
  "epaint_default_fonts",
  "harfrust",
- "killer-vm",
+ "killer-scene-vm",
  "log",
  "png",
  "pollster",
@@ -2325,7 +2325,7 @@ dependencies = [
 name = "studio-rig"
 version = "0.1.0"
 dependencies = [
- "killer-vm",
+ "killer-scene-vm",
  "studio-core",
  "studio-killer",
  "studio-project",
@@ -2336,8 +2336,8 @@ dependencies = [
 name = "studio-world"
 version = "0.1.0"
 dependencies = [
- "killer-core",
- "killer-vm",
+ "killer-scene",
+ "killer-scene-vm",
  "studio-core",
  "studio-physics",
 ]

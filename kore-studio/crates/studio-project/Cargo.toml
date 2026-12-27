@@ -7,5 +7,5 @@ license.workspace = true
 [dependencies]
 studio-core = { path = "../studio-core" }
 studio-killer = { path = "../studio-killer" }
-killer-vm = { path = "../killer-vm" }
+killer-vm = { path = "../killer-scene-vm", package = "killer-scene-vm" }
 log = "0.4"

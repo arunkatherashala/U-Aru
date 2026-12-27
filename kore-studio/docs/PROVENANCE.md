@@ -21,3 +21,11 @@ this repository.
 
 Not imported: `killer-render` (CPU rasteriser), `killer-cli`, benchmark reports, notes.
 All other code is new in this repository. Third-party crates come from crates.io (see `Cargo.lock`).
+
+## Vendored scene crates (killer-scene, killer-scene-vm)
+
+`crates/killer-scene` (was killer-core) and `crates/killer-scene-vm` (was killer-vm) are vendored copies of the
+Killer repo's `crates/` at the SHA in `killer-scene.rev`. The Killer repo is private, so there is no git dependency.
+Update with `scripts/sync_killer.sh sync <killer-checkout>`; `scripts/sync_killer.sh check <killer-checkout>` fails if the
+vendored copy (or the studio `killer/` and `examples/` folders) differs from the Killer checkout at the recorded rev.
+Do not edit the vendored crates here; change them in the Killer repo and sync.

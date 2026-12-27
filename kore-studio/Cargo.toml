@@ -13,7 +13,7 @@ opt-level = 3
 codegen-units = 1
 
 # Simulations and picture code are too slow for tests without it.
-[profile.dev.package.killer-core]
+[profile.dev.package.killer-scene]
 opt-level = 2
 [profile.dev.package.studio-rig]
 opt-level = 2

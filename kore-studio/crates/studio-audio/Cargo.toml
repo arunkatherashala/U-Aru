@@ -5,11 +5,11 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-killer-core = { path = "../killer-core" }
+killer-core = { path = "../killer-scene", package = "killer-scene" }
 hound = "3.5"
 # Sine, power and so on in Rust: the same bits on every machine.
 libm = "0.2"
 symphonia = { version = "0.6", default-features = false, features = ["mp3", "ogg", "vorbis", "flac", "isomp4", "aac"] }
 
 [dev-dependencies]
-killer-vm = { path = "../killer-vm" }
+killer-vm = { path = "../killer-scene-vm", package = "killer-scene-vm" }

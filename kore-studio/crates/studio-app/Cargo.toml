@@ -19,7 +19,7 @@ studio-import = { path = "../studio-import" }
 studio-render = { path = "../studio-render" }
 studio-rig = { path = "../studio-rig" }
 studio-world = { path = "../studio-world" }
-killer-vm = { path = "../killer-vm" }
+killer-vm = { path = "../killer-scene-vm", package = "killer-scene-vm" }
 eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts"] }
 rfd = "0.18"
 log = "0.4"

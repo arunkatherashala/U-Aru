@@ -25,7 +25,7 @@ log = "0.4"
 
 [dev-dependencies]
 jpeg-decoder = { version = "0.3", default-features = false }
-killer-vm = { path = "../killer-vm" }
+killer-vm = { path = "../killer-scene-vm", package = "killer-scene-vm" }
 mp4parse = { version = "0.17", features = ["unstable-api"] }
 openh264 = "0.9"
 ruaac = "0.2"
