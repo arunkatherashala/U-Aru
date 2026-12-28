@@ -4,6 +4,7 @@
 //! Scripted from Sai's own language, Killer (see `studio-script`).
 
 pub mod ai_assist;
+pub mod core_engine;
 pub mod editor;
 pub mod animation;
 pub mod camera;
@@ -96,3 +97,5 @@ pub use capture::{ai_inbetween, audio_declick, beat_grid, cleanup_track, deep_co
     ProdTask, RenderTile, RotoShape, UsdPrim};
 
 pub use editor::{hit_test, layout, panel_definitions, Control, ControlKind, Editor, EditorObject, Panel, PanelDef, QualityReport, Rect, Region};
+
+pub use core_engine::{checksum, deserialize_scene, grid_mesh, parallel_map, project_manifest, schedule_levels, serialize_scene, DependencyManager, Ecs, Entity, MemoryManager, NodeGraph, SceneGraph, KSTUDIO_FOLDERS};

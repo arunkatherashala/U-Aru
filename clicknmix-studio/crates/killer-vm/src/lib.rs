@@ -39,6 +39,7 @@ use killer_core::vehicle::Vehicle;
 use killer_core::worldgen::{City, WorldStreamer};
 use killer_core::concept::{cad_snap, concept_variants, environment_concept, PaintCanvas};
 use killer_core::editor::Editor;
+use killer_core::core_engine::{deserialize_scene, grid_mesh, parallel_map, project_manifest, schedule_levels, serialize_scene, DependencyManager, Ecs, MemoryManager, NodeGraph, SceneGraph};
 use killer_core::capture::{ai_inbetween, beat_grid, deep_composite, foley_footstep,
     hdr_metadata, multicam_offset, pq_encode, production_schedule, proxy_size,
     solve_blendshapes, split_tiles, surround_gains, tracked_project, usd_export,
@@ -1997,6 +1998,52 @@ impl StudioApi for PlanBuilder {
                 let _ = summary;
                 Ok(Value::Num(q.faces as f64))
             }
+            ("studio", "core") => {
+                // studio.core(name) Phase1 foundation (121-130)
+                let name = args.first().map(|v| v.as_str()).transpose()?
+                    .unwrap_or_else(|| "FruitWars".into());
+                let mut g = SceneGraph::new();
+                let castle = g.add("Castle", Some(0), killer_core::scene::Transform::at(Vec3::new(10.,0.,0.)));
+                let hero = g.add(&name, Some(castle), killer_core::scene::Transform::at(Vec3::new(0.,5.,0.)));
+                g.nodes[hero].tag = "hero".into();
+                let world = g.world_position(hero);
+                let text = serialize_scene(&g);
+                let back = deserialize_scene(&text).map_err(ScriptError)?;
+                let mut ecs = Ecs::default();
+                for i in 0..16 { ecs.spawn(&format!("Crowd{i}"), Vec3::new(i as f32,0.,0.), Vec3::new(1.,0.,0.)); }
+                ecs.integrate(1.0);
+                let items: Vec<i32> = (0..64).collect();
+                let squares = parallel_map(&items, 4, |x| x * x);
+                let levels = schedule_levels(&[vec![],vec![0],vec![0],vec![1,2]]).map_err(ScriptError)?;
+                let mut mm = MemoryManager::new(1024);
+                mm.allocate("hero_tex", 400, true).map_err(ScriptError)?;
+                mm.allocate("castle_tex", 600, false).map_err(ScriptError)?;
+                let mut dm = DependencyManager::default();
+                dm.add("texture", &[]); dm.add("material", &["texture"]);
+                dm.add("hero", &["material"]); dm.add("shot", &["hero"]);
+                let dirty = dm.mark_changed("texture");
+                let mut ng = NodeGraph::default();
+                let a = ng.add("const", vec![], 0.8);
+                let b = ng.add("const", vec![], 0.2);
+                let t = ng.add("const", vec![], 0.5);
+                let mix = ng.add("mix", vec![a,b,t], 0.);
+                let shade = ng.evaluate(mix).map_err(ScriptError)?;
+                let wgsl = ng.to_wgsl(mix).map_err(ScriptError)?;
+                let terrain = grid_mesh(8, 8, 20., |x,z| (x*x+z*z).sqrt()*0.05);
+                let manifest = project_manifest(&name);
+                self.plan.batch_results.push(("core_nodes".into(), back.nodes.len() as f64));
+                self.plan.batch_results.push(("core_world_x".into(), world.x as f64));
+                self.plan.batch_results.push(("core_ecs".into(), ecs.count() as f64));
+                self.plan.batch_results.push(("core_job_last".into(), *squares.last().unwrap() as f64));
+                self.plan.batch_results.push(("core_job_levels".into(), levels.len() as f64));
+                self.plan.batch_results.push(("core_mem_used".into(), mm.used() as f64));
+                self.plan.batch_results.push(("core_dirty".into(), dirty as f64));
+                self.plan.batch_results.push(("core_shade".into(), shade as f64));
+                self.plan.batch_results.push(("core_wgsl_mix".into(), if wgsl.contains("mix(") {1.} else {0.}));
+                self.plan.batch_results.push(("core_terrain_faces".into(), terrain.indices.len() as f64));
+                self.plan.batch_results.push(("core_manifest".into(), if manifest.contains("kstudio") {1.} else {0.}));
+                Ok(Value::Num(back.nodes.len() as f64))
+            }
             (obj, "cape") if obj.starts_with("hero:") => Ok(Value::None),
             (obj, m) => Err(ScriptError(format!("unknown Studio call {obj}.{m}()"))),
         }
@@ -2579,5 +2626,26 @@ mod tests {
         let scene = plan.build_scene();
         assert!(scene.root.find("FruitMatte").is_some());
         assert_eq!(scene.root.find("FruitMatte").unwrap().children.len(), 4);
+    }
+
+    #[test]
+    fn core_phase1_killer_native() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let script = std::fs::read_to_string(
+            root.join("examples/k_studios_core_phase1.killer")).unwrap();
+        let plan = run_killer_script_in(&script, &root.join("examples")).unwrap();
+        let get = |k: &str| plan.batch_results.iter().rev()
+            .find(|(n, _)| n == k).map(|(_, v)| *v).unwrap_or(-1.0);
+        assert_eq!(get("core_nodes"), 3.0);
+        assert_eq!(get("core_world_x"), 10.0);
+        assert_eq!(get("core_ecs"), 16.0);
+        assert_eq!(get("core_job_last"), 3969.0);
+        assert_eq!(get("core_job_levels"), 3.0);
+        assert!(get("core_mem_used") <= 1024.0);
+        assert_eq!(get("core_dirty"), 3.0);
+        assert!((get("core_shade") - 0.5).abs() < 1e-6);
+        assert_eq!(get("core_wgsl_mix"), 1.0);
+        assert_eq!(get("core_terrain_faces"), 128.0);
+        assert_eq!(get("core_manifest"), 1.0);
     }
 }
