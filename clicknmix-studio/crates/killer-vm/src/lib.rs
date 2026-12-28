@@ -150,6 +150,8 @@ pub struct MoviePlan {
     pub usd_export: Option<String>,
     /// Visual Quality 3.0 profile: studio.profile("cinematic").
     pub profile: Option<killer_core::QualityProfile>,
+    /// Visual Engine 4.0: studio.lighting("cinematic") 3-point rig.
+    pub cinematic_rig: bool,
 }
 
 /// A vehicle after its Killer-scripted drive (studio.vehicle).
@@ -260,6 +262,7 @@ impl Default for MoviePlan {
             batch_results: Vec::new(),
             usd_export: None,
             profile: None,
+            cinematic_rig: false,
         }
     }
 }
@@ -310,6 +313,9 @@ impl MoviePlan {
         }
         if let Some(profile) = self.profile {
             scene.apply_profile(profile);
+        }
+        if self.cinematic_rig {
+            scene.apply_cinematic_rig();
         }
         for vfx in &self.vfx {
             let origin = match &vfx.hero {
@@ -1566,7 +1572,22 @@ impl StudioApi for PlanBuilder {
                     .ok_or_else(|| ScriptError("profile(name)".into()))?.as_str()?;
                 self.plan.profile = Some(killer_core::QualityProfile::parse(&name)
                     .ok_or_else(|| ScriptError(format!(
-                        "unknown profile '{name}' (stylized/cinematic/ultra)")))?);
+                        "unknown profile '{name}' (fast/stylized/cinematic/ultra)")))?);
+                Ok(Value::None)
+            }
+            ("studio", "lighting") => {
+                // studio.lighting("cinematic") — Visual Engine 4.0
+                // native 3-point rig (warm key / cool fill / rim),
+                // validated before it touches the scene.
+                let name = args.first()
+                    .ok_or_else(|| ScriptError("lighting(name)".into()))?.as_str()?;
+                if name.to_ascii_lowercase() != "cinematic" {
+                    return Err(ScriptError(format!(
+                        "unknown lighting '{name}' (cinematic)")));
+                }
+                killer_core::validate_rig(&killer_core::cinematic_rig())
+                    .map_err(ScriptError)?;
+                self.plan.cinematic_rig = true;
                 Ok(Value::None)
             }
             ("studio", "model") => {
@@ -2566,6 +2587,17 @@ mod tests {
         assert_eq!(plan.profile, Some(killer_core::QualityProfile::Ultra));
         assert_eq!(plan.build_scene().profile,
                    killer_core::QualityProfile::Ultra);
+        // Visual Engine 4.0: FAST profile + cinematic rig +
+        // sample material presets through Killer.
+        let plan = run_killer_script(
+            "studio.quality(\"fast\")\nstudio.lighting(\"cinematic\")\nlet h = studio.character(\"H\")\nh.part(\"H\", \"Body\", \"sphere\", 1.0, \"apple\", 0, 1.8, 0)\nh.material(\"Body\", \"fruit_skin\")\nstudio.play(h, \"idle\", 1.0)").unwrap();
+        assert_eq!(plan.profile, Some(killer_core::QualityProfile::Fast));
+        assert!(plan.cinematic_rig);
+        let scene = plan.build_scene();
+        assert_eq!(scene.profile, killer_core::QualityProfile::Fast);
+        assert_eq!(scene.lights.len(), 3, "3-point rig applied");
+        assert!(!scene.profile.spec().bloom);
+        assert!(run_killer_script("studio.lighting(\"nope\")").is_err());
     }
 
     #[test]

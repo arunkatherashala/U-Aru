@@ -714,7 +714,8 @@ impl SoftwareRenderer {
             }
         }
         // Controlled bloom: bright areas glow softly (magic/eyes).
-        {
+        // Visual Engine 4.0: FAST profile spec disables bloom.
+        if scene.profile.spec().bloom {
             let src = frame.clone();
             let r = 3i32;
             for y in 0..height as i32 {
@@ -1394,8 +1395,8 @@ fn rasterize(
             }
             // Environment reflection probe approx: gradient env by
             // reflection direction, fresnel-weighted, roughness-blurred
-            // toward horizon color.
-            {
+            // toward horizon color. FAST spec disables reflections.
+            if scene.profile.spec().reflections {
                 let refl = normal * (2.0 * ndv) - view;
                 let env = sample_env(scene, refl, roughness);
                 let env_fres = 0.04 + 0.96 * (1.0 - ndv).powf(5.0);

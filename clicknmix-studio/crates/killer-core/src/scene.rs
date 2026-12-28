@@ -101,6 +101,13 @@ impl Material {
     }
     /// Named physical presets (fruit skins differ per fruit).
     pub fn preset(name: &str, color: Color) -> Self {
+        // Visual Engine 4.0 sample presets (quality.rs).
+        match name {
+            "fruit_skin" => return Self::fruit_skin(color),
+            "polished_metal" => return Self::polished_metal(color),
+            "castle_stone" => return Self::castle_stone(color),
+            _ => {}
+        }
         let mut m = match name {
             // Fruit skin: higher roughness + real subsurface so
             // heroes read as fruit, not glossy plastic.
@@ -603,15 +610,17 @@ impl Light {
 /// skeleton, animation and materials — only the rendering
 /// profile changes (Sai: STYLIZED identity vs CINEMATIC surface).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum QualityProfile { Stylized, Cinematic, Ultra }
+pub enum QualityProfile { Fast, Stylized, Cinematic, Ultra }
 impl QualityProfile {
     pub fn name(self) -> &'static str {
-        match self { QualityProfile::Stylized => "STYLIZED",
+        match self { QualityProfile::Fast => "FAST",
+                     QualityProfile::Stylized => "STYLIZED",
                      QualityProfile::Cinematic => "CINEMATIC",
                      QualityProfile::Ultra => "ULTRA" }
     }
     pub fn parse(s: &str) -> Option<Self> {
         match s.to_ascii_lowercase().as_str() {
+            "fast" | "draft" => Some(QualityProfile::Fast),
             "stylized" | "style" => Some(QualityProfile::Stylized),
             "cinematic" | "cine" => Some(QualityProfile::Cinematic),
             // Native Quality (own renderer, NOT Blender/Cycles):
@@ -623,7 +632,8 @@ impl QualityProfile {
     }
     /// Micro-detail multiplier applied by the renderer.
     pub fn detail_scale(self) -> f32 {
-        match self { QualityProfile::Stylized => 0.45,
+        match self { QualityProfile::Fast => 0.25,
+                     QualityProfile::Stylized => 0.45,
                      QualityProfile::Cinematic => 1.0,
                      QualityProfile::Ultra => 1.25 }
     }
@@ -691,6 +701,11 @@ impl Scene {
     pub fn apply_profile(&mut self, profile: QualityProfile) {
         self.profile = profile;
         match profile {
+            QualityProfile::Fast => {
+                self.gi_strength = 0.15;
+                self.contact_shadow = 0.30;
+                self.volumetric_density = 0.0;
+            }
             QualityProfile::Stylized => {
                 self.gi_strength = 0.35;
                 self.contact_shadow = 0.45;

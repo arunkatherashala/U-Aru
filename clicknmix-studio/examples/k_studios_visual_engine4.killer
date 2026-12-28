@@ -1,0 +1,15 @@
+// K Studios Visual Engine 4.0 — sample concepts, native Killer.
+// No Python, no Blender: material presets + validation,
+// cinematic 3-light rig, FAST/STYLIZED/CINEMATIC/ULTRA profiles.
+// Benchmark: cargo run --release -p killer-cli -- --quality4
+let studio = ClickNMixStudio()
+studio.title("K STUDIOS Visual Engine 4.0")
+studio.environment("dark_castle")
+studio.quality("ultra")
+studio.lighting("cinematic")
+let hero = studio.character("AppleKing")
+hero.config("body", "apple")
+hero.config("skin_preset", "fruit_skin")
+hero.build()
+studio.play(hero, "idle", 2.0, "Visual Engine 4.0!")
+studio.render_movie("output", 12)

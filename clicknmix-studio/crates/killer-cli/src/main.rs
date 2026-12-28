@@ -319,6 +319,101 @@ fn native_quality() -> ExitCode {
     if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
+
+/// K Studios Visual Engine 4.0: sample concepts integrated
+/// natively — material presets + validation, cinematic 3-light
+/// rig, FAST/STYLIZED/CINEMATIC/ULTRA profiles. No Python, no
+/// Blender. Renders Benchmark02 medium in every profile plus
+/// ULTRA with the cinematic rig, same assets/camera/exposure.
+fn quality4() -> ExitCode {
+    use killer_core::QualityProfile;
+    if let Err(e) = killer_core::validate_all_presets()
+        .and_then(|_| killer_core::validate_all_profiles())
+        .and_then(|_| killer_core::validate_rig(&killer_core::cinematic_rig())) {
+        eprintln!("Quality4 validation failed: {e}");
+        return ExitCode::FAILURE;
+    }
+    let (w, h) = (960u32, 540u32);
+    let _ = std::fs::create_dir_all("output");
+    let mut rows = String::new();
+    let mut ok = true;
+    let mut frames: Vec<(String, killer_render::Frame)> = Vec::new();
+    for profile in QualityProfile::all() {
+        for rig in [false, true] {
+            if rig && profile != QualityProfile::Ultra { continue; }
+            let (mut scene, report) = match killer_core::build_benchmark02(profile) {
+                Ok(v) => v,
+                Err(e) => { eprintln!("Quality4 failed: {e}"); return ExitCode::FAILURE; }
+            };
+            scene.camera = report.shots.iter()
+                .find(|(n, _)| n == "medium").unwrap().1;
+            if rig { scene.apply_cinematic_rig(); }
+            let mut renderer = SoftwareRenderer::with_quality(2);
+            renderer.exposure = 0.88;
+            renderer.composite.bloom = 0.24;
+            renderer.composite.bloom_threshold = 0.78;
+            renderer.composite.glare = 0.05;
+            renderer.composite.saturation = 1.0;
+            let t0 = std::time::Instant::now();
+            let frame = renderer.render(&scene, w, h);
+            let ms = t0.elapsed().as_millis();
+            let label = if rig { "ULTRA+rig".to_string() }
+                        else { profile.name().to_string() };
+            let name = format!("quality4_{}_medium.png",
+                label.to_lowercase().replace('+', "_"));
+            if frame.write_png(Path::new(&format!("output/{name}"))).is_err() {
+                eprintln!("Cannot write output/{name}");
+                return ExitCode::FAILURE;
+            }
+            let m = killer_render::frame_metrics(&frame);
+            let spec = profile.spec();
+            rows.push_str(&format!(
+                "| {} | {}x{} | {} | {} | {:.2}% | {:.3} | {:.2}% | {} ms |\n",
+                label, spec.resolution.0, spec.resolution.1, spec.samples,
+                if spec.bloom { "bloom+refl" } else { "no bloom/refl" },
+                m.clipped_white_pct, m.mean_luma, m.near_black_pct, ms));
+            println!("Render: output/{name}");
+            if profile == QualityProfile::Ultra
+                && (m.clipped_white_pct > 2.0 || !(0.12..0.70).contains(&m.mean_luma)) {
+                ok = false;
+            }
+            frames.push((label, frame));
+        }
+    }
+    // Profiles must actually differ on identical assets.
+    let diff = |a: &killer_render::Frame, b: &killer_render::Frame| -> f64 {
+        a.pixels.iter().zip(&b.pixels)
+            .map(|(x, y)| (*x as f64 - *y as f64).abs()).sum::<f64>()
+            / a.pixels.len() as f64
+    };
+    let fast_ultra = diff(&frames[0].1, &frames[3].1);
+    let rig_diff = diff(&frames[3].1, &frames[4].1);
+    if fast_ultra < 1.0 || rig_diff < 0.5 { ok = false; }
+    let md = format!("# K Studios Visual Engine 4.0\n\n\
+        Sample concepts integrated natively (no Python/Blender): \
+        fruit_skin/polished_metal/castle_stone presets + full \
+        material validation, cinematic 3-light rig (warm key / \
+        cool fill / warm rim), FAST/STYLIZED/CINEMATIC/ULTRA \
+        profiles with spec table. Killer: `studio.quality(\"fast\")`, \
+        `studio.lighting(\"cinematic\")`, `hero.material(\"Body\", \
+        \"fruit_skin\")`. Same Benchmark02 assets/camera/exposure.\n\n\
+        | Profile | Target res | Samples | Features | Clipped | Luma | Near-black | Render |\n\
+        |---|---|---|---|---|---|---|---\n{rows}\n\
+        FAST vs ULTRA mean abs diff: {fast_ultra:.2}; ULTRA vs \
+        ULTRA+rig: {rig_diff:.2}. Validation: presets+profiles+rig PASS.\n\n\
+        Gate: **{}**\n\n\
+        Honest limits: resolution/samples are authored production \
+        targets mapped to detail scale + feature gates in the CPU \
+        renderer (not literal path-traced samples, no GPU in this \
+        VM); rig lights are directional conversions of authored \
+        positions; characters procedural — stylized prototype, not \
+        photorealistic/Pixar range yet.\n",
+        if ok { "PASS" } else { "FAIL" });
+    let _ = std::fs::write("output/quality4_report.md", &md);
+    println!("{md}");
+    if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
 /// K Studios VQ3.9 motion validation: 12-frame animated sequence
 /// (camera dolly/orbit + character bob/yaw + VFX particle drift +
 /// rain fall) on the fixed Benchmark02 CINEMATIC scene. Still
@@ -1003,6 +1098,7 @@ fn main() -> ExitCode {
             "--benchmark01" => return benchmark01(),
             "--benchmark02" => return benchmark02(),
             "--native-quality" => return native_quality(),
+            "--quality4" => return quality4(),
             "--mansion-motion" => {
                 let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))
                     .cloned().unwrap_or_else(|| "output/mansion_motion".into());
