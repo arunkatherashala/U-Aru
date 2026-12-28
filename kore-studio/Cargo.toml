@@ -1,6 +1,39 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
+exclude = [
+    "crates/studio-ai",
+    "crates/studio-anim-tools",
+    "crates/studio-animation-advanced",
+    "crates/studio-assetlib",
+    "crates/studio-audio-advanced",
+    "crates/studio-build",
+    "crates/studio-color",
+    "crates/studio-concept",
+    "crates/studio-custom",
+    "crates/studio-deploy",
+    "crates/studio-errors",
+    "crates/studio-hair-cloth-advanced",
+    "crates/studio-i18n",
+    "crates/studio-integrations",
+    "crates/studio-keyframe",
+    "crates/studio-logging",
+    "crates/studio-mocap-advanced",
+    "crates/studio-modeling-advanced",
+    "crates/studio-particle-inst",
+    "crates/studio-perf",
+    "crates/studio-pipeline-advanced",
+    "crates/studio-procedanim",
+    "crates/studio-render-queue",
+    "crates/studio-sculpt-advanced",
+    "crates/studio-search",
+    "crates/studio-security",
+    "crates/studio-serial",
+    "crates/studio-shaders",
+    "crates/studio-vfx-advanced",
+    "crates/studio-workflow",
+    "crates/studio-worlds-advanced",
+]
 
 [workspace.package]
 version = "0.1.0"

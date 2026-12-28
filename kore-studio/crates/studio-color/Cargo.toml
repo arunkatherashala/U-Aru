@@ -1,0 +1,10 @@
+[package]
+name = "studio-color"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+glam = "0.34"
+
+[dev-dependencies]

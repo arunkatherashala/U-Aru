@@ -1,0 +1,10 @@
+[workspace]
+
+[package]
+name = "studio-search"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "A comprehensive full-text search engine library with ranking and filtering"
+
+[dependencies]

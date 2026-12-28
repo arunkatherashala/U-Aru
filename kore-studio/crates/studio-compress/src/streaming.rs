@@ -1,0 +1,7 @@
+use crate::{CompressionAlgorithm, CompressionError, Result};
+const DEFAULT_CHUNK_SIZE: usize = 65536;
+pub struct StreamingCompressor { algorithm: CompressionAlgorithm, level: i32, chunk_size: usize }
+impl StreamingCompressor { pub fn new(algorithm: CompressionAlgorithm, level: i32) -> Self { Self { algorithm, level, chunk_size: DEFAULT_CHUNK_SIZE } } pub fn with_chunk_size(mut self, chunk_size: usize) -> Self { self.chunk_size = chunk_size.max(1024); self } pub fn compress(&mut self, input: &[u8]) -> Result<Vec<u8>> { let mut output = Vec::new(); for chunk in input.chunks(self.chunk_size) { let compressed = crate::compress(self.algorithm, chunk, self.level)?; output.extend_from_slice(&compressed); } Ok(output) } }
+pub struct StreamingDecompressor { algorithm: CompressionAlgorithm, chunk_size: usize }
+impl StreamingDecompressor { pub fn new(algorithm: CompressionAlgorithm) -> Self { Self { algorithm, chunk_size: DEFAULT_CHUNK_SIZE } } pub fn with_chunk_size(mut self, chunk_size: usize) -> Self { self.chunk_size = chunk_size.max(1024); self } pub fn decompress(&mut self, input: &[u8]) -> Result<Vec<u8>> { crate::decompress(self.algorithm, input) } }
+pub fn compression_ratio(original: usize, compressed: usize) -> f64 { if original == 0 { 0.0 } else { (compressed as f64 / original as f64) * 100.0 } }
