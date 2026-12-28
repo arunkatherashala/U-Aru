@@ -906,10 +906,16 @@ fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32)
             let seam_u = (bu.min(1.0 - bu) * 14.0).clamp(0.0, 1.0);
             let seam_v = (bv.min(1.0 - bv) * 14.0).clamp(0.0, 1.0);
             let mortar = (1.0 - seam_u.min(seam_v)) * d;
-            let block_tone = 0.82 + hash3((uv[0] * 5.0 + off).floor() as i32,
-                row as i32, 3, 1.7) * 0.36;
-            let m = (block_tone + (n3 - 0.5) * 0.30 * d) * (1.0 - mortar * 0.55);
-            (Color::rgb(m, m * 0.99, m * 1.04), mortar * 0.20, seam_u.min(seam_v))
+            // VQ3.8 masonry: wider per-block tone + warm/cool hue
+            // shift + chisel grain so walls read as individual
+            // stones, not one muddy purple surface.
+            let bh = hash3((uv[0] * 5.0 + off).floor() as i32,
+                row as i32, 3, 1.7);
+            let block_tone = 0.74 + bh * 0.52;
+            let m = (block_tone + (n3 - 0.5) * 0.38 * d) * (1.0 - mortar * 0.62);
+            let warm = 0.94 + bh * 0.12;
+            (Color::rgb(m * warm, m * 0.99, m * (1.08 - bh * 0.10)),
+             mortar * 0.24, seam_u.min(seam_v))
         }
         PATTERN_ROOF_TILES => {
             // Overlapping tile rows with scalloped shadow line.
@@ -917,8 +923,15 @@ fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32)
             let bv = frac(uv[1] * rows);
             let scallop = (uv[0] * std::f32::consts::TAU * 12.0).sin() * 0.06;
             let lip = ((bv + scallop - 0.82) * 8.0).clamp(0.0, 1.0) * d;
-            let m = (0.90 + bv * 0.18 + (n3 - 0.5) * 0.22 * d) * (1.0 - lip * 0.45);
-            (Color::rgb(m, m * 0.96, m * 1.05), lip * 0.12, bv)
+            // VQ3.8 roof: vertical tile columns + per-tile tone so
+            // cones read as tiled roofs, not smooth purple plastic.
+            let col = (uv[0] * 18.0 + (uv[1] * rows).floor() * 0.5).floor();
+            let cu = frac(uv[0] * 18.0 + (uv[1] * rows).floor() * 0.5);
+            let col_seam = (1.0 - (cu.min(1.0 - cu) * 9.0).clamp(0.0, 1.0)) * d;
+            let tile_tone = 0.82 + hash3(col as i32, (uv[1] * rows).floor() as i32, 7, 2.3) * 0.36;
+            let m = (tile_tone * (0.88 + bv * 0.20) + (n3 - 0.5) * 0.22 * d)
+                * (1.0 - lip * 0.50) * (1.0 - col_seam * 0.38);
+            (Color::rgb(m, m * 0.97, m * 1.04), lip * 0.14 + col_seam * 0.08, bv)
         }
         PATTERN_IRIS_RAYS => {
             // Radial iris fibres (UV u wraps around the iris disc).

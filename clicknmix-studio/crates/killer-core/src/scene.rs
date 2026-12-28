@@ -791,9 +791,9 @@ impl Scene {
     pub fn dark_castle() -> Scene {
         let mut scene = Scene::new();
         scene.sky_top = Color::rgb(0.05, 0.06, 0.18);
-        scene.sky_bottom = Color::rgb(0.32, 0.20, 0.42);
+        scene.sky_bottom = Color::rgb(0.30, 0.25, 0.40);
         scene.env_top = Color::rgb(0.16, 0.20, 0.45);
-        scene.env_horizon = Color::rgb(0.48, 0.42, 0.66);
+        scene.env_horizon = Color::rgb(0.42, 0.43, 0.58);
         scene.env_bottom = Color::rgb(0.10, 0.08, 0.16);
         scene.env_intensity = 0.70;
         scene.ambient = 0.36;
@@ -803,16 +803,19 @@ impl Scene {
             Light { direction: Vec3::new(0.55, -0.35, -0.8).normalize(),
                     color: Color::rgb(1.0, 0.82, 0.55), intensity: 0.55, area_radius: 0.10, position: None },
             Light { direction: Vec3::new(0.2, -0.5, 0.85).normalize(),
-                    color: Color::rgb(0.62, 0.58, 1.0), intensity: 0.62, area_radius: 0.10, position: None },
+                    color: Color::rgb(0.72, 0.74, 1.0), intensity: 0.50, area_radius: 0.10, position: None },
         ];
         scene.apply_profile(QualityProfile::Cinematic);
-        scene.volumetric_color = Color::rgb(0.42, 0.34, 0.66);
+        scene.volumetric_color = Color::rgb(0.38, 0.37, 0.54);
+        // VQ3.8: stronger atmospheric depth so castle/mountains
+        // separate from arena (fog starts past the characters).
+        scene.volumetric_density = 0.58;
         // Visual Quality 3.0 environment: stone-block / roof-tile /
         // ground-rock procedural materials (displacement-feel via
         // micro-normal + height), not flat matte primitives.
-        let stone = Material::preset("stone", Color::rgb(0.34, 0.34, 0.46));
-        let stone_dark = Material::preset("stone", Color::rgb(0.20, 0.20, 0.32));
-        let roof = Material::preset("roof_tile", Color::rgb(0.34, 0.12, 0.54));
+        let stone = Material::preset("stone", Color::rgb(0.37, 0.38, 0.46));
+        let stone_dark = Material::preset("stone", Color::rgb(0.23, 0.24, 0.33));
+        let roof = Material::preset("roof_tile", Color::rgb(0.32, 0.19, 0.44));
         let window = Material::glowing(Color::rgb(1.0, 0.78, 0.30), Color::rgb(0.55, 0.32, 0.05));
         let void_glow = Material::glowing(Color::rgb(0.72, 0.30, 1.0), Color::rgb(0.38, 0.10, 0.55));
         // Rocky ground + battlefield platform
@@ -824,11 +827,11 @@ impl Scene {
         // so the arena reads as stone, not a black shadow patch.
         scene.root.children.push(
             Node::new("CastleGround")
-                .with_mesh(Mesh::disc(34.0, 64), Material::preset("ground_rock", Color::rgb(0.34, 0.33, 0.46))),
+                .with_mesh(Mesh::disc(34.0, 64), Material::preset("ground_rock", Color::rgb(0.35, 0.36, 0.44))),
         );
         scene.root.children.push(
             Node::new("BattlePlatform")
-                .with_mesh(Mesh::cylinder(4.6, 0.22, 48), Material::preset("stone", Color::rgb(0.52, 0.50, 0.64)))
+                .with_mesh(Mesh::cylinder(4.6, 0.22, 48), Material::preset("stone", Color::rgb(0.52, 0.53, 0.62)))
                 .at(Vec3::new(0.0, 0.05, 0.0)),
         );
         // VQ3.6 ground fix: the radial "debug lines" were these
@@ -841,7 +844,7 @@ impl Scene {
         // plain matte stone slightly darker than the platform.
         // Close to platform albedo (0.52,0.50,0.64): in linear
         // space 0.40 vs 0.52 is ~half brightness = black lines.
-        let joint_mat = Material::matte(Color::rgb(0.47, 0.46, 0.58));
+        let joint_mat = Material::matte(Color::rgb(0.47, 0.48, 0.57));
         for (i, r) in [1.6f32, 2.7, 3.8].iter().enumerate() {
             scene.root.children.push(
                 Node::new(&format!("PlatformPavingRing{i}"))
@@ -859,6 +862,31 @@ impl Scene {
                 joint.transform.rotation = Quat::from_euler(0.0, -a + std::f32::consts::FRAC_PI_2, 0.0);
                 scene.root.children.push(joint);
             }
+        }
+        // VQ3.8 arena: outer step ring + perimeter trim stones so
+        // the platform edge reads as built masonry, plus a stone
+        // path from arena to castle gate (leading line / depth).
+        scene.root.children.push(
+            Node::new("PlatformStep")
+                .with_mesh(Mesh::cylinder(5.15, 0.14, 56), stone_dark)
+                .at(Vec3::new(0.0, -0.02, 0.0)),
+        );
+        for i in 0..28 {
+            let a = i as f32 / 28.0 * std::f32::consts::TAU;
+            let mut trim = Node::new(&format!("PlatformTrim{i}"))
+                .with_mesh(Mesh::rounded_box_lod(Vec3::new(0.92, 0.20, 0.34), 0.30, 8, 6),
+                    stone)
+                .at(Vec3::new(a.cos() * 4.85, 0.03, a.sin() * 4.85));
+            trim.transform.rotation = Quat::from_euler(0.0, -a + std::f32::consts::FRAC_PI_2, 0.0);
+            scene.root.children.push(trim);
+        }
+        for i in 0..5 {
+            scene.root.children.push(
+                Node::new(&format!("GatePathStone{i}"))
+                    .with_mesh(Mesh::cylinder(0.85 - i as f32 * 0.06, 0.07, 9),
+                        if i % 2 == 0 { stone } else { stone_dark })
+                    .at(Vec3::new(if i % 2 == 0 { -0.18 } else { 0.18 }, 0.02, -5.3 - i as f32 * 0.78)),
+            );
         }
         let mut ring_mat = Material::glowing(Color::rgb(0.85, 0.55, 1.0), Color::rgb(0.30, 0.12, 0.45));
         ring_mat.shininess = 0.4;
@@ -997,6 +1025,61 @@ impl Scene {
                 );
             }
         }
+        // VQ3.8 windows: dark mullion crosses over the flat glow
+        // rectangles + alternating warm/dim glass so windows read
+        // as lit openings, not yellow stickers.
+        let mullion = Material::matte(Color::rgb(0.10, 0.09, 0.14));
+        for row in 0..3 {
+            for col in 0..4 {
+                if row == 0 && (col == 1 || col == 2) { continue; }
+                let (wx, wy) = (-1.95 + col as f32 * 1.3, 1.7 + row as f32 * 1.75);
+                castle.children.push(Node::new(&format!("WindowMullionV{row}_{col}"))
+                    .with_mesh(Mesh::box_mesh(Vec3::new(0.055, 0.72, 0.04)), mullion)
+                    .at(Vec3::new(wx, wy, 1.21)));
+                castle.children.push(Node::new(&format!("WindowMullionH{row}_{col}"))
+                    .with_mesh(Mesh::box_mesh(Vec3::new(0.42, 0.055, 0.04)), mullion)
+                    .at(Vec3::new(wx, wy, 1.21)));
+                castle.children.push(Node::new(&format!("WindowArch{row}_{col}"))
+                    .with_mesh(Mesh::torus(0.27, 0.055, 20, 6), stone)
+                    .at(Vec3::new(wx, wy + 0.36, 1.16))
+                    .rotated(Quat::from_euler(1.57, 0.0, 0.0)));
+            }
+        }
+        for (side, x) in [("Left", -3.7f32), ("Right", 3.7f32)] {
+            for j in 0..3 {
+                castle.children.push(Node::new(&format!("{side}TowerMullion{j}"))
+                    .with_mesh(Mesh::box_mesh(Vec3::new(0.05, 0.62, 0.04)), mullion)
+                    .at(Vec3::new(x, 2.6 + j as f32 * 2.1, 1.59)));
+            }
+            // Tower crenellations under the roof eave.
+            for k in 0..12 {
+                let a = k as f32 / 12.0 * std::f32::consts::TAU;
+                castle.children.push(Node::new(&format!("{side}Merlon{k}"))
+                    .with_mesh(Mesh::rounded_box_lod(Vec3::new(0.34, 0.42, 0.24), 0.30, 8, 6), stone_dark)
+                    .at(Vec3::new(x + a.cos() * 1.22, 8.05, 0.3 + a.sin() * 1.22)));
+            }
+            // Crimson banner with gold trim (castle identity).
+            let banner = Material::preset("cloth", Color::rgb(0.55, 0.10, 0.20));
+            castle.children.push(Node::new(&format!("{side}Banner"))
+                .with_mesh(Mesh::box_mesh(Vec3::new(0.62, 1.7, 0.05)), banner)
+                .at(Vec3::new(x, 6.35, 1.58)));
+            castle.children.push(Node::new(&format!("{side}BannerTrim"))
+                .with_mesh(Mesh::box_mesh(Vec3::new(0.62, 0.14, 0.06)),
+                    Material::preset("gold_metal", Color::rgb(0.85, 0.62, 0.20)))
+                .at(Vec3::new(x, 5.55, 1.58)));
+        }
+        // Keep string courses: horizontal ledges breaking the wall.
+        for (i, y) in [2.55f32, 4.30].iter().enumerate() {
+            castle.children.push(Node::new(&format!("StringCourse{i}"))
+                .with_mesh(Mesh::rounded_box_lod(Vec3::new(5.65, 0.18, 2.45), 0.30, 12, 6), stone_dark)
+                .at(Vec3::new(0.0, *y, 0.0)));
+        }
+        // Gate door planks + iron bands.
+        for i in 0..4 {
+            castle.children.push(Node::new(&format!("GatePlank{i}"))
+                .with_mesh(Mesh::box_mesh(Vec3::new(0.05, 2.3, 0.04)), mullion)
+                .at(Vec3::new(-0.56 + i as f32 * 0.37, 1.2, 1.24)));
+        }
         for (side, x) in [("Left", -3.7f32), ("Right", 3.7f32)] {
             for j in 0..3 {
                 castle.children.push(
@@ -1077,8 +1160,32 @@ impl Scene {
                     .at(Vec3::new(*x, *s * 0.7, *z)),
             );
         }
+        // VQ3.8 background depth: far ridge (fog-tinted, behind
+        // castle) + dark pine silhouettes flanking the arena.
+        let ridge = Material::matte(Color::rgb(0.24, 0.25, 0.40));
+        for (i, (x, h)) in [(-14.0f32, 9.0f32), (-8.0, 11.0), (0.0, 8.0), (8.5, 10.5), (14.5, 9.5)].iter().enumerate() {
+            scene.root.children.push(
+                Node::new(&format!("FarRidge{i}"))
+                    .with_mesh(Mesh::cone(5.2, *h, 18), ridge)
+                    .at(Vec3::new(*x, h * 0.30, -19.0)),
+            );
+        }
+        let pine = Material::preset("leaf", Color::rgb(0.08, 0.20, 0.20));
+        let trunk = Material::matte(Color::rgb(0.16, 0.11, 0.09));
+        for (i, (x, z, h)) in [(-8.6f32, -4.5f32, 3.2f32), (-9.8, -1.5, 2.5), (8.8, -4.0, 3.0),
+                                (10.0, -0.8, 2.3), (-7.4, -7.0, 3.8), (7.6, -7.2, 3.6)].iter().enumerate() {
+            scene.root.children.push(Node::new(&format!("PineTrunk{i}"))
+                .with_mesh(Mesh::cylinder(0.13, 0.9, 10), trunk)
+                .at(Vec3::new(*x, 0.45, *z)));
+            for t in 0..3 {
+                let r = 1.05 - t as f32 * 0.28;
+                scene.root.children.push(Node::new(&format!("Pine{i}_{t}"))
+                    .with_mesh(Mesh::cone(r, h * 0.52, 14), pine)
+                    .at(Vec3::new(*x, 0.8 + h * 0.30 + t as f32 * h * 0.26, *z)));
+            }
+        }
         // Storm clouds, moon, stars, lightning
-        let cloud = Material::matte(Color::rgb(0.16, 0.15, 0.26));
+        let cloud = Material::glowing(Color::rgb(0.26, 0.25, 0.40), Color::rgb(0.05, 0.05, 0.09));
         for (i, (x, y, sx)) in [(-6.0, 9.6, 3.4), (-1.5, 10.6, 4.2), (3.5, 10.0, 3.6), (7.5, 9.2, 2.8)].iter().enumerate() {
             scene.root.children.push(
                 Node::new(&format!("StormCloud{i}"))
@@ -1159,6 +1266,16 @@ mod tests {
                      "KeepRoofEave", "LeftTowerBalcony"] {
             assert!(scene.root.find(name).is_some(), "{name}");
         }
+        // VQ3.8 environment detail present.
+        for name in ["PlatformStep", "PlatformTrim0", "GatePathStone0",
+                     "WindowMullionV1_0", "WindowArch1_0", "LeftMerlon0",
+                     "LeftBanner", "StringCourse0", "GatePlank0",
+                     "FarRidge0", "Pine0_0"] {
+            assert!(scene.root.find(name).is_some(), "{name}");
+        }
+        // Purple wash reduced: roof less saturated than VQ3.7.
+        let roof_m = scene.root.find("KeepRoof").unwrap().material.unwrap();
+        assert!(roof_m.color.b - roof_m.color.g < 0.30, "roof {:?}", roof_m.color);
         // Platform albedo lifted (was near-black in render).
         let plat = scene.root.find("BattlePlatform").unwrap()
             .material.unwrap();
@@ -1232,6 +1349,17 @@ mod tests {
                      "LeftTowerRing0", "BrokenPillar0"] {
             assert!(scene.root.find(name).is_some(), "{name}");
         }
+    }
+
+    #[test]
+    fn environment_vq38_detail_and_fog() {
+        let scene = Scene::dark_castle();
+        assert!(scene.volumetric_density >= 0.55, "fog {}", scene.volumetric_density);
+        for name in ["RightBanner", "RightMerlon11", "WindowMullionH2_3",
+                     "PlatformTrim27", "FarRidge4", "Pine5_2"] {
+            assert!(scene.root.find(name).is_some(), "{name}");
+        }
+        assert!(scene.root.count_nodes() > 220, "nodes {}", scene.root.count_nodes());
     }
 
     #[test]
