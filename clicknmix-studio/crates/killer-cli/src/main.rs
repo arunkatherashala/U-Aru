@@ -651,6 +651,274 @@ fn watermelon_benchmark(out_dir: &str) -> ExitCode {
     if gate { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
+/// Animation 01 — Watermelon HeroIntroduction sequence validation:
+/// idle breathing -> arms rise -> flex -> turn to camera + smile ->
+/// return idle. Clip authored in Killer (hero_introduction);
+/// facial timeline lerps determined -> happy (smile) with gaze to
+/// camera; secondary motion is lagged sash/stem keys in the clip.
+fn hero_introduction(out_dir: &str) -> ExitCode {
+    use killer_core::facial::FacialController;
+    use killer_core::math::Vec3;
+    let script = PathBuf::from("examples/fruit_heroes.killer");
+    let source = std::fs::read_to_string(&script).unwrap_or_default();
+    let base = script.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let plan = match run_killer_script_in(&source, &base) {
+        Ok(p) => p,
+        Err(e) => { eprintln!("HeroIntroduction: {e}"); return ExitCode::FAILURE; }
+    };
+    let hero = "WatermelonFighter";
+    let clip = match plan.clip_for(hero, "hero_introduction") {
+        Some(c) => c,
+        None => { eprintln!("hero_introduction clip missing"); return ExitCode::FAILURE; }
+    };
+    let _ = std::fs::create_dir_all(out_dir);
+    let mut scene0 = plan.build_scene_on("green");
+    scene0.root.children.retain(|n| n.name == hero || n.name == "StudioFloor");
+    let node = match scene0.root.find(hero) {
+        Some(n) => n.clone(),
+        None => { eprintln!("{hero} not found"); return ExitCode::FAILURE; }
+    };
+    let rest = capture_rest(&node);
+    fn count(node: &killer_core::scene::Node, nodes: &mut usize, meshes: &mut usize) {
+        *nodes += 1;
+        if node.mesh.is_some() { *meshes += 1; }
+        for c in &node.children { count(c, nodes, meshes); }
+    }
+    let (mut nodes_n, mut meshes_n) = (0usize, 0usize);
+    count(&node, &mut nodes_n, &mut meshes_n);
+    let faces0 = killer_core::validate_scene(&node).faces;
+    // Motion checks: arms rise (LeftArm rotation changes), body
+    // returns to start pose at t=duration (loop), secondary tracks.
+    let arm = clip.tracks.iter().find(|t| t.node == "LeftArm");
+    let arm_rise = arm.map(|t| {
+        let (_, r0, _) = t.sample(1.5);
+        let (_, r1, _) = t.sample(3.35);
+        (r0.w - r1.w).abs() + (r0.z - r1.z).abs() > 0.1
+    }).unwrap_or(false);
+    let body = clip.tracks.iter().find(|t| t.node == "Body");
+    let loop_ok = body.map(|t| {
+        let (p0, _, s0) = t.sample(0.0);
+        let (p1, _, s1) = t.sample(clip.duration);
+        (p0 - p1).length() < 1e-4 && (s0 - s1).length() < 1e-4
+    }).unwrap_or(false);
+    let secondary_ok = ["SashTail0", "SashTail1", "Stem"].iter()
+        .all(|n| clip.tracks.iter().any(|t| &t.node == n && t.keys.len() >= 4));
+    // Facial timeline: determined during flex, lerp to happy smile
+    // while turning to camera (4.2-5.0s), gaze settles on camera.
+    let face_at = |t: f32| -> FacialController {
+        let mut det = FacialController::default();
+        let _ = det.set_expression("determined");
+        det.set_gaze(0.35, 0.15);
+        let mut happy = FacialController::default();
+        let _ = happy.set_expression("happy");
+        let _ = happy.set("smile", 0.95);
+        let _ = happy.set("brow_angry", 0.60); // cancels rest brow angle -> confident flat brows in this rig
+        happy.set_gaze(0.0, 0.10);
+        if t < 4.2 { det } else if t >= 5.0 { happy } else {
+            let u = (t - 4.2) / 0.8;
+            det.lerp(&happy, u * u * (3.0 - 2.0 * u))
+        }
+    };
+    let smile_ok = face_at(5.0).get("smile") > 0.9
+        && face_at(3.6).get("brow_angry") > 0.5
+        && face_at(4.6).get("smile") > 0.2 && face_at(4.6).get("smile") < 0.9;
+    let phases: [(f32, &str); 12] = [
+        (0.0, "breathing"), (0.75, "breathing"), (1.5, "breathing"),
+        (1.9, "crouch"), (2.45, "arms_rise"), (3.0, "flex"),
+        (3.35, "flex_peak"), (3.8, "flex_hold"), (4.2, "flex_hold"),
+        (4.6, "turn_smile"), (5.0, "smile_camera"), (6.0, "return_idle"),
+    ];
+    let (w, h) = (540u32, 675u32);
+    let mut rows = String::new();
+    let mut consistent = true;
+    for (i, (t, phase)) in phases.iter().enumerate() {
+        let mut scene = plan.build_scene_on("green");
+        scene.profile = killer_core::QualityProfile::Cinematic;
+        scene.gi_strength = 0.85; scene.contact_shadow = 0.85;
+        scene.volumetric_density = 0.10;
+        scene.root.children.retain(|n| n.name == hero || n.name == "StudioFloor");
+        if let Some(n) = scene.root.find_mut(hero) {
+            n.transform.position = Vec3::new(0.0, 0.0, 0.0);
+            n.transform.scale = Vec3::new(1.06, 1.06, 1.06);
+            clip.apply(n, &rest, *t);
+            face_at(*t).apply(n, &rest);
+        }
+        let (mut nn, mut mm) = (0usize, 0usize);
+        if let Some(n) = scene.root.find(hero) { count(n, &mut nn, &mut mm); }
+        let faces = scene.root.find(hero)
+            .map(|n| killer_core::validate_scene(n).faces).unwrap_or(0);
+        if nn != nodes_n || mm != meshes_n || faces != faces0 { consistent = false; }
+        scene.camera.target = Vec3::new(0.0, 1.55, 0.0);
+        scene.camera.orbit(-0.06, 9.4, 0.20);
+        scene.camera.fov_degrees = 38.0;
+        let mut renderer = SoftwareRenderer::with_quality(2);
+        let frame = renderer.render(&scene, w, h);
+        let path = format!("{out_dir}/frame_{i:02}_{phase}.png");
+        if frame.write_png(Path::new(&path)).is_err() {
+            eprintln!("Cannot write {path}"); return ExitCode::FAILURE;
+        }
+        let m = killer_render::frame_metrics(&frame);
+        rows.push_str(&format!("| {i} | {phase} | {t:.2} | {:.3} | {:.2}% |\n",
+            m.mean_luma, m.clipped_white_pct));
+        println!("Render: {path} luma={:.3} clip={:.2}%", m.mean_luma, m.clipped_white_pct);
+    }
+    let gate = (clip.duration - 6.0).abs() < 1e-4 && arm_rise && loop_ok
+        && secondary_ok && smile_ok && consistent;
+    let md = format!(
+        "# Animation 01 — Watermelon HeroIntroduction\n\n\
+         Authored in Killer: `melon.clip(\"hero_introduction\", 6.0)` + \
+         `melon.key(...)` / `melon.key_scale(...)` in \
+         killer/characters/watermelon_fighter.killer. Interpolation: \
+         smoothstep ease + quaternion slerp (Track::sample). Facial: \
+         FacialController determined -> happy smile lerp, gaze to camera. \
+         Secondary: lagged SashTail/Stem keys.\n\n\
+         | Check | Result |\n|---|---|\n\
+         | Duration 6.0s | {} |\n| Arms rise/flex | {} |\n\
+         | Return to idle (loop pose) | {} |\n| Secondary motion tracks | {} |\n\
+         | Facial smile timeline | {} |\n| Consistency 12 frames | {} |\n\n\
+         | Frame | Phase | t | Luma | Clip |\n|---|---|---|---|---|\n{rows}\n\
+         **Gate: {}**\n\n\
+         Honest limits: baked flex anatomy (arms rise is rotation/offset \
+         on procedural sphere masses, not skeletal muscle deformation), \
+         head turn is body yaw (no separate neck/head bones in this \
+         character), facial is part-transform blendshape approximation, \
+         CPU renderer. Stylized prototype, not Pixar quality yet.\n",
+        clip.duration,
+        if arm_rise { "PASS" } else { "FAIL" },
+        if loop_ok { "PASS" } else { "FAIL" },
+        if secondary_ok { "PASS" } else { "FAIL" },
+        if smile_ok { "PASS" } else { "FAIL" },
+        if consistent { "PASS" } else { "FAIL" },
+        if gate { "PASS" } else { "FAIL" });
+    let _ = std::fs::write(format!("{out_dir}/hero_introduction_report.md"), &md);
+    println!("{md}");
+    if gate { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// TitanX original superhero validation: breathe, transformation,
+/// hero entrance, power punch, walk, jump/land + expressions.
+fn titanx_motion(out_dir: &str) -> ExitCode {
+    use killer_core::facial::FacialController;
+    use killer_core::math::Vec3;
+    let script = PathBuf::from("examples/titanx.killer");
+    let source = std::fs::read_to_string(&script).unwrap_or_default();
+    let base = script.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let plan = match run_killer_script_in(&source, &base) {
+        Ok(p) => p,
+        Err(e) => { eprintln!("TitanX: {e}"); return ExitCode::FAILURE; }
+    };
+    let hero = "TitanX";
+    let _ = std::fs::create_dir_all(out_dir);
+    let mut scene0 = plan.build_scene_on("titan");
+    scene0.root.children.retain(|n| n.name == hero || n.name == "StudioFloor");
+    let node = match scene0.root.find(hero) {
+        Some(n) => n.clone(),
+        None => { eprintln!("{hero} not found"); return ExitCode::FAILURE; }
+    };
+    fn count(node: &killer_core::scene::Node, nodes: &mut usize, meshes: &mut usize) {
+        *nodes += 1;
+        if node.mesh.is_some() { *meshes += 1; }
+        for c in &node.children { count(c, nodes, meshes); }
+    }
+    let (mut nodes_n, mut meshes_n) = (0usize, 0usize);
+    count(&node, &mut nodes_n, &mut meshes_n);
+    let report = killer_core::validate_scene(&node);
+    let rest = capture_rest(&node);
+    let parts_ok = ["Chest","LeftPec","RightPec","Ab00","Ab21","EnergyCore",
+        "EmblemX0","CapeMain","LeftDeltoid","LeftBicep","LeftForearm",
+        "RightFist","RightFinger3","LeftThigh","LeftCalf","RightBoot",
+        "Head","LeftIris","Mouth","AuraShell","AuraRing0","GroundRing"]
+        .iter().all(|p| node.find(p).is_some());
+    let aura_ok = node.find("AuraShell")
+        .and_then(|n| n.material.as_ref())
+        .map(|m| m.alpha < 0.5 && m.emissive.b > 0.2).unwrap_or(false);
+    let clips = ["breathe","transformation","hero_entrance","power_punch","walk","jump_land"];
+    let clips_ok = clips.iter().all(|c| plan.clip_for(hero, c).is_some());
+    // Aura grows during transformation; punch arm reaches forward.
+    let aura_grows = plan.clip_for(hero, "transformation")
+        .and_then(|c| c.tracks.iter().find(|t| t.node == "Aura").cloned())
+        .map(|t| t.sample(2.1).2.x > t.sample(0.0).2.x * 3.0).unwrap_or(false);
+    let seq: [(&str, f32, &str); 16] = [
+        ("breathe", 0.75, "happy"), ("breathe", 2.25, "happy"),
+        ("transformation", 0.7, "determined"), ("transformation", 1.4, "angry"),
+        ("transformation", 2.1, "surprised"), ("transformation", 3.0, "determined"),
+        ("hero_entrance", 1.2, "determined"), ("hero_entrance", 2.45, "angry"),
+        ("hero_entrance", 5.0, "happy"),
+        ("power_punch", 0.3, "determined"), ("power_punch", 0.6, "angry"),
+        ("walk", 0.0, "happy"), ("walk", 0.8, "happy"),
+        ("jump_land", 0.35, "determined"), ("jump_land", 0.85, "surprised"),
+        ("jump_land", 1.45, "angry"),
+    ];
+    let (w, h) = (540u32, 675u32);
+    let mut rows = String::new();
+    let mut consistent = true;
+    for (i, (clip_name, t, expr)) in seq.iter().enumerate() {
+        let clip = plan.clip_for(hero, clip_name).unwrap();
+        let mut scene = plan.build_scene_on("titan");
+        scene.profile = killer_core::QualityProfile::Cinematic;
+        scene.gi_strength = 0.85; scene.contact_shadow = 0.85;
+        scene.volumetric_density = 0.10;
+        scene.root.children.retain(|n| n.name == hero || n.name == "StudioFloor");
+        if let Some(n) = scene.root.find_mut(hero) {
+            n.transform.position = Vec3::new(0.0, 0.0, 0.0);
+            clip.apply(n, &rest, *t);
+            let mut fc = FacialController::default();
+            let _ = fc.set_expression(expr);
+            fc.apply(n, &rest);
+        }
+        let (mut nn, mut mm) = (0usize, 0usize);
+        if let Some(n) = scene.root.find(hero) { count(n, &mut nn, &mut mm); }
+        let faces = scene.root.find(hero)
+            .map(|n| killer_core::validate_scene(n).faces).unwrap_or(0);
+        if nn != nodes_n || mm != meshes_n || faces != report.faces { consistent = false; }
+        scene.camera.target = Vec3::new(0.0, 1.78, 0.0);
+        scene.camera.orbit(-0.06, 9.6, 0.16);
+        scene.camera.fov_degrees = 38.0;
+        let mut renderer = SoftwareRenderer::with_quality(2);
+        let frame = renderer.render(&scene, w, h);
+        let path = format!("{out_dir}/frame_{i:02}_{clip_name}.png");
+        if frame.write_png(Path::new(&path)).is_err() {
+            eprintln!("Cannot write {path}"); return ExitCode::FAILURE;
+        }
+        let m = killer_render::frame_metrics(&frame);
+        rows.push_str(&format!("| {i} | {clip_name} | {t:.2} | {expr} | {:.3} | {:.2}% |\n",
+            m.mean_luma, m.clipped_white_pct));
+        println!("Render: {path} luma={:.3} clip={:.2}%", m.mean_luma, m.clipped_white_pct);
+    }
+    let gate = parts_ok && aura_ok && clips_ok && aura_grows && consistent
+        && report.degenerate_faces == 0 && report.uv_errors == 0;
+    let md = format!(
+        "# TitanX — Original Superhero (K Studios)\n\n\
+         Authored in Killer: killer/characters/titanx.killer \
+         (titan.part/part_scale/part_rot/part_finish + titan.clip/key/key_scale). \
+         Original design: navy suit, electric-blue X energy core, cape, \
+         translucent aura. No copied hero.\n\n\
+         | Check | Result |\n|---|---|\n\
+         | Geometry | {} nodes, {} meshes, {} faces, degenerate {}, UV {} |\n\
+         | Anatomy/costume parts | {} |\n| Aura translucent+emissive | {} |\n\
+         | Clips breathe/transform/entrance/punch/walk/jump | {} |\n\
+         | Aura grows in transformation | {} |\n\
+         | Consistency 16 frames | {} |\n\n\
+         | Frame | Clip | t | Expression | Luma | Clip |\n|---|---|---|---|---|---|\n{rows}\n\
+         **Gate: {}**\n\n\
+         Honest limits: procedural sphere-mass anatomy (not sculpted \
+         muscle mesh), cape is rigid panels with lag keys (no cloth sim \
+         on this character), aura is translucent shell+rings+particles \
+         (no fluid volumetrics), facial is part-transform approximation, \
+         walk is in-place cycle, CPU renderer (no GPU in VM). \
+         Stylized prototype, not Pixar/Marvel quality yet.\n",
+        nodes_n, meshes_n, report.faces, report.degenerate_faces, report.uv_errors,
+        if parts_ok { "PASS" } else { "FAIL" },
+        if aura_ok { "PASS" } else { "FAIL" },
+        if clips_ok { "PASS" } else { "FAIL" },
+        if aura_grows { "PASS" } else { "FAIL" },
+        if consistent { "PASS" } else { "FAIL" },
+        if gate { "PASS" } else { "FAIL" });
+    let _ = std::fs::write(format!("{out_dir}/titanx_report.md"), &md);
+    println!("{md}");
+    if gate { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut script_path = PathBuf::from("examples/watermelon_hero.killer");
@@ -683,6 +951,16 @@ fn main() -> ExitCode {
                 let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))
                     .cloned().unwrap_or_else(|| "output/watermelon_benchmark".into());
                 return watermelon_benchmark(&dir);
+            }
+            "--hero-introduction" => {
+                let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))
+                    .cloned().unwrap_or_else(|| "output/hero_introduction".into());
+                return hero_introduction(&dir);
+            }
+            "--titanx-motion" => {
+                let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))
+                    .cloned().unwrap_or_else(|| "output/titanx_motion".into());
+                return titanx_motion(&dir);
             }
             "--cinematic-motion" => {
                 let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))

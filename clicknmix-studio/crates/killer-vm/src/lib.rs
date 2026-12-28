@@ -777,6 +777,16 @@ pub fn color_named(name: &str) -> Color {
         "leather" => Color::rgb(0.42, 0.24, 0.12),
         "iris_gold" => Color::rgb(0.95, 0.55, 0.08),
         "iris_violet" => Color::rgb(0.55, 0.20, 0.95),
+        // TitanX original superhero palette.
+        "titan_navy" => Color::rgb(0.07, 0.10, 0.24),
+        "titan_suit_light" => Color::rgb(0.13, 0.20, 0.42),
+        "titan_blue" => Color::rgb(0.05, 0.42, 0.95),
+        "cape_navy" => Color::rgb(0.05, 0.07, 0.20),
+        "energy_blue" => Color::rgb(0.10, 0.62, 1.0),
+        "energy_core" => Color::rgb(0.65, 0.92, 1.0),
+        "titan_skin" => Color::rgb(0.78, 0.52, 0.34),
+        "titan_hair" => Color::rgb(0.08, 0.06, 0.10),
+        "silver" => Color::rgb(0.72, 0.76, 0.84),
         _ => Color::rgb(0.8, 0.8, 0.8),
     }
 }
@@ -847,6 +857,8 @@ pub fn backdrop_scene(name: &str) -> Scene {
         "dark_king" => Scene::studio(
             Color::rgb(0.55, 0.18, 0.72), Color::rgb(0.10, 0.02, 0.24), Color::rgb(0.24, 0.06, 0.40)),
         "dark_castle" => Scene::dark_castle(),
+        "titan" => Scene::studio(
+            Color::rgb(0.20, 0.55, 1.0), Color::rgb(0.02, 0.05, 0.22), Color::rgb(0.05, 0.16, 0.48)),
         _ => Scene::magic_forest(),
     }
 }
@@ -1161,6 +1173,8 @@ impl StudioApi for PlanBuilder {
                         }
                         "glow" => { m.shininess = 0.6; m.emissive = m.color.scaled(0.35); }
                         "energy" => { m.shininess = 0.9; m.clearcoat = 1.0; m.emissive = m.color.scaled(0.85); }
+                        // Translucent energy aura shell (VQ3.9 alpha pass).
+                        "aura" => { m.shininess = 0.7; m.clearcoat = 0.6; m.emissive = m.color.scaled(0.55); m.alpha = 0.20; m.roughness = 0.35; }
                         "metal" => { m.shininess = 1.0; m.clearcoat = 1.0; m.subsurface = 0.0; }
                         other => return Err(ScriptError(format!("unknown finish '{other}'"))),
                     }
@@ -2374,6 +2388,7 @@ mod tests {
         for (hero, clip) in [
             ("GrapesHero", "thumbs_up"),
             ("WatermelonFighter", "flex"),
+            ("WatermelonFighter", "hero_introduction"),
             ("BananaNinja", "ninja_stance"),
             ("BananaNinja", "ninja_kick"),
             ("StrawberryHero", "cape_landing"),
