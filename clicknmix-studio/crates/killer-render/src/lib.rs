@@ -461,6 +461,30 @@ pub fn grade_tone(c: Color, exposure: f32, tone: ToneCurve) -> [u8; 3] {
     }
 }
 
+/// Studio cyclorama gradient at a screen position. One function for
+/// backdrop AND floor so the horizon melts (seamless). Display-exact
+/// backdrops (hex / "white") skip the low-frame darkening so the
+/// authored color reaches the frame unchanged.
+fn backdrop_color(scene: &Scene, u: f32, v: f32) -> Color {
+    let dx = (u - 0.5) * 1.25;
+    let dy = (v - 0.46) * 0.82;
+    let d = (dx * dx + dy * dy).sqrt();
+    let t = (d * 1.55).clamp(0.0, 1.0);
+    let t = t * t * (3.0 - 2.0 * t);
+    let base = Color::rgb(
+        scene.backdrop_center.r + (scene.backdrop_edge.r - scene.backdrop_center.r) * t,
+        scene.backdrop_center.g + (scene.backdrop_edge.g - scene.backdrop_center.g) * t,
+        scene.backdrop_center.b + (scene.backdrop_edge.b - scene.backdrop_center.b) * t,
+    );
+    if scene.backdrop_display_exact {
+        base
+    } else {
+        let f = ((v - 0.55) / 0.45).clamp(0.0, 1.0);
+        let f = f * f * (3.0 - 2.0 * f);
+        base.scaled(1.0 - f * 0.16)
+    }
+}
+
 impl Renderer for SoftwareRenderer {
     fn render(&mut self, scene: &Scene, width: u32, height: u32) -> Frame {
         let ss = self.supersample.max(1);
@@ -507,22 +531,7 @@ impl SoftwareRenderer {
                 let u = x as f32 / width.max(1) as f32;
                 let v = y as f32 / height.max(1) as f32;
                 let c = if scene.studio_backdrop {
-                    let dx = (u - 0.5) * 1.25;
-                    let dy = (v - 0.46) * 0.82;
-                    let d = (dx * dx + dy * dy).sqrt();
-                    let t = (d * 1.55).clamp(0.0, 1.0);
-                    let t = t * t * (3.0 - 2.0 * t);
-                    let base = Color::rgb(
-                        scene.backdrop_center.r + (scene.backdrop_edge.r - scene.backdrop_center.r) * t,
-                        scene.backdrop_center.g + (scene.backdrop_edge.g - scene.backdrop_center.g) * t,
-                        scene.backdrop_center.b + (scene.backdrop_edge.b - scene.backdrop_center.b) * t,
-                    );
-                    // Seamless cyclorama: one radial gradient for
-                    // backdrop AND floor (floor fragment uses this
-                    // exact function), gentle darkening low in frame.
-                    let f = ((v - 0.55) / 0.45).clamp(0.0, 1.0);
-                    let f = f * f * (3.0 - 2.0 * f);
-                    base.scaled(1.0 - f * 0.16)
+                    backdrop_color(scene, u, v)
                 } else {
                     Color::rgb(
                         scene.sky_top.r + (scene.sky_bottom.r - scene.sky_top.r) * v,
@@ -530,7 +539,14 @@ impl SoftwareRenderer {
                         scene.sky_top.b + (scene.sky_bottom.b - scene.sky_top.b) * v,
                     )
                 };
-                frame.set(x, y, grade_tone(srgb_to_linear(c).scaled(0.85), 0.82, tone));
+                // Display-exact backdrop: authored sRGB color goes
+                // to the frame unchanged — the filmic grade below
+                // is what turned a white cyclorama grey.
+                if scene.studio_backdrop && scene.backdrop_display_exact {
+                    frame.set(x, y, c.to_u8());
+                } else {
+                    frame.set(x, y, grade_tone(srgb_to_linear(c).scaled(0.85), 0.82, tone));
+                }
             }
         }
         self.zbuffer = vec![f32::INFINITY; (width * height) as usize];
@@ -772,13 +788,15 @@ impl SoftwareRenderer {
                 }
             }
         }
-        // Gentle vignette for cinematic focus.
+        // Gentle vignette for cinematic focus. Display-exact
+        // backdrops skip it: vignette would grey the white corners.
+        let vignette = if scene.backdrop_display_exact { 0.0 } else { self.composite.vignette };
         for y in 0..height {
             for x in 0..width {
                 let u = x as f32 / width.max(1) as f32 - 0.5;
                 let v = y as f32 / height.max(1) as f32 - 0.5;
                 let d = (u * u + v * v).sqrt();
-                let shade = 1.0 - self.composite.vignette * 0.36 * ((d - 0.42).max(0.0) / 0.35).clamp(0.0, 1.0);
+                let shade = 1.0 - vignette * 0.36 * ((d - 0.42).max(0.0) / 0.35).clamp(0.0, 1.0);
                 if shade < 0.999 {
                     let p = frame.pixel(x, y);
                     frame.set(x, y, [
@@ -801,6 +819,8 @@ impl SoftwareRenderer {
         // Studio cyclorama: depth fog fogged the floor but not the
         // backdrop, drawing the horizon line back in. No fog here.
         if scene.studio_backdrop { comp.fog_density = 0.0; }
+        // Display-exact backdrop: no temperature tint on the white.
+        if scene.backdrop_display_exact { comp.temperature = 0.0; }
         if comp.glare > 0.01 {
             // Anamorphic horizontal streak from bright pixels.
             let src = frame.clone();
@@ -1181,23 +1201,15 @@ fn rasterize(
             if scene.studio_backdrop && base_normal.y > 0.9 && world.y < 0.05 {
                 let u = x as f32 / width.max(1) as f32;
                 let v = y as f32 / frame_h.max(1) as f32;
-                let dx = (u - 0.5) * 1.25;
-                let dy = (v - 0.46) * 0.82;
-                let d = (dx * dx + dy * dy).sqrt();
-                let t = (d * 1.55).clamp(0.0, 1.0);
-                let t = t * t * (3.0 - 2.0 * t);
-                let base = Color::rgb(
-                    scene.backdrop_center.r + (scene.backdrop_edge.r - scene.backdrop_center.r) * t,
-                    scene.backdrop_center.g + (scene.backdrop_edge.g - scene.backdrop_center.g) * t,
-                    scene.backdrop_center.b + (scene.backdrop_edge.b - scene.backdrop_center.b) * t,
-                );
-                let f = ((v - 0.55) / 0.45).clamp(0.0, 1.0);
-                let f = f * f * (3.0 - 2.0 * f);
-                let mut c = base.scaled(1.0 - f * 0.16);
+                let mut c = backdrop_color(scene, u, v);
                 let bd = (world.x * world.x + (world.z * 1.35) * (world.z * 1.35)).sqrt();
                 let blob = (1.0 - (bd / 1.85).clamp(0.0, 1.0)).powf(1.6);
                 c = c.scaled(1.0 - blob * 0.30);
-                let px = grade_tone(srgb_to_linear(c).scaled(0.85), 0.82, tone);
+                let px = if scene.backdrop_display_exact {
+                    c.to_u8()
+                } else {
+                    grade_tone(srgb_to_linear(c).scaled(0.85), 0.82, tone)
+                };
                 zbuffer[idx] = z;
                 pixels[idx * 3..idx * 3 + 3].copy_from_slice(&px);
                 continue;
@@ -1917,5 +1929,32 @@ mod tests {
         let m = frame_metrics(&p.beauty);
         assert!(m.mean_luma > 0.02 && m.mean_luma < 0.9, "{m:?}");
         assert!(m.clipped_white_pct < 5.0, "clipping {m:?}");
+    }
+
+    #[test]
+    fn display_exact_white_backdrop_stays_white() {
+        // Hex/white backdrop: authored white reaches the frame
+        // (previously filmic grade + vignette made it grey).
+        let scene = Scene::studio_display_exact(
+            C::rgb(1.0, 1.0, 1.0), C::rgb(0.94, 0.95, 0.97), C::rgb(0.97, 0.97, 0.98));
+        let mut r = SoftwareRenderer::with_quality(1);
+        let f = r.render(&scene, 320, 240);
+        for (x, y) in [(2, 2), (160, 8), (317, 2), (160, 120)] {
+            let px = f.pixel(x, y);
+            assert!(px[0] >= 238 && px[1] >= 238 && px[2] >= 240,
+                "exact white at {x},{y} = {px:?}");
+        }
+        // Same colors through the graded path render visibly grey,
+        // proving the exact path is what fixes the white.
+        let graded = Scene::studio(
+            C::rgb(1.0, 1.0, 1.0), C::rgb(0.94, 0.95, 0.97), C::rgb(0.97, 0.97, 0.98));
+        let g = r.render(&graded, 320, 240).pixel(160, 8);
+        assert!(g[0] < 235, "graded white should be grey-ish {g:?}");
+        // Named-color backdrop unchanged: still graded, still purple.
+        let purple = Scene::studio(
+            C::rgb(0.72, 0.38, 1.0), C::rgb(0.34, 0.06, 0.68), C::rgb(0.44, 0.14, 0.80));
+        assert!(!purple.backdrop_display_exact);
+        let px = r.render(&purple, 320, 240).pixel(160, 60);
+        assert!(px[2] > px[0] && px[0] > px[1], "purple backdrop {px:?}");
     }
 }

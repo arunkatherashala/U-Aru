@@ -775,6 +775,12 @@ pub struct Scene {
     /// When `studio_backdrop` is true the renderer draws a clean
     /// reference-style gradient studio background instead of sky.
     pub studio_backdrop: bool,
+    /// Display-exact backdrop: authored backdrop colors are written
+    /// to the frame as authored (sRGB), bypassing the filmic grade
+    /// that otherwise tone-maps a white cyclorama down to grey.
+    /// Used for hex backdrops and the named "white" backdrop;
+    /// named color backdrops keep the graded look.
+    pub backdrop_display_exact: bool,
     pub backdrop_center: Color,
     pub backdrop_edge: Color,
     pub floor_color: Color,
@@ -805,6 +811,7 @@ impl Scene {
             sky_bottom: Color::rgb(0.85, 0.95, 1.0),
             ambient: 0.42,
             studio_backdrop: false,
+            backdrop_display_exact: false,
             backdrop_center: Color::rgb(0.62, 0.35, 0.95),
             backdrop_edge: Color::rgb(0.32, 0.08, 0.62),
             floor_color: Color::rgb(0.40, 0.14, 0.72),
@@ -889,6 +896,16 @@ impl Scene {
         let ground = Node::new("StudioFloor")
             .with_mesh(Mesh::disc(42.0, 64), floor_mat);
         scene.root.children.push(ground);
+        scene
+    }
+
+    /// Studio stage whose backdrop is display-exact: the authored
+    /// center/edge colors reach the frame unchanged (no filmic
+    /// darkening, no vignette), so "#FFFFFF" renders seamless white
+    /// instead of grey. Floor still gets the soft contact blob.
+    pub fn studio_display_exact(center: Color, edge: Color, floor: Color) -> Scene {
+        let mut scene = Self::studio(center, edge, floor);
+        scene.backdrop_display_exact = true;
         scene
     }
 

@@ -731,8 +731,41 @@ fn fmt_num(n: f64) -> String {
     if n.fract() == 0.0 { format!("{}", n as i64) } else { format!("{n}") }
 }
 
+/// Parse a Killer color spec: a palette name ("melon", "toga_blue")
+/// or a custom hex color "#RRGGBB" / "#RGB" (case-insensitive).
+/// Hex values are authored sRGB, same as palette colors.
+/// Bad hex and unknown names are script errors, never silent grey.
+pub fn parse_color(spec: &str) -> Result<Color> {
+    let spec = spec.trim();
+    if let Some(hex) = spec.strip_prefix('#') {
+        let bad = || ScriptError(format!(
+            "invalid hex color '{spec}' (expected #RGB or #RRGGBB)"));
+        if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(bad());
+        }
+        let v = |s: &str| u8::from_str_radix(s, 16).map_err(|_| bad());
+        let (r, g, b) = match hex.len() {
+            3 => {
+                let d = |i: usize| v(&hex[i..i + 1].repeat(2));
+                (d(0)?, d(1)?, d(2)?)
+            }
+            6 => (v(&hex[0..2])?, v(&hex[2..4])?, v(&hex[4..6])?),
+            _ => return Err(bad()),
+        };
+        return Ok(Color::rgb(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0));
+    }
+    color_palette(spec).ok_or_else(|| ScriptError(format!(
+        "unknown color '{spec}' (use a palette name or #RRGGBB)")))
+}
+
+/// Infallible legacy lookup for engine-internal callers whose color
+/// strings were already validated at the Killer API boundary.
 pub fn color_named(name: &str) -> Color {
-    match name {
+    parse_color(name).unwrap_or(Color::rgb(0.8, 0.8, 0.8))
+}
+
+fn color_palette(name: &str) -> Option<Color> {
+    Some(match name {
         "green" => Color::rgb(0.12, 0.62, 0.25),
         "dark_green" => Color::rgb(0.05, 0.38, 0.16),
         "red" => Color::rgb(0.92, 0.16, 0.22),
@@ -799,8 +832,21 @@ pub fn color_named(name: &str) -> Color {
         "titan_skin" => Color::rgb(0.78, 0.52, 0.34),
         "titan_hair" => Color::rgb(0.08, 0.06, 0.10),
         "silver" => Color::rgb(0.72, 0.76, 0.84),
-        _ => Color::rgb(0.8, 0.8, 0.8),
-    }
+        // Generic palette additions (reference-test, 2026-12-28):
+        // human skin, greys, cyan, muted cloth blue, mech green,
+        // pale crystal — previously inexpressible in Killer.
+        "skin_tone" => Color::rgb(0.96, 0.72, 0.55),
+        "skin_shadow" => Color::rgb(0.88, 0.62, 0.45),
+        "grey" => Color::rgb(0.62, 0.64, 0.68),
+        "light_grey" => Color::rgb(0.82, 0.84, 0.88),
+        "cyan" => Color::rgb(0.10, 0.85, 0.95),
+        "toga_blue" => Color::rgb(0.32, 0.48, 0.68),
+        "mech_green" => Color::rgb(0.13, 0.46, 0.20),
+        "mech_dark" => Color::rgb(0.08, 0.28, 0.12),
+        "crystal" => Color::rgb(0.60, 0.76, 0.98),
+        "tunic" => Color::rgb(0.87, 0.80, 0.68),
+        _ => return None,
+    })
 }
 
 #[allow(dead_code)]
@@ -850,8 +896,25 @@ fn mesh_named_lod(shape: &str, size: f32, lod: u32) -> Mesh {
 
 /// Reference-style studio backdrops (Sai's hero images: clean radial
 /// gradient in the hero's signature color).
-pub fn backdrop_scene(name: &str) -> Scene {
-    match name {
+/// Parse a Killer backdrop spec: a named studio backdrop
+/// ("purple", "green", "yellow", "red", "team", "white", "titan",
+/// "apple_king", "dark_king"), an environment ("magic_forest",
+/// "dark_castle"), or a custom hex color "#RRGGBB" / "#RGB".
+/// Hex and "white" backdrops are display-exact: the authored color
+/// reaches the frame unchanged, so "#FFFFFF" is seamless white,
+/// not filmic grey. Unknown names are script errors.
+pub fn parse_backdrop(spec: &str) -> Result<Scene> {
+    let spec = spec.trim();
+    if spec.starts_with('#') {
+        let center = parse_color(spec)?;
+        // Near-white stays near-white at the edges (seamless product
+        // backdrop); saturated colors get a deeper radial edge.
+        let luma = 0.2126 * center.r + 0.7152 * center.g + 0.0722 * center.b;
+        let edge = center.scaled(if luma > 0.85 { 0.94 } else { 0.72 });
+        let floor = center.scaled(0.97);
+        return Ok(Scene::studio_display_exact(center, edge, floor));
+    }
+    Ok(match spec {
         "purple" => Scene::studio(
             Color::rgb(0.72, 0.38, 1.0), Color::rgb(0.34, 0.06, 0.68), Color::rgb(0.44, 0.14, 0.80)),
         "green" => Scene::studio(
@@ -869,10 +932,20 @@ pub fn backdrop_scene(name: &str) -> Scene {
         "dark_king" => Scene::studio(
             Color::rgb(0.55, 0.18, 0.72), Color::rgb(0.10, 0.02, 0.24), Color::rgb(0.24, 0.06, 0.40)),
         "dark_castle" => Scene::dark_castle(),
+        "white" => Scene::studio_display_exact(
+            Color::rgb(1.0, 1.0, 1.0), Color::rgb(0.94, 0.95, 0.97), Color::rgb(0.97, 0.97, 0.98)),
         "titan" => Scene::studio(
             Color::rgb(0.20, 0.55, 1.0), Color::rgb(0.02, 0.05, 0.22), Color::rgb(0.05, 0.16, 0.48)),
-        _ => Scene::magic_forest(),
-    }
+        "magic_forest" | "studio" => Scene::magic_forest(),
+        other => return Err(ScriptError(format!(
+            "unknown background '{other}' (use a named backdrop or #RRGGBB)"))),
+    })
+}
+
+/// Infallible legacy lookup; Killer API entry points validate with
+/// parse_backdrop first, so this only falls back for engine callers.
+pub fn backdrop_scene(name: &str) -> Scene {
+    parse_backdrop(name).unwrap_or_else(|_| Scene::magic_forest())
 }
 
 struct PlanBuilder {
@@ -898,12 +971,14 @@ impl StudioApi for PlanBuilder {
             }
             ("studio", "environment") => {
                 self.plan.environment = args.first().ok_or_else(|| ScriptError("environment(name)".into()))?.as_str()?;
+                parse_backdrop(&self.plan.environment)?;
                 self.background = self.plan.environment.clone();
                 Ok(Value::None)
             }
             ("studio", "background") => {
                 // background("purple") — studio gradient for next shots.
                 self.background = args.first().ok_or_else(|| ScriptError("background(name)".into()))?.as_str()?;
+                parse_backdrop(&self.background)?;
                 Ok(Value::None)
             }
             ("studio", "hero_poster") => {
@@ -915,6 +990,7 @@ impl StudioApi for PlanBuilder {
                 };
                 let clip = args.get(2).map(|v| v.as_str()).transpose()?.unwrap_or_else(|| "idle".into());
                 let background = args.get(3).map(|v| v.as_str()).transpose()?.unwrap_or_else(|| "team".into());
+                parse_backdrop(&background)?;
                 let option = args.get(4).map(|v| v.as_str()).transpose()?.unwrap_or_default();
                 let hidden = if option == "no_sunglasses" {
                     vec!["LensLeft".into(), "LensRight".into(), "Bridge".into(),
@@ -931,6 +1007,7 @@ impl StudioApi for PlanBuilder {
                 // team_poster("fruit_heroes.png", "team")
                 let file = args.first().ok_or_else(|| ScriptError("team_poster(file, background)".into()))?.as_str()?;
                 let background = args.get(1).map(|v| v.as_str()).transpose()?.unwrap_or_else(|| "team".into());
+                parse_backdrop(&background)?;
                 self.plan.posters.push(PosterDef {
                     file, hero: None, clip: "idle".into(), background, hidden: Vec::new(),
                     width: 1440, height: 1080, also: Vec::new(),
@@ -950,6 +1027,7 @@ impl StudioApi for PlanBuilder {
                 let rival = hero_of(3)?;
                 let rival_clip = norm(args.get(4).map(|v| v.as_str()).transpose()?.unwrap_or_else(|| "idle".into()));
                 let background = args.get(5).map(|v| v.as_str()).transpose()?.unwrap_or_else(|| "dark_castle".into());
+                parse_backdrop(&background)?;
                 self.plan.posters.push(PosterDef {
                     file, hero: Some(hero), clip, background, hidden: Vec::new(),
                     width: 1440, height: 1080, also: vec![(rival, rival_clip)],
@@ -1117,9 +1195,9 @@ impl StudioApi for PlanBuilder {
                 let (size, color) = (get_n(3)?, get_s(4)?);
                 let pos = Vec3::new(get_n(5)?, get_n(6)?, get_n(7)?);
                 let material = if color == "gold" {
-                    Material::glowing(color_named(&color), Color::rgb(0.18, 0.10, 0.0))
+                    Material::glowing(parse_color(&color)?, Color::rgb(0.18, 0.10, 0.0))
                 } else {
-                    Material::shiny(color_named(&color))
+                    Material::shiny(parse_color(&color)?)
                 };
                 let node = Node::new(&name).with_mesh(mesh_named_lod(&shape, size, self.lod), material).at(pos);
                 let cname = hero_name(obj);
@@ -1150,7 +1228,7 @@ impl StudioApi for PlanBuilder {
                 }
                 let blobs: Vec<(Vec3, Vec3)> = nums.chunks(6).map(|c| (
                     Vec3::new(c[0], c[1], c[2]), Vec3::new(c[3], c[4], c[5]))).collect();
-                let material = Material::shiny(color_named(&color));
+                let material = Material::shiny(parse_color(&color)?);
                 let node = Node::new(&name)
                     .with_mesh(Mesh::sdf_blobs(&blobs, smooth, 40), material);
                 let cname = hero_name(obj);
@@ -1232,6 +1310,12 @@ impl StudioApi for PlanBuilder {
                         // Translucent energy aura shell (VQ3.9 alpha pass).
                         "aura" => { m.shininess = 0.7; m.clearcoat = 0.6; m.emissive = m.color.scaled(0.55); m.alpha = 0.20; m.roughness = 0.35; }
                         "metal" => { m.shininess = 1.0; m.clearcoat = 1.0; m.subsurface = 0.0; }
+                        // Generic finishes (reference-test): alpha-blended
+                        // glass/crystal (no refraction yet) and weathered
+                        // painted metal (rough, high variation).
+                        "glass" => { m.shininess = 1.0; m.clearcoat = 1.0; m.roughness = 0.08; m.specular = 0.95; m.alpha = 0.38; m.subsurface = 0.0; }
+                        "crystal" => { m.shininess = 1.0; m.clearcoat = 1.0; m.roughness = 0.12; m.specular = 0.95; m.alpha = 0.58; m.emissive = m.color.scaled(0.05); m.subsurface = 0.0; }
+                        "weathered" => { m.shininess = 0.55; m.clearcoat = 0.25; m.roughness = 0.52; m.metallic = 0.65; m.specular = 0.55; m.variation = 0.09; m.normal_strength = 0.30; m.detail = 0.70; m.subsurface = 0.0; }
                         other => return Err(ScriptError(format!("unknown finish '{other}'"))),
                     }
                 }
@@ -1461,6 +1545,7 @@ impl StudioApi for PlanBuilder {
                 if count == 0 || count > 400 {
                     return Err(ScriptError("debris count must be 1..400".into()));
                 }
+                if let Some(c) = args.get(7) { parse_color(&c.as_str()?)?; }
                 self.plan.debris.push(DebrisDef {
                     origin: Vec3::new(n(0,0.0)?, n(1,0.3)?, n(2,0.0)?),
                     count, seed: n(4,42.0)? as u64, power: n(5,3.0)?,
@@ -1473,6 +1558,7 @@ impl StudioApi for PlanBuilder {
             (obj, "cloth") if obj.starts_with("hero:") => {
                 // hero.cloth(wind_x, wind_z [, color]) — simulated cape.
                 let n = |i: usize, d: f32| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                if let Some(c) = args.get(2) { parse_color(&c.as_str()?)?; }
                 self.plan.cloths.push(ClothDef {
                     hero: hero_name(obj),
                     wind: Vec3::new(n(0,0.6)?, 0.0, n(1,-2.2)?),
@@ -1556,16 +1642,16 @@ impl StudioApi for PlanBuilder {
                     "armor_preset" => cfg.armor_preset = args[1].as_str()?,
                     "crown" => cfg.crown = args[1].as_str()?,
                     "weapon" => cfg.weapon = args[1].as_str()?,
-                    "skin" => cfg.skin = color_named(&args[1].as_str()?),
-                    "skin_dark" => cfg.skin_dark = color_named(&args[1].as_str()?),
-                    "skin_light" => cfg.skin_light = color_named(&args[1].as_str()?),
-                    "armor" => cfg.armor = color_named(&args[1].as_str()?),
-                    "trim" => cfg.trim = color_named(&args[1].as_str()?),
-                    "cape" => cfg.cape = color_named(&args[1].as_str()?),
-                    "iris" => cfg.iris = color_named(&args[1].as_str()?),
-                    "energy" => cfg.energy = color_named(&args[1].as_str()?),
-                    "energy_core" => cfg.energy_core = color_named(&args[1].as_str()?),
-                    "scale_color" => cfg.scale_color = color_named(&args[1].as_str()?),
+                    "skin" => cfg.skin = parse_color(&args[1].as_str()?)?,
+                    "skin_dark" => cfg.skin_dark = parse_color(&args[1].as_str()?)?,
+                    "skin_light" => cfg.skin_light = parse_color(&args[1].as_str()?)?,
+                    "armor" => cfg.armor = parse_color(&args[1].as_str()?)?,
+                    "trim" => cfg.trim = parse_color(&args[1].as_str()?)?,
+                    "cape" => cfg.cape = parse_color(&args[1].as_str()?)?,
+                    "iris" => cfg.iris = parse_color(&args[1].as_str()?)?,
+                    "energy" => cfg.energy = parse_color(&args[1].as_str()?)?,
+                    "energy_core" => cfg.energy_core = parse_color(&args[1].as_str()?)?,
+                    "scale_color" => cfg.scale_color = parse_color(&args[1].as_str()?)?,
                     "brow_tilt" => cfg.brow_tilt = args[1].as_f32()?,
                     "body_width" => cfg.body_width = args[1].as_f32()?,
                     other => return Err(ScriptError(format!("unknown config key '{other}'"))),
@@ -1694,7 +1780,7 @@ impl StudioApi for PlanBuilder {
                         "unknown model op '{other}' (beveled_box/box/sphere/cone/cylinder/cut_box)"))),
                 };
                 let node = Node::new(&name)
-                    .with_mesh(mesh, Material::shiny(color_named(&color)))
+                    .with_mesh(mesh, Material::shiny(parse_color(&color)?))
                     .at(pos);
                 match self.plan.props.iter_mut().find(|p| p.name == name) {
                     Some(existing) => *existing = node,
@@ -1753,6 +1839,7 @@ impl StudioApi for PlanBuilder {
                 if count == 0 || count > 2000 {
                     return Err(ScriptError("hair count must be 1..2000".into()));
                 }
+                if let Some(c) = args.get(2) { parse_color(&c.as_str()?)?; }
                 self.plan.hairs.push(HairDef {
                     hero: hero_name(obj), count,
                     length: n(1, 0.9)?,
@@ -1846,7 +1933,7 @@ impl StudioApi for PlanBuilder {
                     .unwrap_or_else(|| "red".into());
                 let node = Node::new(&name)
                     .with_mesh(Mesh::box_mesh(Vec3::new(1.8, 0.7, 4.2)),
-                               Material::shiny(color_named(&color)))
+                               Material::shiny(parse_color(&color)?))
                     .at(car.position)
                     .rotated(Quat::from_axis_angle(Vec3::Y, car.heading));
                 match self.plan.props.iter_mut().find(|p| p.name == name) {
@@ -1906,7 +1993,7 @@ impl StudioApi for PlanBuilder {
                     node.children.push(
                         Node::new(&piece.name)
                             .with_mesh(piece.to_mesh(0.0),
-                                       Material::matte(color_named(&color))));
+                                       Material::matte(parse_color(&color)?)));
                 }
                 node.transform.position =
                     Vec3::new(n(4, 0.0)?, n(5, 1.6)?, n(6, -0.4)?);
@@ -2863,5 +2950,61 @@ mod tests {
         assert_eq!(get("core_wgsl_mix"), 1.0);
         assert_eq!(get("core_terrain_faces"), 128.0);
         assert_eq!(get("core_manifest"), 1.0);
+    }
+
+    #[test]
+    fn hex_colors_parse_and_validate() {
+        // #RRGGBB, case-insensitive, authored sRGB.
+        let c = parse_color("#3E7C3A").unwrap();
+        assert!((c.r - 0x3E as f32 / 255.0).abs() < 1e-6);
+        assert!((c.g - 0x7C as f32 / 255.0).abs() < 1e-6);
+        assert!((c.b - 0x3a as f32 / 255.0).abs() < 1e-6);
+        // #RGB expands each nibble.
+        let c = parse_color("#f80").unwrap();
+        assert_eq!(c.to_u8(), [255, 136, 0]);
+        assert_eq!(parse_color("#FFFFFF").unwrap().to_u8(), [255, 255, 255]);
+        // Palette names unchanged.
+        assert_eq!(parse_color("melon").unwrap().to_u8(),
+                   color_named("melon").to_u8());
+        // Bad hex / unknown names are clear errors, not silent grey.
+        for bad in ["#12", "#12345", "#1234567", "#GGGGGG", "#", "no_such_color"] {
+            assert!(parse_color(bad).is_err(), "{bad} must error");
+        }
+        // Hex works in a real Killer script part + backdrop.
+        let script = "let studio = ClickNMixStudio()\n\
+            studio.background(\"#FFFFFF\")\n\
+            let h = studio.character(\"Hex\")\n\
+            h.part(\"Hex\", \"Body\", \"sphere\", 0.5, \"#3E7C3A\", 0, 1, 0)\n\
+            h.clip(\"idle\", 1.0)\n\
+            studio.play(h, \"idle\", 1.0)\n\
+            studio.team_poster(\"hex.png\", \"#F5F5F5\")";
+        let plan = run_killer_script(script).unwrap();
+        let body = plan.character("Hex").unwrap().node.find("Body").unwrap();
+        assert_eq!(body.material.unwrap().color.to_u8(), [0x3E, 0x7C, 0x3A]);
+        assert!(plan.build_scene_on("#FFFFFF").backdrop_display_exact);
+        // Bad hex in a script fails the script.
+        let bad = "let studio = ClickNMixStudio()\n\
+            let h = studio.character(\"Hex\")\n\
+            h.part(\"Hex\", \"Body\", \"sphere\", 0.5, \"#XYZ\", 0, 1, 0)";
+        assert!(run_killer_script(bad).is_err());
+        let bad_bg = "let studio = ClickNMixStudio()\nstudio.background(\"#12\")";
+        assert!(run_killer_script(bad_bg).is_err());
+    }
+
+    #[test]
+    fn hex_and_white_backdrops_are_display_exact() {
+        let white = parse_backdrop("#FFFFFF").unwrap();
+        assert!(white.studio_backdrop && white.backdrop_display_exact);
+        assert_eq!(white.backdrop_center.to_u8(), [255, 255, 255]);
+        assert!(parse_backdrop("white").unwrap().backdrop_display_exact);
+        let grey = parse_backdrop("#F5F5F5").unwrap();
+        assert_eq!(grey.backdrop_center.to_u8(), [245, 245, 245]);
+        // Named color backdrops keep the graded (non-exact) look.
+        let purple = parse_backdrop("purple").unwrap();
+        assert!(purple.studio_backdrop && !purple.backdrop_display_exact);
+        assert!(parse_backdrop("magic_forest").is_ok());
+        assert!(parse_backdrop("dark_castle").is_ok());
+        assert!(parse_backdrop("no_such_backdrop").is_err());
+        assert!(parse_backdrop("#1234").is_err());
     }
 }
