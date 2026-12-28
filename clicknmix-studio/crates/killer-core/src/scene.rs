@@ -101,9 +101,9 @@ impl Material {
             // Fruit skin: higher roughness + real subsurface so
             // heroes read as fruit, not glossy plastic.
             "grape_skin" => Self::pbr(color, 0.44, 0.0, 0.38, 0.60, 0.28),
-            "apple_skin" => Self::pbr(color, 0.46, 0.0, 0.32, 0.38, 0.12),
-            "dragon_skin" => Self::pbr(color, 0.58, 0.0, 0.28, 0.38, 0.16),
-            "melon_rind" => Self::pbr(color, 0.64, 0.0, 0.24, 0.32, 0.08),
+            "apple_skin" => Self::pbr(color, 0.54, 0.0, 0.28, 0.48, 0.06),
+            "dragon_skin" => Self::pbr(color, 0.64, 0.0, 0.24, 0.46, 0.08),
+            "melon_rind" => Self::pbr(color, 0.70, 0.0, 0.20, 0.40, 0.04),
             "orange_skin" => Self::pbr(color, 0.52, 0.0, 0.30, 0.42, 0.10),
             "banana_skin" => Self::pbr(color, 0.50, 0.0, 0.30, 0.40, 0.12),
             "strawberry_skin" => Self::pbr(color, 0.48, 0.0, 0.34, 0.46, 0.18),
@@ -127,13 +127,13 @@ impl Material {
             "leaf" => { m.normal_strength=0.45; m.noise_scale=8.0; m.variation=0.25; }
             // Visual Quality 3.0: fruit-specific multi-scale detail.
             "apple_skin" => { m.normal_strength=0.35; m.variation=0.20; m.noise_scale=11.0;
-                m.pattern=PATTERN_APPLE_SPECKLE; m.detail=0.55; m.pore=0.30;
+                m.pattern=PATTERN_APPLE_SPECKLE; m.detail=0.78; m.pore=0.52;
                 m.sss_color=Color::rgb(1.0,0.42,0.30); }
             "grape_skin" => { m.normal_strength=0.28; m.height=0.18; m.variation=0.17; m.noise_scale=5.5; m.ao=0.40;
                 m.pattern=PATTERN_GRAPE_BLOOM; m.detail=0.60; m.pore=0.22;
                 m.sss_color=Color::rgb(0.72,0.42,1.0); }
             "dragon_skin" => { m.normal_strength=0.7; m.height=0.5; m.variation=0.3; m.noise_scale=8.0;
-                m.pattern=PATTERN_DRAGON_SCALES; m.detail=0.85; m.pore=0.45;
+                m.pattern=PATTERN_DRAGON_SCALES; m.detail=0.92; m.pore=0.62;
                 m.sss_color=Color::rgb(1.0,0.36,0.72); }
             "orange_skin" => { m.pattern=PATTERN_ORANGE_PORES; m.detail=0.80; m.pore=0.75;
                 m.normal_strength=0.55; m.noise_scale=13.0; m.variation=0.12;
@@ -144,7 +144,7 @@ impl Material {
             "strawberry_skin" => { m.pattern=PATTERN_STRAWBERRY_SEEDS; m.detail=0.85; m.pore=0.55;
                 m.normal_strength=0.50; m.noise_scale=12.0; m.variation=0.12;
                 m.sss_color=Color::rgb(1.0,0.34,0.42); }
-            "melon_rind" => { m.pattern=PATTERN_MELON_STRIPES; m.detail=0.65; m.pore=0.35;
+            "melon_rind" => { m.pattern=PATTERN_MELON_STRIPES; m.detail=0.82; m.pore=0.55;
                 m.normal_strength=0.42; m.noise_scale=8.0; m.variation=0.24;
                 m.sss_color=Color::rgb(0.55,1.0,0.55); }
             "stone" => { m.pattern=PATTERN_STONE_BLOCKS; m.detail=0.85; m.pore=0.70;
@@ -793,7 +793,7 @@ impl Scene {
         scene.sky_top = Color::rgb(0.05, 0.06, 0.18);
         scene.sky_bottom = Color::rgb(0.32, 0.20, 0.42);
         scene.env_top = Color::rgb(0.16, 0.20, 0.45);
-        scene.env_horizon = Color::rgb(0.55, 0.35, 0.70);
+        scene.env_horizon = Color::rgb(0.48, 0.42, 0.66);
         scene.env_bottom = Color::rgb(0.10, 0.08, 0.16);
         scene.env_intensity = 0.70;
         scene.ambient = 0.36;
@@ -803,7 +803,7 @@ impl Scene {
             Light { direction: Vec3::new(0.55, -0.35, -0.8).normalize(),
                     color: Color::rgb(1.0, 0.82, 0.55), intensity: 0.55, area_radius: 0.10, position: None },
             Light { direction: Vec3::new(0.2, -0.5, 0.85).normalize(),
-                    color: Color::rgb(0.72, 0.45, 1.0), intensity: 0.80, area_radius: 0.10, position: None },
+                    color: Color::rgb(0.62, 0.58, 1.0), intensity: 0.62, area_radius: 0.10, position: None },
         ];
         scene.apply_profile(QualityProfile::Cinematic);
         scene.volumetric_color = Color::rgb(0.42, 0.34, 0.66);
@@ -816,15 +816,36 @@ impl Scene {
         let window = Material::glowing(Color::rgb(1.0, 0.78, 0.30), Color::rgb(0.55, 0.32, 0.05));
         let void_glow = Material::glowing(Color::rgb(0.72, 0.30, 1.0), Color::rgb(0.38, 0.10, 0.55));
         // Rocky ground + battlefield platform
+        // VQ3.5 ground investigation: the large dark ellipse was
+        // intentional BattlePlatform geometry (r=4.6 cylinder)
+        // rendered near-black by dark albedo + ground-AO/contact
+        // double-darkening in the renderer (fixed there). Here the
+        // albedo is lifted and paving rings/radial joints are added
+        // so the arena reads as stone, not a black shadow patch.
         scene.root.children.push(
             Node::new("CastleGround")
-                .with_mesh(Mesh::disc(34.0, 64), Material::preset("ground_rock", Color::rgb(0.19, 0.18, 0.28))),
+                .with_mesh(Mesh::disc(34.0, 64), Material::preset("ground_rock", Color::rgb(0.34, 0.33, 0.46))),
         );
         scene.root.children.push(
             Node::new("BattlePlatform")
-                .with_mesh(Mesh::cylinder(4.6, 0.22, 48), Material::preset("stone", Color::rgb(0.32, 0.31, 0.44)))
+                .with_mesh(Mesh::cylinder(4.6, 0.22, 48), Material::preset("stone", Color::rgb(0.52, 0.50, 0.64)))
                 .at(Vec3::new(0.0, 0.05, 0.0)),
         );
+        for (i, r) in [1.6f32, 2.7, 3.8].iter().enumerate() {
+            scene.root.children.push(
+                Node::new(&format!("PlatformPavingRing{i}"))
+                    .with_mesh(Mesh::torus(*r, 0.020, 64, 6), stone_dark)
+                    .at(Vec3::new(0.0, 0.175, 0.0)),
+            );
+        }
+        for i in 0..12 {
+            let a = i as f32 / 12.0 * std::f32::consts::TAU;
+            let mut joint = Node::new(&format!("PlatformJoint{i}"))
+                .with_mesh(Mesh::box_mesh(Vec3::new(0.035, 0.018, 4.3)), stone)
+                .at(Vec3::new(a.cos() * 2.25, 0.175, a.sin() * 2.25));
+            joint.transform.rotation = Quat::from_euler(0.0, -a + std::f32::consts::FRAC_PI_2, 0.0);
+            scene.root.children.push(joint);
+        }
         let mut ring_mat = Material::glowing(Color::rgb(0.85, 0.55, 1.0), Color::rgb(0.30, 0.12, 0.45));
         ring_mat.shininess = 0.4;
         scene.root.children.push(
@@ -844,7 +865,7 @@ impl Scene {
         let mut castle = Node::new("DarkCastle").at(Vec3::new(0.0, 0.0, -8.6));
         castle.children.push(
             Node::new("Keep")
-                .with_mesh(Mesh::box_mesh(Vec3::new(5.4, 6.4, 2.2)), stone)
+                .with_mesh(Mesh::rounded_box_lod(Vec3::new(5.4, 6.4, 2.2), 0.10, 16, 12), stone)
                 .at(Vec3::new(0.0, 3.2, 0.0)),
         );
         castle.children.push(
@@ -882,7 +903,7 @@ impl Scene {
             let x = -2.4 + i as f32 * 0.8;
             castle.children.push(
                 Node::new(&format!("Battlement{i}"))
-                    .with_mesh(Mesh::box_mesh(Vec3::new(0.5, 0.7, 0.5)), stone_dark)
+                    .with_mesh(Mesh::rounded_box_lod(Vec3::new(0.5, 0.7, 0.5), 0.28, 10, 8), stone_dark)
                     .at(Vec3::new(x, 6.7, 0.95)),
             );
         }
@@ -913,7 +934,7 @@ impl Scene {
         for (i, x) in [-2.45f32, -0.95, 0.95, 2.45].iter().enumerate() {
             castle.children.push(
                 Node::new(&format!("Buttress{i}"))
-                    .with_mesh(Mesh::box_mesh(Vec3::new(0.42, 4.6, 0.55)), stone_dark)
+                    .with_mesh(Mesh::rounded_box_lod(Vec3::new(0.42, 4.6, 0.55), 0.30, 10, 10), stone_dark)
                     .at(Vec3::new(*x, 2.3, 1.18)),
             );
             castle.children.push(
@@ -925,7 +946,7 @@ impl Scene {
         }
         castle.children.push(
             Node::new("Cornice")
-                .with_mesh(Mesh::box_mesh(Vec3::new(5.9, 0.34, 2.7)), stone_dark)
+                .with_mesh(Mesh::rounded_box_lod(Vec3::new(5.9, 0.34, 2.7), 0.32, 14, 8), stone_dark)
                 .at(Vec3::new(0.0, 6.35, 0.0)),
         );
         castle.children.push(
@@ -971,6 +992,50 @@ impl Scene {
                 );
             }
         }
+        // VQ3.5 architecture: alternating corner quoin blocks,
+        // individual front stone blocks with slight depth offsets
+        // (real geometry, not only texture), roof eave trim.
+        for (side, qx) in [("Left", -2.62f32), ("Right", 2.62f32)] {
+            for j in 0..8 {
+                let long = j % 2 == 0;
+                castle.children.push(
+                    Node::new(&format!("{side}Quoin{j}"))
+                        .with_mesh(Mesh::rounded_box_lod(
+                            Vec3::new(if long { 0.62 } else { 0.44 }, 0.62, 0.34), 0.30, 10, 8),
+                            if long { stone } else { stone_dark })
+                        .at(Vec3::new(qx, 0.55 + j as f32 * 0.78, 1.02)),
+                );
+            }
+        }
+        for row in 0..4 {
+            for col in 0..6 {
+                if row < 2 && (col == 2 || col == 3) { continue; } // gate
+                let depth = 0.10 + ((row * 6 + col) % 3) as f32 * 0.035;
+                castle.children.push(
+                    Node::new(&format!("FrontStone{row}_{col}"))
+                        .with_mesh(Mesh::rounded_box_lod(Vec3::new(0.78, 0.52, depth), 0.34, 10, 8),
+                            if (row + col) % 2 == 0 { stone } else { stone_dark })
+                        .at(Vec3::new(-2.15 + col as f32 * 0.86, 0.62 + row as f32 * 0.62, 1.10)),
+                );
+            }
+        }
+        for (side, x) in [("Left", -3.7f32), ("Right", 3.7f32)] {
+            castle.children.push(
+                Node::new(&format!("{side}RoofEave"))
+                    .with_mesh(Mesh::torus(1.52, 0.10, 40, 8), stone_dark)
+                    .at(Vec3::new(x, 8.28, 0.3)),
+            );
+            castle.children.push(
+                Node::new(&format!("{side}TowerBalcony"))
+                    .with_mesh(Mesh::cylinder(1.48, 0.20, 32), stone_dark)
+                    .at(Vec3::new(x, 5.55, 0.3)),
+            );
+        }
+        castle.children.push(
+            Node::new("KeepRoofEave")
+                .with_mesh(Mesh::rounded_box_lod(Vec3::new(5.7, 0.24, 2.9), 0.34, 14, 8), roof)
+                .at(Vec3::new(0.0, 6.62, 0.0)),
+        );
         scene.root.children.push(castle);
         // Foreground props for depth separation (broken pillars).
         for (i, (x, z, h)) in [(-6.4f32, 2.6f32, 1.7f32), (6.8, 2.2, 1.3), (-7.6, -1.8, 2.3)].iter().enumerate() {
@@ -1074,6 +1139,27 @@ mod tests {
             assert!(scene.root.find(name).is_some(), "{name}");
         }
         assert!(scene.root.count_nodes() > 80);
+        // VQ3.5: paving, quoins, individual front stones, eaves.
+        for name in ["PlatformPavingRing0", "PlatformJoint0", "LeftQuoin0",
+                     "RightQuoin7", "FrontStone0_0", "LeftRoofEave",
+                     "KeepRoofEave", "LeftTowerBalcony"] {
+            assert!(scene.root.find(name).is_some(), "{name}");
+        }
+        // Platform albedo lifted (was near-black in render).
+        let plat = scene.root.find("BattlePlatform").unwrap()
+            .material.unwrap();
+        assert!(plat.color.r > 0.45, "platform albedo {:?}", plat.color);
+    }
+
+    #[test]
+    fn fruit_skin_less_toy_vq35() {
+        // Higher roughness / lower clearcoat than glossy plastic.
+        for name in ["apple_skin", "dragon_skin", "melon_rind"] {
+            let m = Material::preset(name, Color::rgb(0.8, 0.3, 0.3));
+            assert!(m.roughness >= 0.54, "{name} rough {}", m.roughness);
+            assert!(m.clearcoat <= 0.08, "{name} coat {}", m.clearcoat);
+            assert!(m.pore >= 0.5, "{name} pore {}", m.pore);
+        }
     }
 
     #[test]

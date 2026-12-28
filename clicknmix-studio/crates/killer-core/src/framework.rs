@@ -159,12 +159,12 @@ pub fn build_character(cfg: &CharacterConfig) -> Result<(Node, Rig), String> {
              Vec3::new(0.0, -1.18, 0.01));
         root.children.push(cape);
         let aura = Node::new("Aura")
-            .with_mesh(Mesh::torus(1.72, 0.055, 64, 10), energy)
+            .with_mesh(Mesh::torus(1.78, 0.030, 64, 8), energy)
             .at(Vec3::new(0.0, 2.0, -0.62))
             .rotated(Quat::from_euler(1.42, 0.0, 0.0));
         root.children.push(aura);
         let aura2 = Node::new("AuraInner")
-            .with_mesh(Mesh::torus(1.38, 0.045, 56, 10), core)
+            .with_mesh(Mesh::torus(1.46, 0.024, 56, 8), core)
             .at(Vec3::new(0.0, 2.0, -0.60))
             .rotated(Quat::from_euler(1.42, 0.0, 0.4));
         root.children.push(aura2);
@@ -197,8 +197,8 @@ pub fn build_character(cfg: &CharacterConfig) -> Result<(Node, Rig), String> {
                 .at(Vec3::new(0.42, 0.08, 0.0)).scaled(Vec3::new(1.15, 0.32, 0.62))
                 .rotated(Quat::from_euler(0.0, 0.0, -0.42)));
             chest.children.push(stem);
-            sphere(chest, "BodyShine", 0.26, Material::preset("apple_skin", cfg.skin_light),
-                   Vec3::new(-0.64, 0.52, 0.72), Vec3::new(0.5, 0.95, 0.3));
+            sphere(chest, "BodyShine", 0.18, Material::preset("apple_skin", cfg.skin_light),
+                   Vec3::new(-0.66, 0.54, 0.76), Vec3::new(0.42, 0.80, 0.22));
         } else {
             // Dragon fruit: green scale fins around the body + top spikes.
             let scale_m = Material::preset("dragon_skin", cfg.scale_color);
@@ -224,8 +224,8 @@ pub fn build_character(cfg: &CharacterConfig) -> Result<(Node, Rig), String> {
                 spike.transform.scale = Vec3::new(1.0, 1.0, 0.5);
                 chest.children.push(spike);
             }
-            sphere(chest, "BodyShine", 0.24, Material::preset("dragon_skin", cfg.skin_light),
-                   Vec3::new(-0.60, 0.50, 0.70), Vec3::new(0.5, 0.9, 0.3));
+            sphere(chest, "BodyShine", 0.17, Material::preset("dragon_skin", cfg.skin_light),
+                   Vec3::new(-0.62, 0.52, 0.74), Vec3::new(0.42, 0.78, 0.22));
         }
     }
 
@@ -246,8 +246,8 @@ pub fn build_character(cfg: &CharacterConfig) -> Result<(Node, Rig), String> {
             sphere(head, &format!("{side}Pupil"), 0.072, black, Vec3::new(x, -0.38, 1.13),
                    Vec3::new(1.0, 1.15, 0.45));
             sphere(head, &format!("{side}Cornea"), 0.16, Material::preset("cornea", Color::rgb(1.0,1.0,1.0)),
-                   Vec3::new(x, -0.36, 1.00), Vec3::new(0.55, 0.65, 0.18));
-            sphere(head, &format!("{side}EyeShine"), 0.042, energy_mat(Color::rgb(1.0,1.0,1.0)),
+                   Vec3::new(x - 0.05, -0.27, 1.10), Vec3::new(0.20, 0.26, 0.07));
+            sphere(head, &format!("{side}EyeShine"), 0.026, energy_mat(Color::rgb(1.0,1.0,1.0)),
                    Vec3::new(x - 0.045, -0.29, 1.14), Vec3::ONE);
             sphere(head, &format!("{side}Lid"), 0.23, skin_dark, Vec3::new(x, -0.18, 0.86),
                    Vec3::new(1.05, 0.42, 0.55));
@@ -269,7 +269,7 @@ pub fn build_character(cfg: &CharacterConfig) -> Result<(Node, Rig), String> {
             }
             sphere(head, &format!("{side}LowerLid"), 0.20, skin_dark,
                    Vec3::new(x, -0.64, 0.88), Vec3::new(1.0, 0.30, 0.48));
-            sphere(head, &format!("{side}EyeShine2"), 0.022,
+            sphere(head, &format!("{side}EyeShine2"), 0.014,
                    energy_mat(Color::rgb(1.0,1.0,1.0)),
                    Vec3::new(x + 0.055, -0.47, 1.13), Vec3::ONE);
             let mut brow = Node::new(&format!("{side}Brow"))
@@ -278,6 +278,13 @@ pub fn build_character(cfg: &CharacterConfig) -> Result<(Node, Rig), String> {
             brow.transform.rotation = Quat::from_euler(0.0, 0.0,
                 if x < 0.0 { 1.35 - cfg.brow_tilt } else { -1.35 + cfg.brow_tilt });
             head.children.push(brow);
+            // VQ3.5 facial: upper eyelid crease + tear duct +
+            // nostril hint — identity unchanged, close-up detail up.
+            sphere(head, &format!("{side}LidCrease"), 0.20, skin_dark,
+                   Vec3::new(x, -0.08, 0.86), Vec3::new(1.02, 0.10, 0.36));
+            sphere(head, &format!("{side}TearDuct"), 0.020,
+                   Material::matte(Color::rgb(1.0, 0.72, 0.72)),
+                   Vec3::new(x * 0.62, -0.52, 1.02), Vec3::ONE);
             sphere(head, &format!("{side}Cheek"), 0.135,
                    Material::matte(Color::rgb(1.0, 0.62, 0.68)),
                    Vec3::new(x * 1.78, -0.78, 0.80), Vec3::new(1.0, 0.7, 0.4));
@@ -290,6 +297,10 @@ pub fn build_character(cfg: &CharacterConfig) -> Result<(Node, Rig), String> {
              Vec3::new(0.0, -0.86, 0.99));
         sphere(head, "Tongue", 0.17, Material::matte(Color::rgb(1.0,0.45,0.45)),
                Vec3::new(0.0, -1.07, 0.97), Vec3::new(0.85, 0.42, 0.28));
+        sphere(head, "LowerLip", 0.22, Material::preset(&cfg.skin_preset, cfg.skin_light),
+               Vec3::new(0.0, -1.16, 0.94), Vec3::new(0.66, 0.22, 0.28));
+        sphere(head, "ChinCrease", 0.16, skin_dark,
+               Vec3::new(0.0, -1.30, 0.88), Vec3::new(0.80, 0.16, 0.30));
 
         // Crown: band + spikes/horns + gems.
         if cfg.crown != "none" {

@@ -167,7 +167,7 @@ pub fn simulate(emitter: &Emitter, seed: u64, t: f32, origin: Vec3) -> Vec<Parti
 
 fn glow(color: Color) -> Material {
     let mut m = Material::shiny(color);
-    m.emissive = color.scaled(0.62); // VQ2: was 0.95, blew to white
+    m.emissive = color.scaled(0.48); // VQ3.5: calmer, depth-faded in renderer
     m
 }
 
@@ -180,12 +180,14 @@ pub fn build_vfx_node(preset: &str, seed: u64, t: f32, origin: Vec3) -> Result<N
     let particles = simulate(&emitter, seed, t, origin);
     for (i, p) in particles.iter().enumerate() {
         root.children.push(Node::new(&format!("Particle{i}"))
-            .with_mesh(Mesh::sphere(p.size, 10, 7), glow(p.color)).at(p.pos));
+            .with_mesh(Mesh::sphere(p.size * 0.62, 10, 7), glow(p.color)).at(p.pos)); // VQ3.5 smaller, faces clear
     }
     let grow = (t / emitter.lifetime).clamp(0.15, 1.0);
+    // VQ3.5: signature rings thinner so faces stay readable.
+    let ring_scale = 0.62;
     match preset {
         "void_portal" => {
-            for (i, (r, tube)) in [(1.25f32, 0.07f32), (0.95, 0.05), (0.62, 0.04)].iter().enumerate() {
+            for (i, (r, tube)) in [(1.25f32, 0.07f32 * ring_scale), (0.95, 0.05 * ring_scale), (0.62, 0.04 * ring_scale)].iter().enumerate() {
                 let ring = Node::new(&format!("PortalRing{i}"))
                     .with_mesh(Mesh::torus(r * grow, *tube, 56, 8),
                                glow(if i == 1 { emitter.core_color } else { emitter.color }))
@@ -196,7 +198,7 @@ pub fn build_vfx_node(preset: &str, seed: u64, t: f32, origin: Vec3) -> Result<N
         "energy_shield" => {
             for i in 0..3 {
                 let ring = Node::new(&format!("ShieldRing{i}"))
-                    .with_mesh(Mesh::torus(1.28 * grow, 0.035, 56, 8), glow(emitter.color))
+                    .with_mesh(Mesh::torus(1.28 * grow, 0.035 * ring_scale, 56, 8), glow(emitter.color))
                     .at(origin + Vec3::new(0.0, 0.0, 0.45))
                     .rotated(Quat::from_euler(i as f32 * 1.05, i as f32 * 0.7, t * 0.8));
                 root.children.push(ring);
@@ -241,7 +243,7 @@ pub fn build_vfx_node(preset: &str, seed: u64, t: f32, origin: Vec3) -> Result<N
         "solar_sword" => {
             // Arc trail ring around the blade swing.
             let ring = Node::new("SwordTrail")
-                .with_mesh(Mesh::torus(1.15 * grow, 0.05, 56, 8), glow(emitter.color))
+                .with_mesh(Mesh::torus(1.15 * grow, 0.05 * ring_scale, 56, 8), glow(emitter.color))
                 .at(origin).rotated(Quat::from_euler(0.5, 0.3, t * 1.4));
             root.children.push(ring);
         }

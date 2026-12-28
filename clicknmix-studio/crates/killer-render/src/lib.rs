@@ -1007,7 +1007,12 @@ fn rasterize(
             // Hemisphere ambient + AO approximation (down-facing and
             // near-ground surfaces receive less ambient).
             let hemi = 0.55 + 0.45 * normal.y;
-            let ground_ao = (world.y / 1.6).clamp(0.45, 1.0);
+            // VQ3.5: upward-facing receivers (ground/platform top)
+            // must not be AO-darkened like undersides — that double
+            // darkening made the arena read as a black patch.
+            let up_face = normal.y.clamp(0.0, 1.0);
+            let ground_ao = ((world.y / 1.6).clamp(0.45, 1.0))
+                .max(0.45 + 0.50 * up_face);
             let ambient = scene.ambient * hemi * ground_ao * (1.0 - mat.ao * 0.45 * (1.0 - ground_ao));
             let mut lit = base_color.scaled(ambient);
             // Visual Quality 3.0 lighting: one-bounce GI irradiance
@@ -1029,9 +1034,12 @@ fn rasterize(
                     lit.g += base_color.g * probe.g * bounce;
                     lit.b += base_color.b * probe.b * bounce;
                 }
+                // Contact darkening belongs on vertical/crevice
+                // surfaces near the ground, not on the ground top
+                // itself (VQ3.5 black-patch root cause).
                 let contact = scene.contact_shadow
                     * (-world.y.max(0.0) * 1.15).exp()
-                    * (0.35 + 0.65 * (1.0 - normal.y.abs()));
+                    * (0.06 + 0.94 * (1.0 - normal.y.abs()));
                 if contact > 0.01 {
                     let k = 1.0 - contact * 0.38;
                     lit = lit.scaled(k);
@@ -1149,7 +1157,12 @@ fn rasterize(
             lit.b += rim * 1.05;
             // Emissive intensity separated from surface brightness
             // (0.55x): magic glows without washing out the surface.
-            let em = srgb_to_linear(mat.emissive).scaled(0.55);
+            // VQ3.5 VFX depth integration: emissive fades gently
+            // with camera distance so background magic stops
+            // competing with faces; near effects keep presence.
+            let cam_dist = (cam_pos - world).length();
+            let depth_fade = (1.0 - (cam_dist - 7.0).max(0.0) * 0.035).clamp(0.55, 1.0);
+            let em = srgb_to_linear(mat.emissive).scaled(0.55 * depth_fade);
             lit.r += em.r; lit.g += em.g; lit.b += em.b;
 
             zbuffer[idx] = z;

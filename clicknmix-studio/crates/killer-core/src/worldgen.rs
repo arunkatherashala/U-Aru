@@ -83,7 +83,7 @@ impl City {
             let shade = 0.45 + 0.4 * hash01(7, i as i32, 0, 0);
             let color = match b.district {
                 District::Downtown => Color::rgb(shade * 0.8, shade * 0.85, shade),
-                _ => Color::rgb(shade, shade * 0.9, shade * 0.8),
+                _ => Color::rgb(shade * 0.72, shade * 0.78, shade * 0.95), // VQ3.5 cool night slate, was warm beige
             };
             root.children.push(
                 Node::new(&format!("Building{i}"))
