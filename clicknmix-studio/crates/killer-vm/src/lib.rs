@@ -22,7 +22,8 @@ use killer_core::animation::{AnimState, StateMachine};
 use killer_core::facial::FacialController;
 use killer_core::rig::{ik_pose, Rig};
 use killer_core::framework::{build_character, standard_clips, CharacterConfig};
-use killer_core::scene::{Carve, CarveShape, Color, Material, Mesh, Node, Scene};
+use killer_core::scene::{Carve, CarveShape, Color, Material, Mesh, Node, Scene,
+    TRIM_CHECKER, TRIM_MEANDER, TRIM_STRIPE};
 use killer_core::vfx::build_vfx_node;
 use killer_core::camera::{CameraKey, CameraPath};
 use killer_core::watermelon_superhero;
@@ -877,6 +878,14 @@ fn mesh_named_lod(shape: &str, size: f32, lod: u32) -> Mesh {
         // highlight line (mech/robot panels). Pair with the
         // "armor"/"weathered" finishes for edge wear on chamfers.
         "beveled" => Mesh::beveled_box(Vec3::new(size, size, size), 0.18),
+        // Roadmap step 5 cloth: folded drape panel (width=size,
+        // height=size*1.25, 6 folds) with hem thickness; pair
+        // with part_finish "drape" [, folds] and trim finishes.
+        // Scale with part_scale for toga/cape/sash proportions.
+        "drape" => Mesh::drape(size, size * 1.25, 6.0, 0.055),
+        // Roadmap step 5 hair/beard: one spiral curl clump;
+        // hero.curls(...) instances rows of these in one part.
+        "curl" => Mesh::curl(size * 0.5, 2.0),
         // Rounded box = squashed sphere: soft costume/pillow shapes.
         "rounded" => Mesh::rounded_box_lod(Vec3::new(size*1.24, size*1.24, size*1.24), 0.55, seg, rings),
         "stripe" => Mesh::capsule(0.085, 1.72, 14),
@@ -1327,6 +1336,81 @@ impl StudioApi for PlanBuilder {
                 node.carves.push(carve);
                 Ok(Value::None)
             }
+            (obj, "curls") if obj.starts_with("hero:") => {
+                // Roadmap step 5 hair/beard authoring:
+                // hero.curls(parent, name, color, count, radius,
+                //            cx, cy, cz, rx, ry, sweep)
+                // Instances `count` spiral curl clumps along a
+                // front arc (beard fringe / hair cap row) merged
+                // into ONE part — no hundreds of manual parts.
+                // Arc: angle a in -sweep/2..sweep/2 (radians,
+                // 0 = front +Z), x = cx + sin(a)*rx,
+                // z = cz + cos(a)*rx*0.82, y = cy - (1-cos(a))*ry
+                // (edges droop by ry). Deterministic per-index
+                // size/tilt jitter so rows look hand-sculpted.
+                let usage = "curls(parent,name,color,count,radius,cx,cy,cz,rx,ry,sweep)";
+                let get_s = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_str();
+                let get_n = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_f32();
+                let (parent, name, color) = (get_s(0)?, get_s(1)?, get_s(2)?);
+                let count = get_n(3)?;
+                if !(1.0..=200.0).contains(&count) || count.fract() != 0.0 {
+                    return Err(ScriptError(format!(
+                        "curls count {count} outside integer 1..=200")));
+                }
+                let radius = get_n(4)?;
+                if !(radius > 0.0 && radius <= 1.0) {
+                    return Err(ScriptError(format!(
+                        "curls radius {radius} outside 0..=1")));
+                }
+                let (cx, cy, cz) = (get_n(5)?, get_n(6)?, get_n(7)?);
+                let (rx, ry, sweep) = (get_n(8)?, get_n(9)?, get_n(10)?);
+                if rx < 0.0 || ry < 0.0 || !(0.0..=6.3).contains(&sweep) {
+                    return Err(ScriptError(format!(
+                        "curls rx/ry must be >= 0 and sweep 0..=6.3, got {rx} {ry} {sweep}")));
+                }
+                let count = count as u32;
+                let mut mesh = Mesh::default();
+                for i in 0..count {
+                    let t = if count == 1 { 0.5 }
+                        else { i as f32 / (count - 1) as f32 };
+                    let a = (t - 0.5) * sweep;
+                    // Deterministic jitter (golden-ratio hash).
+                    let h = ((i as f32 + 1.0) * 0.618_034).fract();
+                    let scale = 0.85 + h * 0.35;
+                    let mut curl = Mesh::curl(radius * scale, 2.0);
+                    // Face the curl outward along the arc + tilt.
+                    let (ca, sa) = (a.cos(), a.sin());
+                    let tilt = (h - 0.5) * 0.5;
+                    for p in curl.positions.iter_mut()
+                        .chain(curl.normals.iter_mut()) {
+                        let (x, y, z) = (p.x, p.y, p.z);
+                        let y2 = y * tilt.cos() - z * tilt.sin();
+                        let z2 = y * tilt.sin() + z * tilt.cos();
+                        *p = Vec3::new(x * ca + z2 * sa, y2,
+                                       -x * sa + z2 * ca);
+                    }
+                    let pos = Vec3::new(
+                        cx + a.sin() * rx,
+                        cy - (1.0 - a.cos()) * ry + (h - 0.5) * radius * 0.3,
+                        cz + a.cos() * rx * 0.82);
+                    mesh.merge(&curl, pos, Vec3::ONE);
+                }
+                let material = Material::preset("curls", parse_color(&color)?);
+                let node = Node::new(&name).with_mesh(mesh, material);
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError("call studio.character(name) before hero.curls(...)".into()))?.node;
+                if parent == hero.name {
+                    hero.children.push(node);
+                } else {
+                    let p = hero.find_mut(&parent)
+                        .ok_or_else(|| ScriptError(format!("unknown parent part '{parent}'")))?;
+                    p.children.push(node);
+                }
+                Ok(Value::None)
+            }
             (obj, "part_finish") if obj.starts_with("hero:") => {
                 // part_finish(name, finish[, ior, iridescence]) —
                 // costume shine; ior/iridescence only for the
@@ -1450,6 +1534,72 @@ impl StudioApi for PlanBuilder {
                             m.subsurface = 0.0; m.variation = 0.0;
                             m.normal_strength = 0.0; m.detail = 0.0;
                             m.emissive = m.color.scaled(intensity);
+                        }
+                        // Roadmap step 5 cloth finish: woven drape
+                        // (sheen rim + fold-valley AO + weave noise).
+                        // Optional param: part_finish(name, "drape",
+                        // folds) — fold count across the panel,
+                        // must match the drape shape's fold wave
+                        // (shape default 6) for AO phase alignment.
+                        "drape" => {
+                            let preset = Material::preset("drape", m.color);
+                            m.sheen = preset.sheen;
+                            m.fold_shade = preset.fold_shade;
+                            m.fold_freq = preset.fold_freq;
+                            m.shininess = 0.16; m.clearcoat = 0.0;
+                            m.roughness = preset.roughness;
+                            m.specular = 0.14; m.subsurface = 0.10;
+                            m.normal_strength = preset.normal_strength;
+                            m.noise_scale = preset.noise_scale;
+                            m.variation = preset.variation;
+                            m.detail = preset.detail; m.metallic = 0.0;
+                            if let Some(v) = args.get(2) {
+                                let folds = v.as_f32()?;
+                                if !(1.0..=24.0).contains(&folds) {
+                                    return Err(ScriptError(format!(
+                                        "part_finish drape folds {folds} outside 1..=24")));
+                                }
+                                m.fold_freq = folds;
+                            }
+                        }
+                        // Roadmap step 5 hair/beard finish: strand
+                        // sheen + grey variation on curl clumps.
+                        "curls" => {
+                            let preset = Material::preset("curls", m.color);
+                            m.sheen = preset.sheen;
+                            m.shininess = 0.22; m.clearcoat = 0.0;
+                            m.roughness = preset.roughness;
+                            m.specular = 0.18; m.subsurface = 0.38;
+                            m.normal_strength = preset.normal_strength;
+                            m.noise_scale = preset.noise_scale;
+                            m.variation = preset.variation;
+                            m.detail = preset.detail; m.metallic = 0.0;
+                        }
+                        // Roadmap step 5 woven trim bands in the
+                        // UV v-edges (hem/cuff): Greek-key meander,
+                        // double stripe, checker. Params:
+                        // part_finish(name, "trim_meander" [, color
+                        // [, repeats]]) — color palette/hex,
+                        // repeats 1..=64 around u. Combines with
+                        // the drape/cloth finish applied before it
+                        // (trim only sets the band fields).
+                        "trim_meander" | "trim_stripe" | "trim_checker" => {
+                            m.trim = match finish.as_str() {
+                                "trim_meander" => TRIM_MEANDER,
+                                "trim_stripe" => TRIM_STRIPE,
+                                _ => TRIM_CHECKER,
+                            };
+                            if let Some(v) = args.get(2) {
+                                m.trim_color = parse_color(&v.as_str()?)?;
+                            }
+                            if let Some(v) = args.get(3) {
+                                let repeats = v.as_f32()?;
+                                if !(1.0..=64.0).contains(&repeats) {
+                                    return Err(ScriptError(format!(
+                                        "part_finish trim repeats {repeats} outside 1..=64")));
+                                }
+                                m.trim_repeats = repeats;
+                            }
                         }
                         other => return Err(ScriptError(format!("unknown finish '{other}'"))),
                     }
@@ -3242,6 +3392,51 @@ mod tests {
                 let h = studio.character(\"Melon\")\n\
                 h.part(\"Melon\", \"Body\", \"sphere\", 1.05, \"#3E9B4F\", 0, 1.8, 0)\n{bad_carve}");
             assert!(run_killer_script(&bad).is_err(), "{bad_carve}");
+        }
+    }
+
+    #[test]
+    fn cloth_curls_api_parses_and_validates() {
+        let script = "let studio = ClickNMixStudio()\n\
+            let h = studio.character(\"Phil\")\n\
+            h.part(\"Phil\", \"Toga\", \"drape\", 1.15, \"#4E72A8\", 0.4, 1.8, 0.6)\n\
+            h.part_finish(\"Toga\", \"drape\", 5)\n\
+            h.part_finish(\"Toga\", \"trim_meander\", \"#EAD9AE\", 5)\n\
+            h.part(\"Phil\", \"Cuff\", \"box\", 0.6, \"#E9D8B4\", 0, 1.0, 0.6)\n\
+            h.part_finish(\"Cuff\", \"trim_checker\", \"#4E72A8\", 8)\n\
+            h.curls(\"Phil\", \"Beard\", \"#B4BAC2\", 11, 0.11, 0, 2.9, 0.1, 0.44, 0.1, 2.2)\n\
+            h.part(\"Phil\", \"Curl\", \"curl\", 0.3, \"#B4BAC2\", 0, 3.4, 0)\n\
+            h.part_finish(\"Curl\", \"curls\")\n\
+            h.clip(\"idle\", 1.0)\n\
+            studio.play(h, \"idle\", 1.0)";
+        let plan = run_killer_script(script).unwrap();
+        let phil = &plan.character("Phil").unwrap().node;
+        let toga = phil.find("Toga").unwrap();
+        let m = toga.material.unwrap();
+        assert_eq!(m.trim, TRIM_MEANDER);
+        assert!((m.trim_repeats - 5.0).abs() < 1e-6);
+        assert!((m.fold_freq - 5.0).abs() < 1e-6);
+        assert!(m.sheen > 0.4 && m.fold_shade > 0.5);
+        assert!(toga.mesh.as_ref().unwrap().indices.len() > 400);
+        assert_eq!(phil.find("Cuff").unwrap().material.unwrap().trim,
+                   TRIM_CHECKER);
+        let beard = phil.find("Beard").unwrap();
+        assert!(beard.mesh.as_ref().unwrap().indices.len() > 5000,
+            "11 curls merged into one part");
+        assert!(beard.material.unwrap().sheen > 0.2);
+        for bad in [
+            "h.part_finish(\"Toga\", \"drape\", 99)",
+            "h.part_finish(\"Toga\", \"trim_meander\", \"#EAD9AE\", 0)",
+            "h.part_finish(\"Toga\", \"trim_meander\", \"nope_color\", 5)",
+            "h.curls(\"Phil\", \"B\", \"#B4BAC2\", 0, 0.11, 0, 2.9, 0.1, 0.44, 0.1, 2.2)",
+            "h.curls(\"Phil\", \"B\", \"#B4BAC2\", 11, -0.1, 0, 2.9, 0.1, 0.44, 0.1, 2.2)",
+            "h.curls(\"Phil\", \"B\", \"#B4BAC2\", 11, 0.11, 0, 2.9, 0.1, 0.44, 0.1, 9.0)",
+            "h.curls(\"Nope\", \"B\", \"#B4BAC2\", 11, 0.11, 0, 2.9, 0.1, 0.44, 0.1, 2.2)",
+        ] {
+            let bad_script = format!("let studio = ClickNMixStudio()\n\
+                let h = studio.character(\"Phil\")\n\
+                h.part(\"Phil\", \"Toga\", \"drape\", 1.15, \"#4E72A8\", 0.4, 1.8, 0.6)\n{bad}");
+            assert!(run_killer_script(&bad_script).is_err(), "{bad}");
         }
     }
 }

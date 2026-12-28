@@ -69,6 +69,8 @@ impl Material {
             ("transmission", self.transmission),
             ("iridescence", self.iridescence),
             ("wear", self.wear),
+            ("sheen", self.sheen),
+            ("fold_shade", self.fold_shade),
         ];
         for (name, v) in unit {
             if !v.is_finite() || !(0.0..=1.0).contains(&v) {

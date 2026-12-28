@@ -19,7 +19,8 @@ use killer_core::scene::{CarveShape, Color, Material, Node, Scene,
     PATTERN_APPLE_SPECKLE, PATTERN_BANANA_RIDGES, PATTERN_DRAGON_SCALES,
     PATTERN_GRAPE_BLOOM, PATTERN_IRIS_RAYS, PATTERN_MELON_STRIPES,
     PATTERN_ORANGE_PORES, PATTERN_ROOF_TILES, PATTERN_STONE_BLOCKS,
-    PATTERN_STRAWBERRY_SEEDS};
+    PATTERN_STRAWBERRY_SEEDS, TRIM_CHECKER, TRIM_MEANDER,
+    TRIM_NONE, TRIM_STRIPE};
 
 #[derive(Clone, Debug)]
 pub struct Frame {
@@ -620,6 +621,13 @@ impl SoftwareRenderer {
         // occluded shading), then rasterize in parallel row bands.
         let mut projected: Vec<(Tri, [(f32, f32, f32); 3])> = Vec::new();
         for tri in &tris {
+            // Skip non-finite geometry: a NaN vertex passes every
+            // barycentric comparison and rasterizes as black
+            // squares (curl taper powf bug, step 5).
+            if tri.pts.iter().any(|p| !(p.x.is_finite()
+                && p.y.is_finite() && p.z.is_finite())) {
+                continue;
+            }
             // Backface culling: closed primitives are outward-wound;
             // the open disc faces up. Halves raster work.
             let face_n = (tri.pts[1] - tri.pts[0]).cross(tri.pts[2] - tri.pts[0]);
@@ -1097,6 +1105,69 @@ fn weathering(uv: [f32; 2], seed: f32, wear: f32) -> (f32, f32, f32) {
         - wear * 0.10 * (1.0 - smoothstep(0.0, 0.16, edge_dist));
     let rough_add = wear * 0.16 * grime - metal * 0.14;
     (metal.clamp(0.0, 1.0), shade.clamp(0.25, 1.25), rough_add)
+}
+
+/// Woven trim band sample (roadmap step 5 cloth): returns the
+/// trim-color mask 0..1 at this UV. Bands sit in the v-edges
+/// (v near 0 = top edge, v near 1 = hem) with a solid border
+/// line, then the pattern (Greek-key meander / double stripe /
+/// checker) repeating `repeats` times around u. Crisp edges
+/// (narrow smoothstep) so the meander reads woven, not blurred.
+/// On sphere/capsule UVs v is pole-to-pole, so trim lands as
+/// top/bottom bands; on drape/box/cylinder it is the hem.
+fn trim_sample(trim: u8, uv: [f32; 2], repeats: f32) -> f32 {
+    if trim == TRIM_NONE { return 0.0; }
+    let v = uv[1].clamp(0.0, 1.0);
+    // Distance into the nearest v-edge band (band height 0.16).
+    let band = v.min(1.0 - v);
+    if band > 0.16 { return 0.0; }
+    let t = band / 0.16; // 0 at edge, 1 at band inner limit
+    // Solid border lines at the very edge and band inner limit.
+    let border = (1.0 - smoothstep(0.05, 0.09, t))
+        .max(smoothstep(0.90, 0.94, t));
+    let u = uv[0] * repeats.max(1.0);
+    let fu = u - u.floor();
+    // Pattern field inside the band (t 0.12..0.88 remapped).
+    let pt = ((t - 0.12) / 0.76).clamp(0.0, 1.0);
+    let inside = smoothstep(0.08, 0.14, t)
+        * (1.0 - smoothstep(0.86, 0.92, t));
+    let pat = match trim {
+        TRIM_MEANDER => {
+            // Greek key: squared spiral stroke in each cell.
+            // Cell coords x 0..1 (along band), y 0..1 (across).
+            // Stroke = union of axis-aligned bars forming the
+            // classic meander hook, continuous across cells.
+            let (x, y) = (fu, pt);
+            let bar = |d: f32| 1.0 - smoothstep(0.055, 0.085, d);
+            let seg = |x0: f32, x1: f32, y0: f32, y1: f32| -> f32 {
+                let dx = (x0 - x).max(x - x1).max(0.0);
+                let dy = (y0 - y).max(y - y1).max(0.0);
+                bar((dx * dx + dy * dy).sqrt())
+            };
+            // Outer hook: bottom run, right rise, top run back,
+            // inner drop, inner run — one meander unit.
+            seg(0.02, 0.98, 0.10, 0.10)          // bottom bar
+                .max(seg(0.90, 0.90, 0.10, 0.90)) // right rise
+                .max(seg(0.22, 0.90, 0.90, 0.90)) // top bar
+                .max(seg(0.22, 0.22, 0.34, 0.90)) // inner drop
+                .max(seg(0.22, 0.66, 0.34, 0.34)) // inner run
+                .max(seg(0.66, 0.66, 0.34, 0.62)) // inner rise
+                .max(seg(0.44, 0.66, 0.62, 0.62)) // spiral end
+        }
+        TRIM_STRIPE => {
+            // Double woven stripe across the band.
+            let s1 = 1.0 - smoothstep(0.10, 0.16, (pt - 0.32).abs());
+            let s2 = 1.0 - smoothstep(0.05, 0.09, (pt - 0.68).abs());
+            s1.max(s2)
+        }
+        TRIM_CHECKER => {
+            let cx = (u * 2.0).floor() as i32;
+            let cy = (pt * 2.0).floor() as i32;
+            if (cx + cy) % 2 == 0 { 1.0 } else { 0.0 }
+        }
+        _ => 0.0,
+    };
+    border.max(pat * inside).clamp(0.0, 1.0)
 }
 
 /// Gradient environment probe sample (linear color).
@@ -1674,6 +1745,29 @@ fn rasterize(
                     base_color.b * (1.0 - k) + ilin.b * k);
                 metallic *= 1.0 - k;
             }
+            // Roadmap step 5 cloth: woven trim band (Greek-key /
+            // stripe / checker) in the UV v-edges, two-tone in
+            // trim_color; fold-valley AO keyed to the drape fold
+            // wave phase (geometry normals carry the fold shape,
+            // this darkens valleys like cloth self-shadowing).
+            if mat.trim != TRIM_NONE {
+                let mask = trim_sample(mat.trim, uv, mat.trim_repeats);
+                if mask > 0.001 {
+                    let tc = srgb_to_linear(mat.trim_color);
+                    base_color = Color::rgb(
+                        base_color.r * (1.0 - mask) + tc.r * mask,
+                        base_color.g * (1.0 - mask) + tc.g * mask,
+                        base_color.b * (1.0 - mask) + tc.b * mask);
+                }
+            }
+            if mat.fold_shade > 0.01 {
+                let phase = uv[0] * mat.fold_freq.max(1.0)
+                    * std::f32::consts::TAU;
+                let valley = 0.5 - 0.5 * phase.sin();
+                let ao = 1.0 - mat.fold_shade * 0.30 * valley * valley
+                    * (0.35 + 0.65 * uv[1].clamp(0.0, 1.0));
+                base_color = base_color.scaled(ao);
+            }
             // Normal-map approximation: UV-space noise gradient
             // projected onto the surface tangent frame.
             let e = 0.012;
@@ -1898,6 +1992,16 @@ fn rasterize(
             lit.r += rim * (0.95 * (1.0 - rk) + rim_tint.r * rk);
             lit.g += rim * (0.98 * (1.0 - rk) + rim_tint.g * rk);
             lit.b += rim * (1.05 * (1.0 - rk) + rim_tint.b * rk);
+            // Roadmap step 5 fabric/hair sheen: fresnel rim in
+            // the material's own color (woven cloth / curl edges
+            // catch light), stronger and warmer than the generic
+            // rim above. Zero for pre-step-5 materials.
+            if mat.sheen > 0.01 {
+                let sheen = fresnel * mat.sheen * 0.35;
+                lit.r += base_color.r * sheen + sheen * 0.10;
+                lit.g += base_color.g * sheen + sheen * 0.10;
+                lit.b += base_color.b * sheen + sheen * 0.11;
+            }
             // Emissive intensity separated from surface brightness
             // (0.55x): magic glows without washing out the surface.
             // VQ3.5 VFX depth integration: emissive fades gently
@@ -2645,5 +2749,56 @@ mod tests {
         }
         assert!(changed > 400, "changed {changed}");
         assert!(red_in > 40 && blue_in > 40, "red {red_in} blue {blue_in}");
+    }
+
+    #[test]
+    fn trim_meander_band_and_cloth_render() {
+        // Meander mask: border lines solid, pattern strokes in
+        // band, empty in panel middle, repeats around u.
+        assert!(trim_sample(TRIM_MEANDER, [0.5, 0.005], 7.0) > 0.9);
+        assert_eq!(trim_sample(TRIM_MEANDER, [0.5, 0.5], 7.0), 0.0);
+        assert_eq!(trim_sample(TRIM_NONE, [0.5, 0.0], 7.0), 0.0);
+        let mut on = 0;
+        for i in 0..200 {
+            let uv = [i as f32 / 200.0, 0.08];
+            if trim_sample(TRIM_MEANDER, uv, 7.0) > 0.5 { on += 1; }
+        }
+        assert!(on > 30 && on < 170, "meander coverage {on}");
+        // Stripe + checker differ from meander and each other.
+        assert!(trim_sample(TRIM_STRIPE, [0.5, 0.16 * 0.44], 6.0) > 0.5);
+        assert_ne!(trim_sample(TRIM_CHECKER, [0.01, 0.04], 8.0),
+                   trim_sample(TRIM_CHECKER, [0.10, 0.04], 8.0));
+        // Render proof: drape panel with meander trim shows
+        // blue trim pixels on cream cloth, no pure-black NaN px.
+        let mut scene = Scene::studio_display_exact(
+            C::rgb(1.0, 1.0, 1.0), C::rgb(0.94, 0.95, 0.97),
+            C::rgb(0.97, 0.97, 0.98));
+        let mut cloth = killer_core::scene::Material::preset(
+            "drape", C::rgb(0.91, 0.85, 0.71));
+        cloth.trim = TRIM_MEANDER;
+        cloth.trim_color = C::rgb(0.15, 0.30, 0.75);
+        cloth.trim_repeats = 7.0;
+        scene.root.children.push(killer_core::scene::Node::new("Toga")
+            .with_mesh(killer_core::scene::Mesh::drape(2.2, 2.6, 6.0, 0.055),
+                       cloth)
+            .at(killer_core::math::Vec3::new(0.0, 1.8, 0.0)));
+        let mut hair = killer_core::scene::Material::preset(
+            "curls", C::rgb(0.70, 0.72, 0.76));
+        hair.trim = TRIM_NONE;
+        scene.root.children.push(killer_core::scene::Node::new("Curl")
+            .with_mesh(killer_core::scene::Mesh::curl(0.45, 2.0), hair)
+            .at(killer_core::math::Vec3::new(0.0, 3.6, 0.0)));
+        scene.camera.target = killer_core::math::Vec3::new(0.0, 2.0, 0.0);
+        scene.camera.orbit(0.0, 7.0, 0.35);
+        let mut r = SoftwareRenderer::with_quality(1);
+        let frame = r.render(&scene, 320, 320);
+        let (mut blue_trim, mut black) = (0, 0);
+        for y in 20..300 { for x in 20..300 {
+            let p = frame.pixel(x, y);
+            if p[2] > 90 && p[2] > p[0] + 40 { blue_trim += 1; }
+            if p == [0, 0, 0] { black += 1; }
+        } }
+        assert!(blue_trim > 120, "blue trim px {blue_trim}");
+        assert_eq!(black, 0, "pure-black NaN px");
     }
 }

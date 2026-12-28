@@ -1,0 +1,49 @@
+// Killer cloth + hair/beard demo (roadmap step 5): folded drape
+// panels with woven Greek-key / stripe / checker trim bands, and
+// spiral curl rows (beard fringe + hair cap) from hero.curls.
+// Authored folds, not cloth simulation.
+// Run: cargo run --release -- examples/cloth_demo.killer --posters-only
+let studio = ClickNMixStudio()
+studio.title("Cloth Demo")
+studio.environment("#FFFFFF")
+studio.background("#FFFFFF")
+
+let hero = studio.character("ClothDemo")
+// Blue toga drape: folded panel, cream Greek-key hem trim.
+hero.part("ClothDemo", "Toga", "drape", 1.5, "#4E72A8", -1.55, 2.15, 0.0)
+hero.part_scale("Toga", 1.0, 1.15, 1.0)
+hero.part_finish("Toga", "drape", 6)
+hero.part_finish("Toga", "trim_meander", "#EAD9AE", 7)
+// Cream tunic drape: more folds, blue meander trim.
+hero.part("ClothDemo", "Tunic", "drape", 1.5, "#E9D8B4", 0.0, 2.15, 0.0)
+hero.part_scale("Tunic", 1.0, 1.15, 1.0)
+hero.part_finish("Tunic", "drape", 6)
+hero.part_finish("Tunic", "trim_meander", "#4E72A8", 7)
+// Red sash drape: stripe trim (cape/sash use).
+hero.part("ClothDemo", "Sash", "drape", 1.5, "#B03030", 1.55, 2.15, 0.0)
+hero.part_scale("Sash", 1.0, 1.15, 1.0)
+hero.part_finish("Sash", "drape", 6)
+hero.part_finish("Sash", "trim_stripe", "#F2C230", 6)
+// Head with spiral beard + hair curl rows (one part each).
+hero.part("ClothDemo", "Head", "sphere", 0.52, "#F0B48C", 0.0, 0.95, 0.0)
+hero.part_finish("Head", "satin")
+hero.curls("ClothDemo", "Beard", "#B4BAC2", 11, 0.11, 0.0, 0.62, 0.02, 0.44, 0.10, 2.2)
+hero.curls("ClothDemo", "BeardLow", "#A8AFB8", 11, 0.12, 0.0, 0.44, 0.02, 0.38, 0.08, 2.0)
+hero.curls("ClothDemo", "Hair", "#B4BAC2", 11, 0.12, 0.0, 1.42, -0.04, 0.50, 0.16, 2.6)
+hero.part("ClothDemo", "EyeL", "sphere", 0.06, "#17171C", -0.18, 1.05, 0.46)
+hero.part("ClothDemo", "EyeR", "sphere", 0.06, "#17171C", 0.18, 1.05, 0.46)
+// Single big curl clump close-up (shape "curl").
+hero.part("ClothDemo", "CurlBig", "curl", 0.55, "#B4BAC2", -1.55, 0.75, 0.0)
+hero.part_finish("CurlBig", "curls")
+// Checker trim box (cuff/hem band on a plain part).
+hero.part("ClothDemo", "Cuff", "box", 0.62, "#E9D8B4", 1.55, 0.75, 0.0)
+hero.part_scale("Cuff", 1.2, 0.8, 0.7)
+hero.part_finish("Cuff", "cloth")
+hero.part_finish("Cuff", "trim_checker", "#4E72A8", 8)
+
+hero.clip("idle", 1.0)
+studio.play(hero, "idle", 1.0)
+studio.camera("cinematic", 8.6)
+studio.focus_at(0, 1.7)
+studio.team_poster("cloth_demo.png", "#FFFFFF")
+studio.render_movie("output", 1)

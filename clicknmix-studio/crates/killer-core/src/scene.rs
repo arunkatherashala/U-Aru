@@ -40,6 +40,14 @@ pub const PATTERN_ROOF_TILES: u8 = 8;
 pub const PATTERN_IRIS_RAYS: u8 = 9;
 pub const PATTERN_MELON_STRIPES: u8 = 10;
 
+/// Procedural trim-band kinds (roadmap step 5 cloth): woven
+/// border patterns drawn in the v-edges of UV space (hem /
+/// cuff / drape edge bands), two-tone in `trim_color`.
+pub const TRIM_NONE: u8 = 0;
+pub const TRIM_MEANDER: u8 = 1; // Greek-key border
+pub const TRIM_STRIPE: u8 = 2;  // double woven stripe
+pub const TRIM_CHECKER: u8 = 3; // checker band
+
 #[derive(Clone, Copy, Debug)]
 pub struct Material {
     pub color: Color,
@@ -100,26 +108,45 @@ pub struct Material {
     /// procedural in face UV space (box / beveled-box parts),
     /// deterministic from `seed`.
     pub wear: f32,
+    // --- Roadmap step 5: cloth + hair/beard ---
+    /// Trim band kind (TRIM_* constants); 0 = none. Drawn by
+    /// the renderer in the v-edges of UV space so a drape/box/
+    /// cylinder part gets a woven hem border in `trim_color`,
+    /// repeating `trim_repeats` times around u.
+    pub trim: u8,
+    pub trim_color: Color,
+    pub trim_repeats: f32,
+    /// Fabric sheen 0..1: fresnel rim in the cloth's own color
+    /// (toga/tunic/sash edges catch light like woven cloth,
+    /// not plastic). 0 = off (all pre-step-5 materials).
+    pub sheen: f32,
+    /// Cloth fold shading 0..1: authored-fold AO — valleys of
+    /// the drape fold wave (u) darken, crests lighten. Pairs
+    /// with the `drape` shape geometry; 0 = off.
+    pub fold_shade: f32,
+    /// Drape fold frequency (folds across u) matching the
+    /// `drape` shape geometry, for fold-valley AO phase.
+    pub fold_freq: f32,
 }
 
 impl Material {
     pub fn matte(color: Color) -> Self {
-        Self { color, shininess: 0.18, clearcoat: 0.08, subsurface: 0.25, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.72, metallic: 0.0, specular: 0.28, normal_strength: 0.15, height: 0.10, ao: 0.35, variation: 0.10, noise_scale: 6.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.25, pore: 0.15, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0 }
+        Self { color, shininess: 0.18, clearcoat: 0.08, subsurface: 0.25, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.72, metallic: 0.0, specular: 0.28, normal_strength: 0.15, height: 0.10, ao: 0.35, variation: 0.10, noise_scale: 6.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.25, pore: 0.15, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0 }
     }
     pub fn shiny(color: Color) -> Self {
         // Visual Quality 2.0: was roughness 0.30 / clearcoat 0.9
         // (glossy plastic toy look, blown highlights).
-        Self { color, shininess: 0.6, clearcoat: 0.45, subsurface: 0.45, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.42, metallic: 0.0, specular: 0.42, normal_strength: 0.22, height: 0.14, ao: 0.30, variation: 0.16, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.35, pore: 0.20, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0 }
+        Self { color, shininess: 0.6, clearcoat: 0.45, subsurface: 0.45, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.42, metallic: 0.0, specular: 0.42, normal_strength: 0.22, height: 0.14, ao: 0.30, variation: 0.16, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.35, pore: 0.20, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0 }
     }
     pub fn glowing(color: Color, glow: Color) -> Self {
-        Self { color, shininess: 0.4, clearcoat: 0.35, subsurface: 0.3, emissive: glow, roughness: 0.45, metallic: 0.0, specular: 0.4, normal_strength: 0.1, height: 0.05, ao: 0.2, variation: 0.08, noise_scale: 5.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.15, pore: 0.08, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0 }
+        Self { color, shininess: 0.4, clearcoat: 0.35, subsurface: 0.3, emissive: glow, roughness: 0.45, metallic: 0.0, specular: 0.4, normal_strength: 0.1, height: 0.05, ao: 0.2, variation: 0.08, noise_scale: 5.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.15, pore: 0.08, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0 }
     }
     /// Killer 2.0 PBR constructor: base_color/roughness/metallic/
     /// specular/subsurface/clearcoat (Sai's material table).
     pub fn pbr(color: Color, roughness: f32, metallic: f32, specular: f32, subsurface: f32, clearcoat: f32) -> Self {
         Self { color, shininess: (1.0 - roughness).clamp(0.05, 1.0), clearcoat, subsurface,
                emissive: Color::rgb(0.0,0.0,0.0), roughness, metallic, specular,
-               normal_strength: 0.25, height: 0.15, ao: 0.35, variation: 0.15, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.4, pore: 0.25, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0 }
+               normal_strength: 0.25, height: 0.15, ao: 0.35, variation: 0.15, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.4, pore: 0.25, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0 }
     }
     /// Named physical presets (fruit skins differ per fruit).
     pub fn preset(name: &str, color: Color) -> Self {
@@ -159,6 +186,9 @@ impl Material {
             // Roadmap step 3 hard-surface armor presets.
             "armor" => Self::pbr(color, 0.46, 0.55, 0.55, 0.0, 0.25),
             "weathered" => Self::pbr(color, 0.52, 0.65, 0.55, 0.0, 0.25),
+            // Roadmap step 5 cloth + hair presets.
+            "drape" => Self::pbr(color, 0.86, 0.0, 0.14, 0.10, 0.0),
+            "curls" => Self::pbr(color, 0.78, 0.0, 0.18, 0.38, 0.0),
             _ => Self::shiny(color),
         };
         match name {
@@ -209,6 +239,17 @@ impl Material {
                 m.normal_strength=0.10; m.variation=0.05; m.detail=0.35; }
             "weathered" => { m.wear=0.85; m.shininess=0.55;
                 m.normal_strength=0.12; m.variation=0.06; m.detail=0.40; }
+            // Woven cloth: sheen rim + fold-valley AO, fine weave
+            // noise, no plastic glare. Trim stays off until the
+            // script asks (part_finish trim params).
+            "drape" => { m.sheen=0.55; m.fold_shade=0.8; m.fold_freq=6.0;
+                m.shininess=0.16; m.normal_strength=0.30;
+                m.noise_scale=18.0; m.variation=0.08; m.detail=0.30; }
+            // Hair/beard curls: strand-ish sheen, grey variation
+            // so clumps do not read as one grey blob.
+            "curls" => { m.sheen=0.35; m.shininess=0.22;
+                m.normal_strength=0.25; m.noise_scale=22.0;
+                m.variation=0.12; m.detail=0.25; }
             _ => {}
         }
         m
@@ -712,6 +753,169 @@ impl Mesh {
             mesh.indices.push([0, seg + 2, seg + 1]);
         }
         mesh
+    }
+
+    /// Cloth drape panel (roadmap step 5): a parametric folded
+    /// sheet — width x height in XY, fold waves displacing +Z,
+    /// with real hem thickness (front + back + edge strips) so
+    /// the silhouette reads as cloth, not a paper plane. Folds
+    /// deepen toward the free (bottom, v=1) edge and the bottom
+    /// hem scallops with the fold phase, like hanging fabric.
+    /// This is authored folds, not cloth simulation: the wave
+    /// is fixed in the geometry and follows the part transform.
+    /// UVs: u across (fold phase = u * folds), v top(0)->bottom(1)
+    /// so trim bands land on the hem. Normals are analytic from
+    /// the fold derivative, so crests/valleys shade smoothly.
+    pub fn drape(width: f32, height: f32, folds: f32, depth: f32) -> Mesh {
+        let folds = folds.clamp(1.0, 24.0);
+        let depth = depth.clamp(0.0, 0.6);
+        let cols = ((folds * 10.0) as u32).clamp(24, 160);
+        let rows = 14u32;
+        let thick = 0.035 * width.min(height).max(0.2);
+        // Fold surface point + analytic normal at (u, v).
+        let surf = |u: f32, v: f32| -> (Vec3, Vec3) {
+            let phase = u * folds * std::f32::consts::TAU;
+            // Folds grow toward the free edge; slight phase drift
+            // down the panel so folds lean instead of ruling lines.
+            let amp = depth * width * (0.35 + 0.65 * v);
+            let z = phase.sin() * amp
+                + (phase * 0.5 + v * 2.2).sin() * amp * 0.22;
+            let scallop = (phase.cos() * 0.5 + 0.5) * 0.020 * height
+                * v * v;
+            let x = (u - 0.5) * width;
+            let y = (0.5 - v) * height + scallop;
+            // dz/dx for the normal (dominant fold term).
+            let dzdx = phase.cos() * folds * std::f32::consts::TAU
+                * amp / width.max(1e-6);
+            let n = Vec3::new(-dzdx, 0.12 * v, 1.0).normalize();
+            (Vec3::new(x, y, z), n)
+        };
+        let mut mesh = Mesh::default();
+        // Front (+Z) and back (-Z, offset along -normal) grids.
+        let mut grids: Vec<Vec<u32>> = Vec::new();
+        for side in 0..2 {
+            let mut grid = Vec::new();
+            for r in 0..=rows {
+                let v = r as f32 / rows as f32;
+                for c in 0..=cols {
+                    let u = c as f32 / cols as f32;
+                    let (p, n) = surf(u, v);
+                    let (p, n) = if side == 0 { (p, n) }
+                        else { (p - n * thick, n * -1.0) };
+                    grid.push(mesh.push(p, n, [u, v]));
+                }
+            }
+            grids.push(grid);
+        }
+        let at = |grid: &Vec<u32>, r: u32, c: u32|
+            grid[(r * (cols + 1) + c) as usize];
+        for side in 0..2 {
+            let g = &grids[side];
+            for r in 0..rows { for c in 0..cols {
+                let (a, b) = (at(g, r, c), at(g, r, c + 1));
+                let (d, e) = (at(g, r + 1, c), at(g, r + 1, c + 1));
+                if side == 0 {
+                    mesh.indices.push([a, d, b]);
+                    mesh.indices.push([b, d, e]);
+                } else {
+                    mesh.indices.push([a, b, d]);
+                    mesh.indices.push([b, e, d]);
+                }
+            } }
+        }
+        // Hem edge strips joining front/back around the border.
+        let (f, b) = (&grids[0], &grids[1]);
+        let strip = |mesh: &mut Mesh, fa: u32, fb: u32,
+                         ba: u32, bb: u32| {
+            mesh.indices.push([fa, fb, ba]);
+            mesh.indices.push([fb, bb, ba]);
+        };
+        for c in 0..cols {
+            strip(&mut mesh, at(f, 0, c), at(f, 0, c + 1),
+                  at(b, 0, c), at(b, 0, c + 1));
+            strip(&mut mesh, at(f, rows, c + 1), at(f, rows, c),
+                  at(b, rows, c + 1), at(b, rows, c));
+        }
+        for r in 0..rows {
+            strip(&mut mesh, at(f, r + 1, 0), at(f, r, 0),
+                  at(b, r + 1, 0), at(b, r, 0));
+            strip(&mut mesh, at(f, r, cols), at(f, r + 1, cols),
+                  at(b, r, cols), at(b, r + 1, cols));
+        }
+        mesh
+    }
+
+    /// Spiral curl clump (roadmap step 5 hair/beard): a tube
+    /// wound along a helix around +Y (like a sculpted Greek
+    /// beard curl), tapering at both ends, with a small core
+    /// sphere so the clump reads solid from every angle. UV u
+    /// runs along the strand so strand shading can stripe it.
+    /// `radius` = clump radius, `turns` = helix windings.
+    pub fn curl(radius: f32, turns: f32) -> Mesh {
+        let turns = turns.clamp(0.5, 4.0);
+        let steps = 40u32;
+        let sides = 10u32;
+        let coil_r = radius * 0.66;
+        let tube = radius * 0.34;
+        let mut mesh = Mesh::default();
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let ang = t * turns * std::f32::consts::TAU;
+            // Helix descends as it winds; ends tuck toward axis.
+            // max(0): sin(pi) is slightly negative in f32 and
+            // powf(negative) is NaN — that NaN vertex rasterized
+            // as black squares under every curl.
+            let taper = (t * std::f32::consts::PI).sin().max(0.0).powf(0.35);
+            let center = Vec3::new(
+                ang.cos() * coil_r * (0.35 + 0.65 * taper),
+                (0.5 - t) * radius * 1.3,
+                ang.sin() * coil_r * (0.35 + 0.65 * taper));
+            let radial = Vec3::new(ang.cos(), 0.0, ang.sin());
+            // Ends taper nearly shut (open rings read as
+            // black holes; a cap fan winds wrong on the
+            // tilted ring plane).
+            let tr = tube * (0.06 + 0.94 * taper);
+            for j in 0..=sides {
+                let b = if j == sides { 0.0 }
+                    else { j as f32 / sides as f32 * std::f32::consts::TAU };
+                let n = (radial * b.cos() + Vec3::Y * b.sin()).normalize();
+                mesh.push(center + n * tr, n,
+                          [t, j as f32 / sides as f32]);
+            }
+        }
+        let stride = sides + 1;
+        for i in 0..steps { for j in 0..sides {
+            let a = i * stride + j;
+            let (a1, b, b1) = (a + 1, a + stride, a + stride + 1);
+            // Helix descends as it winds: opposite orientation
+            // to torus, so winding flips to stay outward.
+            mesh.indices.push([a, a1, b]);
+            mesh.indices.push([b, a1, b1]);
+        } }
+        // Core blob filling the coil interior.
+        let core = Mesh::sphere(radius * 0.45, 14, 10);
+        mesh.merge(&core, Vec3::ZERO, Vec3::new(1.0, 1.25, 1.0));
+        mesh
+    }
+
+    /// Append another mesh transformed by offset + per-axis
+    /// scale (curl cores, curl-row instancing in one part).
+    pub fn merge(&mut self, other: &Mesh, offset: Vec3, scale: Vec3) {
+        let base = self.positions.len() as u32;
+        for i in 0..other.positions.len() {
+            let p = other.positions[i];
+            let n = other.normals[i];
+            self.push(offset + Vec3::new(p.x * scale.x, p.y * scale.y,
+                                         p.z * scale.z),
+                      Vec3::new(n.x / scale.x.max(1e-6),
+                                n.y / scale.y.max(1e-6),
+                                n.z / scale.z.max(1e-6)).normalize(),
+                      other.uv(i));
+        }
+        for tri in &other.indices {
+            self.indices.push([tri[0] + base, tri[1] + base,
+                               tri[2] + base]);
+        }
     }
 }
 
@@ -1848,6 +2052,48 @@ mod tests {
         let node = Node::new("Body").with_carve(mouth);
         assert_eq!(node.carves.len(), 1);
         assert!(Node::new("Plain").carves.is_empty());
+    }
+
+#[test]
+    fn drape_and_curl_geometry() {
+        // Drape: folded panel with hem thickness, finite verts,
+        // fold wave displaces Z both ways, UV v spans hem to hem.
+        let drape = Mesh::drape(1.5, 1.9, 6.0, 0.055);
+        assert!(drape.indices.len() > 400);
+        assert_eq!(drape.positions.len(), drape.uvs.len());
+        assert!(drape.positions.iter().all(|p|
+            p.x.is_finite() && p.y.is_finite() && p.z.is_finite()));
+        let (lo, hi) = drape.bounds();
+        // Back grid offsets along -normal (hem thickness), so
+        // bounds exceed width slightly at steep folds.
+        assert!((hi.x - lo.x - 1.5).abs() < 0.10);
+        assert!(hi.z - lo.z > 0.08, "fold depth {}", hi.z - lo.z);
+        assert!(drape.uvs.iter().any(|uv| uv[1] < 0.01));
+        assert!(drape.uvs.iter().any(|uv| uv[1] > 0.99));
+        // Front normals mostly face +Z.
+        let front = drape.normals.iter().filter(|n| n.z > 0.3).count();
+        assert!(front > drape.normals.len() / 3);
+        // Curl: spiral tube + core, all finite (taper powf NaN
+        // regression: sin(pi) < 0 in f32), bounds ~ diameter.
+        let curl = Mesh::curl(0.13, 2.0);
+        assert!(curl.indices.len() > 500);
+        assert!(curl.positions.iter().all(|p|
+            p.x.is_finite() && p.y.is_finite() && p.z.is_finite()),
+            "curl vertex NaN");
+        assert!(curl.normals.iter().all(|n|
+            n.x.is_finite() && n.y.is_finite() && n.z.is_finite()));
+        let (lo, hi) = curl.bounds();
+        assert!(hi.x - lo.x > 0.18 && hi.x - lo.x < 0.34);
+        assert!(hi.y - lo.y > 0.15);
+        // Presets carry cloth/hair shading, defaults stay off.
+        let d = Material::preset("drape", Color::rgb(0.3, 0.4, 0.7));
+        assert!(d.sheen > 0.4 && d.fold_shade > 0.5 && d.trim == TRIM_NONE);
+        let c = Material::preset("curls", Color::rgb(0.7, 0.7, 0.75));
+        assert!(c.sheen > 0.2 && c.subsurface > 0.3);
+        let plain = Material::shiny(Color::rgb(1.0, 0.0, 0.0));
+        assert_eq!(plain.trim, TRIM_NONE);
+        assert_eq!(plain.sheen, 0.0);
+        assert_eq!(plain.fold_shade, 0.0);
     }
 
     #[test]
