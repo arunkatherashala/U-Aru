@@ -11,6 +11,9 @@ pub mod hair;
 pub mod modeling;
 pub mod sculpting;
 pub mod viewport;
+pub mod texture;
+pub mod gi;
+pub mod fluids;
 pub mod physics;
 pub mod character;
 pub mod facial;
@@ -43,3 +46,7 @@ pub use validate::{validate_mesh, validate_scene, MeshReport};
 pub use scene::{Camera, Color, Light, Material, Mesh, Node, Scene, Transform};
 pub use camera::{handheld_offset, lens_fov_degrees, shake_offset, CameraKey, CameraPath, LENS_PRESETS};
 pub use physics::{debris_at, debris_node, spawn_debris, Cloth, Constraint, RigidBody, Shape, World, FIXED_DT};
+
+pub use texture::{bake_vertex_colors, uv_coverage, uv_planar, uv_spherical, Texture};
+pub use gi::{apply_fog, gi_lambert, hdr_sky, volumetric_scatter, volumetric_transmittance, IrradianceProbe};
+pub use fluids::{ocean_height, ocean_normal, SphFluid, SphParticle};
