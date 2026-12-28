@@ -45,6 +45,7 @@ pub mod rig;
 pub mod scene;
 pub mod quality;
 pub mod sdf;
+pub mod sculpt_mesh;
 pub mod validate;
 
 pub use animation::{capture_rest, clip_library, find_clip, foot_slide_metric, world_position, AnimState, Clip, StateMachine};
@@ -68,6 +69,7 @@ pub use rig::{ik_pose, limb_fk, two_bone_ik, Bone, Rig, SkinBinding};
 pub use validate::{validate_mesh, validate_scene, MeshReport};
 pub use scene::{Camera, Color, Light, Material, Mesh, Node, QualityProfile, Scene, Transform};
 pub use quality::{cinematic_rig, validate_all_presets, validate_all_profiles, validate_rig, QualitySpec, RigLight};
+pub use sculpt_mesh::{extract_sculpt_mesh, painted_color, painted_fbm, watermelon_sculpt_mesh, SculptMesh, SculptMeshStats};
 pub use sdf::{fruit_heroes_sdf_scene, watermelon_solo_sdf_scene, smooth_min, SdfHit, SdfMaterial, SdfOp,
               SdfPattern, SdfPrimitive, SdfScene, SdfShape};
 pub use camera::{handheld_offset, lens_fov_degrees, shake_offset, CameraKey, CameraPath, LENS_PRESETS};

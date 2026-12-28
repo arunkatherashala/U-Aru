@@ -474,6 +474,43 @@ fn sdf_pbr(args: &[String]) -> ExitCode {
     if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
+
+/// K Studios sculpt-mesh authoring: extract a painted triangle mesh
+/// from the SDF sculpt (surface nets + painted vertex colors) and
+/// export OBJ. Usage: --sculpt-mesh [resolution]
+fn sculpt_mesh(args: &[String]) -> ExitCode {
+    let res: usize = args.first().and_then(|v| v.parse().ok()).unwrap_or(72);
+    let _ = std::fs::create_dir_all("output");
+    let t0 = std::time::Instant::now();
+    let mesh = killer_core::watermelon_sculpt_mesh(res.clamp(16, 160));
+    let ms = t0.elapsed().as_millis();
+    match mesh.validate() {
+        Ok(st) => {
+            let obj = mesh.to_obj("watermelon_hero");
+            if std::fs::write("output/watermelon_sculpt.obj", &obj).is_err() {
+                eprintln!("Cannot write output/watermelon_sculpt.obj");
+                return ExitCode::FAILURE;
+            }
+            let md = format!("# K Studios Sculpt Mesh (painted)\n\n\
+                Surface-nets extraction from the smooth-union SDF sculpt \
+                with field-gradient smooth normals and painted vertex \
+                colors (broad mottling + grain + form gradient).\n\n\
+                Resolution {}, {} vertices, {} triangles, {} degenerate, \
+                color variance {:.4}, bounds y {:.2}..{:.2}, {} ms.\n\n\
+                Gate: **PASS**\n\nHonest limits: vertex-color paint \
+                (no UV texture map yet), extraction resolution bounds \
+                fine facial detail; mesh is not yet rigged/skinned.\n",
+                res, st.vertices, st.triangles, st.degenerate,
+                st.color_variance, st.bounds_min.y, st.bounds_max.y, ms);
+            let _ = std::fs::write("output/sculpt_mesh_report.md", &md);
+            println!("{md}");
+            println!("Mesh: output/watermelon_sculpt.obj");
+            ExitCode::SUCCESS
+        }
+        Err(e) => { eprintln!("Sculpt mesh invalid: {e}"); ExitCode::FAILURE }
+    }
+}
+
 /// K Studios VQ3.9 motion validation: 12-frame animated sequence
 /// (camera dolly/orbit + character bob/yaw + VFX particle drift +
 /// rain fall) on the fixed Benchmark02 CINEMATIC scene. Still
@@ -1160,6 +1197,7 @@ fn main() -> ExitCode {
             "--native-quality" => return native_quality(),
             "--quality4" => return quality4(),
             "--sdf-pbr" => return sdf_pbr(&args[i + 1..]),
+            "--sculpt-mesh" => return sculpt_mesh(&args[i + 1..]),
             "--mansion-motion" => {
                 let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))
                     .cloned().unwrap_or_else(|| "output/mansion_motion".into());

@@ -99,10 +99,40 @@ fn value_noise(p: Vec3) -> f32 {
         u.z)
 }
 
+/// Two-octave fbm for hand-painted variation.
+fn painted_fbm(p: Vec3) -> f32 {
+    value_noise(p) * 0.65 + value_noise(p * 2.7 + v(13.1, 7.7, 3.3)) * 0.35
+}
+
+/// Painted-texture layer applied over every hero surface: broad
+/// tonal patches, fine grain, warm/cool paint shift and roughness
+/// variation — the diffuse is never one flat plastic color.
+fn painted_detail(albedo: Vec3, roughness: f32, p: Vec3) -> (Vec3, f32) {
+    let broad = painted_fbm(p * 2.2);
+    let grain = value_noise(p * 34.0);
+    let tint = (0.93 + broad * 0.14) * (0.97 + grain * 0.06);
+    let warm = (broad - 0.5) * 0.08;
+    (v(albedo.x * tint * (1.0 + warm), albedo.y * tint,
+       albedo.z * tint * (1.0 - warm)),
+     (roughness + (broad - 0.5) * 0.10 + (grain - 0.5) * 0.06).clamp(0.05, 0.95))
+}
+
+/// Bump-perturbed normal from the painted detail height, so fruit
+/// skin catches light with micro-relief instead of a smooth shell.
+fn bump_normal(n: Vec3, p: Vec3, strength: f32) -> Vec3 {
+    let e = 0.035;
+    let h = |q: Vec3| painted_fbm(q * 6.0) + value_noise(q * 22.0) * 0.22;
+    let grad = v(h(p + v(e, 0.0, 0.0)) - h(p - v(e, 0.0, 0.0)),
+                 h(p + v(0.0, e, 0.0)) - h(p - v(0.0, e, 0.0)),
+                 h(p + v(0.0, 0.0, e)) - h(p - v(0.0, 0.0, e)));
+    let tangent_grad = grad - n * grad.dot(n);
+    (n - tangent_grad * strength).normalize()
+}
+
 /// Returns (albedo, roughness) after pattern detail.
 fn pattern_shade(m: &SdfMaterial, p: Vec3) -> (Vec3, f32) {
     let q = (p - m.pattern_origin) * m.pattern_scale;
-    match m.pattern {
+    let (albedo, roughness) = match m.pattern {
         SdfPattern::None => (m.albedo, m.roughness),
         SdfPattern::MelonRind => {
             // Bold wavy dark rind bands around the melon.
@@ -120,12 +150,14 @@ fn pattern_shade(m: &SdfMaterial, p: Vec3) -> (Vec3, f32) {
             let u = q.x * 11.0 + (q.y * 7.0).floor() * 0.5;
             let w = q.y * 9.0;
             let cell = v(u - u.floor() - 0.5, w - w.floor() - 0.5, 0.0);
-            let seed = smoothstep(0.20, 0.08, cell.length());
-            let blush = 0.90 + value_noise(p * 14.0) * 0.18
+            let d = cell.length();
+            let seed = smoothstep(0.16, 0.06, d);
+            let pit = smoothstep(0.30, 0.17, d) * (1.0 - seed);
+            let blush = 0.88 + value_noise(p * 14.0) * 0.18
                 + smoothstep(-0.9, 0.8, q.y) * 0.14;
-            let base = m.albedo * blush;
-            (base.lerp(lc(0.99, 0.86, 0.52), seed * 0.30),
-             m.roughness + seed * 0.18)
+            let base = m.albedo * blush * (1.0 - pit * 0.35);
+            (base.lerp(lc(0.99, 0.84, 0.46), seed * 0.55),
+             m.roughness + seed * 0.20)
         }
         SdfPattern::BananaRidges => {
             let ang = q.x.atan2(q.z);
@@ -160,6 +192,10 @@ fn pattern_shade(m: &SdfMaterial, p: Vec3) -> (Vec3, f32) {
             let lift = 0.82 + smoothstep(-0.2, 3.6, p.y) * 0.30;
             (m.albedo * glow * lift, m.roughness)
         }
+    };
+    match m.pattern {
+        SdfPattern::StudioFloor | SdfPattern::StudioWall => (albedo, roughness),
+        _ => painted_detail(albedo, roughness, p),
     }
 }
 
@@ -238,6 +274,14 @@ fn shade(scene: &SdfScene, p: Vec3, n: Vec3, view: Vec3,
          material: &SdfMaterial, settings: &SdfRenderSettings,
          depth: usize) -> Vec3 {
     let (albedo, roughness) = pattern_shade(material, p);
+    let n = match material.pattern {
+        SdfPattern::MelonRind | SdfPattern::StrawberrySeeds
+        | SdfPattern::BananaRidges | SdfPattern::GrapeBloom =>
+            bump_normal(n, p, 0.16),
+        SdfPattern::None if material.subsurface > 0.2 =>
+            bump_normal(n, p, 0.08),
+        _ => n,
+    };
     let lights = [
         Light { dir: v(0.50, 0.85, 0.70).normalize(),
                 color: v(3.9, 3.5, 3.0), shadow: true },     // warm key
@@ -360,7 +404,7 @@ pub fn render_sdf(scene: &SdfScene, width: u32, height: u32,
                         // grade, protecting already-bright channels.
                         let luma = lin.x * 0.2126 + lin.y * 0.7152
                             + lin.z * 0.0722;
-                        let vib = 1.18;
+                        let vib = 1.10;
                         lin = v(luma + (lin.x - luma) * vib,
                                 luma + (lin.y - luma) * vib,
                                 luma + (lin.z - luma) * vib);
