@@ -32,3 +32,18 @@ quality benchmark, not copied.
   no soft-body/muscle deformation, CPU renderer, no GPU in VM.
 Next: sculpted mesh proportions + pose-space correctives, painted
 textures, GPU renderer on Sai's machine.
+
+## Iteration 2 (stripes/mouth/wristbands/shoes/horizon/eyes)
+- Bold rind bands: sharpened 9-band melon pattern, netting grid
+  removed, geometry stripe pillars removed, darker melon_dark.
+- Mouth: smaller maroon cavity, rounded cream teeth inside,
+  bigger tongue (no flat black shape / white bar).
+- Wristbands: chunky double torus cuffs wrapping forearms.
+- Shoes: bigger rounded sneakers forward, thick cream sole.
+- Horizon: earlier/full backdrop-to-floor melt, saturated floor
+  emissive, AO/specular off on studio floor.
+- Eyes: off-white eye_white, bigger iris, smaller catchlights.
+- Iterated 4 renders visually (teeth/belt/wristband orientation
+  fixed after inspection). Tests 177 pass.
+- Honest gap: still procedural sphere anatomy, stiff pose, faint
+  horizon line, sash tails oval, shoes simple vs reference.

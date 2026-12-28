@@ -725,8 +725,13 @@ impl Scene {
         // Seamless cyclorama: floor carries backdrop color so no horizon line.
         // Floor tinted from backdrop center so the horizon melts
         // into the radial gradient (seamless cyclorama).
-        let mut floor_mat = Material::matte(center.scaled(0.30));
-        floor_mat.emissive = center.scaled(0.70);
+        let mut floor_mat = Material::matte(center.scaled(0.06));
+        let avg = (center.r + center.g + center.b) / 3.0;
+        floor_mat.emissive = Color::rgb(
+            (avg + (center.r - avg) * 1.7) * 0.78,
+            (avg + (center.g - avg) * 1.7) * 0.78,
+            (avg + (center.b - avg) * 1.7) * 0.78);
+        floor_mat.ao = 0.0; floor_mat.specular = 0.0;
         let _ = floor;
         floor_mat.shininess = 0.0;
         floor_mat.clearcoat = 0.0;

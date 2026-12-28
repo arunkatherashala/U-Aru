@@ -741,8 +741,10 @@ pub fn color_named(name: &str) -> Color {
         "grape_dark" => Color::rgb(0.34, 0.08, 0.65),
         "grape_light" => Color::rgb(0.62, 0.30, 0.98),
         "leaf" => Color::rgb(0.35, 0.85, 0.20),
-        "melon" => Color::rgb(0.17, 0.72, 0.22),
-        "melon_dark" => Color::rgb(0.06, 0.52, 0.18),
+        "melon" => Color::rgb(0.30, 0.74, 0.22),
+        "melon_dark" => Color::rgb(0.03, 0.40, 0.11),
+        "eye_white" => Color::rgb(0.72, 0.70, 0.66),
+        "mouth_dark" => Color::rgb(0.30, 0.04, 0.07),
         "banana" => Color::rgb(1.0, 0.80, 0.12),
         "banana_dark" => Color::rgb(0.92, 0.62, 0.05),
         "strawberry" => Color::rgb(0.98, 0.14, 0.20),
@@ -750,7 +752,7 @@ pub fn color_named(name: &str) -> Color {
         "cream" => Color::rgb(1.0, 0.96, 0.86),
         "ninja" => Color::rgb(0.10, 0.10, 0.13),
         "glove" => Color::rgb(1.0, 1.0, 1.0),
-        "tongue" => Color::rgb(1.0, 0.45, 0.45),
+        "tongue" => Color::rgb(0.94, 0.30, 0.32),
         "iris_brown" => Color::rgb(0.42, 0.20, 0.07),
         // FRUIT WARS palette: Apple King solar gold vs Dark King void.
         "apple" => Color::rgb(0.92, 0.10, 0.16),
@@ -2357,7 +2359,7 @@ mod tests {
         // pattern material + cloth sash finish.
         let melon = &plan.character("WatermelonFighter").unwrap().node;
         for part in ["LeftForearm", "RightForearm", "LeftFist", "RightFist",
-                     "Stripe0_0", "Stripe5_9", "BeltKnot"] {
+                     "LeftWristband2", "RightWristband2", "BeltKnot", "Teeth", "Tongue"] {
             assert!(melon.find(part).is_some(), "melon missing {part}");
         }
         let body_mat = melon.find("Body").unwrap().material.unwrap();

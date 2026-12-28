@@ -438,9 +438,9 @@ impl SoftwareRenderer {
                     );
                     // Seamless cyclorama: lower backdrop melts into
                     // the floor tone so no horizon line cuts the hero.
-                    let f = ((v - 0.52) * 3.2).clamp(0.0, 1.0);
-                    let f = f * f * (3.0 - 2.0 * f) * 0.85;
-                    let floor_tone = scene.backdrop_center.scaled(0.62);
+                    let f = ((v - 0.20) * 3.2).clamp(0.0, 1.0);
+                    let f = f * f * (3.0 - 2.0 * f);
+                    let floor_tone = scene.backdrop_center.scaled(0.72);
                     Color::rgb(base.r + (floor_tone.r - base.r) * f,
                                base.g + (floor_tone.g - base.g) * f,
                                base.b + (floor_tone.b - base.b) * f)
@@ -906,20 +906,21 @@ fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32)
             // VQ3.6: wavy dark stripes (edge wobbles with v + noise,
             // not ruler-straight) over pale rind, plus fine raised
             // netting lines between stripes like real melon skin.
-            let wobble = (uv[1] * std::f32::consts::TAU * 2.0).sin() * 0.35
-                + (n1 - 0.5) * 0.8;
-            let stripe = ((uv[0] * std::f32::consts::TAU * 5.0 + 1.2 + wobble).sin()
-                * 0.5 + 0.5).powf(1.25);
-            let net_u = ((uv[0] * std::f32::consts::TAU * 30.0).sin()).abs();
-            let net_v = ((uv[1] * std::f32::consts::TAU * 24.0).sin()).abs();
-            let net = ((net_u.max(net_v) - 0.86) * 7.0).clamp(0.0, 1.0)
-                * (1.0 - stripe) * d;
-            let m = 1.0 - stripe * 0.92 * d + (n3 - 0.5) * 0.06 * d;
-            (Color::rgb(m * (0.55 + (1.0 - stripe) * 0.45 + net * 0.10),
-                        m * (0.85 + (1.0 - stripe) * 0.15 + net * 0.05),
-                        m * (0.55 + (1.0 - stripe) * 0.45 + net * 0.10)),
-             stripe * 0.06 * d + net * 0.05,
-             0.45 + stripe * 0.18 + net * 0.30)
+            // Bold rind bands (reference range): sharpened stripe
+            // mask with wavy edges, pale yellow-green rind between,
+            // no netting grid (it read as graph paper at poster size).
+            let wobble = (uv[1] * std::f32::consts::TAU * 2.0).sin() * 0.30
+                + (n1 - 0.5) * 0.55;
+            let raw = (uv[0] * std::f32::consts::TAU * 9.0 + 1.2 + wobble).sin()
+                * 0.5 + 0.5;
+            let t = ((raw - 0.32) / 0.36).clamp(0.0, 1.0);
+            let stripe = t * t * (3.0 - 2.0 * t);
+            let m = 1.0 - stripe * 0.80 * d + (n3 - 0.5) * 0.05 * d;
+            (Color::rgb(m * (1.08 - stripe * 0.72),
+                        m * (1.02 - stripe * 0.38),
+                        m * (0.78 - stripe * 0.42)),
+             stripe * 0.05 * d,
+             0.45 + stripe * 0.15)
         }
         PATTERN_STONE_BLOCKS => {
             // Ashlar blocks: mortar seams + per-block tone shift.
@@ -1405,9 +1406,9 @@ mod tests {
         assert!(rough_seam > rough_centre && h_centre > h_seam);
         // Melon stripe darker than pale rind between stripes.
         let (stripe, _, _) = pattern_sample(
-            PATTERN_MELON_STRIPES, [0.25 / 7.0, 0.5], 0.5, 0.5, 0.9);
+            PATTERN_MELON_STRIPES, [0.0066, 0.5], 0.5, 0.5, 0.9);
         let (rind, _, _) = pattern_sample(
-            PATTERN_MELON_STRIPES, [0.75 / 7.0, 0.5], 0.5, 0.5, 0.9);
+            PATTERN_MELON_STRIPES, [0.0621, 0.5], 0.5, 0.5, 0.9);
         assert!(stripe.g < rind.g, "stripe {} rind {}", stripe.g, rind.g);
     }
 
