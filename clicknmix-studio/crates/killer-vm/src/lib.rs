@@ -751,6 +751,7 @@ pub fn color_named(name: &str) -> Color {
         "ninja" => Color::rgb(0.10, 0.10, 0.13),
         "glove" => Color::rgb(1.0, 1.0, 1.0),
         "tongue" => Color::rgb(1.0, 0.45, 0.45),
+        "iris_brown" => Color::rgb(0.42, 0.20, 0.07),
         // FRUIT WARS palette: Apple King solar gold vs Dark King void.
         "apple" => Color::rgb(0.92, 0.10, 0.16),
         "apple_dark" => Color::rgb(0.68, 0.05, 0.12),
@@ -1137,6 +1138,8 @@ impl StudioApi for PlanBuilder {
                 if let Some(m) = &mut node.material {
                     match finish.as_str() {
                         "glossy" => { m.shininess = 1.0; m.clearcoat = 1.0; }
+                        // Reference range: soft satin fruit skin, not plastic.
+                        "satin" => { m.shininess = 0.38; m.clearcoat = 0.22; m.roughness = 0.52; m.specular = 0.34; m.subsurface = 0.62; }
                         "matte" => { m.shininess = 0.12; m.clearcoat = 0.05; }
                         "glow" => { m.shininess = 0.6; m.emissive = m.color.scaled(0.35); }
                         "energy" => { m.shininess = 0.9; m.clearcoat = 1.0; m.emissive = m.color.scaled(0.85); }

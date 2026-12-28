@@ -442,6 +442,56 @@ fn mansion_motion(out_dir: &str) -> ExitCode {
     if report.passed() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
+/// K Studios cinematic pipeline motion validation: 8 frames of the
+/// Benchmark02 scene + Voronoi pillar fracture + ECS debris burst +
+/// volumetric puffs. Writes frames + numeric pipeline report.
+fn cinematic_motion(out_dir: &str) -> ExitCode {
+    use std::time::Instant;
+    let report = killer_core::cinematic::cinematic_report();
+    let _ = std::fs::create_dir_all(out_dir);
+    let (w, h) = (640u32, 360u32);
+    let frames_n = 8usize;
+    let start = Instant::now();
+    let mut rows = String::new();
+    for i in 0..frames_n {
+        let t = i as f32 / (frames_n - 1) as f32;
+        let scene = match killer_core::cinematic::build_cinematic_scene(t) {
+            Ok(s) => s,
+            Err(e) => { eprintln!("Cinematic t={t}: {e}"); return ExitCode::FAILURE; }
+        };
+        let mut renderer = SoftwareRenderer::with_quality(2);
+        renderer.exposure = 0.88;
+        renderer.composite.bloom = 0.24;
+        renderer.composite.bloom_threshold = 0.78;
+        renderer.composite.glare = 0.05;
+        renderer.composite.saturation = 1.0;
+        let frame = renderer.render(&scene, w, h);
+        let path = format!("{out_dir}/frame_{i:02}.png");
+        if frame.write_png(Path::new(&path)).is_err() {
+            eprintln!("Cannot write {path}");
+            return ExitCode::FAILURE;
+        }
+        let m = killer_render::frame_metrics(&frame);
+        rows.push_str(&format!("| {i} | {:.2} | {:.3} | {:.2}% |\n",
+            t, m.mean_luma, m.clipped_white_pct));
+        println!("Render: {path} t={t:.2} luma={:.3} clip={:.2}%",
+                 m.mean_luma, m.clipped_white_pct);
+    }
+    let ms = start.elapsed().as_secs_f32() * 1000.0;
+    let md = format!("{}\n## Motion frames ({} frames, {}x{}, {:.0} ms CPU)\n\n\
+        | Frame | t | Luma | Clip |\n|---|---|---|---|\n{rows}\n\
+        Honest limits: CPU approximations — ECS merged-mesh rendering \
+        (no GPU instancing yet), Voronoi chunks rigid (no FEM), \
+        corrector RBF (no mocap), SSS wrap+transmittance, SSR/PT \
+        validated numerically (rasterizer uses env reflection), \
+        volumetrics voxel raymarch driving alpha puffs, deep \
+        composite numeric. Stylized prototype, not photorealistic.\n",
+        report.to_markdown(), frames_n, w, h, ms);
+    let _ = std::fs::write(format!("{out_dir}/cinematic_report.md"), &md);
+    println!("{md}");
+    if report.passed() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut script_path = PathBuf::from("examples/watermelon_hero.killer");
@@ -469,6 +519,11 @@ fn main() -> ExitCode {
                 let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))
                     .cloned().unwrap_or_else(|| "output/vq39_motion".into());
                 return vq39_motion(&dir);
+            }
+            "--cinematic-motion" => {
+                let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))
+                    .cloned().unwrap_or_else(|| "output/cinematic_motion".into());
+                return cinematic_motion(&dir);
             }
             "--help" | "-h" => {
                 println!("ClickNMix Studio v0.1\nUsage: clicknmix-studio [script.killer] [--frames N] [--width W] [--height H]");
@@ -717,9 +772,9 @@ fn main() -> ExitCode {
                     clip.apply(node, rest, clip.duration * 0.62);
                 }
             }
-            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.88, 0.0);
-            scene.camera.orbit(-0.10, 9.7, 0.30);
-            scene.camera.fov_degrees = 40.0;
+            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.72, 0.0);
+            scene.camera.orbit(-0.06, 7.5, 0.22);
+            scene.camera.fov_degrees = 38.0;
             }
         } else {
             // Team poster: signature poses, everyone in frame.

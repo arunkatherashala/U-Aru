@@ -719,8 +719,9 @@ impl Scene {
             Light { direction: Vec3::new(0.25, -0.55, 0.85).normalize(),
                     color: Color::rgb(1.0, 1.0, 1.0), intensity: 0.85, area_radius: 0.10, position: None },
         ];
-        let mut floor_mat = Material::matte(edge.scaled(0.30));
-        floor_mat.emissive = edge.scaled(0.42);
+        // Seamless cyclorama: floor carries backdrop color so no horizon line.
+        let mut floor_mat = Material::matte(floor.scaled(0.55));
+        floor_mat.emissive = floor.scaled(0.62);
         floor_mat.shininess = 0.0;
         floor_mat.clearcoat = 0.0;
         floor_mat.subsurface = 0.0;

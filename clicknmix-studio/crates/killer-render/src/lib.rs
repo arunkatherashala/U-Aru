@@ -427,7 +427,7 @@ impl SoftwareRenderer {
                 let v = y as f32 / height.max(1) as f32;
                 let c = if scene.studio_backdrop {
                     let dx = (u - 0.5) * 1.25;
-                    let dy = v - 0.40;
+                    let dy = (v - 0.46) * 0.82;
                     let d = (dx * dx + dy * dy).sqrt();
                     let t = (d * 1.55).clamp(0.0, 1.0);
                     let t = t * t * (3.0 - 2.0 * t);
