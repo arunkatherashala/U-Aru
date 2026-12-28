@@ -22,7 +22,7 @@ use killer_core::animation::{AnimState, StateMachine};
 use killer_core::facial::FacialController;
 use killer_core::rig::{ik_pose, Rig};
 use killer_core::framework::{build_character, standard_clips, CharacterConfig};
-use killer_core::scene::{Color, Material, Mesh, Node, Scene};
+use killer_core::scene::{Carve, CarveShape, Color, Material, Mesh, Node, Scene};
 use killer_core::vfx::build_vfx_node;
 use killer_core::camera::{CameraKey, CameraPath};
 use killer_core::watermelon_superhero;
@@ -1277,6 +1277,54 @@ impl StudioApi for PlanBuilder {
                     .ok_or_else(|| ScriptError("no character defined".into()))?.node;
                 let node = hero.find_mut(&name).ok_or_else(|| ScriptError(format!("unknown part '{name}'")))?;
                 node.transform.rotation = rot;
+                Ok(Value::None)
+            }
+            (obj, "carve") if obj.starts_with("hero:") => {
+                // Roadmap step 4 carve/subtract:
+                // hero.carve(target, shape, x, y, z, rx, ry, rz
+                //            [, interior_color [, softness]])
+                // shape "ellipsoid" | "box"; center/radii in the
+                // target part's local space (the space its
+                // children use), so the cavity follows animation.
+                // Only the target part is carved — teeth/tongue
+                // children inside a mouth stay solid.
+                let usage = "carve(target,shape,x,y,z,rx,ry,rz[,color[,softness]])";
+                let get_s = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_str();
+                let get_n = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_f32();
+                let (target, shape_name) = (get_s(0)?, get_s(1)?);
+                let shape = match shape_name.as_str() {
+                    "ellipsoid" | "sphere" => CarveShape::Ellipsoid,
+                    "box" | "beveled" => CarveShape::Box,
+                    other => return Err(ScriptError(format!(
+                        "carve shape '{other}' unknown (ellipsoid|box)"))),
+                };
+                let interior = match args.get(8) {
+                    Some(v) => Some(parse_color(&v.as_str()?)?),
+                    None => None,
+                };
+                let softness = match args.get(9) {
+                    Some(v) => v.as_f32()?,
+                    None => 0.3,
+                };
+                if args.len() > 10 {
+                    return Err(ScriptError(usage.into()));
+                }
+                let carve = Carve {
+                    shape,
+                    center: Vec3::new(get_n(2)?, get_n(3)?, get_n(4)?),
+                    radii: Vec3::new(get_n(5)?, get_n(6)?, get_n(7)?),
+                    softness,
+                    interior,
+                };
+                carve.validate().map_err(ScriptError)?;
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError("no character defined".into()))?.node;
+                let node = hero.find_mut(&target)
+                    .ok_or_else(|| ScriptError(format!("unknown part '{target}'")))?;
+                node.carves.push(carve);
                 Ok(Value::None)
             }
             (obj, "part_finish") if obj.starts_with("hero:") => {
@@ -3162,6 +3210,38 @@ mod tests {
                 h.part(\"Mech\", \"Chest\", \"beveled\", 1.0, \"#3F7D3B\", 0, 1, 0)\n\
                 h.part(\"Mech\", \"Eye\", \"sphere\", 0.16, \"#19D3E6\", 0, 2, 0)\n{bad_finish}");
             assert!(run_killer_script(&bad).is_err(), "{bad_finish}");
+        }
+    }
+
+    #[test]
+    fn carve_api_parses_and_validates() {
+        let script = "let studio = ClickNMixStudio()\n\
+            let h = studio.character(\"Melon\")\n\
+            h.part(\"Melon\", \"Body\", \"sphere\", 1.05, \"#3E9B4F\", 0, 1.8, 0)\n\
+            h.carve(\"Body\", \"ellipsoid\", 0, -0.32, 0.74, 0.5, 0.28, 0.34, \"#6E1420\", 0.4)\n\
+            h.carve(\"Body\", \"box\", 0, 0.6, 0.8, 0.3, 0.08, 0.2)\n\
+            h.clip(\"idle\", 1.0)\n\
+            studio.play(h, \"idle\", 1.0)";
+        let plan = run_killer_script(script).unwrap();
+        let body = plan.character("Melon").unwrap().node.find("Body").unwrap();
+        assert_eq!(body.carves.len(), 2);
+        assert_eq!(body.carves[0].shape, CarveShape::Ellipsoid);
+        assert!(body.carves[0].interior.is_some());
+        assert!((body.carves[0].softness - 0.4).abs() < 1e-6);
+        assert_eq!(body.carves[1].shape, CarveShape::Box);
+        assert!(body.carves[1].interior.is_none());
+        assert!((body.carves[1].softness - 0.3).abs() < 1e-6, "default softness");
+        for bad_carve in [
+            "h.carve(\"Body\", \"cone\", 0, 0, 0.8, 0.3, 0.3, 0.3)",
+            "h.carve(\"Body\", \"ellipsoid\", 0, 0, 0.8, -0.3, 0.3, 0.3)",
+            "h.carve(\"Body\", \"ellipsoid\", 0, 0, 0.8, 0.3, 0.3, 0.3, \"#6E1420\", 1.5)",
+            "h.carve(\"Nope\", \"ellipsoid\", 0, 0, 0.8, 0.3, 0.3, 0.3)",
+            "h.carve(\"Body\", \"ellipsoid\", 0, 0, 0.8, 0.3, 0.3)",
+        ] {
+            let bad = format!("let studio = ClickNMixStudio()\n\
+                let h = studio.character(\"Melon\")\n\
+                h.part(\"Melon\", \"Body\", \"sphere\", 1.05, \"#3E9B4F\", 0, 1.8, 0)\n{bad_carve}");
+            assert!(run_killer_script(&bad).is_err(), "{bad_carve}");
         }
     }
 }

@@ -15,7 +15,7 @@ pub mod sdf;
 use std::path::Path;
 
 use killer_core::math::{Mat4, Vec3};
-use killer_core::scene::{Color, Material, Node, Scene,
+use killer_core::scene::{CarveShape, Color, Material, Node, Scene,
     PATTERN_APPLE_SPECKLE, PATTERN_BANANA_RIDGES, PATTERN_DRAGON_SCALES,
     PATTERN_GRAPE_BLOOM, PATTERN_IRIS_RAYS, PATTERN_MELON_STRIPES,
     PATTERN_ORANGE_PORES, PATTERN_ROOF_TILES, PATTERN_STONE_BLOCKS,
@@ -206,12 +206,29 @@ impl SoftwareRenderer {
     }
 }
 
+/// Roadmap step 4 carve in world space: center + axis vectors
+/// (axis direction * world radius, so node scale/rotation and
+/// animation are baked in at collect time). Axes stay mutually
+/// orthogonal under TRS transforms, which keeps the analytic
+/// SDF / ray intersection exact in carve-local coordinates.
+#[derive(Clone, Copy)]
+struct WorldCarve {
+    shape: CarveShape,
+    center: Vec3,
+    axes: [Vec3; 3],
+    softness: f32,
+    interior: Option<Color>,
+}
+
 #[derive(Clone)]
 struct Tri {
     pts: [Vec3; 3],
     normals: [Vec3; 3],
     uvs: [[f32; 2]; 3],
     material: Material,
+    /// Carve volumes on the owning node (None for almost all
+    /// triangles; Arc so per-triangle clone stays cheap).
+    carves: Option<std::sync::Arc<[WorldCarve]>>,
 }
 
 /// Camera frustum planes (near/left/right/bottom/top) for node culling.
@@ -248,6 +265,23 @@ fn collect(node: &Node, parent: Mat4, frustum: &Frustum,
             stats.nodes_culled_frustum += 1;
             stats.triangles_culled_frustum += mesh.indices.len();
         }
+        // Carve volumes follow the node's world transform, so a
+        // mouth carved into an animated body stays in the face.
+        let carves: Option<std::sync::Arc<[WorldCarve]>> = if node.carves.is_empty() {
+            None
+        } else {
+            Some(node.carves.iter().map(|c| WorldCarve {
+                shape: c.shape,
+                center: world.transform_point(c.center),
+                axes: [
+                    world.transform_dir(Vec3::new(c.radii.x, 0.0, 0.0)),
+                    world.transform_dir(Vec3::new(0.0, c.radii.y, 0.0)),
+                    world.transform_dir(Vec3::new(0.0, 0.0, c.radii.z)),
+                ],
+                softness: c.softness,
+                interior: c.interior,
+            }).collect::<Vec<_>>().into())
+        };
         // Transform each vertex once (shared by ~6 triangles).
         let pts: Vec<Vec3> = mesh.positions.iter().map(|p| world.transform_point(*p)).collect();
         let normals: Vec<Vec3> = mesh.normals.iter()
@@ -258,6 +292,7 @@ fn collect(node: &Node, parent: Mat4, frustum: &Frustum,
                 normals: [normals[tri[0] as usize], normals[tri[1] as usize], normals[tri[2] as usize]],
                 uvs: [mesh.uv(tri[0] as usize), mesh.uv(tri[1] as usize), mesh.uv(tri[2] as usize)],
                 material: *material,
+                carves: carves.clone(),
             };
             // Visual Quality 2.0 root-cause fix: emissive geometry
             // (VFX particles/rings, rain streaks, glowing windows)
@@ -623,6 +658,7 @@ impl SoftwareRenderer {
                     normals: [poly[0].1, poly[i].1, poly[i + 1].1],
                     uvs: [poly[0].2, poly[i].2, poly[i + 1].2],
                     material: tri.material,
+                    carves: tri.carves.clone(),
                 };
                 let (Some(a), Some(b), Some(c)) =
                     (project(sub.pts[0]), project(sub.pts[1]), project(sub.pts[2]))
@@ -1247,6 +1283,160 @@ fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32)
     }
 }
 
+// ------------------------------------------------------ carve (step 4)
+/// Result of evaluating carve volumes at one surface fragment.
+/// blend 1 = full cavity interior (world/normal moved to the
+/// far wall), blend <1 = soft rim shading on the surface.
+struct CarveHit {
+    world: Vec3,
+    normal: Vec3,
+    /// Camera-forward depth scale vs the surface fragment
+    /// (interior wall is farther along the same ray).
+    z_scale: f32,
+    blend: f32,
+    ao: f32,
+    interior: Option<Color>,
+}
+
+/// Analytic carve/subtract (roadmap step 4): if the surface
+/// point lies inside a carve volume, the fragment becomes the
+/// cavity's far wall — ray from the camera intersected with
+/// the carve shape (ellipsoid quadratic / box slabs, exact in
+/// carve-local coordinates), shaded with the inward normal,
+/// interior color and depth AO. Near the rim (SDF within the
+/// softness band outside the volume) the surface normal bends
+/// into the cavity and darkens, so lips read rounded instead
+/// of a hard boolean edge. Deepest carve wins.
+fn carve_eval(carves: &[WorldCarve], cam_pos: Vec3, surf: Vec3,
+              surf_normal: Vec3) -> Option<CarveHit> {
+    let ray = surf - cam_pos;
+    let t_surf = ray.length();
+    if t_surf < 1e-6 { return None; }
+    let dir = ray * (1.0 / t_surf);
+    let mut best: Option<(f32, CarveHit)> = None;
+    for carve in carves {
+        let lens = [carve.axes[0].length(), carve.axes[1].length(),
+                    carve.axes[2].length()];
+        if lens.iter().any(|l| *l < 1e-8) { continue; }
+        // Carve-local normalized coords: p = center + Σ u_i·axis_i.
+        let rel = surf - carve.center;
+        let u = [rel.dot(carve.axes[0]) / (lens[0] * lens[0]),
+                 rel.dot(carve.axes[1]) / (lens[1] * lens[1]),
+                 rel.dot(carve.axes[2]) / (lens[2] * lens[2])];
+        // Signed distance in world units (ellipsoid approx).
+        let sdf = match carve.shape {
+            CarveShape::Ellipsoid => {
+                let k0 = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt();
+                if k0 < 1e-8 { -lens[0].min(lens[1]).min(lens[2]) } else {
+                    let k1 = ((u[0] / lens[0]).powi(2) + (u[1] / lens[1]).powi(2)
+                        + (u[2] / lens[2]).powi(2)).sqrt();
+                    k0 * (k0 - 1.0) / k1.max(1e-8)
+                }
+            }
+            CarveShape::Box => {
+                let d = [(u[0].abs() - 1.0) * lens[0],
+                         (u[1].abs() - 1.0) * lens[1],
+                         (u[2].abs() - 1.0) * lens[2]];
+                let outside = (d[0].max(0.0).powi(2) + d[1].max(0.0).powi(2)
+                    + d[2].max(0.0).powi(2)).sqrt();
+                outside + d[0].max(d[1]).max(d[2]).min(0.0)
+            }
+        };
+        let band = carve.softness.clamp(0.0, 1.0)
+            * lens[0].min(lens[1]).min(lens[2]);
+        if sdf > band { continue; }
+        // Outward gradient direction at the surface point.
+        let grad = match carve.shape {
+            CarveShape::Ellipsoid => (carve.axes[0] * (u[0] / (lens[0] * lens[0]))
+                + carve.axes[1] * (u[1] / (lens[1] * lens[1]))
+                + carve.axes[2] * (u[2] / (lens[2] * lens[2]))).normalize(),
+            CarveShape::Box => {
+                let i = (0..3).max_by(|&a, &b| u[a].abs()
+                    .partial_cmp(&u[b].abs()).unwrap_or(std::cmp::Ordering::Equal))
+                    .unwrap_or(2);
+                carve.axes[i] * (u[i].signum() / lens[i])
+            }
+        };
+        let hit = if sdf <= 0.0 {
+            // Full interior: far wall along the camera ray.
+            let o_rel = cam_pos - carve.center;
+            let uo = [o_rel.dot(carve.axes[0]) / (lens[0] * lens[0]),
+                      o_rel.dot(carve.axes[1]) / (lens[1] * lens[1]),
+                      o_rel.dot(carve.axes[2]) / (lens[2] * lens[2])];
+            let ud = [dir.dot(carve.axes[0]) / (lens[0] * lens[0]),
+                      dir.dot(carve.axes[1]) / (lens[1] * lens[1]),
+                      dir.dot(carve.axes[2]) / (lens[2] * lens[2])];
+            let far = match carve.shape {
+                CarveShape::Ellipsoid => {
+                    let a = ud[0] * ud[0] + ud[1] * ud[1] + ud[2] * ud[2];
+                    let b = 2.0 * (uo[0] * ud[0] + uo[1] * ud[1] + uo[2] * ud[2]);
+                    let c = uo[0] * uo[0] + uo[1] * uo[1] + uo[2] * uo[2] - 1.0;
+                    let disc = b * b - 4.0 * a * c;
+                    if a < 1e-12 || disc < 0.0 { None }
+                    else { Some(((-b + disc.sqrt()) / (2.0 * a), usize::MAX)) }
+                }
+                CarveShape::Box => {
+                    let (mut t_far, mut axis) = (f32::INFINITY, usize::MAX);
+                    for i in 0..3 {
+                        if ud[i].abs() < 1e-12 {
+                            if uo[i].abs() > 1.0 { t_far = f32::NEG_INFINITY; }
+                            continue;
+                        }
+                        let t1 = (-1.0 - uo[i]) / ud[i];
+                        let t2 = (1.0 - uo[i]) / ud[i];
+                        let exit = t1.max(t2);
+                        if exit < t_far { t_far = exit; axis = i; }
+                    }
+                    if t_far.is_finite() { Some((t_far, axis)) } else { None }
+                }
+            };
+            let Some((t_far, exit_axis)) = far else { continue };
+            if t_far <= t_surf { continue; }
+            let wall = cam_pos + dir * t_far;
+            let w_rel = wall - carve.center;
+            let wu = [w_rel.dot(carve.axes[0]) / (lens[0] * lens[0]),
+                      w_rel.dot(carve.axes[1]) / (lens[1] * lens[1]),
+                      w_rel.dot(carve.axes[2]) / (lens[2] * lens[2])];
+            let outward = if exit_axis != usize::MAX {
+                carve.axes[exit_axis]
+                    * (wu[exit_axis].signum() / lens[exit_axis])
+            } else {
+                (carve.axes[0] * (wu[0] / (lens[0] * lens[0]))
+                    + carve.axes[1] * (wu[1] / (lens[1] * lens[1]))
+                    + carve.axes[2] * (wu[2] / (lens[2] * lens[2]))).normalize()
+            };
+            let depth = t_far - t_surf;
+            CarveHit {
+                world: wall,
+                normal: outward * -1.0,
+                z_scale: t_far / t_surf,
+                blend: 1.0,
+                // Deeper cavity = darker (contact AO gradient).
+                ao: (1.0 - 0.72 * depth / (depth + 0.30)).clamp(0.28, 1.0),
+                interior: carve.interior,
+            }
+        } else {
+            // Soft rim: bend the normal into the cavity and
+            // darken toward the interior color.
+            let blend = 1.0 - smoothstep(0.0, band.max(1e-6), sdf);
+            if blend <= 0.01 { continue; }
+            CarveHit {
+                world: surf,
+                normal: (surf_normal * (1.0 - blend * 0.75)
+                    + grad * (-blend * 0.75)).normalize(),
+                z_scale: 1.0,
+                blend: blend * 0.85,
+                ao: 1.0 - blend * 0.42,
+                interior: carve.interior,
+            }
+        };
+        if best.as_ref().map(|(d, _)| sdf < *d).unwrap_or(true) {
+            best = Some((sdf, hit));
+        }
+    }
+    best.map(|(_, hit)| hit)
+}
+
 #[allow(clippy::too_many_arguments)]
 // ------------------------------------------------- transmission (step 2)
 /// Schlick fresnel with the true dielectric F0 from IOR:
@@ -1362,18 +1552,33 @@ fn rasterize(
             if iz <= 0.0 {
                 continue;
             }
-            let z = 1.0 / iz;
+            let mut z = 1.0 / iz;
             let idx = ((y - y_offset) * width + x) as usize;
-            if z >= zbuffer[idx] {
-                continue;
-            }
             let (pw0, pw1, pw2) = (w0 / a.2 * z, w1 / b.2 * z, w2 / c.2 * z);
-            let base_normal = if tri.material.flat_shading {
+            let mut base_normal = if tri.material.flat_shading {
                 face_normal
             } else {
                 (tri.normals[0] * pw0 + tri.normals[1] * pw1 + tri.normals[2] * pw2).normalize()
             };
-            let world = tri.pts[0] * pw0 + tri.pts[1] * pw1 + tri.pts[2] * pw2;
+            let mut world = tri.pts[0] * pw0 + tri.pts[1] * pw1 + tri.pts[2] * pw2;
+            // Roadmap step 4 carve: fragments inside a carve
+            // volume become the cavity far wall (farther z, so
+            // teeth/tongue parts inside the mouth still win the
+            // depth test); rim fragments bend/darken. Opaque
+            // parts only — transmissive crystal keeps its smile
+            // part instead of a carved one.
+            let carve_hit = if tri.material.alpha >= 0.99 {
+                tri.carves.as_deref()
+                    .and_then(|cs| carve_eval(cs, cam_pos, world, base_normal))
+            } else { None };
+            if let Some(hit) = &carve_hit {
+                world = hit.world;
+                base_normal = hit.normal;
+                z *= hit.z_scale;
+            }
+            if z >= zbuffer[idx] {
+                continue;
+            }
             // Seamless cyclorama (heroes jump): the studio floor is
             // shaded with the EXACT backdrop gradient function at
             // this screen pixel, so floor and backdrop are one
@@ -1454,6 +1659,21 @@ fn rasterize(
                 metallic = metallic + (0.90 - metallic) * metal_mask;
                 wear_rough = rough_add;
             }
+            // Roadmap step 4 carve interior: cavity wall takes
+            // the interior color (or part color darkened), matte
+            // and non-metallic; rim fragments blend toward it.
+            // Full interior replaces pattern/weathering entirely.
+            if let Some(hit) = &carve_hit {
+                let interior = hit.interior
+                    .unwrap_or_else(|| mat.color.scaled(0.32));
+                let ilin = srgb_to_linear(interior);
+                let k = hit.blend;
+                base_color = Color::rgb(
+                    base_color.r * (1.0 - k) + ilin.r * k,
+                    base_color.g * (1.0 - k) + ilin.g * k,
+                    base_color.b * (1.0 - k) + ilin.b * k);
+                metallic *= 1.0 - k;
+            }
             // Normal-map approximation: UV-space noise gradient
             // projected onto the surface tangent frame.
             let e = 0.012;
@@ -1476,8 +1696,9 @@ fn rasterize(
                 * (0.65 + mat.pore * detail + (pat_height - 0.5).abs() * detail);
             let plen = perturb.length();
             if plen > 0.38 { perturb = perturb * (0.38 / plen); }
-            let normal = if mat.flat_shading {
-                base_normal // facets stay crisp, no noise perturbation
+            let normal = if mat.flat_shading
+                || carve_hit.as_ref().map(|h| h.blend > 0.5).unwrap_or(false) {
+                base_normal // facets / cavity walls stay crisp
             } else {
                 (base_normal + perturb - base_normal * perturb.dot(base_normal)).normalize()
             };
@@ -1488,6 +1709,10 @@ fn rasterize(
                 + pat_rough + (n3 - 0.5) * 0.14 * detail
                 + (n4 - 0.5) * 0.12 * detail
                 + (0.5 - pat_height) * 0.16 * detail + wear_rough).clamp(0.08, 1.0);
+            if let Some(hit) = &carve_hit {
+                // Cavity walls are matte (mouth interior, socket).
+                roughness = roughness * (1.0 - hit.blend) + 0.85 * hit.blend;
+            }
             if scene.profile == killer_core::QualityProfile::Ultra {
                 // Native PBR roughness remap: compress toward a
                 // 0.32-centred range with a floor for dielectrics —
@@ -1680,7 +1905,8 @@ fn rasterize(
             // competing with faces; near effects keep presence.
             let cam_dist = (cam_pos - world).length();
             let depth_fade = (1.0 - (cam_dist - 7.0).max(0.0) * 0.035).clamp(0.55, 1.0);
-            let em = srgb_to_linear(mat.emissive).scaled(0.55 * depth_fade);
+            let em = srgb_to_linear(mat.emissive).scaled(0.55 * depth_fade
+                * carve_hit.as_ref().map(|h| 1.0 - h.blend).unwrap_or(1.0));
             lit.r += em.r; lit.g += em.g; lit.b += em.b;
 
             // Heroes push: soft radial contact blob on the studio
@@ -1690,6 +1916,10 @@ fn rasterize(
                 let d = (world.x * world.x + (world.z * 1.35) * (world.z * 1.35)).sqrt();
                 let blob = (1.0 - (d / 1.85).clamp(0.0, 1.0)).powf(1.6);
                 lit = lit.scaled(1.0 - blob * 0.34);
+            }
+            // Carve cavity AO: depth gradient + rim contact darkening.
+            if let Some(hit) = &carve_hit {
+                lit = lit.scaled(hit.ao);
             }
             let c = grade_tone(lit, exposure, tone);
             let alpha = mat.alpha.clamp(0.0, 1.0);
@@ -1841,6 +2071,59 @@ mod tests {
     use super::*;
     use killer_core::scene::Color as C;
     use killer_core::watermelon_superhero;
+
+    #[test]
+    fn carve_cavity_renders_interior_and_depth() {
+        use killer_core::scene::{Carve, Mesh, Node};
+        // Green sphere head, with and without a carved mouth.
+        let scene_with = |carved: bool| {
+            let mut scene = Scene::studio(C::rgb(1.0, 1.0, 1.0),
+                C::rgb(1.0, 1.0, 1.0), C::rgb(1.0, 1.0, 1.0));
+            scene.backdrop_display_exact = true;
+            let mut head = Node::new("Head")
+                .with_mesh(Mesh::sphere(1.05, 48, 36),
+                           Material::shiny(C::rgb(0.24, 0.61, 0.31)))
+                .at(Vec3::new(0.0, 1.8, 0.0));
+            if carved {
+                head.carves.push(Carve { shape: CarveShape::Ellipsoid,
+                    center: Vec3::new(0.0, -0.34, 0.72),
+                    radii: Vec3::new(0.46, 0.34, 0.34), softness: 0.4,
+                    interior: Some(C::rgb(0.29, 0.05, 0.09)) });
+                // Tongue child inside the cavity stays solid.
+                head.children.push(Node::new("Tongue")
+                    .with_mesh(Mesh::sphere(0.20, 24, 18),
+                               Material::shiny(C::rgb(0.94, 0.30, 0.32)))
+                    .at(Vec3::new(0.0, -0.52, 0.82))
+                    .scaled(Vec3::new(1.05, 0.55, 0.30)));
+            }
+            scene.root.children.push(head);
+            scene.camera.target = Vec3::new(0.0, 1.8, 0.0);
+            scene.camera.orbit(0.0, 6.5, 0.15);
+            scene
+        };
+        let mut r = SoftwareRenderer::with_quality(1);
+        let plain = r.render(&scene_with(false), 240, 240);
+        let carved = r.render(&scene_with(true), 240, 240);
+        // Mouth area: many pixels changed, interior dark red
+        // (red > green, much darker than the green surface).
+        let mut changed = 0usize;
+        let mut dark_red = 0usize;
+        let mut tongue_px = 0usize;
+        for i in (0..plain.pixels.len()).step_by(3) {
+            let (a, b) = (&plain.pixels[i..i + 3], &carved.pixels[i..i + 3]);
+            if a.iter().zip(b).any(|(x, y)| (*x as i32 - *y as i32).abs() > 24) {
+                changed += 1;
+            }
+            if b[0] > b[1] + 12 && b[0] < 130 && b[1] < 70 { dark_red += 1; }
+            if b[0] > 150 && b[1] < 130 && b[0] > b[1] + 60 { tongue_px += 1; }
+        }
+        assert!(changed > 800, "carve changed px {changed}");
+        assert!(dark_red > 300, "dark red interior px {dark_red}");
+        assert!(tongue_px > 60, "tongue inside cavity px {tongue_px}");
+        // Deterministic: same scene renders byte-identical.
+        let again = r.render(&scene_with(true), 240, 240);
+        assert_eq!(carved.pixels, again.pixels);
+    }
 
     #[test]
     fn pattern_sample_fruit_vq36() {

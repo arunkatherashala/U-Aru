@@ -1,9 +1,11 @@
 // ClickNMix Studio — Watermelon Fighter (advanced character, 100% Killer)
-// Iteration 4 (reference fidelity pass): NO stem (reference has
-// none), two-segment curved brows + pressing lids + nose bump,
-// recessed D-smile mouth (lips/teeth/tongue inside the cavity
-// read), tighter sculpt smooth-union for muscle separation,
-// clearer finger knuckles, cleaner whites, longer sash tails.
+// Iteration 5 (roadmap step 4 carve): mouth + eye sockets are
+// REAL carved cavities (hero.carve subtract), teeth/tongue/eyes
+// sit inside them; fake recess mouth removed. Iteration 4:
+// NO stem (reference has none), two-segment curved brows +
+// pressing lids + nose bump, tighter sculpt smooth-union for
+// muscle separation, clearer finger knuckles, cleaner whites,
+// longer sash tails.
 // Identity preserved: green melon, red accessories. Original.
 let melon = studio.character("WatermelonFighter")
 
@@ -11,6 +13,13 @@ let melon = studio.character("WatermelonFighter")
 melon.sculpt("WatermelonFighter", "Body", "melon", 0.30, 0, 0.04, 0, 1.13, 0.99, 0.94, 0, -0.48, 0.03, 0.97, 0.64, 0.86)
 melon.part_pos("Body", 0, 1.72, 0)
 melon.part_finish("Body", "melon_rind")
+// Carved face cavities (step 4): D-smile mouth + eye sockets
+// subtracted from the Body sculpt; coords in Body local space
+// (same space the face parts below use), so they follow the
+// Body animation keys. Interior walls shade dark with depth AO.
+melon.carve("Body", "ellipsoid", 0, -0.30, 0.74, 0.50, 0.28, 0.34, "#6E1420", 0.4)
+melon.carve("Body", "ellipsoid", -0.33, 0.34, 0.76, 0.28, 0.36, 0.26, "#1C4A22", 0.35)
+melon.carve("Body", "ellipsoid", 0.33, 0.34, 0.76, 0.28, 0.36, 0.26, "#1C4A22", 0.35)
 // No stem: the reference hero is a clean striped melon.
 // Chest definition: two pec masses high on the body, under the face.
 
@@ -31,14 +40,11 @@ melon.part_scale("SashTail1", 0.68, 1.45, 0.20)
 melon.part_rot("SashTail1", 0, 0, 0.16)
 melon.part_finish("SashTail1", "cloth")
 
-// Face (fidelity pass): big brown inset eyes under pressing lids,
-// two-segment curved brows (steep inner segment + flatter tapered
-// tail, low at the nose = determined), tiny nose bump, and a
-// recessed D-smile: dark cavity set back, melon lips framing the
-// flat top / round bottom, teeth band + tongue inside the read.
-// (True SDF-subtract carving exists only in the Rust sdf.rs hero;
-// the .killer part system has no subtract, so depth is faked with
-// recess + lip framing, as in framework.rs UpperLip/LowerLip.)
+// Face: big brown eyes inset in carved sockets under pressing
+// lids, two-segment curved brows (steep inner segment + flatter
+// tapered tail, low at the nose = determined), tiny nose bump,
+// and a carved D-smile cavity: melon lips frame the flat top /
+// round bottom, teeth band + tongue inside the real cavity.
 melon.part("Body", "LeftEye", "sphere", 0.24, "eye_white", -0.33, 0.34, 0.82)
 melon.part_scale("LeftEye", 1.0, 1.20, 0.52)
 melon.part_finish("LeftEye", "matte")
@@ -88,27 +94,19 @@ melon.part_finish("RightBrowTail", "matte")
 melon.part("Body", "Nose", "sphere", 0.075, "melon", 0, 0.02, 0.94)
 melon.part_scale("Nose", 0.85, 0.70, 0.55)
 melon.part_finish("Nose", "satin")
-// D-smile: cavity recessed, lips frame it, teeth/tongue inside.
-melon.part("Body", "Mouth", "sphere", 0.30, "mouth_dark", 0, -0.32, 0.86)
-melon.part_scale("Mouth", 1.35, 1.02, 0.30)
-melon.part_finish("Mouth", "matte")
-melon.part("Body", "UpperLip", "sphere", 0.24, "melon", 0, -0.10, 0.94)
-melon.part_scale("UpperLip", 1.25, 0.28, 0.30)
+// D-smile: carved cavity (above), lips frame it, teeth/tongue
+// inside. No fake mouth part anymore.
+melon.part("Body", "UpperLip", "sphere", 0.24, "melon", 0, -0.05, 0.92)
+melon.part_scale("UpperLip", 1.35, 0.20, 0.28)
 melon.part_finish("UpperLip", "satin")
 melon.part("Body", "LowerLip", "sphere", 0.22, "melon", 0, -0.58, 0.90)
 melon.part_scale("LowerLip", 1.15, 0.26, 0.28)
 melon.part_finish("LowerLip", "satin")
-melon.part("Body", "LeftMouthCorner", "sphere", 0.045, "mouth_dark", -0.40, -0.24, 0.90)
-melon.part_scale("LeftMouthCorner", 1.0, 0.7, 0.5)
-melon.part_finish("LeftMouthCorner", "matte")
-melon.part("Body", "RightMouthCorner", "sphere", 0.045, "mouth_dark", 0.40, -0.24, 0.90)
-melon.part_scale("RightMouthCorner", 1.0, 0.7, 0.5)
-melon.part_finish("RightMouthCorner", "matte")
-melon.part("Body", "Teeth", "rounded", 0.30, "cream", 0, -0.19, 0.95)
-melon.part_scale("Teeth", 1.35, 0.32, 0.16)
+melon.part("Body", "Teeth", "rounded", 0.30, "cream", 0, -0.20, 0.86)
+melon.part_scale("Teeth", 1.55, 0.34, 0.16)
 melon.part_finish("Teeth", "matte")
-melon.part("Body", "Tongue", "sphere", 0.17, "tongue", 0, -0.48, 0.94)
-melon.part_scale("Tongue", 1.0, 0.52, 0.24)
+melon.part("Body", "Tongue", "sphere", 0.17, "tongue", 0, -0.45, 0.84)
+melon.part_scale("Tongue", 1.20, 0.55, 0.24)
 melon.part_finish("Tongue", "satin")
 
 

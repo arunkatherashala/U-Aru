@@ -737,6 +737,73 @@ impl Transform {
     }
 }
 
+/// Roadmap step 4 carve/subtract: a volume removed from one
+/// part's surface (carved D-smile mouth, eye socket, panel
+/// inset). Authored in the target node's local space — the
+/// same space its children use — so the cavity follows the
+/// part through animation. The renderer evaluates the carve
+/// analytically per pixel: fragments inside the volume are
+/// replaced by the cavity's far wall (ray ∩ carve shape),
+/// shaded with the interior color and depth AO. This is true
+/// CSG interior for a convex carve shape intersecting the
+/// part's front surface; it does not change the part's
+/// silhouette, and the far wall is the carve shape itself, so
+/// keep carves shallower than the part is thick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CarveShape { Ellipsoid, Box }
+
+#[derive(Clone, Copy, Debug)]
+pub struct Carve {
+    pub shape: CarveShape,
+    /// Center in target-node local space.
+    pub center: Vec3,
+    /// Half-extents (ellipsoid radii / box half size), local.
+    pub radii: Vec3,
+    /// Soft rim width as a fraction of the smallest radius
+    /// (0 = hard edge, 1 = very rounded lip), 0..=1.
+    pub softness: f32,
+    /// Cavity wall color; None = part color darkened.
+    pub interior: Option<Color>,
+}
+
+impl Carve {
+    pub fn validate(&self) -> Result<(), String> {
+        if !(self.radii.x > 0.0 && self.radii.y > 0.0 && self.radii.z > 0.0) {
+            return Err(format!("carve radii must be > 0, got ({}, {}, {})",
+                               self.radii.x, self.radii.y, self.radii.z));
+        }
+        if !(0.0..=1.0).contains(&self.softness) {
+            return Err(format!("carve softness {} outside 0..=1", self.softness));
+        }
+        Ok(())
+    }
+    /// Signed distance (local units, approximate for ellipsoid)
+    /// from a local-space point to the carve surface.
+    /// Negative inside the cavity volume.
+    pub fn sdf_local(&self, p: Vec3) -> f32 {
+        let q = p - self.center;
+        match self.shape {
+            CarveShape::Ellipsoid => {
+                let u = Vec3::new(q.x / self.radii.x, q.y / self.radii.y,
+                                  q.z / self.radii.z);
+                let k0 = u.length();
+                if k0 < 1e-8 { return -self.radii.x.min(self.radii.y).min(self.radii.z); }
+                let k1 = Vec3::new(q.x / (self.radii.x * self.radii.x),
+                                   q.y / (self.radii.y * self.radii.y),
+                                   q.z / (self.radii.z * self.radii.z)).length();
+                k0 * (k0 - 1.0) / k1.max(1e-8)
+            }
+            CarveShape::Box => {
+                let d = Vec3::new(q.x.abs() - self.radii.x,
+                                  q.y.abs() - self.radii.y,
+                                  q.z.abs() - self.radii.z);
+                let outside = Vec3::new(d.x.max(0.0), d.y.max(0.0), d.z.max(0.0)).length();
+                outside + d.x.max(d.y).max(d.z).min(0.0)
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Node {
     pub name: String,
@@ -745,6 +812,10 @@ pub struct Node {
     pub material: Option<Material>,
     pub children: Vec<Node>,
     pub visible: bool,
+    /// Carve/subtract volumes applied to this node's mesh only
+    /// (children such as teeth/tongue inside a mouth cavity are
+    /// not carved). Empty for almost every node.
+    pub carves: Vec<Carve>,
 }
 
 impl Node {
@@ -756,7 +827,12 @@ impl Node {
             material: None,
             children: Vec::new(),
             visible: true,
+            carves: Vec::new(),
         }
+    }
+    pub fn with_carve(mut self, carve: Carve) -> Self {
+        self.carves.push(carve);
+        self
     }
     pub fn with_mesh(mut self, mesh: Mesh, material: Material) -> Self {
         self.mesh = Some(mesh);
@@ -1741,6 +1817,37 @@ mod tests {
         assert!(Material::preset("armor", Color::rgb(0.2, 0.5, 0.2)).wear > 0.5);
         assert!(Material::preset("weathered", Color::rgb(0.2, 0.5, 0.2)).wear > 0.8);
         assert_eq!(Material::shiny(Color::rgb(1.0, 0.0, 0.0)).wear, 0.0);
+    }
+
+    #[test]
+    fn carve_sdf_and_validation() {
+        let mouth = Carve { shape: CarveShape::Ellipsoid,
+            center: Vec3::new(0.0, -0.3, 0.78),
+            radii: Vec3::new(0.42, 0.32, 0.30), softness: 0.35,
+            interior: Some(Color::rgb(0.30, 0.04, 0.07)) };
+        mouth.validate().unwrap();
+        // Center deep inside, surface point on the rim, far point out.
+        assert!(mouth.sdf_local(mouth.center) < -0.2);
+        assert!(mouth.sdf_local(Vec3::new(0.42, -0.3, 0.78)).abs() < 0.01);
+        assert!(mouth.sdf_local(Vec3::new(0.0, 0.5, 0.9)) > 0.3);
+        // D-smile opening: body surface point in front of the
+        // carve center is inside the volume (will be carved).
+        assert!(mouth.sdf_local(Vec3::new(0.0, -0.32, 0.90)) < 0.0);
+        let slot = Carve { shape: CarveShape::Box, center: Vec3::ZERO,
+            radii: Vec3::new(0.3, 0.06, 0.1), softness: 0.2, interior: None };
+        slot.validate().unwrap();
+        assert!((slot.sdf_local(Vec3::ZERO) + 0.06).abs() < 1e-6);
+        assert!((slot.sdf_local(Vec3::new(0.5, 0.0, 0.0)) - 0.2).abs() < 1e-6);
+        assert!(slot.sdf_local(Vec3::new(0.3, 0.06, 0.1)).abs() < 1e-6);
+        // Validation rejects degenerate radii / softness.
+        let bad = Carve { radii: Vec3::new(0.0, 0.2, 0.2), ..mouth };
+        assert!(bad.validate().is_err());
+        let bad = Carve { softness: 1.5, ..mouth };
+        assert!(bad.validate().is_err());
+        // Node carries carves; default nodes have none.
+        let node = Node::new("Body").with_carve(mouth);
+        assert_eq!(node.carves.len(), 1);
+        assert!(Node::new("Plain").carves.is_empty());
     }
 
     #[test]
