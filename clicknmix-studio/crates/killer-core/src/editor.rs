@@ -851,9 +851,12 @@ impl Editor {
             // ---- Phase 2: World panel (67,68,71,73,75,128) ----
             "world.terrain" => {
                 let size = f(&args, "size", 26.0);
+                // VQ3.6: rise only beyond the castle ground disc's
+                // visual centre — the old d>6 slope poked through
+                // the disc beside the arena as dark side patches.
                 let mesh = grid_mesh(24, 24, size, |x, z| {
                     let d = (x * x + z * z).sqrt();
-                    if d < 6.0 { 0.0 } else { (d - 6.0) * 0.12 }
+                    if d < 9.0 { 0.0 } else { (d - 9.0) * 0.10 }
                 });
                 let faces = mesh.indices.len();
                 // y=-0.08: flat centre must not be coplanar with the

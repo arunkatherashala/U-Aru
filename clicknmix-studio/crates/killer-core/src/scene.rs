@@ -831,20 +831,34 @@ impl Scene {
                 .with_mesh(Mesh::cylinder(4.6, 0.22, 48), Material::preset("stone", Color::rgb(0.52, 0.50, 0.64)))
                 .at(Vec3::new(0.0, 0.05, 0.0)),
         );
+        // VQ3.6 ground fix: the radial "debug lines" were these
+        // joints — 12 full-length (4.3u) raised strips crossing at
+        // the centre, thin enough to alias black and cast their
+        // own shadow lines, with the stone-block pattern stretched
+        // over a 0..1 UV. Replace with flush segmented inlay:
+        // short joints between paving rings, 6mm proud of the
+        // platform top (no z-fighting, no cast shadow line),
+        // plain matte stone slightly darker than the platform.
+        // Close to platform albedo (0.52,0.50,0.64): in linear
+        // space 0.40 vs 0.52 is ~half brightness = black lines.
+        let joint_mat = Material::matte(Color::rgb(0.47, 0.46, 0.58));
         for (i, r) in [1.6f32, 2.7, 3.8].iter().enumerate() {
             scene.root.children.push(
                 Node::new(&format!("PlatformPavingRing{i}"))
-                    .with_mesh(Mesh::torus(*r, 0.020, 64, 6), stone_dark)
-                    .at(Vec3::new(0.0, 0.175, 0.0)),
+                    .with_mesh(Mesh::torus(*r, 0.035, 64, 6), joint_mat)
+                    .at(Vec3::new(0.0, 0.163, 0.0))
+                    .scaled(Vec3::new(1.0, 0.18, 1.0)),
             );
         }
         for i in 0..12 {
             let a = i as f32 / 12.0 * std::f32::consts::TAU;
-            let mut joint = Node::new(&format!("PlatformJoint{i}"))
-                .with_mesh(Mesh::box_mesh(Vec3::new(0.035, 0.018, 4.3)), stone)
-                .at(Vec3::new(a.cos() * 2.25, 0.175, a.sin() * 2.25));
-            joint.transform.rotation = Quat::from_euler(0.0, -a + std::f32::consts::FRAC_PI_2, 0.0);
-            scene.root.children.push(joint);
+            for (j, (r, len)) in [(1.05f32, 0.90f32), (2.15, 0.95), (3.25, 0.95)].iter().enumerate() {
+                let mut joint = Node::new(&format!("PlatformJoint{i}_{j}"))
+                    .with_mesh(Mesh::box_mesh(Vec3::new(0.055, 0.006, *len)), joint_mat)
+                    .at(Vec3::new(a.cos() * r, 0.163, a.sin() * r));
+                joint.transform.rotation = Quat::from_euler(0.0, -a + std::f32::consts::FRAC_PI_2, 0.0);
+                scene.root.children.push(joint);
+            }
         }
         let mut ring_mat = Material::glowing(Color::rgb(0.85, 0.55, 1.0), Color::rgb(0.30, 0.12, 0.45));
         ring_mat.shininess = 0.4;
@@ -1140,7 +1154,7 @@ mod tests {
         }
         assert!(scene.root.count_nodes() > 80);
         // VQ3.5: paving, quoins, individual front stones, eaves.
-        for name in ["PlatformPavingRing0", "PlatformJoint0", "LeftQuoin0",
+        for name in ["PlatformPavingRing0", "PlatformJoint0_0", "LeftQuoin0",
                      "RightQuoin7", "FrontStone0_0", "LeftRoofEave",
                      "KeepRoofEave", "LeftTowerBalcony"] {
             assert!(scene.root.find(name).is_some(), "{name}");
