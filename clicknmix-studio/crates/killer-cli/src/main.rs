@@ -1515,6 +1515,14 @@ fn main() -> ExitCode {
             scene.camera.orbit(-0.04, 9.4, 0.45);
             scene.camera.fov_degrees = 38.0;
         }
+        // Roadmap step 6: Killer-authored poster framing overrides
+        // the built-in default above, field by field. No camera
+        // authored = framing untouched (byte-identical posters).
+        if let Some(pc) = &poster.camera {
+            let bounds = scene.root.world_bounds();
+            pc.apply(&mut scene.camera, bounds,
+                     poster.width as f32 / poster.height.max(1) as f32);
+        }
         apply_facial(&plan, &mut scene, &rest_by_hero);
         let frame = poster_renderer.render(&scene, poster.width, poster.height);
         let path = out_dir.join(&poster.file);

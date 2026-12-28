@@ -442,7 +442,7 @@ mech.carve("ChestPlateL", "box", -0.244, 0.291, 0.45, 0.20, 0.055, 0.25, "#0C0E1
 mech.carve("ChestPlateL", "box", -0.244, 0.105, 0.45, 0.20, 0.055, 0.25, "#0C0E11", 0.12)
 mech.carve("ChestPlateL", "box", -0.244, -0.080, 0.45, 0.20, 0.055, 0.25, "#0C0E11", 0.12)
 mech.carve("ChestPlateL", "box", -0.244, -0.265, 0.45, 0.20, 0.055, 0.25, "#0C0E11", 0.12)
-mech.place(0.65, 0, -0.85)
+mech.place(0.45, 0, -0.85)
 let gem = studio.character("Crystal")
 gem.part("Crystal", "GemBody", "box", 1.4396, "#8FC3EC", 0.000, 1.244, 0.000)
 gem.part_scale("GemBody", 0.94, 1.2, 0.8)
@@ -510,7 +510,7 @@ gem.part("Crystal", "Facet5", "box", 0.13419999999999999, "#19D3E6", -0.366, 2.2
 gem.part_scale("Facet5", 0.8, 1.25, 0.22)
 gem.part_rot("Facet5", 0, 0, -0.5)
 gem.part_finish("Facet5", "iridescent", 1.45, 0.9)
-gem.place(2.25, 0, 0.45)
+gem.place(2.42, 0, 0.45)
 
 cat.clip("idle", 1.0)
 phil.clip("idle", 1.0)
@@ -519,6 +519,12 @@ gem.clip("idle", 1.0)
 studio.play(cat, "idle", 1.0)
 studio.camera("cinematic", 9.4)
 studio.focus_at(0, 1.55)
+// Step 6 poster camera: frame like the reference picture —
+// mech towering behind, cat front-left, philosopher center-left,
+// crystal front-right, small headroom, floor near the bottom.
+studio.poster_camera(0, 2.5)
+studio.frame_all(0.04)
+studio.poster_shift(0, -0.015)
 studio.team_poster("reference_attempt.png", "#FFFFFF")
 studio.render_movie("output", 1)
 

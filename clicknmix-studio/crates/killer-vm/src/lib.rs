@@ -22,8 +22,8 @@ use killer_core::animation::{AnimState, StateMachine};
 use killer_core::facial::FacialController;
 use killer_core::rig::{ik_pose, Rig};
 use killer_core::framework::{build_character, standard_clips, CharacterConfig};
-use killer_core::scene::{Carve, CarveShape, Color, Material, Mesh, Node, Scene,
-    TRIM_CHECKER, TRIM_MEANDER, TRIM_STRIPE};
+use killer_core::scene::{Carve, CarveShape, Color, Material, Mesh, Node, PosterCamera,
+    Scene, TRIM_CHECKER, TRIM_MEANDER, TRIM_STRIPE};
 use killer_core::vfx::build_vfx_node;
 use killer_core::camera::{CameraKey, CameraPath};
 use killer_core::watermelon_superhero;
@@ -83,6 +83,9 @@ pub struct PosterDef {
     pub hidden: Vec<String>,
     pub width: u32,
     pub height: u32,
+    /// Framing authored in Killer for this poster (roadmap
+    /// step 6); None = built-in framing, byte-identical.
+    pub camera: Option<PosterCamera>,
 }
 
 /// A character defined in Killer code, with its own animation clips.
@@ -970,6 +973,9 @@ struct PlanBuilder {
     camera_radius: f32,
     camera_target: (f32, f32),
     background: String,
+    /// Framing being authored for the next poster (step 6);
+    /// consumed by the next hero/team/face-off poster call.
+    poster_camera: Option<PosterCamera>,
 }
 
 fn hero_name(object: &str) -> String {
@@ -1014,6 +1020,7 @@ impl StudioApi for PlanBuilder {
                     file, hero: Some(hero),
                     clip: clip.to_lowercase().replace([' ', '-'], "_"),
                     background, hidden, width: 1440, height: 1080, also: Vec::new(),
+                    camera: self.poster_camera.take(),
                 });
                 Ok(Value::None)
             }
@@ -1025,6 +1032,7 @@ impl StudioApi for PlanBuilder {
                 self.plan.posters.push(PosterDef {
                     file, hero: None, clip: "idle".into(), background, hidden: Vec::new(),
                     width: 1440, height: 1080, also: Vec::new(),
+                    camera: self.poster_camera.take(),
                 });
                 Ok(Value::None)
             }
@@ -1045,6 +1053,7 @@ impl StudioApi for PlanBuilder {
                 self.plan.posters.push(PosterDef {
                     file, hero: Some(hero), clip, background, hidden: Vec::new(),
                     width: 1440, height: 1080, also: vec![(rival, rival_clip)],
+                    camera: self.poster_camera.take(),
                 });
                 Ok(Value::None)
             }
@@ -1056,6 +1065,53 @@ impl StudioApi for PlanBuilder {
             ("studio", "watermelon_hero") => {
                 self.plan.hero = "watermelon".into();
                 Ok(Value::Object("hero:watermelon".into()))
+            }
+            ("studio", "poster_camera") => {
+                // poster_camera(yaw_deg, pitch_deg [, distance [, fov_deg]])
+                // Framing for the NEXT poster only (step 6). Unset
+                // fields keep the built-in poster framing.
+                let yaw = args.first()
+                    .ok_or_else(|| ScriptError("poster_camera(yaw_deg, pitch_deg [, distance [, fov_deg]])".into()))?
+                    .as_f32()?;
+                let pitch = args.get(1)
+                    .ok_or_else(|| ScriptError("poster_camera(yaw_deg, pitch_deg [, distance [, fov_deg]])".into()))?
+                    .as_f32()?;
+                let pc = self.poster_camera.get_or_insert_with(PosterCamera::default);
+                pc.yaw_degrees = Some(yaw);
+                pc.pitch_degrees = Some(pitch);
+                if let Some(d) = args.get(2) { pc.distance = Some(d.as_f32()?); }
+                if let Some(f) = args.get(3) { pc.fov_degrees = Some(f.as_f32()?); }
+                pc.validate().map_err(ScriptError)?;
+                Ok(Value::None)
+            }
+            ("studio", "frame_all") | ("studio", "poster_fit") => {
+                // frame_all(margin) — auto-frame the whole cast
+                // in the NEXT poster with this frame margin.
+                let margin = args.first()
+                    .ok_or_else(|| ScriptError("frame_all(margin)".into()))?.as_f32()?;
+                let pc = self.poster_camera.get_or_insert_with(PosterCamera::default);
+                pc.fit_margin = Some(margin);
+                pc.validate().map_err(ScriptError)?;
+                Ok(Value::None)
+            }
+            ("studio", "poster_target") => {
+                // poster_target(x, y, z) — look-at for next poster.
+                let get = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError("poster_target(x, y, z)".into()))?.as_f32();
+                let pc = self.poster_camera.get_or_insert_with(PosterCamera::default);
+                pc.target = Some(Vec3::new(get(0)?, get(1)?, get(2)?));
+                pc.validate().map_err(ScriptError)?;
+                Ok(Value::None)
+            }
+            ("studio", "poster_shift") => {
+                // poster_shift(dx, dy) — subject offset in frame
+                // fractions for the next poster (+x right, +y up).
+                let get = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError("poster_shift(dx, dy)".into()))?.as_f32();
+                let pc = self.poster_camera.get_or_insert_with(PosterCamera::default);
+                pc.shift = (get(0)?, get(1)?);
+                pc.validate().map_err(ScriptError)?;
+                Ok(Value::None)
             }
             ("studio", "camera") => {
                 // camera("cinematic", radius) or camera(angle_degrees, radius)
@@ -2711,7 +2767,7 @@ pub fn run_killer_script_in(source: &str, base_dir: &std::path::Path) -> Result<
     let program = parser.parse_program()?;
     let mut interp = Interpreter {
         vars: HashMap::new(),
-        api: PlanBuilder { plan: MoviePlan::default(), editor: Editor::default(), lod: 2, camera_angle: 0.0, camera_radius: 7.5, camera_target: (0.0, 1.6), background: "magic_forest".into() },
+        api: PlanBuilder { plan: MoviePlan::default(), editor: Editor::default(), lod: 2, camera_angle: 0.0, camera_radius: 7.5, camera_target: (0.0, 1.6), background: "magic_forest".into(), poster_camera: None },
         base_dir: base_dir.to_path_buf(),
     };
     interp.run(&program)?;
@@ -3436,6 +3492,50 @@ mod tests {
             let bad_script = format!("let studio = ClickNMixStudio()\n\
                 let h = studio.character(\"Phil\")\n\
                 h.part(\"Phil\", \"Toga\", \"drape\", 1.15, \"#4E72A8\", 0.4, 1.8, 0.6)\n{bad}");
+            assert!(run_killer_script(&bad_script).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn poster_camera_api_parses_and_validates() {
+        // Framing applies to the NEXT poster only, then resets.
+        let script = "let studio = ClickNMixStudio()\n\
+            let h = studio.character(\"Hero\")\n\
+            h.part(\"Hero\", \"Body\", \"sphere\", 1.0, \"#3E9B4F\", 0, 1.5, 0)\n\
+            h.clip(\"idle\", 1.0)\n\
+            studio.play(h, \"idle\", 1.0)\n\
+            studio.poster_camera(-4, 3)\n\
+            studio.frame_all(0.06)\n\
+            studio.poster_shift(0, -0.02)\n\
+            studio.team_poster(\"team.png\", \"team\")\n\
+            studio.hero_poster(\"solo.png\", h, \"idle\", \"green\")\n\
+            studio.poster_camera(30, 12, 7.5, 32)\n\
+            studio.poster_target(0, 1.8, 0)\n\
+            studio.team_poster(\"orbit.png\", \"team\")";
+        let plan = run_killer_script(script).unwrap();
+        assert_eq!(plan.posters.len(), 3);
+        let team = plan.posters[0].camera.expect("team framing");
+        assert_eq!(team.yaw_degrees, Some(-4.0));
+        assert_eq!(team.fit_margin, Some(0.06));
+        assert_eq!(team.shift, (0.0, -0.02));
+        assert!(plan.posters[1].camera.is_none(),
+                "framing consumed by next poster only");
+        let orbit = plan.posters[2].camera.expect("orbit framing");
+        assert_eq!(orbit.distance, Some(7.5));
+        assert_eq!(orbit.fov_degrees, Some(32.0));
+        assert_eq!(orbit.target, Some(Vec3::new(0.0, 1.8, 0.0)));
+        for bad in [
+            "studio.poster_camera(200, 3)",
+            "studio.poster_camera(0, 90)",
+            "studio.poster_camera(0, 3, 0)",
+            "studio.poster_camera(0, 3, 7, 120)",
+            "studio.frame_all(0.6)",
+            "studio.frame_all(-0.1)",
+            "studio.poster_shift(0.9, 0)",
+            "studio.poster_target(0, 1)",
+        ] {
+            let bad_script = format!(
+                "let studio = ClickNMixStudio()\n{bad}");
             assert!(run_killer_script(&bad_script).is_err(), "{bad}");
         }
     }

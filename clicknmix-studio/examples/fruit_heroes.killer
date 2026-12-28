@@ -12,14 +12,16 @@ include("../killer/characters/watermelon_fighter.killer")
 include("../killer/characters/banana_ninja.killer")
 include("../killer/characters/strawberry_hero.killer")
 
-// Team line-up on stage
-grapes.place(-2.35, 0.35)
+// Team line-up on stage (step 6: spread wide + depth stagger so
+// the team poster shows all four heroes, watermelon not hidden
+// behind grapes/banana; place(x, z), +z toward camera)
+grapes.place(-3.70, -0.50)
 grapes.scale(0.92)
-melon.place(-0.80, 0)
+melon.place(-1.05, 0.35)
 melon.scale(0.95)
-banana.place(0.80, 0.1)
+banana.place(1.15, 0.35)
 banana.scale(0.92)
-strawberry.place(2.35, 0.35)
+strawberry.place(3.55, -0.50)
 strawberry.scale(0.92)
 
 // Cinematic introductions, one hero at a time
@@ -48,7 +50,7 @@ studio.play(strawberry, "cape_landing", 1.6, "Strawberry Hero! You can do it!")
 // Team finale: everyone poses together, wide cinematic shot
 studio.background("team")
 studio.focus_at(0, 1.85)
-studio.camera("cinematic", 10.6)
+studio.camera("cinematic", 11.8)
 studio.orbit(-14)
 studio.play(melon, "flex", 2.2, "Fruit Heroes together!")
 studio.also(grapes, "thumbs_up")
@@ -59,5 +61,9 @@ studio.hero_poster("poster_grapes.png", grapes, "poster", "purple")
 studio.hero_poster("poster_watermelon.png", melon, "poster", "green")
 studio.hero_poster("poster_banana.png", banana, "poster", "yellow")
 studio.hero_poster("poster_strawberry.png", strawberry, "poster", "red")
+// Step 6 poster camera: auto-frame the whole team with margin.
+studio.poster_camera(-3, 4)
+studio.frame_all(0.03)
+studio.poster_shift(0, -0.04)
 studio.team_poster("fruit_heroes.png", "team")
 studio.render_movie("output", 120)

@@ -1080,6 +1080,44 @@ impl Node {
     pub fn count_nodes(&self) -> usize {
         1 + self.children.iter().map(|c| c.count_nodes()).sum::<usize>()
     }
+    /// World-space bounds of every visible mesh under this node
+    /// (roadmap step 6 poster fit). The studio floor disc is
+    /// excluded — it is set dressing, not subject; including its
+    /// 42-unit radius would frame the whole cyclorama. Bounds
+    /// corners are transformed, so rotated parts are framed
+    /// conservatively. None when nothing visible has a mesh.
+    pub fn world_bounds(&self) -> Option<(Vec3, Vec3)> {
+        fn walk(node: &Node, parent: Mat4, acc: &mut Option<(Vec3, Vec3)>) {
+            if !node.visible { return; }
+            let world = parent * node.transform.matrix();
+            if node.name != "StudioFloor" {
+                if let Some(mesh) = &node.mesh {
+                    if !mesh.positions.is_empty() {
+                        let (lo, hi) = mesh.bounds();
+                        for cx in [lo.x, hi.x] { for cy in [lo.y, hi.y] {
+                            for cz in [lo.z, hi.z] {
+                                let p = world.transform_point(Vec3::new(cx, cy, cz));
+                                if !(p.x.is_finite() && p.y.is_finite() && p.z.is_finite()) {
+                                    continue;
+                                }
+                                *acc = Some(match *acc {
+                                    None => (p, p),
+                                    Some((a, b)) => (
+                                        Vec3::new(a.x.min(p.x), a.y.min(p.y), a.z.min(p.z)),
+                                        Vec3::new(b.x.max(p.x), b.y.max(p.y), b.z.max(p.z)),
+                                    ),
+                                });
+                            }
+                        } }
+                    }
+                }
+            }
+            for child in &node.children { walk(child, world, acc); }
+        }
+        let mut acc = None;
+        walk(self, Mat4::IDENTITY, &mut acc);
+        acc
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1116,6 +1154,120 @@ impl Camera {
             self.target.y + height,
             self.target.z + angle.cos() * radius,
         );
+    }
+}
+
+/// Roadmap step 6 poster camera: framing authored in Killer for
+/// one poster (studio.poster_camera / frame_all / poster_target /
+/// poster_shift). Every field is optional — unset fields keep the
+/// poster's built-in framing, so posters that never touch the
+/// camera API render byte-identically to before. `fit_margin`
+/// auto-frames the scene bounds (whole team in frame with that
+/// fraction of the frame as margin on every side); an explicit
+/// `distance` wins over the fit distance. `shift` moves the
+/// subject in the frame by fractions of frame width/height
+/// (positive x = subject right, positive y = subject up) for
+/// composition headroom/floor balance.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PosterCamera {
+    /// Orbit yaw around the target, degrees (0 = straight-on).
+    pub yaw_degrees: Option<f32>,
+    /// Camera elevation above the target, degrees.
+    pub pitch_degrees: Option<f32>,
+    /// Camera distance from the target, world units.
+    pub distance: Option<f32>,
+    /// Vertical field of view, degrees.
+    pub fov_degrees: Option<f32>,
+    /// Look-at target; default is the built-in target, or the
+    /// bounds center when fitting.
+    pub target: Option<Vec3>,
+    /// Auto-frame margin as a fraction of the frame, 0..=0.45.
+    pub fit_margin: Option<f32>,
+    /// Subject shift in frame fractions, each -0.5..=0.5.
+    pub shift: (f32, f32),
+}
+
+impl PosterCamera {
+    pub fn validate(&self) -> Result<(), String> {
+        let range = |name: &str, v: Option<f32>, lo: f32, hi: f32| -> Result<(), String> {
+            match v {
+                Some(v) if !(lo..=hi).contains(&v) =>
+                    Err(format!("poster camera {name} {v} outside {lo}..={hi}")),
+                _ => Ok(()),
+            }
+        };
+        range("yaw", self.yaw_degrees, -180.0, 180.0)?;
+        range("pitch", self.pitch_degrees, -60.0, 60.0)?;
+        range("distance", self.distance, 0.5, 80.0)?;
+        range("fov", self.fov_degrees, 10.0, 90.0)?;
+        range("fit margin", self.fit_margin, 0.0, 0.45)?;
+        for (name, v) in [("shift x", self.shift.0), ("shift y", self.shift.1)] {
+            if !(-0.5..=0.5).contains(&v) {
+                return Err(format!("poster camera {name} {v} outside -0.5..=0.5"));
+            }
+        }
+        if let Some(t) = self.target {
+            if !(t.x.is_finite() && t.y.is_finite() && t.z.is_finite()) {
+                return Err("poster camera target must be finite".into());
+            }
+        }
+        Ok(())
+    }
+
+    /// Applies this framing to `camera`, which the caller has
+    /// already set to the poster's built-in default. `bounds` is
+    /// the world-space subject bounds used by the fit mode;
+    /// `aspect` is frame width / height. Deterministic.
+    pub fn apply(&self, camera: &mut Camera, bounds: Option<(Vec3, Vec3)>, aspect: f32) {
+        let aspect = if aspect.is_finite() && aspect > 0.0 { aspect } else { 4.0 / 3.0 };
+        let fov = self.fov_degrees.unwrap_or(camera.fov_degrees);
+        // Current framing as the fallback for every unset field.
+        let rel = camera.position - camera.target;
+        let current_distance = rel.length().max(0.5);
+        let yaw = self.yaw_degrees.map(|d| d.to_radians())
+            .unwrap_or_else(|| rel.x.atan2(rel.z));
+        let pitch = self.pitch_degrees.map(|d| d.to_radians())
+            .unwrap_or_else(|| (rel.y / current_distance).asin());
+        let target = self.target
+            .or_else(|| match (self.fit_margin, bounds) {
+                (Some(_), Some((lo, hi))) => Some((lo + hi) * 0.5),
+                _ => None,
+            })
+            .unwrap_or(camera.target);
+        // Unit vector from target toward the camera.
+        let dir = Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(),
+                            yaw.cos() * pitch.cos());
+        let distance = self.distance.or_else(|| {
+            let (margin, (lo, hi)) = (self.fit_margin?, bounds?);
+            let forward = dir * -1.0;
+            let right = forward.cross(Vec3::Y).normalize();
+            let up = right.cross(forward).normalize();
+            let tan_half = (fov.to_radians() * 0.5).tan().max(1e-4);
+            // Shift eats into the margin on its axis.
+            let allow_x = (1.0 - 2.0 * (margin + self.shift.0.abs())).max(0.05);
+            let allow_y = (1.0 - 2.0 * (margin + self.shift.1.abs())).max(0.05);
+            let mut need = 0.5f32;
+            for cx in [lo.x, hi.x] { for cy in [lo.y, hi.y] { for cz in [lo.z, hi.z] {
+                let r = Vec3::new(cx, cy, cz) - target;
+                let toward = r.dot(dir);
+                need = need.max(toward + r.dot(right).abs()
+                    / (tan_half * aspect * allow_x));
+                need = need.max(toward + r.dot(up).abs()
+                    / (tan_half * allow_y));
+            } } }
+            Some(need)
+        }).unwrap_or(current_distance);
+        let forward = dir * -1.0;
+        let right = forward.cross(Vec3::Y).normalize();
+        let up = right.cross(forward).normalize();
+        let tan_half = (fov.to_radians() * 0.5).tan();
+        // Shift the subject in-frame: move camera + target the
+        // opposite way along the camera axes.
+        let offset = right * (-self.shift.0 * 2.0 * distance * tan_half * aspect)
+            + up * (-self.shift.1 * 2.0 * distance * tan_half);
+        camera.target = target + offset;
+        camera.position = target + dir * distance + offset;
+        camera.fov_degrees = fov;
     }
 }
 
@@ -2102,5 +2254,76 @@ mod tests {
         assert!(scene.root.find("Ground").is_some());
         assert!(scene.root.find("Tree0").is_some());
         assert!(scene.root.count_nodes() > 30);
+    }
+
+    #[test]
+    fn poster_camera_fit_frames_bounds() {
+        // Team-like bounds: wide cast, floor disc excluded.
+        let mut root = Node::new("Root");
+        root.children.push(Node::new("StudioFloor")
+            .with_mesh(Mesh::disc(42.0, 64), Material::matte(Color::rgb(1.0, 1.0, 1.0))));
+        for x in [-3.0f32, 3.0] {
+            root.children.push(Node::new("Hero")
+                .with_mesh(Mesh::sphere(1.0, 12, 8), Material::matte(Color::rgb(1.0, 0.0, 0.0)))
+                .at(Vec3::new(x, 1.5, 0.0)));
+        }
+        let (lo, hi) = root.world_bounds().expect("bounds");
+        assert!(lo.x < -3.9 && hi.x > 3.9 && hi.y > 2.4 && lo.y > 0.4,
+                "floor excluded, heroes framed: {lo:?} {hi:?}");
+        // Fit with 10% margin: every bounds corner projects
+        // inside the frame with margin, at least one near it.
+        let aspect = 1440.0 / 1080.0;
+        let mut cam = Camera::default();
+        cam.target = Vec3::new(0.0, 1.55, 0.0);
+        cam.orbit(-0.04, 9.4, 0.45);
+        cam.fov_degrees = 38.0;
+        let pc = PosterCamera { fit_margin: Some(0.10), ..Default::default() };
+        pc.apply(&mut cam, Some((lo, hi)), aspect);
+        let forward = (cam.target - cam.position).normalize();
+        let right = forward.cross(Vec3::Y).normalize();
+        let up = right.cross(forward).normalize();
+        let tan_half = (cam.fov_degrees.to_radians() * 0.5).tan();
+        let mut max_ndc = 0.0f32;
+        for cx in [lo.x, hi.x] { for cy in [lo.y, hi.y] { for cz in [lo.z, hi.z] {
+            let d = Vec3::new(cx, cy, cz) - cam.position;
+            let z = d.dot(forward);
+            assert!(z > 0.0, "corner behind camera");
+            let nx = (d.dot(right) / z / (tan_half * aspect)).abs();
+            let ny = (d.dot(up) / z / tan_half).abs();
+            max_ndc = max_ndc.max(nx).max(ny);
+            assert!(nx <= 0.801 && ny <= 0.801,
+                    "corner outside 10% margin: ndc ({nx}, {ny})");
+        } } }
+        assert!(max_ndc > 0.7, "fit should be tight, max ndc {max_ndc}");
+        // Explicit orbit/distance/fov/target/shift + validation.
+        let pc = PosterCamera {
+            yaw_degrees: Some(30.0), pitch_degrees: Some(10.0),
+            distance: Some(6.0), fov_degrees: Some(30.0),
+            target: Some(Vec3::new(0.0, 1.5, 0.0)),
+            fit_margin: None, shift: (0.1, -0.05),
+        };
+        assert!(pc.validate().is_ok());
+        let mut cam = Camera::default();
+        pc.apply(&mut cam, None, aspect);
+        assert!((cam.fov_degrees - 30.0).abs() < 1e-6);
+        assert!(((cam.position - cam.target).length() - 6.0).abs() < 1e-4);
+        assert!(cam.position.x > 2.0, "yaw orbits camera: {:?}", cam.position);
+        for bad in [
+            PosterCamera { yaw_degrees: Some(200.0), ..Default::default() },
+            PosterCamera { pitch_degrees: Some(90.0), ..Default::default() },
+            PosterCamera { distance: Some(0.0), ..Default::default() },
+            PosterCamera { fov_degrees: Some(120.0), ..Default::default() },
+            PosterCamera { fit_margin: Some(0.6), ..Default::default() },
+            PosterCamera { shift: (0.9, 0.0), ..Default::default() },
+        ] {
+            assert!(bad.validate().is_err(), "should reject {bad:?}");
+        }
+        // Unset everything = built-in framing untouched.
+        let mut cam = Camera::default();
+        let before = (cam.position, cam.target, cam.fov_degrees);
+        PosterCamera::default().apply(&mut cam, Some((lo, hi)), aspect);
+        assert!((cam.position - before.0).length() < 1e-5
+            && (cam.target - before.1).length() < 1e-5
+            && (cam.fov_degrees - before.2).abs() < 1e-6);
     }
 }
