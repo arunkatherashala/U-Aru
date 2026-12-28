@@ -501,11 +501,7 @@ pub fn watermelon_hero(s: &mut SdfScene, x: f32, z: f32) {
               0.075, 0.052, sash, 0.04);
     s.capsule(v(x + 0.22, 1.20, z + 0.44), v(x + 0.26, 0.66, z + 0.40),
               0.07, 0.048, sash, 0.04);
-    // Curled stem.
-    s.capsule(origin + v(0.0, 0.80, 0.0), origin + v(0.14, 1.02, -0.04),
-              0.06, 0.045, mat(0.28, 0.45, 0.16, 0.7), 0.05);
-    s.capsule(origin + v(0.14, 1.02, -0.04), origin + v(0.34, 1.04, 0.02),
-              0.045, 0.035, mat(0.32, 0.52, 0.18, 0.7), 0.04);
+    // No stem: reference watermelon is a clean striped melon.
     add_face(s, origin + v(0.0, 0.30, 0.20), 1.18, v(0.42, 0.20, 0.06), 0.9,
              skin_mat(0.24, 0.60, 0.20));
 }

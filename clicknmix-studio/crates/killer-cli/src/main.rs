@@ -912,7 +912,7 @@ fn watermelon_benchmark(out_dir: &str) -> ExitCode {
 /// idle breathing -> arms rise -> flex -> turn to camera + smile ->
 /// return idle. Clip authored in Killer (hero_introduction);
 /// facial timeline lerps determined -> happy (smile) with gaze to
-/// camera; secondary motion is lagged sash/stem keys in the clip.
+/// camera; secondary motion is lagged sash-tail keys in the clip.
 fn hero_introduction(out_dir: &str) -> ExitCode {
     use killer_core::facial::FacialController;
     use killer_core::math::Vec3;
@@ -958,7 +958,7 @@ fn hero_introduction(out_dir: &str) -> ExitCode {
         let (p1, _, s1) = t.sample(clip.duration);
         (p0 - p1).length() < 1e-4 && (s0 - s1).length() < 1e-4
     }).unwrap_or(false);
-    let secondary_ok = ["SashTail0", "SashTail1", "Stem"].iter()
+    let secondary_ok = ["SashTail0", "SashTail1"].iter()
         .all(|n| clip.tracks.iter().any(|t| &t.node == n && t.keys.len() >= 4));
     // Facial timeline: determined during flex, lerp to happy smile
     // while turning to camera (4.2-5.0s), gaze settles on camera.
@@ -1028,7 +1028,7 @@ fn hero_introduction(out_dir: &str) -> ExitCode {
          killer/characters/watermelon_fighter.killer. Interpolation: \
          smoothstep ease + quaternion slerp (Track::sample). Facial: \
          FacialController determined -> happy smile lerp, gaze to camera. \
-         Secondary: lagged SashTail/Stem keys.\n\n\
+         Secondary: lagged SashTail keys.\n\n\
          | Check | Result |\n|---|---|\n\
          | Duration 6.0s | {} |\n| Arms rise/flex | {} |\n\
          | Return to idle (loop pose) | {} |\n| Secondary motion tracks | {} |\n\

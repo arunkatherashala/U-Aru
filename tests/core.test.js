@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sample, setKey, removeKey, LENGTH } from "../src/timeline.js";
-import { parse, build, events } from "../src/actions.js";
+import { sample, setKey, removeKey } from "../src/timeline.js";
+import { parse, build, events, movesLength } from "../src/actions.js";
 
 const rest = Object.fromEntries(["Hero", "Left fist", "Right fist", "Right shoe"].map((n) => [n, [0,0,0,0,0,0,1,1,1]]));
 
@@ -29,16 +29,21 @@ test("parse keeps the written order", () => {
   assert.deepEqual(parse("power blast and fruit rain"), ["blast", "fruit-rain"]);
 });
 
-test("build keeps every key inside the timeline and keeps scale", () => {
-  const tracks = build(["jump", "punch", "spin", "kick", "jump"], rest);
+test("build keeps every key inside the sequence and keeps scale", () => {
+  const moves = ["jump", "punch", "spin", "kick", "jump"]; // 156f, past old 120 cap
+  const tracks = build(moves, rest);
   for (const track of Object.values(tracks))
     for (const k of track) {
-      assert.ok(k.f < LENGTH);
+      assert.ok(k.f < movesLength(moves));
       assert.deepEqual(k.v.slice(6), [1, 1, 1]);
     }
+  // The second jump (tail move) is present, not truncated away.
+  assert.ok(tracks.Hero.some((k) => k.f > 120));
 });
 
-test("events line up with moves and stop at the timeline end", () => {
+test("events line up with moves through the whole sequence", () => {
   assert.deepEqual(events(["jump", "smash"]), [{ f: 30, blast: false }, { f: 52, blast: true }]);
-  assert.ok(events(Array(20).fill("punch")).every((e) => e.f < LENGTH));
+  const many = events(Array(20).fill("punch"));
+  assert.equal(many.length, 40); // every repeat cues, none truncated
+  assert.ok(many.every((e) => e.f < movesLength(Array(20).fill("punch"))));
 });

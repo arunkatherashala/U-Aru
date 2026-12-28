@@ -9,7 +9,7 @@ import { applyExpression, listExpressions, blinkFactor, breathScale } from "./ex
 import { createEnvironment, listEnvironments } from "./environments.js";
 import { createCameraRig, listCameraMoves } from "./camera.js";
 import { parseCommand } from "./sequence.js";
-import { MOVIE, movieDuration } from "./movie.js";
+import { MOVIE, movieDuration, movieRemainingSeconds } from "./movie.js";
 
 const T = window.THREE;
 const $ = (id) => document.getElementById(id);
@@ -122,6 +122,7 @@ let environment = null;
 const fx = createEffects(scene);
 const sound = createSoundEngine();
 let tracks = {}, cueList = [], last = 0, started = null, recorder = null;
+let currentMoves = []; // last sequence played, so recording can restart it
 let playLength = LENGTH; // frames in the current move sequence
 let movie = null; // {sceneIndex, sceneStarted, movesFrames}
 
@@ -153,17 +154,19 @@ function setEnvironment(id) {
 }
 
 function playMoves(moves) {
+  currentMoves = moves;
   for (const name in parts) write(parts[name], rest[name]);
   tracks = build(moves, rest);
   cueList = cues(moves);
   playLength = Math.max(1, movesLength(moves));
+  $("frame").max = playLength - 1; // editor slider covers long sequences
   last = 0;
   started = performance.now();
 }
 
 function animate(text) {
   const plan = parseCommand(text);
-  if (!plan.moves.length && !plan.environment && !plan.camera && !plan.character)
+  if (!plan.moves.length && !plan.environment && !plan.camera && !plan.character && !plan.caption)
     return ($("note").textContent = "Try: dance, flying kick, sparkles, magic forest, zoom in.");
   stopMovie();
   sound.resume();
@@ -173,7 +176,9 @@ function animate(text) {
   drawCard(null);
   drawCaption(plan.caption);
   if (plan.moves.length) playMoves(plan.moves);
-  $("note").textContent = `Playing: ${plan.moves.join(", ") || "scene change"}`;
+  $("note").textContent = plan.moves.length
+    ? `Playing: ${plan.moves.join(", ")}`
+    : plan.caption ? `Caption: ${plan.caption}` : "Scene change";
 }
 
 $("form").onsubmit = (e) => { e.preventDefault(); animate($("ask").value); };
@@ -255,28 +260,69 @@ $("movie").onclick = () => {
 };
 
 // --- Recording (canvas + generated sound, captions included).
+let recordTimer = null, downloadUrl = null;
+
+function stopRecording() {
+  if (recorder?.state === "recording") recorder.stop();
+}
+$("stop-record").onclick = stopRecording;
+
 $("save").onclick = () => {
   sound.resume();
   if (recorder?.state === "recording") return;
   const type = ["video/mp4", "video/webm"].find((t) => window.MediaRecorder?.isTypeSupported(t));
   if (!type) return ($("note").textContent = "This browser cannot record video.");
+  // Restart the current sequence so the whole thing is captured, and size
+  // the recording to what will actually play (movie: time remaining).
+  let seconds;
+  if (movie) {
+    seconds = movieRemainingSeconds(
+      MOVIE.scenes, movie.sceneIndex, (performance.now() - movie.sceneStarted) / 1000);
+  } else {
+    if (currentMoves.length) playMoves(currentMoves);
+    else if (started === null) animate($("ask").value);
+    seconds = playLength / FPS;
+  }
   const chunks = [];
   const stream = canvas.captureStream(FPS);
-  sound.stream?.getAudioTracks().forEach((t) => stream.addTrack(t));
-  recorder = new MediaRecorder(stream, { mimeType: type });
-  recorder.ondataavailable = (e) => chunks.push(e.data);
+  // Clone the audio track: stopping our clone on cleanup must not kill the
+  // sound engine's shared destination track for later recordings.
+  sound.stream?.getAudioTracks().forEach((t) => stream.addTrack(t.clone()));
+  recorder = new MediaRecorder(stream, {
+    mimeType: type,
+    videoBitsPerSecond: 2_500_000, // 540x960 @ 30fps; bounds file/memory size
+    audioBitsPerSecond: 128_000,
+  });
+  const cleanup = () => {
+    clearTimeout(recordTimer);
+    recordTimer = null;
+    stream.getTracks().forEach((t) => t.stop());
+    $("stop-record").hidden = true;
+    recorder = null;
+  };
+  recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  let failed = false;
+  recorder.onerror = (e) => {
+    failed = true;
+    cleanup();
+    $("note").textContent = `Recording failed: ${e.error?.message ?? "unknown error"}`;
+  };
   recorder.onstop = () => {
+    if (failed) return; // onerror already reported and cleaned up
+    cleanup();
+    if (!chunks.length) return ($("note").textContent = "Recording was empty — try again.");
+    if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+    downloadUrl = URL.createObjectURL(new Blob(chunks, { type }));
     const a = $("download");
-    a.href = URL.createObjectURL(new Blob(chunks, { type }));
+    a.href = downloadUrl;
     a.download = `clicknmix.${type.includes("mp4") ? "mp4" : "webm"}`;
     a.hidden = false;
     $("note").textContent = "Video ready — tap Download video.";
   };
-  if (!movie && started === null) animate($("ask").value);
-  recorder.start();
-  const seconds = movie ? movieDuration() : LENGTH / FPS;
-  setTimeout(() => recorder.state === "recording" && recorder.stop(), seconds * 1000);
-  $("note").textContent = "Recording…";
+  recorder.start(1000); // 1s timeslices: chunks arrive during recording
+  $("stop-record").hidden = false;
+  recordTimer = setTimeout(stopRecording, Math.max(1, seconds) * 1000);
+  $("note").textContent = `Recording ${Math.round(seconds)}s… tap Stop recording to finish early.`;
 };
 
 const editor = createEditor({
@@ -308,7 +354,7 @@ renderer.setAnimationLoop(() => {
         if (c.effect) fx.fire(c.effect);
       }
     last = frame;
-    editor.show(Math.min(LENGTH - 1, Math.round(frame)));
+    editor.show(Math.round(frame));
   }
   // Idle life: auto-blink + gentle breathing (Phase 2), applied after tracks.
   const t = now / 1000, blink = blinkFactor(t);

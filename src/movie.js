@@ -4,7 +4,8 @@
 // and duration in seconds. The app plays them end-to-end (Movie button).
 
 import { CHARACTER_IDS } from "./characters.js";
-import { MOVE_NAMES } from "./actions.js";
+import { MOVE_NAMES, movesLength } from "./actions.js";
+import { FPS } from "./timeline.js";
 import { EXPRESSION_NAMES } from "./expressions.js";
 import { ENVIRONMENT_IDS } from "./environments.js";
 import { CAMERA_NAMES } from "./camera.js";
@@ -64,6 +65,12 @@ export const MOVIE = {
 export const movieDuration = (movie = MOVIE) =>
   movie.scenes.reduce((sum, s) => sum + s.duration, 0);
 
+/** Seconds of movie left from a scene, given seconds already spent in it. */
+export function movieRemainingSeconds(scenes, sceneIndex, elapsedInScene = 0) {
+  const rest = scenes.slice(sceneIndex).reduce((sum, s) => sum + s.duration, 0);
+  return Math.max(0, rest - Math.max(0, elapsedInScene));
+}
+
 /** Returns a list of problems with the script ([] means it is playable). */
 export function validateMovie(movie = MOVIE) {
   const errors = [];
@@ -83,6 +90,11 @@ export function validateMovie(movie = MOVIE) {
     if (!scene.moves?.length) errors.push(`${where}: no moves`);
     for (const move of scene.moves ?? [])
       if (!MOVE_NAMES.includes(move)) errors.push(`${where}: unknown move ${move}`);
+    // Every move must be able to finish before the scene ends; otherwise
+    // the tail moves would silently never play.
+    const movesSeconds = movesLength(scene.moves ?? []) / FPS;
+    if (scene.duration > 0 && movesSeconds > scene.duration)
+      errors.push(`${where}: moves need ${movesSeconds}s but scene is ${scene.duration}s (tail moves would not play)`);
     if (!scene.caption) errors.push(`${where}: missing caption`);
   }
   const total = movieDuration(movie);

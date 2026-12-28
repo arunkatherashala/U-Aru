@@ -1,4 +1,4 @@
-import { LENGTH, setKey } from "./timeline.js";
+import { setKey } from "./timeline.js";
 import { EXPRESSION_NAMES, expressionMove } from "./expressions.js";
 import { MARTIAL_MOVES } from "./martial.js";
 import { POWER_MOVES } from "./powers.js";
@@ -57,65 +57,72 @@ export const MOVE_NAMES = Object.keys(MOVES);
 export const moveLength = (name) => MOVES[name]?.length ?? 0;
 
 // Command words (English + a little Roman Telugu). Longer phrases win over
-// the single words inside them ("flying kick" is not also "kick").
+// the single words inside them ("flying kick" is not also "kick"). English
+// words are boundary-anchored so "spinach"/"waveform" do not match; Telugu
+// stems keep a trailing \w* so inflected forms ("eguru", "tirugu") still do.
 const WORDS = {
-  "flying-kick": /flying\s*kick|egiri\s*kick/i,
-  roundhouse: /roundhouse|spin\s*kick|tirigi\s*kick/i,
-  landing: /superhero\s*landing|landing\s*pose|hero\s*landing/i,
-  backflip: /back\s*flip|backflip|venakki\s*flip/i,
-  chop: /karate\s*chop|chop/i,
-  block: /\bblock\b|aapu/i,
-  sparkles: /sparkles?|magic\s*wand|wand/i,
-  blast: /power\s*blast|blast|beam/i,
-  rainbow: /rainbow\s*(explosion|blast|burst)?|confetti/i,
-  shield: /shield|bubble/i,
-  "fruit-rain": /fruit\s*rain|mango\s*rain|varsham/i,
-  powerup: /power\s*up|powerup|aura|glow/i,
-  jump: /jump|egur|dook/i,
-  punch: /punch|guddu/i,
-  spin: /spin|tirug/i,
-  kick: /kick|thann/i,
-  smash: /smash|pagul/i,
-  dance: /dance|aata|aadu/i,
-  wave: /wave|cheyyi\s*oopu|hello/i,
-  run: /\brun\b|parugu/i,
-  bow: /\bbow\b|vangi/i,
-  clap: /clap|chappatlu/i,
-  wiggle: /wiggle|oonugu/i,
-  happy: /happy|santosham/i,
-  surprised: /surprised|aascharyam|wow/i,
-  laughing: /laugh|navvu/i,
-  sleepy: /sleepy|nidra/i,
-  determined: /determined|try\s*again|never\s*give\s*up/i,
-  love: /\blove\b|prema/i,
-  blink: /blink/i,
+  "flying-kick": /\bflying\s+kick\b|\begiri\s+kick\b/i,
+  roundhouse: /\broundhouse\b|\bspin\s+kick\b|\btirigi\s+kick\b/i,
+  landing: /\bsuperhero\s+landing\b|\blanding\s+pose\b|\bhero\s+landing\b/i,
+  backflip: /\bback\s*flip\b|\bbackflip\b|\bvenakki\s+flip\b/i,
+  chop: /\bkarate\s+chop\b|\bchop\b/i,
+  block: /\bblock\b|\baapu\w*/i,
+  sparkles: /\bsparkles?\b|\bmagic\s+wand\b|\bwand\b/i,
+  blast: /\bpower\s+blast\b|\bblast\b|\bbeam\b/i,
+  rainbow: /\brainbow(?:\s+(?:explosion|blast|burst))?\b|\bconfetti\b/i,
+  shield: /\bshield\b|\bbubble\b/i,
+  "fruit-rain": /\bfruit\s+rain\b|\bmango\s+rain\b|\bvarsham\b/i,
+  powerup: /\bpower\s*up\b|\baura\b|\bglow(?:ing)?\b/i,
+  jump: /\bjump(?:s|ing|ed)?\b|\begur\w*|\bdook\w*/i,
+  punch: /\bpunch(?:es|ing|ed)?\b|\bguddu\w*/i,
+  spin: /\bspin(?:s|ning)?\b|\btirug\w*/i,
+  kick: /\bkick(?:s|ing|ed)?\b|\bthann\w*/i,
+  smash: /\bsmash(?:es|ing|ed)?\b|\bpagul\w*/i,
+  dance: /\bdanc(?:e|es|ing)\b|\baata\b|\baadu\w*/i,
+  wave: /\bwav(?:e|es|ing)\b|\bcheyyi\s+oopu\b|\bhello\b/i,
+  run: /\brun(?:s|ning)?\b|\bparugu\w*/i,
+  bow: /\bbow(?:s|ing|ed)?\b|\bvangi\w*/i,
+  clap: /\bclap(?:s|ping|ped)?\b|\bchappatlu\b/i,
+  wiggle: /\bwiggl(?:e|es|ing)\b|\boonugu\w*/i,
+  happy: /\bhappy\b|\bsantosham\b/i,
+  surprised: /\bsurprised\b|\baascharyam\b|\bwow\b/i,
+  laughing: /\blaugh(?:s|ing|ter)?\b|\bnavvu\w*/i,
+  sleepy: /\bsleepy\b|\bnidra\b/i,
+  determined: /\bdetermined\b|\btry\s+again\b|\bnever\s+give\s+up\b/i,
+  love: /\blove\b|\bprema\b/i,
+  blink: /\bblink(?:s|ing|ed)?\b/i,
 };
 
-/** Moves named in the text, in the order they are written. */
+/** Moves named in the text, in the order they are written, repeats kept. */
 export function parse(text) {
   const found = [];
   for (const [name, re] of Object.entries(WORDS)) {
-    const m = re.exec(text);
-    if (m) found.push({ at: m.index, len: m[0].length, name });
+    const global = new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g");
+    for (const m of text.matchAll(global))
+      found.push({ at: m.index, len: m[0].length, name, text: m[0].toLowerCase() });
   }
   found.sort((a, b) => a.at - b.at || b.len - a.len);
   const out = [];
-  let covered = -1;
+  let covered = -1, prev = null;
   for (const f of found) {
     if (f.at < covered) continue; // inside a longer phrase already taken
+    // Adjacent synonyms are one move ("shield bubble"), but a repeated
+    // word is a repeat ("dance dance") and is kept.
+    if (prev && f.name === prev.name && f.text !== prev.text && f.at - covered === 1) {
+      covered = f.at + f.len;
+      continue;
+    }
     covered = f.at + f.len;
+    prev = f;
     out.push(f.name);
   }
   return out;
 }
 
-/** Total frames the moves take, capped at the timeline length. */
+/** Total frames the moves take (unknown names are skipped, not truncating). */
 export function movesLength(moves) {
   let total = 0;
-  for (const name of moves) {
-    if (!MOVES[name] || total + MOVES[name].length > LENGTH) break;
-    total += MOVES[name].length;
-  }
+  for (const name of moves) total += MOVES[name]?.length ?? 0;
   return total;
 }
 
@@ -125,7 +132,7 @@ export function build(moves, rest) {
   let start = 0;
   for (const name of moves) {
     const move = MOVES[name];
-    if (!move || start + move.length > LENGTH) break;
+    if (!move) continue;
     for (const [part, steps] of Object.entries(move.parts)) {
       if (!rest[part]) continue;
       for (const [f, ...d] of steps) {
@@ -175,7 +182,7 @@ export function cues(moves) {
   const out = [];
   let start = 0;
   for (const name of moves) {
-    if (!MOVES[name] || start + MOVES[name].length > LENGTH) break;
+    if (!MOVES[name]) continue;
     for (const c of CUES[name] ?? [])
       out.push({ f: start + c.f, move: name, sound: c.sound ?? null, effect: c.effect ?? null, blast: !!c.blast });
     start += MOVES[name].length;

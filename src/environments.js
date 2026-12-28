@@ -14,12 +14,13 @@ export const ENVIRONMENT_IDS = Object.keys(DEFS);
 export const listEnvironments = () =>
   ENVIRONMENT_IDS.map((id) => ({ id, label: DEFS[id].label }));
 
+// Boundary-anchored so e.g. "sea" does not match inside "search"/"season".
 const WORDS = {
-  "magic-forest": /magic\s*forest|forest|adavi/i,
-  "fruit-city": /fruit\s*city|city|nagaram/i,
-  "candy-clouds": /candy\s*clouds?|clouds?|sky|meghalu/i,
-  underwater: /underwater|ocean|sea|neellu/i,
-  stage: /\bstage\b|theatre|theater/i,
+  "magic-forest": /\bmagic\s+forest\b|\bforest\b|\badavi\b/i,
+  "fruit-city": /\bfruit\s+city\b|\bcity\b|\bnagaram\b/i,
+  "candy-clouds": /\bcandy\s+clouds?\b|\bclouds?\b|\bsky\b|\bmeghalu\b/i,
+  underwater: /\bunderwater\b|\bocean\b|\bsea\b|\bneellu\b/i,
+  stage: /\bstage\b|\btheatre\b|\btheater\b/i,
 };
 
 /** Environment named in the text, or null. */

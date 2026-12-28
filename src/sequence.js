@@ -11,10 +11,10 @@ const CHARACTER_WORDS = {
   banana: /wizard\s*banana|\bbanana\b/i,
   apple: /\bapple\b/i,
   orange: /\borange\b/i,
-  strawberry: /strawberry/i,
+  strawberry: /\bstrawberry\b/i,
   mango: /\bmango\b(?!\s*(bear|rain|song))/i,
-  watermelon: /watermelon/i,
-  bablu: /bablu|mango\s*bear|\bbear\b/i,
+  watermelon: /\bwatermelon\b/i,
+  bablu: /\bbablu\b|\bmango\s+bear\b|\bbear\b/i,
 };
 
 /** Character named in the text, or null. */
@@ -33,7 +33,11 @@ export function parseCharacter(text) {
  * Caption is the text inside quotes, if any.
  */
 export function parseCommand(text) {
-  const quoted = /"([^"]+)"/.exec(text) || /'([^']+)'/.exec(text);
+  // Double quotes first. A single-quoted caption must start after a space
+  // or punctuation, so an apostrophe ("Bablu's mango, dance 'hi'") is not
+  // mistaken for the opening quote; apostrophes inside it are kept.
+  const quoted = /"([^"]+)"/.exec(text) ||
+    /(?:^|[\s,])'((?:[^']|'(?=[a-z]))+?)'(?=$|[\s,.!?])/i.exec(text);
   const command = quoted ? text.replace(quoted[0], " ") : text; // caption words are not commands
   return {
     character: parseCharacter(command),
