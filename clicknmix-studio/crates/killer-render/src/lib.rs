@@ -135,6 +135,14 @@ impl Default for CompositeSettings {
     }
 }
 
+/// Native tone curve (own renderer — NOT Blender/Cycles).
+/// Aces = previous filmic curve. AgxLike = AgX-style inset/log/
+/// sigmoid/outset approximation: saturated fruit reds/magentas roll
+/// toward pastel instead of clipping to neon, highlights desaturate
+/// gradually (Blender AgX behaviour, reimplemented here).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToneCurve { Aces, AgxLike }
+
 pub struct SoftwareRenderer {
     zbuffer: Vec<f32>,
     normal_buffer: Vec<u8>,
@@ -151,6 +159,15 @@ pub struct SoftwareRenderer {
     /// Capture depth/normal/emission passes on the next renders.
     pub capture_passes: bool,
     pub passes: Option<RenderPasses>,
+    /// Tone curve; ULTRA profile forces AgxLike.
+    pub tone_curve: ToneCurve,
+    /// Area-softbox amount 0..1: widens the key-light specular
+    /// lobe + softens the diffuse terminator (large emitter).
+    /// ULTRA profile raises this to at least 0.85.
+    pub softbox: f32,
+    /// Edge-aware denoise strength 0..1 (bilateral approx using
+    /// luminance + depth edges). ULTRA raises to at least 0.55.
+    pub denoise: f32,
 }
 
 impl Default for SoftwareRenderer {
@@ -165,14 +182,26 @@ impl SoftwareRenderer {
                albedo_buffer: Vec::new(), shadow_buffer: Vec::new(), exposure: 0.82,
                supersample: 2, stats: RenderStats::default(),
                composite: CompositeSettings::default(),
-               capture_passes: false, passes: None }
+               capture_passes: false, passes: None,
+               tone_curve: ToneCurve::Aces, softbox: 0.0, denoise: 0.0 }
     }
     pub fn with_quality(supersample: u32) -> Self {
         Self { zbuffer: Vec::new(), normal_buffer: Vec::new(), emission_buffer: Vec::new(),
                albedo_buffer: Vec::new(), shadow_buffer: Vec::new(), exposure: 0.82,
                supersample: supersample.clamp(1, 3), stats: RenderStats::default(),
                composite: CompositeSettings::default(),
-               capture_passes: false, passes: None }
+               capture_passes: false, passes: None,
+               tone_curve: ToneCurve::Aces, softbox: 0.0, denoise: 0.0 }
+    }
+    /// Effective native-quality settings for a scene: the ULTRA
+    /// profile (studio.quality("ultra") in Killer) turns on
+    /// AgX-like tone, area softbox and denoise in OUR renderer.
+    fn quality_for(&self, scene: &Scene) -> (ToneCurve, f32, f32) {
+        if scene.profile == killer_core::QualityProfile::Ultra {
+            (ToneCurve::AgxLike, self.softbox.max(0.85), self.denoise.max(0.55))
+        } else {
+            (self.tone_curve, self.softbox, self.denoise)
+        }
     }
 }
 
@@ -381,6 +410,56 @@ pub fn grade_exposed(c: Color, exposure: f32) -> [u8; 3] {
 }
 fn grade(c: Color) -> [u8; 3] { grade_exposed(c, 0.82) }
 
+/// AgX-like tone mapping approximation (native reimplementation):
+/// inset matrix -> log2 encode -> sigmoid contrast -> outset
+/// matrix -> medium-high-contrast look. Unlike per-channel ACES,
+/// saturated colors desaturate as they brighten instead of
+/// clipping one channel into neon.
+pub fn grade_agx(c: Color, exposure: f32) -> [u8; 3] {
+    let e = exposure;
+    let (r, g, b) = (c.r.max(0.0) * e, c.g.max(0.0) * e, c.b.max(0.0) * e);
+    // AgX inset (rotates primaries toward the achromatic axis).
+    let inset = [
+        0.84247906 * r + 0.07843360 * g + 0.07922375 * b,
+        0.04232824 * r + 0.87846864 * g + 0.07916613 * b,
+        0.04237565 * r + 0.07843360 * g + 0.87914297 * b,
+    ];
+    let sigmoid = |v: f32| {
+        let x = ((v.max(1e-10).log2() + 12.47393) / 16.5).clamp(0.0, 1.0);
+        let x2 = x * x;
+        let x4 = x2 * x2;
+        (15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4
+            - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232)
+            .clamp(0.0, 1.0)
+    };
+    let (r, g, b) = (sigmoid(inset[0]), sigmoid(inset[1]), sigmoid(inset[2]));
+    // AgX outset (inverse inset).
+    let out = [
+        1.19687901 * r - 0.09802088 * g - 0.09902974 * b,
+        -0.05289685 * r + 1.15190313 * g - 0.09896118 * b,
+        -0.05297164 * r - 0.09804345 * g + 1.15107363 * b,
+    ];
+    // Medium-high-contrast look: gentle slope + saturation restore
+    // (AgX alone reads flat on fruit colors).
+    let luma = 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2];
+    let look = |v: f32| {
+        let v = luma + (v - luma) * 1.00;
+        ((v - 0.5) * 1.09 + 0.5).clamp(0.0, 1.0)
+    };
+    // AgX sigmoid output is already display-referred code value
+    // (0.18 scene grey -> ~0.52); applying sRGB OETF again would
+    // double-brighten shadows (verified: 0.05 -> 148/255).
+    Color::rgb(look(out[0]), look(out[1]), look(out[2])).to_u8()
+}
+
+/// Grade with the selected native tone curve.
+pub fn grade_tone(c: Color, exposure: f32, tone: ToneCurve) -> [u8; 3] {
+    match tone {
+        ToneCurve::Aces => grade_exposed(c, exposure),
+        ToneCurve::AgxLike => grade_agx(c, exposure),
+    }
+}
+
 impl Renderer for SoftwareRenderer {
     fn render(&mut self, scene: &Scene, width: u32, height: u32) -> Frame {
         let ss = self.supersample.max(1);
@@ -419,6 +498,7 @@ impl SoftwareRenderer {
 
 impl SoftwareRenderer {
     fn render_native(&mut self, scene: &Scene, width: u32, height: u32) -> Frame {
+        let (tone, softbox, denoise) = self.quality_for(scene);
         let mut frame = Frame::new(width, height);
         // Background: radial studio gradient or sky gradient.
         for y in 0..height {
@@ -451,7 +531,7 @@ impl SoftwareRenderer {
                         scene.sky_top.b + (scene.sky_bottom.b - scene.sky_top.b) * v,
                     )
                 };
-                frame.set(x, y, grade(srgb_to_linear(c).scaled(0.85)));
+                frame.set(x, y, grade_tone(srgb_to_linear(c).scaled(0.85), 0.82, tone));
             }
         }
         self.zbuffer = vec![f32::INFINITY; (width * height) as usize];
@@ -578,6 +658,7 @@ impl SoftwareRenderer {
             let a_bands: Vec<&mut [u8]> = self.albedo_buffer.chunks_mut(width as usize * 3 * band_h).collect();
             let s_bands: Vec<&mut [u8]> = self.shadow_buffer.chunks_mut(width as usize * 3 * band_h).collect();
             let exposure = self.exposure;
+            let (tone, softbox) = (tone, softbox);
             for (band_idx, (((((pixels, zbuf), nbuf), ebuf), abuf), sbuf)) in pixel_bands.into_iter()
                 .zip(z_bands).zip(n_bands).zip(e_bands).zip(a_bands).zip(s_bands).enumerate() {
                 let projected = &projected;
@@ -587,12 +668,51 @@ impl SoftwareRenderer {
                     for &idx in indices {
                         let (tri, screen) = &projected[idx];
                         rasterize(pixels, width, height, y_offset, zbuf, nbuf, ebuf,
-                                  abuf, sbuf, exposure,
+                                  abuf, sbuf, exposure, tone, softbox,
                                   scene, tri, *screen, cam_pos, shadow_ref);
                     }
                 });
             }
         });
+        // Native denoise approximation (ULTRA): edge-aware 3x3
+        // bilateral filter — luminance + depth edges stop the
+        // blur so micro-detail speckle smooths without melting
+        // silhouettes/eyes. Not a learned denoiser; honest approx.
+        if denoise > 0.01 {
+            let src = frame.clone();
+            let sigma_l = 0.10 + denoise * 0.10;
+            for y in 0..height as i32 {
+                for x in 0..width as i32 {
+                    let c = src.pixel(x as u32, y as u32);
+                    let cl = (c[0] as f32 + c[1] as f32 + c[2] as f32) / 765.0;
+                    let cz = self.zbuffer[(y as u32 * width + x as u32) as usize];
+                    let (mut acc, mut wsum) = ([0f32; 3], 0f32);
+                    for dy in -1i32..=1 { for dx in -1i32..=1 {
+                        let (nx, ny) = (x + dx, y + dy);
+                        if nx < 0 || ny < 0 || nx >= width as i32 || ny >= height as i32 { continue; }
+                        let q = src.pixel(nx as u32, ny as u32);
+                        let ql = (q[0] as f32 + q[1] as f32 + q[2] as f32) / 765.0;
+                        let qz = self.zbuffer[(ny as u32 * width + nx as u32) as usize];
+                        let dl = (cl - ql) / sigma_l;
+                        let dz = if cz.is_finite() && qz.is_finite() {
+                            ((cz - qz) * 2.5).clamp(-4.0, 4.0)
+                        } else if cz.is_finite() != qz.is_finite() { 4.0 } else { 0.0 };
+                        let w = (-(dl * dl) - dz * dz).exp()
+                            / (1.0 + (dx * dx + dy * dy) as f32);
+                        for ch in 0..3 { acc[ch] += q[ch] as f32 * w; }
+                        wsum += w;
+                    }}
+                    if wsum > 0.0 {
+                        let k = denoise * 0.85;
+                        frame.set(x as u32, y as u32, [
+                            (c[0] as f32 * (1.0 - k) + acc[0] / wsum * k) as u8,
+                            (c[1] as f32 * (1.0 - k) + acc[1] / wsum * k) as u8,
+                            (c[2] as f32 * (1.0 - k) + acc[2] / wsum * k) as u8,
+                        ]);
+                    }
+                }
+            }
+        }
         // Controlled bloom: bright areas glow softly (magic/eyes).
         {
             let src = frame.clone();
@@ -994,6 +1114,8 @@ fn rasterize(
     albedo_buffer: &mut [u8],
     shadow_buffer: &mut [u8],
     exposure: f32,
+    tone: ToneCurve,
+    softbox: f32,
     scene: &Scene,
     tri: &Tri,
     screen: [(f32, f32, f32); 3],
@@ -1107,11 +1229,20 @@ fn rasterize(
             let normal = (base_normal + perturb - base_normal * perturb.dot(base_normal)).normalize();
             // Roughness variation (micro surface detail): without
             // it fruit skin reads as uniform glossy plastic.
-            let roughness = (mat.roughness + (n2 - 0.5) * 0.22
+            let mut roughness = (mat.roughness + (n2 - 0.5) * 0.22
                 + (n1 - 0.5) * 0.12 * mat.variation * 2.0
                 + pat_rough + (n3 - 0.5) * 0.14 * detail
                 + (n4 - 0.5) * 0.12 * detail
                 + (0.5 - pat_height) * 0.16 * detail).clamp(0.08, 1.0);
+            if scene.profile == killer_core::QualityProfile::Ultra {
+                // Native PBR roughness remap: compress toward a
+                // 0.32-centred range with a floor for dielectrics —
+                // authored near-zero roughness gave hard plastic
+                // glints; metals keep their authored response.
+                roughness = if mat.metallic > 0.5 { roughness } else {
+                    (0.32 + (roughness - 0.32) * 0.78).clamp(0.26, 1.0)
+                };
+            }
 
             // Hemisphere ambient + AO approximation (down-facing and
             // near-ground surfaces receive less ambient).
@@ -1180,7 +1311,10 @@ fn rasterize(
                 };
                 let ndl = normal.dot(l);
                 // Wrap diffuse: soft terminator, subsurface fruit feel.
-                let wrap = mat.subsurface * 0.85;
+                // Area softbox: a large emitter wraps light further
+                // around the terminator (key light only).
+                let wrap = mat.subsurface * 0.85
+                    + if i == 0 { softbox * 0.30 } else { 0.0 };
                 let diffuse = ((ndl + wrap) / (1.0 + wrap)).clamp(0.0, 1.0).powf(1.25);
                 // Subsurface transmission: light shining through the
                 // fruit toward camera (backlit glow), thickness approx
@@ -1192,7 +1326,9 @@ fn rasterize(
                 let vdh = view.dot(half).max(0.0);
                 // Area light: emitter angular size widens the lobe.
                 let alpha = (roughness * roughness).max(0.004);
-                let alpha_area = (alpha * alpha + light.area_radius * light.area_radius).sqrt();
+                let emitter = light.area_radius
+                    + if i == 0 { softbox * 0.38 } else { 0.0 };
+                let alpha_area = (alpha * alpha + emitter * emitter).sqrt();
                 let (spec, coat) = if i == 1 {
                     (Color::rgb(0.0, 0.0, 0.0), 0.0) // fill: diffuse only
                 } else {
@@ -1293,7 +1429,7 @@ fn rasterize(
             let em = srgb_to_linear(mat.emissive).scaled(0.55 * depth_fade);
             lit.r += em.r; lit.g += em.g; lit.b += em.b;
 
-            let c = grade_exposed(lit, exposure);
+            let c = grade_tone(lit, exposure, tone);
             let alpha = mat.alpha.clamp(0.0, 1.0);
             if alpha < 0.99 {
                 // VQ3.9 transparent: depth-test only, blend over
@@ -1596,6 +1732,50 @@ mod tests {
         let dark = grade_exposed(Color::rgb(0.8, 0.6, 0.4), 0.4);
         let bright = grade_exposed(Color::rgb(0.8, 0.6, 0.4), 1.2);
         assert!(dark[0] < bright[0], "{dark:?} {bright:?}");
+    }
+
+    #[test]
+    fn agx_like_desaturates_saturated_highlights() {
+        // Saturated HDR red: AgX-like must lift the weak channels
+        // (pastel roll-off) more than per-channel ACES, and neither
+        // may hard-clip moderate HDR to pure white.
+        // Scene-referred saturated fruit red (lit values ~1):
+        // ACES keeps it neon, AgX-like rolls it toward pastel.
+        let hdr = Color::rgb(0.9, 0.08, 0.12);
+        let aces = grade_exposed(hdr, 0.88);
+        let agx = grade_agx(hdr, 0.88);
+        assert!(agx[1] > aces[1] + 8, "aces {aces:?} agx {agx:?}");
+        assert!(agx.iter().any(|&v| v < 250), "agx clipped {agx:?}");
+        // Mid grey stays mid (exposure sanity), black stays black.
+        let grey = grade_agx(Color::rgb(0.18, 0.18, 0.18), 0.88);
+        assert!((70..=190).contains(&grey[0]), "grey {grey:?}");
+        assert!(grade_agx(Color::rgb(0.0, 0.0, 0.0), 0.88)[0] < 12);
+        // Monotonic: brighter input -> brighter output.
+        let dim = grade_agx(Color::rgb(0.3, 0.3, 0.3), 0.88);
+        let bright = grade_agx(Color::rgb(0.9, 0.9, 0.9), 0.88);
+        assert!(bright[0] > dim[0]);
+    }
+
+    #[test]
+    fn ultra_profile_changes_render_same_assets() {
+        // Same benchmark assets: ULTRA (AgX + softbox + roughness
+        // remap + denoise) must visibly differ from CINEMATIC
+        // without blowing out to white.
+        let (mut scene, report) =
+            killer_core::build_benchmark02(killer_core::QualityProfile::Cinematic).unwrap();
+        scene.camera = report.shots.iter().find(|(n, _)| n == "medium").unwrap().1;
+        let mut r = SoftwareRenderer::with_quality(1);
+        r.exposure = 0.88;
+        let cine = r.render(&scene, 320, 180);
+        scene.apply_profile(killer_core::QualityProfile::Ultra);
+        let ultra = r.render(&scene, 320, 180);
+        let diff: f64 = cine.pixels.iter().zip(&ultra.pixels)
+            .map(|(a, b)| (*a as f64 - *b as f64).abs()).sum::<f64>()
+            / cine.pixels.len() as f64;
+        assert!(diff > 2.0, "ultra barely differs, mean abs diff {diff}");
+        let m = frame_metrics(&ultra);
+        assert!(m.clipped_white_pct < 2.0, "ultra clip {}", m.clipped_white_pct);
+        assert!((0.15..0.65).contains(&m.mean_luma), "ultra luma {}", m.mean_luma);
     }
 
     #[test]

@@ -254,6 +254,71 @@ fn benchmark02() -> ExitCode {
     if report.passed() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
+
+/// K Studios Native Quality (own renderer, NOT Blender/Cycles):
+/// same Benchmark02 assets/camera, CINEMATIC (ACES) vs ULTRA
+/// (AgX-like tone + area softbox + PBR roughness remap +
+/// edge-aware denoise). Killer: studio.quality("ultra").
+fn native_quality() -> ExitCode {
+    use killer_core::QualityProfile;
+    let (w, h) = (960u32, 540u32);
+    let _ = std::fs::create_dir_all("output");
+    let mut rows = String::new();
+    let mut ok = true;
+    for profile in [QualityProfile::Cinematic, QualityProfile::Ultra] {
+        let (mut scene, report) = match killer_core::build_benchmark02(profile) {
+            Ok(v) => v,
+            Err(e) => { eprintln!("Native quality failed: {e}"); return ExitCode::FAILURE; }
+        };
+        for (shot, cam) in &report.shots {
+            if shot == "close" { continue; }
+            scene.camera = *cam;
+            let mut renderer = SoftwareRenderer::with_quality(2);
+            renderer.exposure = 0.88;
+            renderer.composite.bloom = 0.24;
+            renderer.composite.bloom_threshold = 0.78;
+            renderer.composite.glare = 0.05;
+            renderer.composite.saturation = 1.0;
+            let t0 = std::time::Instant::now();
+            let frame = renderer.render(&scene, w, h);
+            let ms = t0.elapsed().as_millis();
+            let name = format!("native_quality_{}_{}.png",
+                profile.name().to_lowercase(), shot);
+            if frame.write_png(Path::new(&format!("output/{name}"))).is_err() {
+                eprintln!("Cannot write output/{name}");
+                return ExitCode::FAILURE;
+            }
+            let m = killer_render::frame_metrics(&frame);
+            rows.push_str(&format!("| {} {} | {:.2}% | {:.3} | {:.2}% | {} ms |\n",
+                profile.name(), shot, m.clipped_white_pct, m.mean_luma,
+                m.near_black_pct, ms));
+            println!("Render: output/{name}");
+            if profile == QualityProfile::Ultra
+                && (m.clipped_white_pct > 2.0 || !(0.15..0.65).contains(&m.mean_luma)) {
+                ok = false;
+            }
+        }
+    }
+    let md = format!("# K Studios Native Quality — ULTRA profile\n\n\
+        Own renderer only (NOT Blender/Cycles). Killer: `studio.quality(\"ultra\")`.\n\
+        ULTRA = AgX-like tone (inset/log/sigmoid/outset) + area softbox \
+        (widened key lobe + wrap terminator) + PBR roughness remap \
+        (0.32-centred, dielectric floor 0.26) + edge-aware bilateral \
+        denoise approx + stronger GI/contact/volumetric. Same assets, \
+        same cameras, same exposure as CINEMATIC.\n\n\
+        | Shot | Clipped white | Mean luma | Near-black | Render |\n\
+        |---|---|---|---|---|\n{rows}\n\
+        Gate: **{}**\n\n\
+        Honest limits: AgX is an approximation (no spectral data), \
+        denoise is bilateral not learned, softbox is lobe-widening not \
+        true area integration, CPU renderer (no GPU in this VM), \
+        characters procedural — stylized prototype, not photorealistic.\n",
+        if ok { "PASS" } else { "FAIL" });
+    let _ = std::fs::write("output/native_quality_report.md", &md);
+    println!("{md}");
+    if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
 /// K Studios VQ3.9 motion validation: 12-frame animated sequence
 /// (camera dolly/orbit + character bob/yaw + VFX particle drift +
 /// rain fall) on the fixed Benchmark02 CINEMATIC scene. Still
@@ -937,6 +1002,7 @@ fn main() -> ExitCode {
             "--benchmark" => return benchmark(),
             "--benchmark01" => return benchmark01(),
             "--benchmark02" => return benchmark02(),
+            "--native-quality" => return native_quality(),
             "--mansion-motion" => {
                 let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))
                     .cloned().unwrap_or_else(|| "output/mansion_motion".into());

@@ -603,23 +603,29 @@ impl Light {
 /// skeleton, animation and materials — only the rendering
 /// profile changes (Sai: STYLIZED identity vs CINEMATIC surface).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum QualityProfile { Stylized, Cinematic }
+pub enum QualityProfile { Stylized, Cinematic, Ultra }
 impl QualityProfile {
     pub fn name(self) -> &'static str {
         match self { QualityProfile::Stylized => "STYLIZED",
-                     QualityProfile::Cinematic => "CINEMATIC" }
+                     QualityProfile::Cinematic => "CINEMATIC",
+                     QualityProfile::Ultra => "ULTRA" }
     }
     pub fn parse(s: &str) -> Option<Self> {
         match s.to_ascii_lowercase().as_str() {
             "stylized" | "style" => Some(QualityProfile::Stylized),
             "cinematic" | "cine" => Some(QualityProfile::Cinematic),
+            // Native Quality (own renderer, NOT Blender/Cycles):
+            // AgX-like tone + area softbox + PBR roughness floor
+            // + edge-aware denoise, driven by this profile.
+            "ultra" => Some(QualityProfile::Ultra),
             _ => None,
         }
     }
     /// Micro-detail multiplier applied by the renderer.
     pub fn detail_scale(self) -> f32 {
         match self { QualityProfile::Stylized => 0.45,
-                     QualityProfile::Cinematic => 1.0 }
+                     QualityProfile::Cinematic => 1.0,
+                     QualityProfile::Ultra => 1.25 }
     }
 }
 
@@ -694,6 +700,11 @@ impl Scene {
                 self.gi_strength = 0.85;
                 self.contact_shadow = 0.85;
                 self.volumetric_density = 0.42;
+            }
+            QualityProfile::Ultra => {
+                self.gi_strength = 0.95;
+                self.contact_shadow = 0.92;
+                self.volumetric_density = 0.44;
             }
         }
     }

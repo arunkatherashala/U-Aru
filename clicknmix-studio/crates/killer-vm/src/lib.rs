@@ -1557,14 +1557,16 @@ impl StudioApi for PlanBuilder {
                     seed: n(1,42.0)? as u64, start: n(2,0.0)?, duration: n(3,1.6)? });
                 Ok(Value::None)
             }
-            ("studio", "profile") => {
-                // studio.profile("stylized"|"cinematic") — Visual
-                // Quality 3.0: same assets, rendering profile only.
+            ("studio", "profile") | ("studio", "quality") => {
+                // studio.profile("stylized"|"cinematic") /
+                // studio.quality("ultra") — Native Quality in our
+                // own renderer (AgX-like tone, area softbox, PBR
+                // roughness remap, denoise). NOT Blender/Cycles.
                 let name = args.first()
                     .ok_or_else(|| ScriptError("profile(name)".into()))?.as_str()?;
                 self.plan.profile = Some(killer_core::QualityProfile::parse(&name)
                     .ok_or_else(|| ScriptError(format!(
-                        "unknown profile '{name}' (stylized/cinematic)")))?);
+                        "unknown profile '{name}' (stylized/cinematic/ultra)")))?);
                 Ok(Value::None)
             }
             ("studio", "model") => {
@@ -2558,6 +2560,12 @@ mod tests {
         assert_eq!(scene.profile, killer_core::QualityProfile::Cinematic);
         assert!(scene.gi_strength > 0.8);
         assert!(run_killer_script("studio.profile(\"nope\")").is_err());
+        // Native Quality: studio.quality("ultra") in Killer.
+        let plan = run_killer_script(
+            "studio.quality(\"ultra\")\nlet h = studio.character(\"H\")\nstudio.play(h, \"idle\", 1.0)").unwrap();
+        assert_eq!(plan.profile, Some(killer_core::QualityProfile::Ultra));
+        assert_eq!(plan.build_scene().profile,
+                   killer_core::QualityProfile::Ultra);
     }
 
     #[test]
