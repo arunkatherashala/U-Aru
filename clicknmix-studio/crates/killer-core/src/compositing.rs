@@ -22,6 +22,31 @@ impl Image {
     pub fn get(&self, x: usize, y: usize) -> [f32; 4] {
         self.pixels[y.min(self.height - 1) * self.width + x.min(self.width - 1)]
     }
+    /// From display bytes (renderer Frame RGB) to linear HDR.
+    pub fn from_rgb8(width: usize, height: usize, rgb: &[u8]) -> Image {
+        let mut pixels = Vec::with_capacity(width * height);
+        for i in 0..width * height {
+            let c = |j: usize| {
+                let v = rgb.get(i * 3 + j).copied().unwrap_or(0) as f32 / 255.0;
+                v.powf(2.2) // sRGB -> linear approx
+            };
+            pixels.push([c(0), c(1), c(2), 1.0]);
+        }
+        Image { width, height, pixels }
+    }
+    /// To display bytes with filmic-ish rolloff + gamma, so HDR
+    /// bloom highlights compress instead of clipping flat.
+    pub fn to_rgb8(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.width * self.height * 3);
+        for p in &self.pixels {
+            for c in 0..3 {
+                let v = p[c].max(0.0);
+                let filmic = v / (1.0 + v); // Reinhard rolloff
+                out.push((filmic.powf(1.0 / 2.2) * 255.0).clamp(0.0, 255.0) as u8);
+            }
+        }
+        out
+    }
     pub fn average_luma(&self) -> f32 {
         if self.pixels.is_empty() { return 0.0; }
         self.pixels.iter().map(|p| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2])
@@ -36,6 +61,14 @@ pub struct RenderPasses {
     pub depth: Image,
     pub normal: Image,
     pub emission: Image,
+}
+
+/// Execution report from `evaluate_with_stats`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CompStats {
+    pub nodes_evaluated: usize,
+    pub cache_hits: usize,
+    pub pixels: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -72,16 +105,111 @@ impl CompGraph {
             CompNode::DepthFog { beauty, depth, .. } => vec![*beauty, *depth],
         }
     }
+    /// Validate before execution: refs in range, known passes,
+    /// no cycles. The editor calls this on every graph edit.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.nodes.is_empty() { return Err("empty comp graph".into()); }
+        if self.output >= self.nodes.len() {
+            return Err(format!("output node {} out of range", self.output));
+        }
+        for (i, node) in self.nodes.iter().enumerate() {
+            if let CompNode::Input(name) = node {
+                if !matches!(name.as_str(),
+                    "beauty" | "depth" | "normal" | "emission") {
+                    return Err(format!("unknown pass '{name}'"));
+                }
+            }
+            for dep in Self::deps(node) {
+                if dep >= self.nodes.len() {
+                    return Err(format!("node {i} references missing node {dep}"));
+                }
+            }
+        }
+        // Cycle check via DFS colouring from every node.
+        fn visit(g: &CompGraph, idx: usize, state: &mut [u8]) -> Result<(), String> {
+            match state[idx] {
+                1 => return Err(format!("compositor cycle at node {idx}")),
+                2 => return Ok(()),
+                _ => {}
+            }
+            state[idx] = 1;
+            for dep in CompGraph::deps(&g.nodes[idx]) { visit(g, dep, state)?; }
+            state[idx] = 2;
+            Ok(())
+        }
+        let mut state = vec![0u8; self.nodes.len()];
+        for i in 0..self.nodes.len() { visit(self, i, &mut state)?; }
+        Ok(())
+    }
+
+    /// Build a linear chain graph from a Killer-friendly spec:
+    /// `"beauty>bloom:0.8,0.6>grade:1.1,1.15,1.05>vignette:0.35"`.
+    /// Nodes: beauty/depth/normal/emission inputs, bloom, grade,
+    /// blur, vignette. Unknown node/params are errors, not panics.
+    pub fn from_spec(spec: &str) -> Result<CompGraph, String> {
+        let mut g = CompGraph::default();
+        let mut current: Option<usize> = None;
+        for part in spec.split('>').map(|p| p.trim()).filter(|p| !p.is_empty()) {
+            let (name, params) = match part.split_once(':') {
+                Some((n, rest)) => (n.trim(), rest.split(',')
+                    .map(|v| v.trim().parse::<f32>()
+                        .map_err(|_| format!("bad number in '{part}'")))
+                    .collect::<Result<Vec<f32>, String>>()?),
+                None => (part, Vec::new()),
+            };
+            let input = |g: &CompGraph, current: Option<usize>|
+                -> Result<usize, String> {
+                let _ = g;
+                current.ok_or_else(|| format!("'{name}' needs an input first"))
+            };
+            let p = |i: usize, d: f32| params.get(i).copied().unwrap_or(d);
+            current = Some(match name {
+                "beauty" | "depth" | "normal" | "emission" =>
+                    g.add(CompNode::Input(name.into())),
+                "bloom" => { let i = input(&g, current)?;
+                    g.add(CompNode::Bloom { input: i,
+                        threshold: p(0, 0.8), strength: p(1, 0.6) }) }
+                "grade" => { let i = input(&g, current)?;
+                    g.add(CompNode::Grade { input: i, exposure: p(0, 1.0),
+                        saturation: p(1, 1.0), contrast: p(2, 1.0) }) }
+                "blur" => { let i = input(&g, current)?;
+                    g.add(CompNode::Blur { input: i,
+                        radius: p(0, 1.0).clamp(0.0, 16.0) as usize }) }
+                "vignette" => { let i = input(&g, current)?;
+                    g.add(CompNode::Vignette { input: i, strength: p(0, 0.35) }) }
+                other => return Err(format!("unknown comp node '{other}'")),
+            });
+        }
+        g.output = current.ok_or("empty comp spec")?;
+        g.validate()?;
+        Ok(g)
+    }
+
     /// Evaluate with memoization + cycle detection.
     pub fn evaluate(&self, passes: &RenderPasses) -> Result<Image, String> {
+        Ok(self.evaluate_with_stats(passes)?.0)
+    }
+    /// Execute the graph and report what ran (editor profiler):
+    /// nodes actually computed vs served from the memo cache.
+    pub fn evaluate_with_stats(&self, passes: &RenderPasses)
+        -> Result<(Image, CompStats), String> {
+        self.validate()?;
         let mut cache: HashMap<usize, Image> = HashMap::new();
         let mut visiting: Vec<usize> = Vec::new();
-        self.eval_node(self.output, passes, &mut cache, &mut visiting)
+        let mut stats = CompStats::default();
+        let img = self.eval_node(self.output, passes, &mut cache,
+                                 &mut visiting, &mut stats)?;
+        stats.pixels = img.width * img.height;
+        Ok((img, stats))
     }
     fn eval_node(&self, idx: usize, passes: &RenderPasses,
                  cache: &mut HashMap<usize, Image>,
-                 visiting: &mut Vec<usize>) -> Result<Image, String> {
-        if let Some(img) = cache.get(&idx) { return Ok(img.clone()); }
+                 visiting: &mut Vec<usize>,
+                 stats: &mut CompStats) -> Result<Image, String> {
+        if let Some(img) = cache.get(&idx) {
+            stats.cache_hits += 1;
+            return Ok(img.clone());
+        }
         if visiting.contains(&idx) {
             return Err(format!("compositor cycle at node {idx}"));
         }
@@ -89,9 +217,10 @@ impl CompGraph {
         visiting.push(idx);
         let mut inputs = Vec::new();
         for dep in Self::deps(node) {
-            inputs.push(self.eval_node(dep, passes, cache, visiting)?);
+            inputs.push(self.eval_node(dep, passes, cache, visiting, stats)?);
         }
         visiting.pop();
+        stats.nodes_evaluated += 1;
         let out = apply(node, &inputs, passes)?;
         cache.insert(idx, out.clone());
         Ok(out)
@@ -243,6 +372,36 @@ mod tests {
         assert!(out.get(9, 8)[0] > 0.25, "{}", out.get(9, 8)[0]);
         // Vignette darkens corners vs center.
         assert!(out.get(0, 0)[0] < out.get(8, 8)[0]);
+    }
+
+    #[test]
+    fn spec_graph_executes_with_stats() {
+        let p = passes();
+        let g = CompGraph::from_spec(
+            "beauty>bloom:0.8,0.6>grade:1.1,1.15,1.05>vignette:0.35").unwrap();
+        let (out, stats) = g.evaluate_with_stats(&p).unwrap();
+        assert_eq!(stats.nodes_evaluated, 4);
+        assert_eq!(stats.pixels, 256);
+        assert!(out.get(9, 8)[0] > 0.25, "bloom spread {}", out.get(9,8)[0]);
+        // Shared input is computed once, then cache-hit.
+        let mut g2 = CompGraph::default();
+        let b = g2.add(CompNode::Input("beauty".into()));
+        let blur = g2.add(CompNode::Blur { input: b, radius: 1 });
+        g2.output = g2.add(CompNode::Mix { a: blur, b, factor: 0.5 });
+        let (_, stats2) = g2.evaluate_with_stats(&p).unwrap();
+        assert_eq!(stats2.nodes_evaluated, 3);
+        assert_eq!(stats2.cache_hits, 1);
+        // Bad specs are errors.
+        assert!(CompGraph::from_spec("beauty>magic:1").is_err());
+        assert!(CompGraph::from_spec("bloom:0.8").is_err());
+        assert!(CompGraph::from_spec("").is_err());
+        assert!(CompGraph::from_spec("beauty>grade:fast").is_err());
+        // Byte conversion round-trips roughly and rolls off HDR.
+        let img = Image::from_rgb8(2, 1, &[128, 64, 255, 0, 0, 0]);
+        let back = img.to_rgb8();
+        assert!((back[0] as i32 - 128).abs() < 40, "{back:?}");
+        let hdr = Image::new(1, 1, [8.0, 8.0, 8.0, 1.0]).to_rgb8();
+        assert!(hdr[0] > 200 && hdr[0] < 255, "filmic rolloff {hdr:?}");
     }
 
     #[test]

@@ -26,6 +26,11 @@ use killer_core::scene::{Color, Material, Mesh, Node, Scene};
 use killer_core::vfx::build_vfx_node;
 use killer_core::camera::{CameraKey, CameraPath};
 use killer_core::watermelon_superhero;
+use killer_core::compositing::CompGraph;
+use killer_core::hair::HairSystem;
+use killer_core::modeling::{beveled_box, boolean_difference_box};
+use killer_core::sculpting::{apply_brush, Brush};
+use killer_core::viewport::ViewportCamera;
 
 // ---------------------------------------------------------------- plan
 
@@ -111,6 +116,28 @@ pub struct MoviePlan {
     /// Default lens for segments without a camera path.
     pub lens_mm: f32,
     pub aperture: f32,
+    /// Modeled/sculpted props (studio.model / studio.sculpt).
+    pub props: Vec<Node>,
+    /// Hair systems on heroes (hero.hair).
+    pub hairs: Vec<HairDef>,
+    /// Editor viewport camera (studio.viewport); overrides the
+    /// scene camera when set (GPU viewport phase).
+    pub viewport: Option<ViewportCamera>,
+    /// Compositor node-graph spec (studio.comp_graph), executed
+    /// over render passes by the CLI/renderer.
+    pub comp_spec: Option<String>,
+}
+
+/// Groomed hair on one hero (hero.hair in Killer).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HairDef {
+    pub hero: String,
+    pub count: usize,
+    pub length: f32,
+    pub color: String,
+    pub thickness: f32,
+    pub head_y: f32,
+    pub head_radius: f32,
 }
 
 /// Destruction debris burst on the timeline (physics engine).
@@ -190,6 +217,10 @@ impl Default for MoviePlan {
             composite: CompositeDef::default(),
             lens_mm: 35.0,
             aperture: 0.35,
+            props: Vec::new(),
+            hairs: Vec::new(),
+            viewport: None,
+            comp_spec: None,
         }
     }
 }
@@ -216,6 +247,27 @@ impl MoviePlan {
             for character in &self.characters {
                 scene.root.children.push(character.node.clone());
             }
+        }
+        for prop in &self.props {
+            scene.root.children.push(prop.clone());
+        }
+        for hair_def in &self.hairs {
+            let hero_pos = self.character(&hair_def.hero)
+                .map(|c| c.node.transform.position).unwrap_or(Vec3::ZERO);
+            let head = hero_pos + Vec3::new(0.0, hair_def.head_y, 0.0);
+            let mut hair = HairSystem::groom(head, hair_def.head_radius,
+                hair_def.count, hair_def.length, 6);
+            hair.wind = Vec3::new(0.8, 0.0, -0.4);
+            hair.simulate(0.6);
+            let camera_pos = self.viewport.map(|v| v.position())
+                .unwrap_or(Vec3::new(0.0, 2.2, 9.0));
+            scene.root.children.push(hair.to_ribbon_node(
+                &format!("Hair_{}", hair_def.hero),
+                color_named(&hair_def.color), camera_pos,
+                hair_def.thickness, hair_def.thickness * 0.2));
+        }
+        if let Some(viewport) = &self.viewport {
+            scene.camera = viewport.to_camera();
         }
         for vfx in &self.vfx {
             let origin = match &vfx.hero {
@@ -1427,6 +1479,133 @@ impl StudioApi for PlanBuilder {
                     seed: n(1,42.0)? as u64, start: n(2,0.0)?, duration: n(3,1.6)? });
                 Ok(Value::None)
             }
+            ("studio", "model") => {
+                // studio.model(name, op, color, x, y, z, size [, detail])
+                // op: beveled_box (detail=bevel) | box | sphere |
+                // cone | cylinder | cut_box (cube minus capped
+                // half-box boolean, detail=cut fraction 0..1)
+                let get_s = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(
+                        "model(name,op,color,x,y,z,size[,detail])".into()))?.as_str();
+                let n = |i: usize, d: f32| args.get(i)
+                    .map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                let (name, op, color) = (get_s(0)?, get_s(1)?, get_s(2)?);
+                let pos = Vec3::new(n(3,0.0)?, n(4,0.0)?, n(5,0.0)?);
+                let size = n(6, 1.0)?;
+                let detail = n(7, 0.15)?;
+                if size <= 0.0 {
+                    return Err(ScriptError("model size must be > 0".into()));
+                }
+                let mesh = match op.as_str() {
+                    "beveled_box" => beveled_box(
+                        Vec3::new(size, size, size), detail * size),
+                    "box" => Mesh::box_mesh(Vec3::new(size, size, size)),
+                    "sphere" => Mesh::sphere(size * 0.5, 24, 18),
+                    "cone" => Mesh::cone(size * 0.5, size, 20),
+                    "cylinder" => Mesh::cylinder(size * 0.5, size, 20),
+                    "cut_box" => {
+                        let cube = Mesh::box_mesh(Vec3::new(size, size, size));
+                        let cut_x = -size * 0.5 + size * detail.clamp(0.05, 0.95);
+                        boolean_difference_box(&cube,
+                            Vec3::new(-size, -size, -size),
+                            Vec3::new(cut_x, size, size))
+                    }
+                    other => return Err(ScriptError(format!(
+                        "unknown model op '{other}' (beveled_box/box/sphere/cone/cylinder/cut_box)"))),
+                };
+                let node = Node::new(&name)
+                    .with_mesh(mesh, Material::shiny(color_named(&color)))
+                    .at(pos);
+                match self.plan.props.iter_mut().find(|p| p.name == name) {
+                    Some(existing) => *existing = node,
+                    None => self.plan.props.push(node),
+                }
+                Ok(Value::None)
+            }
+            ("studio", "sculpt") => {
+                // studio.sculpt(name, brush, cx,cy,cz, radius,
+                //               strength, dx,dy,dz)
+                // Brush centre/direction are in the prop's local
+                // space (props from studio.model, or a hero part).
+                let name = args.first()
+                    .ok_or_else(|| ScriptError(
+                        "sculpt(name,brush,cx,cy,cz,radius,strength,dx,dy,dz)".into()))?
+                    .as_str()?;
+                let brush_name = args.get(1)
+                    .ok_or_else(|| ScriptError("sculpt brush name".into()))?.as_str()?;
+                let brush = Brush::from_name(&brush_name).map_err(ScriptError)?;
+                let n = |i: usize, d: f32| args.get(i)
+                    .map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                let center = Vec3::new(n(2,0.0)?, n(3,0.0)?, n(4,0.0)?);
+                let radius = n(5, 0.5)?;
+                let strength = n(6, 0.5)?;
+                let dir = Vec3::new(n(7,0.0)?, n(8,1.0)?, n(9,0.0)?);
+                if radius <= 0.0 {
+                    return Err(ScriptError("sculpt radius must be > 0".into()));
+                }
+                let prop = self.plan.props.iter_mut().find(|p| p.name == name);
+                let node = match prop {
+                    Some(node) => node,
+                    None => {
+                        // Fall back to a hero part with that name.
+                        let mut found = None;
+                        for c in &mut self.plan.characters {
+                            if let Some(part) = c.node.find_mut(&name) {
+                                found = Some(part);
+                                break;
+                            }
+                        }
+                        found.ok_or_else(|| ScriptError(format!(
+                            "sculpt: unknown prop/part '{name}' (studio.model first)")))?
+                    }
+                };
+                let mesh = node.mesh.as_mut()
+                    .ok_or_else(|| ScriptError(format!("'{name}' has no mesh")))?;
+                apply_brush(mesh, brush, center, radius, strength, dir);
+                Ok(Value::None)
+            }
+            (obj, "hair") if obj.starts_with("hero:") => {
+                // hero.hair(count, length, color [, thickness,
+                //           head_y, head_radius])
+                let n = |i: usize, d: f32| args.get(i)
+                    .map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                let count = n(0, 80.0)? as usize;
+                if count == 0 || count > 2000 {
+                    return Err(ScriptError("hair count must be 1..2000".into()));
+                }
+                self.plan.hairs.push(HairDef {
+                    hero: hero_name(obj), count,
+                    length: n(1, 0.9)?,
+                    color: args.get(2).map(|v| v.as_str()).transpose()?
+                        .unwrap_or_else(|| "brown".into()),
+                    thickness: n(3, 0.035)?,
+                    head_y: n(4, 2.55)?,
+                    head_radius: n(5, 0.52)?,
+                });
+                Ok(Value::None)
+            }
+            ("studio", "viewport") => {
+                // studio.viewport(yaw_deg, pitch_deg, distance
+                //                 [, target_y, lens_mm])
+                let n = |i: usize, d: f32| args.get(i)
+                    .map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                let mut cam = ViewportCamera::default();
+                cam.yaw = n(0, 0.0)?.to_radians();
+                cam.pitch = n(1, 8.0)?.to_radians().clamp(-1.45, 1.45);
+                cam.distance = n(2, 8.0)?.clamp(0.3, 120.0);
+                cam.target = Vec3::new(0.0, n(3, 1.6)?, 0.0);
+                cam.lens_mm = n(4, 35.0)?.clamp(8.0, 300.0);
+                self.plan.viewport = Some(cam);
+                Ok(Value::None)
+            }
+            ("studio", "comp_graph") => {
+                // studio.comp_graph("beauty>bloom:0.8,0.6>grade:...>vignette:0.35")
+                let spec = args.first()
+                    .ok_or_else(|| ScriptError("comp_graph(spec)".into()))?.as_str()?;
+                CompGraph::from_spec(&spec).map_err(ScriptError)?;
+                self.plan.comp_spec = Some(spec);
+                Ok(Value::None)
+            }
             (obj, "cape") if obj.starts_with("hero:") => Ok(Value::None),
             (obj, m) => Err(ScriptError(format!("unknown Studio call {obj}.{m}()"))),
         }
@@ -1858,6 +2037,45 @@ mod tests {
         // Invalid transition + unknown channel are Killer errors.
         assert!(run_killer_script(&script.replace("hero.state(\"fall\")", "hero.state(\"walk\")")).is_err());
         assert!(run_killer_script(&script.replace("\"blink\"", "\"nope\"")).is_err());
+    }
+
+    #[test]
+    fn missing6_phase2_natives() {
+        let script = r#"
+            studio.title("K Studios Phase 2")
+            let hero = studio.character("Hero")
+            hero.part("Hero", "Body", "sphere", 1.0, "apple", 0, 1.8, 0)
+            hero.clip("idle", 1.0)
+            hero.hair(60, 0.9, "brown", 0.04, 2.55, 0.52)
+            studio.model("CrownBase", "beveled_box", "gold", 0, 0.4, 0, 1.2, 0.12)
+            studio.model("CutBlock", "cut_box", "stone", 1.8, 0.5, 0, 1.0, 0.5)
+            studio.sculpt("CrownBase", "inflate", 0, 0.6, 0, 0.8, 0.4, 0, 1, 0)
+            studio.viewport(25, 12, 9.0, 1.7, 50)
+            studio.comp_graph("beauty>bloom:0.8,0.6>grade:1.1,1.15,1.05>vignette:0.35")
+            studio.play(hero, "idle", 1.0)
+            studio.render_movie("output", 12)
+        "#;
+        let plan = run_killer_script(script).unwrap();
+        assert_eq!(plan.props.len(), 2);
+        assert_eq!(plan.hairs.len(), 1);
+        assert_eq!(plan.hairs[0].count, 60);
+        assert!(plan.viewport.is_some());
+        assert!(plan.comp_spec.is_some());
+        let scene = plan.build_scene();
+        assert!(scene.root.find("CrownBase").is_some());
+        assert!(scene.root.find("CutBlock").is_some());
+        let hair = scene.root.find("Hair_Hero").expect("hair node in scene");
+        assert!(hair.mesh.as_ref().unwrap().indices.len() > 100);
+        // Viewport camera drove the scene camera (50mm, orbited).
+        assert!((scene.camera.lens_mm - 50.0).abs() < 0.01);
+        assert!(scene.camera.position.x > 1.0, "{:?}", scene.camera.position);
+        // Errors are clear, not panics.
+        assert!(run_killer_script(
+            "studio.model(\"X\", \"magic\", \"gold\", 0,0,0, 1)\nstudio.play(studio.watermelon_hero(), \"idle\", 1.0)").is_err());
+        assert!(run_killer_script(
+            "studio.sculpt(\"Nope\", \"inflate\", 0,0,0, 1, 0.5)\nstudio.play(studio.watermelon_hero(), \"idle\", 1.0)").is_err());
+        assert!(run_killer_script(
+            "studio.comp_graph(\"beauty>magic\")\nstudio.play(studio.watermelon_hero(), \"idle\", 1.0)").is_err());
     }
 
     #[test]

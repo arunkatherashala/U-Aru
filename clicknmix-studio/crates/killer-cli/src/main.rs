@@ -71,8 +71,12 @@ fn apply_physics_and_camera(
         scene.root.children.push(killer_core::physics::debris_node(
             &world.bodies, killer_vm::color_named(&debris.color)));
     }
-    // Camera: path overrides segment orbit; lens/aperture always set.
-    if let Some(path) = &plan.camera_path {
+    // Camera: path overrides segment orbit; editor viewport
+    // (studio.viewport) overrides both for viewport-framed shots.
+    if let Some(viewport) = &plan.viewport {
+        scene.camera = viewport.to_camera();
+        scene.camera.aperture = plan.aperture;
+    } else if let Some(path) = &plan.camera_path {
         if let Some(mut cam) = path.sample(t) {
             cam.aperture = plan.aperture;
             scene.camera = cam;
@@ -282,7 +286,25 @@ fn main() -> ExitCode {
             }
         }
         apply_composite(&plan, &mut renderer, frame_no as u64);
+        // Compositor node graph (studio.comp_graph): capture
+        // passes and execute the graph over them, phase-2 connect.
+        let comp_graph = plan.comp_spec.as_deref()
+            .and_then(|spec| killer_core::compositing::CompGraph::from_spec(spec).ok());
+        if comp_graph.is_some() {
+            // Graph owns the look; don't double-apply fixed composite.
+            renderer.composite.bloom = 0.0;
+            renderer.composite.glare = 0.0;
+            renderer.composite.grain = 0.0;
+        }
+        renderer.capture_passes = comp_graph.is_some();
         let mut frame = renderer.render(&scene, width, height);
+        if let (Some(graph), Some(passes)) = (&comp_graph, &renderer.passes) {
+            match killer_render::gpu::execute_comp_graph(passes, graph) {
+                Ok(comped) => frame = comped,
+                Err(e) => eprintln!("   comp graph failed, keeping beauty: {e}"),
+            }
+        }
+        renderer.capture_passes = false;
         if let Some((seg_idx, _)) = plan.locate(t) {
             if plan.segments[seg_idx].caption.is_some() { draw_caption_bar(&mut frame); }
         }

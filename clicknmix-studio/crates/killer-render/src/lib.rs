@@ -9,6 +9,8 @@
 //! v0.5 wgpu/Vulkan GPU renderer replaces it without touching Killer
 //! scripts.
 
+pub mod gpu;
+
 use std::path::Path;
 
 use killer_core::math::{Mat4, Vec3};

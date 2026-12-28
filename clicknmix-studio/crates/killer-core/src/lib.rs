@@ -10,6 +10,7 @@ pub mod compositing;
 pub mod hair;
 pub mod modeling;
 pub mod sculpting;
+pub mod viewport;
 pub mod physics;
 pub mod character;
 pub mod facial;
@@ -28,10 +29,13 @@ pub use facial::{auto_blink, gaze_saccade, viseme_for, FacialController,
                  LipSyncTrack, MorphMesh, CHANNELS, EXPRESSIONS};
 pub use modeling::{array_linear, array_radial, beveled_box, boolean_difference_box,
                    boolean_intersect_box, boolean_union, extrude_face,
-                   extrude_profile, mirror_x, signed_volume, weld};
+                   extrude_profile, mirror_x, point_in_mesh, signed_volume, weld};
 pub use sculpting::{apply_brush, Brush, SculptSession, BRUSHES};
 pub use hair::{HairStrand, HairSystem};
-pub use compositing::{film_look_graph, CompGraph, CompNode, Image, RenderPasses};
+pub use compositing::{film_look_graph, CompGraph, CompNode, CompStats, Image, RenderPasses};
+pub use viewport::{gizmo_rotate, gizmo_scale, gizmo_translate, look_at, orthographic,
+                   perspective, pick_spheres, GizmoAxis, GizmoMode, NavAction, Ray,
+                   ShadingMode, ViewPreset, Viewport, ViewportCamera};
 pub use ai_assist::{parse_instruction, parse_plan, plan_to_killer, validate, Instruction};
 pub use math::{Mat4, Quat, Vec3};
 pub use rig::{ik_pose, limb_fk, two_bone_ik, Bone, Rig, SkinBinding};

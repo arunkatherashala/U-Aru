@@ -566,3 +566,49 @@ skinning -> editor -> fluids/volumetrics.
   Frame time ~526ms avg at 640x360 quality 1 (CPU offline honest:
   ~63s render for 10s of film at 12fps; realtime needs GPU).
 - Tests 39 -> 52 (physics 6, camera 3, renderer 3, VM 1 new).
+
+## GPU viewport + Missing-6 phase 2 (2026-12-27)
+
+Sai: "Ha mama start cheyu" — next priority after the missing-6
+audit. Tests **68 -> 81 pass**.
+
+- **Viewport navigation** (`crates/killer-core/src/viewport.rs`):
+  orbit/pan/zoom/fly camera with pitch/distance clamps,
+  front/side/top/perspective presets, frame-bounds, wgpu-clip
+  view/projection matrices, screen-ray picking (sphere +
+  triangle), transform-gizmo drag math (axis-constrained
+  translate/rotate/scale), shading/overlay/selection state,
+  redraw-on-dirty, adaptive internal resolution toward 60fps.
+  This replaces the placeholder viewport-nav logic.
+- **GPU renderer staging** (`crates/killer-render/src/gpu.rs`):
+  scene -> draw items with world transforms, interleaved
+  vertex/index buffer packing, 112-byte uniform buffer
+  (view-proj/camera/light) in wgpu layout, WGSL viewport shader
+  (GGX + wrap diffuse + rim, filmic), mesh-buffer cache with
+  dirty-only re-upload policy, `ViewportRenderer` with adaptive
+  resolution. **Honest limit:** this VM has no GPU device
+  (`/dev/dri` absent), so no wgpu device runs here — the
+  viewport draws through the CPU renderer as fallback with the
+  same API; wgpu device creation is the remaining step on a
+  GPU machine. Nothing claims GPU execution that did not happen.
+- **Boolean caps** (`modeling.rs`): box difference/intersection
+  now cap the cut (grid cells on interior cut planes tested
+  point-in-mesh by ray parity). Closed solids: cube minus half
+  box signed volume = 4.0 exact, quarter cut = 6.0. Curved
+  silhouettes stair-step at grid resolution (adaptive 4..24).
+- **Hair ribbon/tube** (`hair.rs`): camera-facing tapered
+  ribbons (double-sided, UV along strand) and parallel-transport
+  tube strands for close-ups.
+- **Compositor execution** (`compositing.rs` + `gpu.rs` + CLI):
+  graph validation, `from_spec("beauty>bloom:0.8,0.6>grade:...")`
+  parser, execution stats (nodes/cache hits), HDR image <->
+  display bytes, and CLI execution over captured
+  beauty/depth/normal/emission passes.
+- **Killer natives**: `studio.model(name, op, color, x,y,z,
+  size, detail)` (beveled_box/box/sphere/cone/cylinder/cut_box),
+  `studio.sculpt(name, brush, cx,cy,cz, radius, strength,
+  dx,dy,dz)`, `hero.hair(count, length, color, thickness,
+  head_y, head_radius)`, `studio.viewport(yaw, pitch, distance,
+  target_y, lens)`, `studio.comp_graph(spec)`. Example:
+  `examples/k_studios_missing6.killer` (rendered + visually
+  checked: modeled props, hair, viewport framing, comp look).

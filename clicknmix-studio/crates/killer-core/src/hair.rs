@@ -109,6 +109,96 @@ impl HairSystem {
             }
         }
     }
+    /// Camera-facing tapered ribbon node (phase 2): each strand
+    /// segment is a quad whose side vector faces the camera, width
+    /// tapering root -> tip, UV v running along the strand, and
+    /// both windings emitted so backface culling never eats hair.
+    pub fn to_ribbon_node(&self, name: &str, color: Color,
+                          camera_pos: Vec3, root_width: f32,
+                          tip_width: f32) -> Node {
+        let mut mesh = Mesh::default();
+        for strand in &self.strands {
+            let segs = strand.points.len() - 1;
+            for (i, w) in strand.points.windows(2).enumerate() {
+                let dir = (w[1] - w[0]).normalize();
+                let mid = (w[0] + w[1]) * 0.5;
+                let view = (camera_pos - mid).normalize();
+                let side_raw = dir.cross(view);
+                let side_dir = if side_raw.length() < 0.05 {
+                    dir.cross(Vec3::Y).normalize()
+                } else { side_raw.normalize() };
+                let t0 = i as f32 / segs as f32;
+                let t1 = (i + 1) as f32 / segs as f32;
+                let w0 = (root_width + (tip_width - root_width) * t0) * 0.5;
+                let w1 = (root_width + (tip_width - root_width) * t1) * 0.5;
+                let base = mesh.positions.len() as u32;
+                let pts = [w[0] - side_dir * w0, w[0] + side_dir * w0,
+                           w[1] + side_dir * w1, w[1] - side_dir * w1];
+                let uvs = [[0.0, t0], [1.0, t0], [1.0, t1], [0.0, t1]];
+                for (p, uv) in pts.iter().zip(uvs) {
+                    mesh.positions.push(*p);
+                    mesh.normals.push(view);
+                    mesh.uvs.push(uv);
+                }
+                mesh.indices.push([base, base + 1, base + 2]);
+                mesh.indices.push([base, base + 2, base + 3]);
+                mesh.indices.push([base, base + 2, base + 1]);
+                mesh.indices.push([base, base + 3, base + 2]);
+            }
+        }
+        Node::new(name).with_mesh(mesh, Material::preset("cloth", color))
+    }
+
+    /// True tube node (phase 2): `sides`-gon tube per strand with
+    /// parallel-transport frames (no twisting along the strand),
+    /// radius tapering to the tip. For hero close-ups.
+    pub fn to_tube_node(&self, name: &str, color: Color,
+                        sides: usize, root_radius: f32) -> Node {
+        let sides = sides.clamp(3, 12);
+        let mut mesh = Mesh::default();
+        for strand in &self.strands {
+            let segs = strand.points.len() - 1;
+            // Initial frame perpendicular to first segment.
+            let first_dir = (strand.points[1] - strand.points[0]).normalize();
+            let mut normal = first_dir.cross(Vec3::Y);
+            if normal.length() < 0.05 { normal = first_dir.cross(Vec3::new(1.0,0.0,0.0)); }
+            normal = normal.normalize();
+            let mut ring_bases = Vec::new();
+            for (i, p) in strand.points.iter().enumerate() {
+                let dir = if i < segs {
+                    (strand.points[i + 1] - *p).normalize()
+                } else {
+                    (*p - strand.points[i - 1]).normalize()
+                };
+                // Parallel transport: project previous normal.
+                normal = (normal - dir * normal.dot(dir)).normalize();
+                if normal.length() < 0.05 {
+                    normal = dir.cross(Vec3::Y).normalize();
+                }
+                let binormal = dir.cross(normal).normalize();
+                let t = i as f32 / segs as f32;
+                let radius = root_radius * (1.0 - 0.75 * t);
+                ring_bases.push(mesh.positions.len() as u32);
+                for s in 0..sides {
+                    let a = s as f32 / sides as f32 * std::f32::consts::TAU;
+                    let offset = normal * a.cos() + binormal * a.sin();
+                    mesh.positions.push(*p + offset * radius);
+                    mesh.normals.push(offset);
+                    mesh.uvs.push([s as f32 / sides as f32, t]);
+                }
+            }
+            for i in 0..segs {
+                let (a, b) = (ring_bases[i], ring_bases[i + 1]);
+                for s in 0..sides {
+                    let s2 = (s + 1) % sides;
+                    mesh.indices.push([a + s as u32, b + s as u32, b + s2 as u32]);
+                    mesh.indices.push([a + s as u32, b + s2 as u32, a + s2 as u32]);
+                }
+            }
+        }
+        Node::new(name).with_mesh(mesh, Material::preset("cloth", color))
+    }
+
     /// Renderable node: each strand as a thin tube of quads
     /// (camera-facing ribbon approximation, phase 1).
     pub fn to_node(&self, name: &str, color: Color, thickness: f32) -> Node {
@@ -158,6 +248,34 @@ mod tests {
         }
         let node = hair.to_node("Hair", Color::rgb(0.2, 0.1, 0.05), 0.02);
         assert!(node.mesh.unwrap().indices.len() > 100);
+    }
+
+    #[test]
+    fn ribbon_tapers_and_faces_camera() {
+        let mut hair = HairSystem::groom(Vec3::ZERO, 1.0, 20, 1.2, 6);
+        hair.simulate(0.5);
+        let cam = Vec3::new(0.0, 1.0, 8.0);
+        let node = hair.to_ribbon_node("Hair", Color::rgb(0.2,0.1,0.05),
+                                       cam, 0.06, 0.01);
+        let mesh = node.mesh.unwrap();
+        // 20 strands x 6 segs x 4 tris (double-sided) = 480.
+        assert_eq!(mesh.indices.len(), 20 * 6 * 4);
+        // First segment wider than last segment of strand 0.
+        let width = |base: usize| (mesh.positions[base + 1]
+            - mesh.positions[base]).length();
+        assert!(width(0) > width(5 * 4) * 2.0,
+                "root {} tip {}", width(0), width(20));
+        // Normals face the camera.
+        assert!(mesh.normals.iter().all(|n| n.z > 0.3));
+        // UV v runs root(0) -> tip(1).
+        assert_eq!(mesh.uvs[0][1], 0.0);
+        assert!((mesh.uvs[5 * 4 + 2][1] - 1.0).abs() < 1e-6);
+        // Tube node: rings x sides vertices, closed sides.
+        let tube = hair.to_tube_node("HairTube", Color::rgb(0.2,0.1,0.05), 5, 0.02);
+        let tm = tube.mesh.unwrap();
+        assert_eq!(tm.positions.len(), 20 * 7 * 5);
+        assert_eq!(tm.indices.len(), 20 * 6 * 5 * 2);
+        assert!(tm.normals.iter().all(|n| (n.length() - 1.0).abs() < 0.01));
     }
 
     #[test]

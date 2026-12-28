@@ -273,14 +273,104 @@ fn clip_mesh_box(mesh: &Mesh, lo: Vec3, hi: Vec3, keep_inside: bool) -> Mesh {
     out
 }
 
-/// Exact intersection of a mesh with an axis-aligned box.
-pub fn boolean_intersect_box(mesh: &Mesh, lo: Vec3, hi: Vec3) -> Mesh {
-    clip_mesh_box(mesh, lo, hi, true)
+/// Point-in-closed-mesh by ray parity (odd crossings = inside).
+/// Slightly tilted ray avoids edge/vertex double-counts.
+pub fn point_in_mesh(mesh: &Mesh, point: Vec3) -> bool {
+    let ray = crate::viewport::Ray { origin: point,
+        direction: Vec3::new(1.0, 0.123, 0.045).normalize() };
+    let mut crossings = 0usize;
+    for t in &mesh.indices {
+        if ray.hit_triangle(mesh.positions[t[0] as usize],
+                            mesh.positions[t[1] as usize],
+                            mesh.positions[t[2] as usize]).is_some() {
+            crossings += 1;
+        }
+    }
+    crossings % 2 == 1
 }
-/// Mesh minus an axis-aligned box (surface pieces outside kept;
-/// the cut is open — cap generation is phase 2, stated honestly).
+
+/// Cap the cut where a box boolean sliced the mesh (phase 2).
+/// Each box face is gridded; a cell becomes cap geometry when the
+/// kept side of that cell lies inside the original mesh. Exact
+/// for planar cuts through box-like solids (volume tests prove
+/// it); stair-stepped at curved silhouettes — stated honestly,
+/// grid resolution adapts to mesh size so big meshes stay fast.
+fn add_box_caps(out: &mut Mesh, original: &Mesh, lo: Vec3, hi: Vec3,
+                keep_inside: bool) {
+    let (mlo, mhi) = original.bounds();
+    let lo = Vec3::new(lo.x.max(mlo.x), lo.y.max(mlo.y), lo.z.max(mlo.z));
+    let hi = Vec3::new(hi.x.min(mhi.x), hi.y.min(mhi.y), hi.z.min(mhi.z));
+    if hi.x <= lo.x || hi.y <= lo.y || hi.z <= lo.z { return; }
+    let tris = original.indices.len().max(1);
+    let grid = ((200_000.0 / tris as f32).sqrt() as usize).clamp(4, 24);
+    // (axis, face value, box-outward sign, u axis, v axis)
+    let faces = [
+        (0usize, lo.x, -1.0f32, 1usize, 2usize), (0, hi.x, 1.0, 1, 2),
+        (1, lo.y, -1.0, 0, 2), (1, hi.y, 1.0, 0, 2),
+        (2, lo.z, -1.0, 0, 1), (2, hi.z, 1.0, 0, 1),
+    ];
+    let coord = |p: Vec3, axis: usize| match axis { 0 => p.x, 1 => p.y, _ => p.z };
+    let set = |p: &mut Vec3, axis: usize, v: f32| match axis {
+        0 => p.x = v, 1 => p.y = v, _ => p.z = v };
+    for (axis, value, sign, ua, va) in faces {
+        // Only faces that actually slice the mesh interior need a
+        // cap; faces at/outside the mesh bounds duplicate the
+        // original surface (that double-counted volume).
+        let (axis_lo, axis_hi) = (coord(mlo, axis), coord(mhi, axis));
+        if value <= axis_lo + 1e-4 || value >= axis_hi - 1e-4 { continue; }
+        // Kept solid's outward normal on the cap: intersection
+        // keeps the box interior (normal = box outward);
+        // difference keeps the exterior (normal points into box).
+        let mut normal = Vec3::ZERO;
+        set(&mut normal, axis, if keep_inside { sign } else { -sign });
+        // Probe just on the kept side of the face.
+        let probe_offset = if keep_inside { -sign } else { sign } * 1e-3;
+        let (u0, u1) = (coord(lo, ua), coord(hi, ua));
+        let (v0, v1) = (coord(lo, va), coord(hi, va));
+        for iu in 0..grid { for iv in 0..grid {
+            let (ua0, ua1) = (u0 + (u1 - u0) * iu as f32 / grid as f32,
+                              u0 + (u1 - u0) * (iu + 1) as f32 / grid as f32);
+            let (va0, va1) = (v0 + (v1 - v0) * iv as f32 / grid as f32,
+                              v0 + (v1 - v0) * (iv + 1) as f32 / grid as f32);
+            let mut centre = Vec3::ZERO;
+            set(&mut centre, axis, value + probe_offset);
+            set(&mut centre, ua, (ua0 + ua1) * 0.5);
+            set(&mut centre, va, (va0 + va1) * 0.5);
+            if !point_in_mesh(original, centre) { continue; }
+            let corner = |u: f32, v: f32| {
+                let mut p = Vec3::ZERO;
+                set(&mut p, axis, value); set(&mut p, ua, u); set(&mut p, va, v);
+                p
+            };
+            let pts = [corner(ua0, va0), corner(ua1, va0),
+                       corner(ua1, va1), corner(ua0, va1)];
+            let base = out.positions.len() as u32;
+            for p in pts { push(out, p, normal, [0.5, 0.5]); }
+            let winding = (pts[1] - pts[0]).cross(pts[2] - pts[0]);
+            if winding.dot(normal) >= 0.0 {
+                out.indices.push([base, base + 1, base + 2]);
+                out.indices.push([base, base + 2, base + 3]);
+            } else {
+                out.indices.push([base, base + 2, base + 1]);
+                out.indices.push([base, base + 3, base + 2]);
+            }
+        }}
+    }
+}
+
+/// Exact intersection of a mesh with an axis-aligned box,
+/// capped where the box sliced it (closed solid, phase 2).
+pub fn boolean_intersect_box(mesh: &Mesh, lo: Vec3, hi: Vec3) -> Mesh {
+    let mut out = clip_mesh_box(mesh, lo, hi, true);
+    if !out.indices.is_empty() { add_box_caps(&mut out, mesh, lo, hi, true); }
+    weld(&out, 1e-4)
+}
+/// Mesh minus an axis-aligned box, capped at the cut (phase 2:
+/// the cut is no longer open; signed volume is the kept solid).
 pub fn boolean_difference_box(mesh: &Mesh, lo: Vec3, hi: Vec3) -> Mesh {
-    clip_mesh_box(mesh, lo, hi, false)
+    let mut out = clip_mesh_box(mesh, lo, hi, false);
+    if !out.indices.is_empty() { add_box_caps(&mut out, mesh, lo, hi, false); }
+    weld(&out, 1e-4)
 }
 
 /// Mirror across X (character symmetry: model half, mirror whole).
@@ -372,6 +462,34 @@ mod tests {
         assert!(welded.positions.len() < cube.positions.len());
         let union = boolean_union(&cube, &cube);
         assert!(!union.indices.is_empty());
+    }
+
+    #[test]
+    fn boolean_caps_close_the_solid() {
+        // 2x2x2 cube minus x<0 half = 1x2x2 solid, volume 4.
+        let cube = Mesh::box_mesh(Vec3::new(2.0, 2.0, 2.0));
+        let rest = boolean_difference_box(&cube,
+            Vec3::new(-2.,-2.,-2.), Vec3::new(0.,2.,2.));
+        let v = signed_volume(&rest);
+        assert!((v - 4.0).abs() < 0.05, "capped difference volume {v}");
+        // Cap faces exist on the x=0 plane facing -X (into the cut).
+        let cap_tris = rest.indices.iter().filter(|t| {
+            t.iter().all(|&i| rest.positions[i as usize].x.abs() < 0.001)
+        }).count();
+        assert!(cap_tris > 10, "cap triangles {cap_tris}");
+        // Intersection with the same half is the mirror solid.
+        let half = boolean_intersect_box(&cube,
+            Vec3::new(-2.,-2.,-2.), Vec3::new(0.,2.,2.));
+        let v2 = signed_volume(&half);
+        assert!((v2 - 4.0).abs() < 0.05, "capped intersect volume {v2}");
+        // Quarter cut: remove x<0,y<0 quadrant column -> volume 6.
+        let three_q = boolean_difference_box(&cube,
+            Vec3::new(-2.,-2.,-2.), Vec3::new(0.,0.,2.));
+        let v3 = signed_volume(&three_q);
+        assert!((v3 - 6.0).abs() < 0.1, "quarter-cut volume {v3}");
+        // Point-in-mesh sanity.
+        assert!(point_in_mesh(&cube, Vec3::ZERO));
+        assert!(!point_in_mesh(&cube, Vec3::new(5.0, 0.0, 0.0)));
     }
 
     #[test]
