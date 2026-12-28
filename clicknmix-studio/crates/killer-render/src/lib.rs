@@ -814,10 +814,22 @@ fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32)
     };
     match pattern {
         PATTERN_APPLE_SPECKLE => {
-            // Pale lenticel speckles on smooth waxy skin.
-            let spot = ((n3 - 0.72) * 4.0).clamp(0.0, 1.0) * d;
-            (Color::rgb(1.0 + spot * 0.55, 1.0 + spot * 0.42, 1.0 + spot * 0.30),
-             -spot * 0.08, 0.5 + (n3 - 0.5) * 0.3 * d)
+            // VQ3.6: pale cream lenticel dots (dot grid, not coarse
+            // noise blotches) + faint vertical blush streaks + micro
+            // pores. Green/blue multipliers are large because a red
+            // apple's g/b albedo is tiny — equal multipliers were
+            // invisible and the skin read as flat red plastic.
+            let dist = dots(uv[0], uv[1], 30.0, 24.0);
+            let lent = ((0.17 - dist) * 7.0).clamp(0.0, 1.0) * d;
+            let streak = (uv[0] * std::f32::consts::TAU * 34.0
+                + (n1 - 0.5) * 5.0).sin() * 0.5 + 0.5;
+            let blush = 0.94 + streak * 0.10 * d + (n1 - 0.5) * 0.10 * d;
+            let pore = ((n3 - 0.82) * 5.0).clamp(0.0, 1.0) * d;
+            (Color::rgb(blush * (1.0 + lent * 0.35 - pore * 0.18),
+                        blush * (1.0 + lent * 2.0 - pore * 0.10),
+                        blush * (1.0 + lent * 1.5 - pore * 0.10)),
+             lent * 0.10 + pore * 0.12 - streak * 0.04 * d,
+             0.5 + lent * 0.18 - pore * 0.25 + (n3 - 0.5) * 0.15 * d)
         }
         PATTERN_GRAPE_BLOOM => {
             // Powdery bloom: pale matte patches, roughness up.
@@ -826,17 +838,25 @@ fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32)
              bloom * 0.28, 0.5 + (n3 - 0.5) * 0.2 * d)
         }
         PATTERN_DRAGON_SCALES => {
-            // Overlapping scale cells: dark seams, bright centers.
+            // VQ3.6: domed scale cells — bright waxy center, dark
+            // seam, and the green tint real dragon-fruit scale tips
+            // carry (subtle, identity stays pink). Per-cell tone
+            // from coarse noise so scales are not identical stamps.
             let cell = dots(uv[0], uv[1], 14.0, 10.0);
-            let seam = ((cell - 0.30) * 5.0).clamp(0.0, 1.0) * d;
-            let m = 1.0 - seam * 0.42 + (n3 - 0.5) * 0.18 * d;
-            (Color::rgb(m, m * 0.97, m * 1.03), seam * 0.18, 1.0 - cell * 1.4)
+            let seam = ((cell - 0.28) * 5.5).clamp(0.0, 1.0) * d;
+            let dome = (1.0 - cell * 2.0).clamp(0.0, 1.0);
+            let m = 0.92 + dome * 0.20 * d - seam * 0.38
+                + (n1 - 0.5) * 0.14 * d + (n3 - 0.5) * 0.10 * d;
+            (Color::rgb(m * (1.0 - seam * 0.25),
+                        m * (0.96 + seam * 0.85),
+                        m * (1.02 - seam * 0.10)),
+             seam * 0.22 - dome * 0.08 * d, 0.25 + dome * 0.75)
         }
         PATTERN_ORANGE_PORES => {
             // Deep oil-gland pores: dark dots, rough inside.
             let dist = dots(uv[0], uv[1], 18.0, 14.0);
             let pore = ((0.26 - dist) * 5.0).clamp(0.0, 1.0) * d;
-            let m = 1.0 - pore * 0.52;
+            let m = 1.0 - pore * 0.38 + (n3 - 0.5) * 0.08 * d;
             (Color::rgb(m, m * 0.94, m * 0.88), pore * 0.30, 0.55 - pore * 0.55)
         }
         PATTERN_BANANA_RIDGES => {
@@ -859,10 +879,22 @@ fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32)
              seed * 0.22 - dimple * 0.05, 0.6 - dimple * 0.45 + seed * 0.25)
         }
         PATTERN_MELON_STRIPES => {
-            let stripe = ((uv[0] * std::f32::consts::TAU * 7.0).sin() * 0.5 + 0.5)
-                .powf(1.6);
-            let m = 1.0 - stripe * 0.48 * d + (n3 - 0.5) * 0.12 * d;
-            (Color::rgb(m * 0.92, m, m * 0.94), stripe * 0.08 * d, 0.5 + stripe * 0.2)
+            // VQ3.6: wavy dark stripes (edge wobbles with v + noise,
+            // not ruler-straight) over pale rind, plus fine raised
+            // netting lines between stripes like real melon skin.
+            let wobble = (uv[1] * std::f32::consts::TAU * 2.0).sin() * 0.35
+                + (n1 - 0.5) * 0.8;
+            let stripe = ((uv[0] * std::f32::consts::TAU * 7.0 + wobble).sin()
+                * 0.5 + 0.5).powf(1.7);
+            let net_u = ((uv[0] * std::f32::consts::TAU * 30.0).sin()).abs();
+            let net_v = ((uv[1] * std::f32::consts::TAU * 24.0).sin()).abs();
+            let net = ((net_u.max(net_v) - 0.86) * 7.0).clamp(0.0, 1.0)
+                * (1.0 - stripe) * d;
+            let m = 1.0 - stripe * 0.52 * d + (n3 - 0.5) * 0.10 * d;
+            (Color::rgb(m * (0.90 + net * 0.55), m * (1.0 + net * 0.30),
+                        m * (0.92 + net * 0.30)),
+             stripe * 0.06 * d + net * 0.16,
+             0.45 + stripe * 0.18 + net * 0.30)
         }
         PATTERN_STONE_BLOCKS => {
             // Ashlar blocks: mortar seams + per-block tone shift.
@@ -982,6 +1014,10 @@ fn rasterize(
             } else { 0.5 };
             let (pat_mul, pat_rough, pat_height) =
                 pattern_sample(mat.pattern, uv, n1, n3, detail);
+            // VQ3.6 ultra-micro scale (fine grain / imperfections).
+            let n4 = if detail > 0.01 {
+                sample_uv_texture(uv, mat.noise_scale * 15.0, mat.seed + 23.0)
+            } else { 0.5 };
             let variation = 1.0 + (n1 - 0.5) * mat.variation + (n2 - 0.5) * mat.variation * 0.7;
             let lin = srgb_to_linear(mat.color);
             let base_color = Color::rgb(
@@ -994,15 +1030,31 @@ fn rasterize(
             let e = 0.012;
             let gx = sample_uv_texture([uv[0] + e, uv[1]], mat.noise_scale * 2.2, mat.seed) - n1;
             let gy = sample_uv_texture([uv[0], uv[1] + e], mat.noise_scale * 2.2, mat.seed) - n1;
-            let perturb = (tangent * gx + bitangent * gy) * mat.normal_strength
+            // VQ3.6 micro-normal: gradient of the analytic pattern
+            // height (lenticels / scale domes / melon netting catch
+            // light) plus stronger noise gradient. Capped so skin
+            // dimples instead of turning to gravel.
+            let pe = 0.004;
+            let (_, _, h_u) = pattern_sample(mat.pattern,
+                [uv[0] + pe, uv[1]], n1, n3, detail);
+            let (_, _, h_v) = pattern_sample(mat.pattern,
+                [uv[0], uv[1] + pe], n1, n3, detail);
+            let ph = Vec3::new((h_u - pat_height) / pe * 0.012,
+                               (h_v - pat_height) / pe * 0.012, 0.0);
+            let mut perturb = (tangent * (gx * 2.2 + ph.x)
+                + bitangent * (gy * 2.2 + ph.y)) * mat.normal_strength
                 * (0.9 + mat.height * 2.7)
                 * (0.65 + mat.pore * detail + (pat_height - 0.5).abs() * detail);
+            let plen = perturb.length();
+            if plen > 0.38 { perturb = perturb * (0.38 / plen); }
             let normal = (base_normal + perturb - base_normal * perturb.dot(base_normal)).normalize();
             // Roughness variation (micro surface detail): without
             // it fruit skin reads as uniform glossy plastic.
             let roughness = (mat.roughness + (n2 - 0.5) * 0.22
                 + (n1 - 0.5) * 0.12 * mat.variation * 2.0
-                + pat_rough + (n3 - 0.5) * 0.14 * detail).clamp(0.08, 1.0);
+                + pat_rough + (n3 - 0.5) * 0.14 * detail
+                + (n4 - 0.5) * 0.12 * detail
+                + (0.5 - pat_height) * 0.16 * detail).clamp(0.08, 1.0);
 
             // Hemisphere ambient + AO approximation (down-facing and
             // near-ground surfaces receive less ambient).
@@ -1076,8 +1128,8 @@ fn rasterize(
                 // Subsurface transmission: light shining through the
                 // fruit toward camera (backlit glow), thickness approx
                 // by fresnel (thin at silhouette edges).
-                let transmission = (view.dot(l * -1.0).max(0.0)).powf(3.0)
-                    * mat.subsurface * (0.35 + 0.65 * fresnel);
+                let transmission = (view.dot(l * -1.0).max(0.0)).powf(2.5)
+                    * mat.subsurface * 1.15 * (0.35 + 0.65 * fresnel);
                 let half = (l + view).normalize();
                 let ndh = normal.dot(half).max(0.0);
                 let vdh = view.dot(half).max(0.0);
@@ -1107,8 +1159,12 @@ fn rasterize(
                         Color::rgb(f.r * brdf, f.g * brdf, f.b * brdf)
                     };
                     (ggx(alpha_area, f0),
-                     if i == 0 { ggx(0.14, Color::rgb(0.04, 0.04, 0.04)).r
-                                 * mat.clearcoat * 0.9 } else { 0.0 })
+                     // VQ3.6 waxy coat: lobe widens with skin
+                     // roughness (was fixed 0.14 = hard plastic glint).
+                     if i == 0 { ggx(0.22 + roughness * 0.35,
+                                     Color::rgb(0.04, 0.04, 0.04)).r
+                                 * mat.clearcoat * 0.9
+                                 * (1.0 - roughness * 0.35) } else { 0.0 })
                 };
                 let shadowed = if i == 0 { shadow_factor } else { 1.0 };
                 let amount = diffuse * light.intensity * shadowed * falloff;
@@ -1117,19 +1173,29 @@ fn rasterize(
                 // SSS tint: transmitted light takes the fruit's
                 // subsurface color (apple red-orange, grape violet).
                 let sss = srgb_to_linear(mat.sss_color);
+                // VQ3.6 SSS terminator tint: near the light/shadow
+                // boundary diffuse shifts toward the fruit's
+                // subsurface color (red-orange apple glow) instead
+                // of a hard plastic terminator.
+                let sss_band = mat.subsurface * 0.38
+                    * (1.0 - (ndl.abs()).clamp(0.0, 1.0));
+                let diff_col = Color::rgb(
+                    base_color.r * (1.0 - sss_band) + sss.r * sss_band * 0.55,
+                    base_color.g * (1.0 - sss_band) + sss.g * sss_band * 0.55,
+                    base_color.b * (1.0 - sss_band) + sss.b * sss_band * 0.55);
                 let spec_scale = ndl.max(0.0) * light.intensity * shadowed * falloff;
                 // Energy clamp: unbounded GGX peaks at grazing
                 // angles blew castle roofs / character highlights
                 // into featureless white patches.
                 let spec = Color::rgb(spec.r.min(1.1), spec.g.min(1.1), spec.b.min(1.1));
                 let coat = coat.min(0.8);
-                lit.r += base_color.r * light.color.r * diff
+                lit.r += diff_col.r * light.color.r * diff
                     + sss.r * light.color.r * trans
                     + (spec.r + coat) * light.color.r * spec_scale;
-                lit.g += base_color.g * light.color.g * diff
+                lit.g += diff_col.g * light.color.g * diff
                     + sss.g * light.color.g * trans
                     + (spec.g + coat) * light.color.g * spec_scale;
-                lit.b += base_color.b * light.color.b * diff
+                lit.b += diff_col.b * light.color.b * diff
                     + sss.b * light.color.b * trans
                     + (spec.b + coat) * light.color.b * spec_scale;
             }
@@ -1141,7 +1207,7 @@ fn rasterize(
                 let env = sample_env(scene, refl, roughness);
                 let env_fres = 0.04 + 0.96 * (1.0 - ndv).powf(5.0);
                 let strength = env_fres * (1.0 - roughness * 0.82)
-                    * scene.env_intensity * (0.35 + 0.65 * mat.clearcoat.max(mat.metallic));
+                    * scene.env_intensity * (0.22 + 0.78 * mat.clearcoat.max(mat.metallic));
                 let tint = Color::rgb(
                     1.0 - mat.metallic + mat.metallic * base_color.r * 1.8,
                     1.0 - mat.metallic + mat.metallic * base_color.g * 1.8,
@@ -1151,10 +1217,15 @@ fn rasterize(
                 lit.b += env.b * strength * tint.b;
             }
             // Fresnel rim light: separates hero from backdrop.
-            let rim = fresnel * (0.035 + 0.09 * mat.clearcoat);
-            lit.r += rim * 0.95;
-            lit.g += rim * 0.98;
-            lit.b += rim * 1.05;
+            // VQ3.6 rim tinted by subsurface color on fruit (white
+            // rim read as plastic edge); metals/eyes keep neutral.
+            let rim = fresnel * (0.035 + 0.09 * mat.clearcoat)
+                * (1.0 - mat.subsurface * 0.35);
+            let rim_tint = srgb_to_linear(mat.sss_color);
+            let rk = mat.subsurface.clamp(0.0, 1.0) * 0.6;
+            lit.r += rim * (0.95 * (1.0 - rk) + rim_tint.r * rk);
+            lit.g += rim * (0.98 * (1.0 - rk) + rim_tint.g * rk);
+            lit.b += rim * (1.05 * (1.0 - rk) + rim_tint.b * rk);
             // Emissive intensity separated from surface brightness
             // (0.55x): magic glows without washing out the surface.
             // VQ3.5 VFX depth integration: emissive fades gently
@@ -1262,6 +1333,29 @@ mod tests {
     use super::*;
     use killer_core::scene::Color as C;
     use killer_core::watermelon_superhero;
+
+    #[test]
+    fn pattern_sample_fruit_vq36() {
+        // Apple lenticel dot centre: green multiplier strongly up
+        // (cream dot on red skin), height raised.
+        let (lent, _, h_lent) = pattern_sample(
+            PATTERN_APPLE_SPECKLE, [0.5 / 30.0, 0.5 / 24.0], 0.5, 0.5, 0.9);
+        assert!(lent.g > 1.8, "lenticel g {}", lent.g);
+        assert!(h_lent > 0.55, "lenticel height {h_lent}");
+        // Dragon seam greener + rougher than scale centre.
+        let (seam, rough_seam, h_seam) = pattern_sample(
+            PATTERN_DRAGON_SCALES, [0.0, 0.0], 0.5, 0.5, 0.95);
+        let (centre, rough_centre, h_centre) = pattern_sample(
+            PATTERN_DRAGON_SCALES, [0.5 / 14.0, 0.5 / 10.0], 0.5, 0.5, 0.95);
+        assert!(seam.g / seam.r > centre.g / centre.r, "seam green tint");
+        assert!(rough_seam > rough_centre && h_centre > h_seam);
+        // Melon stripe darker than pale rind between stripes.
+        let (stripe, _, _) = pattern_sample(
+            PATTERN_MELON_STRIPES, [0.25 / 7.0, 0.5], 0.5, 0.5, 0.9);
+        let (rind, _, _) = pattern_sample(
+            PATTERN_MELON_STRIPES, [0.75 / 7.0, 0.5], 0.5, 0.5, 0.9);
+        assert!(stripe.g < rind.g, "stripe {} rind {}", stripe.g, rind.g);
+    }
 
     #[test]
     fn pattern_sample_fruit_and_stone() {

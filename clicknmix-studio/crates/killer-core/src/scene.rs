@@ -101,9 +101,9 @@ impl Material {
             // Fruit skin: higher roughness + real subsurface so
             // heroes read as fruit, not glossy plastic.
             "grape_skin" => Self::pbr(color, 0.44, 0.0, 0.38, 0.60, 0.28),
-            "apple_skin" => Self::pbr(color, 0.54, 0.0, 0.28, 0.48, 0.06),
-            "dragon_skin" => Self::pbr(color, 0.64, 0.0, 0.24, 0.46, 0.08),
-            "melon_rind" => Self::pbr(color, 0.70, 0.0, 0.20, 0.40, 0.04),
+            "apple_skin" => Self::pbr(color, 0.54, 0.0, 0.24, 0.62, 0.08),
+            "dragon_skin" => Self::pbr(color, 0.60, 0.0, 0.26, 0.58, 0.08),
+            "melon_rind" => Self::pbr(color, 0.66, 0.0, 0.22, 0.52, 0.06),
             "orange_skin" => Self::pbr(color, 0.52, 0.0, 0.30, 0.42, 0.10),
             "banana_skin" => Self::pbr(color, 0.50, 0.0, 0.30, 0.40, 0.12),
             "strawberry_skin" => Self::pbr(color, 0.48, 0.0, 0.34, 0.46, 0.18),
@@ -126,14 +126,14 @@ impl Material {
             "sunglass" | "cornea" | "eye_white" => { m.normal_strength=0.0; m.height=0.0; m.variation=0.0; }
             "leaf" => { m.normal_strength=0.45; m.noise_scale=8.0; m.variation=0.25; }
             // Visual Quality 3.0: fruit-specific multi-scale detail.
-            "apple_skin" => { m.normal_strength=0.35; m.variation=0.20; m.noise_scale=11.0;
-                m.pattern=PATTERN_APPLE_SPECKLE; m.detail=0.78; m.pore=0.52;
+            "apple_skin" => { m.normal_strength=0.48; m.variation=0.12; m.noise_scale=14.0;
+                m.pattern=PATTERN_APPLE_SPECKLE; m.detail=0.88; m.pore=0.52;
                 m.sss_color=Color::rgb(1.0,0.42,0.30); }
             "grape_skin" => { m.normal_strength=0.28; m.height=0.18; m.variation=0.17; m.noise_scale=5.5; m.ao=0.40;
                 m.pattern=PATTERN_GRAPE_BLOOM; m.detail=0.60; m.pore=0.22;
                 m.sss_color=Color::rgb(0.72,0.42,1.0); }
-            "dragon_skin" => { m.normal_strength=0.7; m.height=0.5; m.variation=0.3; m.noise_scale=8.0;
-                m.pattern=PATTERN_DRAGON_SCALES; m.detail=0.92; m.pore=0.62;
+            "dragon_skin" => { m.normal_strength=0.85; m.height=0.55; m.variation=0.18; m.noise_scale=9.0;
+                m.pattern=PATTERN_DRAGON_SCALES; m.detail=0.95; m.pore=0.58;
                 m.sss_color=Color::rgb(1.0,0.36,0.72); }
             "orange_skin" => { m.pattern=PATTERN_ORANGE_PORES; m.detail=0.80; m.pore=0.75;
                 m.normal_strength=0.55; m.noise_scale=13.0; m.variation=0.12;
@@ -144,8 +144,8 @@ impl Material {
             "strawberry_skin" => { m.pattern=PATTERN_STRAWBERRY_SEEDS; m.detail=0.85; m.pore=0.55;
                 m.normal_strength=0.50; m.noise_scale=12.0; m.variation=0.12;
                 m.sss_color=Color::rgb(1.0,0.34,0.42); }
-            "melon_rind" => { m.pattern=PATTERN_MELON_STRIPES; m.detail=0.82; m.pore=0.55;
-                m.normal_strength=0.42; m.noise_scale=8.0; m.variation=0.24;
+            "melon_rind" => { m.pattern=PATTERN_MELON_STRIPES; m.detail=0.90; m.pore=0.55;
+                m.normal_strength=0.58; m.noise_scale=9.0; m.variation=0.16;
                 m.sss_color=Color::rgb(0.55,1.0,0.55); }
             "stone" => { m.pattern=PATTERN_STONE_BLOCKS; m.detail=0.85; m.pore=0.70;
                 m.normal_strength=0.80; m.height=0.55; m.noise_scale=6.0; m.variation=0.30; m.ao=0.55; }
@@ -1173,6 +1173,18 @@ mod tests {
             assert!(m.roughness >= 0.54, "{name} rough {}", m.roughness);
             assert!(m.clearcoat <= 0.08, "{name} coat {}", m.clearcoat);
             assert!(m.pore >= 0.5, "{name} pore {}", m.pore);
+        }
+    }
+
+    #[test]
+    fn fruit_surface_vq36_sss_and_detail() {
+        // VQ3.6: real subsurface + fine detail, coarse mottling down.
+        for name in ["apple_skin", "dragon_skin", "melon_rind"] {
+            let m = Material::preset(name, Color::rgb(0.8, 0.3, 0.3));
+            assert!(m.subsurface >= 0.52, "{name} sss {}", m.subsurface);
+            assert!(m.detail >= 0.88, "{name} detail {}", m.detail);
+            assert!(m.variation <= 0.18, "{name} variation {}", m.variation);
+            assert!(m.normal_strength >= 0.48, "{name} normal {}", m.normal_strength);
         }
     }
 
