@@ -14,6 +14,9 @@ pub mod viewport;
 pub mod texture;
 pub mod gi;
 pub mod fluids;
+pub mod curves;
+pub mod pathtrace;
+pub mod production;
 pub mod physics;
 pub mod character;
 pub mod facial;
@@ -50,3 +53,10 @@ pub use physics::{debris_at, debris_node, spawn_debris, Cloth, Constraint, Rigid
 pub use texture::{bake_vertex_colors, uv_coverage, uv_planar, uv_spherical, Texture};
 pub use gi::{apply_fog, gi_lambert, hdr_sky, volumetric_scatter, volumetric_transmittance, IrradianceProbe};
 pub use fluids::{ocean_height, ocean_normal, SphFluid, SphParticle};
+pub use curves::{arc_length, catmull_rom, cubic_bezier, resample_equal,
+                 transport_frames, NurbsCurve};
+pub use pathtrace::{denoise_bilateral, hit_scene as pt_hit_scene,
+                    image_variance, render as pathtrace_render,
+                    trace as pathtrace_trace, PtMaterial, PtRay, PtSphere, Rng as PtRng};
+pub use production::{parse_screenplay, Animatic, AnimaticPanel,
+                     ContinuityTracker, ReferenceBoard, Screenplay, ScriptLine};
