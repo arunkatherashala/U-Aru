@@ -68,6 +68,7 @@ impl Material {
             ("alpha", self.alpha),
             ("transmission", self.transmission),
             ("iridescence", self.iridescence),
+            ("wear", self.wear),
         ];
         for (name, v) in unit {
             if !v.is_finite() || !(0.0..=1.0).contains(&v) {
@@ -101,7 +102,8 @@ pub fn validate_all_presets() -> Result<(), String> {
                  "orange_skin", "banana_skin", "strawberry_skin", "stone",
                  "roof_tile", "ground_rock", "leaf", "cloth", "leather",
                  "metal", "gold_metal", "eye_white", "iris", "cornea",
-                 "sunglass", "glass", "crystal", "iridescent"] {
+                 "sunglass", "glass", "crystal", "iridescent",
+                 "armor", "weathered"] {
         Material::preset(name, Color::rgb(0.8, 0.4, 0.3)).validate()
             .map_err(|e| format!("preset {name}: {e}"))?;
     }

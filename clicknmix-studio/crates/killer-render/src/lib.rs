@@ -963,6 +963,106 @@ fn sample_uv_texture(uv: [f32; 2], scale: f32, seed: f32) -> f32 {
     fbm(p + Vec3::new(seed * 0.37, seed * 0.11, 0.0), seed)
 }
 
+// --------------------------------------- weathering (step 3)
+/// Deterministic 2D value noise in face-UV space. Unlike
+/// sample_uv_texture this does not wrap U on a cylinder: armor
+/// faces are flat panels with their own 0..1 UVs, and scratches
+/// must be straight lines across the panel.
+fn hash2(x: i32, y: i32, seed: f32) -> f32 {
+    let mut h = (x.wrapping_mul(374761393) ^ y.wrapping_mul(668265263)) as u32;
+    h ^= (seed * 1000.0) as u32;
+    h = (h ^ (h >> 13)).wrapping_mul(1274126177);
+    ((h ^ (h >> 16)) & 0xffff) as f32 / 65535.0
+}
+fn value_noise2(u: f32, v: f32, seed: f32) -> f32 {
+    let (x0, y0) = (u.floor() as i32, v.floor() as i32);
+    let (fx, fy) = (u - x0 as f32, v - y0 as f32);
+    let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (sx, sy) = (smooth(fx), smooth(fy));
+    let a = hash2(x0, y0, seed) * (1.0 - sx) + hash2(x0 + 1, y0, seed) * sx;
+    let b = hash2(x0, y0 + 1, seed) * (1.0 - sx) + hash2(x0 + 1, y0 + 1, seed) * sx;
+    a * (1.0 - sy) + b * sy
+}
+fn fbm2(u: f32, v: f32, seed: f32) -> f32 {
+    value_noise2(u, v, seed) * 0.62
+        + value_noise2(u * 2.7, v * 2.7, seed + 7.0) * 0.38
+}
+fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Weathered-armor sample in face UV space (roadmap step 3).
+/// Returns (bare-metal mask, albedo shade multiplier, roughness
+/// add). Edge wear follows distance to the UV border — on a
+/// beveled box that is exactly the chamfers — broken up by
+/// noise so paint chips irregularly instead of a clean stripe.
+/// Scratches are seeded straight segments; chips are noise
+/// blobs biased to edges; grime is low-frequency darkening;
+/// a panel groove + rivet row runs inset from the border.
+/// Fully deterministic from `seed` (part name + face orientation
+/// in the caller), so every render is identical.
+fn weathering(uv: [f32; 2], seed: f32, wear: f32) -> (f32, f32, f32) {
+    let wear = wear.clamp(0.0, 1.0);
+    let (u, v) = (uv[0], uv[1]);
+    let edge_dist = u.min(1.0 - u).min(v).min(1.0 - v).max(0.0);
+    let breakup = fbm2(u * 13.0, v * 13.0, seed + 31.0);
+    // Edge wear: wider + more complete as wear rises, threshold
+    // wobbles with noise so the paint line is chipped, not ruled.
+    let reach = 0.012 + 0.062 * wear;
+    let mut metal = (1.0 - smoothstep(reach * 0.25, reach,
+        edge_dist + (breakup - 0.5) * 0.045 * wear))
+        * (0.45 + 0.55 * smoothstep(0.25, 0.75, breakup + wear * 0.35));
+    // Paint chips: sparse noise blobs, denser near edges.
+    let chip_n = fbm2(u * 8.0, v * 8.0, seed + 57.0);
+    let chip = smoothstep(0.78 - wear * 0.08, 0.84 - wear * 0.08, chip_n)
+        * (0.25 + 0.75 * (1.0 - smoothstep(0.0, 0.30, edge_dist)));
+    metal = metal.max(chip * wear);
+    // Scratches: seeded thin segments revealing bright metal.
+    let mut scratch = 0.0f32;
+    for k in 0..16 {
+        let ks = seed + k as f32 * 13.73;
+        if hash2(k, 91, ks) > wear * 1.15 { continue; }
+        let (cx, cy) = (hash2(k, 7, ks), hash2(k, 17, ks));
+        let ang = hash2(k, 27, ks) * std::f32::consts::TAU;
+        let half_len = 0.06 + hash2(k, 37, ks) * 0.30;
+        let (dx, dy) = (ang.cos(), ang.sin());
+        let t = ((u - cx) * dx + (v - cy) * dy).clamp(-half_len, half_len);
+        let (px, py) = (cx + dx * t, cy + dy * t);
+        let dist = ((u - px) * (u - px) + (v - py) * (v - py)).sqrt();
+        let width = 0.0016 + hash2(k, 47, ks) * 0.0022;
+        let fade = 1.0 - (t / half_len).abs().powf(3.0);
+        scratch = scratch.max((1.0 - smoothstep(width, width * 2.6, dist))
+            * fade * (0.38 + 0.34 * hash2(k, 67, ks)));
+    }
+    metal = metal.max(scratch * wear.min(1.0));
+    // Panel groove inset from the border: dark line with a
+    // highlight just inside it, so the panel reads recessed.
+    let groove = (-((edge_dist - 0.075) / 0.0075).powi(2)).exp();
+    let lip = (-((edge_dist - 0.092) / 0.006).powi(2)).exp();
+    let mut shade = 1.0 - groove * 0.34 + lip * 0.08;
+    // Rivets on the groove line: shaded dome + dark ring.
+    for &(ru, rv) in &[(0.075f32, 0.075f32), (0.5, 0.075), (0.925, 0.075),
+                       (0.075, 0.925), (0.5, 0.925), (0.925, 0.925),
+                       (0.075, 0.5), (0.925, 0.5)] {
+        let d = ((u - ru) * (u - ru) + (v - rv) * (v - rv)).sqrt();
+        if d < 0.030 {
+            let dome = (1.0 - smoothstep(0.010, 0.017, d))
+                * (0.82 + 0.45 * ((rv - v) / 0.017).clamp(-1.0, 1.0));
+            let ring = smoothstep(0.017, 0.021, d)
+                * (1.0 - smoothstep(0.021, 0.030, d));
+            shade = shade * (1.0 - ring * 0.45) + dome * 0.30;
+            metal = metal.max((1.0 - smoothstep(0.010, 0.017, d)) * 0.7);
+        }
+    }
+    // Grime: low-frequency blotches + heavier near panel border.
+    let grime = fbm2(u * 3.2, v * 3.2, seed + 83.0);
+    shade *= 1.0 - wear * (0.10 + 0.22 * smoothstep(0.45, 0.85, grime))
+        - wear * 0.10 * (1.0 - smoothstep(0.0, 0.16, edge_dist));
+    let rough_add = wear * 0.16 * grime - metal * 0.14;
+    (metal.clamp(0.0, 1.0), shade.clamp(0.25, 1.25), rough_add)
+}
+
 /// Gradient environment probe sample (linear color).
 fn sample_env(scene: &Scene, dir: Vec3, roughness: f32) -> Color {
     let t = (dir.y * 0.5 + 0.5).clamp(0.0, 1.0);
@@ -1326,11 +1426,34 @@ fn rasterize(
             } else { 0.5 };
             let variation = 1.0 + (n1 - 0.5) * mat.variation + (n2 - 0.5) * mat.variation * 0.7;
             let lin = srgb_to_linear(mat.color);
-            let base_color = Color::rgb(
+            let mut base_color = Color::rgb(
                 (lin.r * variation * pat_mul.r).clamp(0.0, 1.2),
                 (lin.g * (1.0 + (n2 - 0.5) * mat.variation * 0.8) * pat_mul.g).clamp(0.0, 1.2),
                 (lin.b * (1.0 + (n1 - 0.5) * mat.variation * 1.15) * pat_mul.b).clamp(0.0, 1.2),
             );
+            // Roadmap step 3 weathering: edge wear / scratches /
+            // chips reveal bare metal (albedo + metallic rise),
+            // panel groove + rivets + grime shade the paint.
+            // Seed mixes part seed with face orientation so each
+            // panel face weathers differently but deterministically.
+            let mut metallic = mat.metallic;
+            let mut wear_rough = 0.0f32;
+            if mat.wear > 0.01 {
+                let face_seed = mat.seed
+                    + (face_normal.x * 3.0).round() * 7.0
+                    + (face_normal.y * 3.0).round() * 17.0
+                    + (face_normal.z * 3.0).round() * 29.0;
+                let (metal_mask, shade, rough_add) =
+                    weathering(uv, face_seed, mat.wear);
+                let bare = Color::rgb(0.21, 0.22, 0.23);
+                let k = metal_mask * 0.88;
+                base_color = Color::rgb(
+                    (base_color.r * (1.0 - k) + bare.r * k) * shade,
+                    (base_color.g * (1.0 - k) + bare.g * k) * shade,
+                    (base_color.b * (1.0 - k) + bare.b * k) * shade);
+                metallic = metallic + (0.90 - metallic) * metal_mask;
+                wear_rough = rough_add;
+            }
             // Normal-map approximation: UV-space noise gradient
             // projected onto the surface tangent frame.
             let e = 0.012;
@@ -1364,13 +1487,13 @@ fn rasterize(
                 + (n1 - 0.5) * 0.12 * mat.variation * 2.0
                 + pat_rough + (n3 - 0.5) * 0.14 * detail
                 + (n4 - 0.5) * 0.12 * detail
-                + (0.5 - pat_height) * 0.16 * detail).clamp(0.08, 1.0);
+                + (0.5 - pat_height) * 0.16 * detail + wear_rough).clamp(0.08, 1.0);
             if scene.profile == killer_core::QualityProfile::Ultra {
                 // Native PBR roughness remap: compress toward a
                 // 0.32-centred range with a floor for dielectrics —
                 // authored near-zero roughness gave hard plastic
                 // glints; metals keep their authored response.
-                roughness = if mat.metallic > 0.5 { roughness } else {
+                roughness = if metallic > 0.5 { roughness } else {
                     (0.32 + (roughness - 0.32) * 0.78).clamp(0.26, 1.0)
                 };
             }
@@ -1427,9 +1550,9 @@ fn rasterize(
             // transmission subsurface, env-probe reflections.
             let ndv = normal.dot(view).max(0.001);
             let f0 = Color::rgb(
-                0.04 * mat.specular * 2.0 * (1.0 - mat.metallic) + base_color.r * mat.metallic,
-                0.04 * mat.specular * 2.0 * (1.0 - mat.metallic) + base_color.g * mat.metallic,
-                0.04 * mat.specular * 2.0 * (1.0 - mat.metallic) + base_color.b * mat.metallic);
+                0.04 * mat.specular * 2.0 * (1.0 - metallic) + base_color.r * metallic,
+                0.04 * mat.specular * 2.0 * (1.0 - metallic) + base_color.g * metallic,
+                0.04 * mat.specular * 2.0 * (1.0 - metallic) + base_color.b * metallic);
             for (i, light) in scene.lights.iter().enumerate() {
                 // Point/area lights: direction + distance falloff.
                 let (l, falloff) = match light.position {
@@ -1492,7 +1615,7 @@ fn rasterize(
                 };
                 let shadowed = if i == 0 { shadow_factor } else { 1.0 };
                 let amount = diffuse * light.intensity * shadowed * falloff;
-                let diff = amount * (1.0 - mat.metallic * 0.85);
+                let diff = amount * (1.0 - metallic * 0.85);
                 let trans = transmission * light.intensity * shadowed * falloff;
                 // SSS tint: transmitted light takes the fruit's
                 // subsurface color (apple red-orange, grape violet).
@@ -1531,11 +1654,11 @@ fn rasterize(
                 let env = sample_env(scene, refl, roughness);
                 let env_fres = 0.04 + 0.96 * (1.0 - ndv).powf(5.0);
                 let strength = env_fres * (1.0 - roughness * 0.82)
-                    * scene.env_intensity * (0.22 + 0.78 * mat.clearcoat.max(mat.metallic));
+                    * scene.env_intensity * (0.22 + 0.78 * mat.clearcoat.max(metallic));
                 let tint = Color::rgb(
-                    1.0 - mat.metallic + mat.metallic * base_color.r * 1.8,
-                    1.0 - mat.metallic + mat.metallic * base_color.g * 1.8,
-                    1.0 - mat.metallic + mat.metallic * base_color.b * 1.8);
+                    1.0 - metallic + metallic * base_color.r * 1.8,
+                    1.0 - metallic + metallic * base_color.g * 1.8,
+                    1.0 - metallic + metallic * base_color.b * 1.8);
                 lit.r += env.r * strength * tint.r;
                 lit.g += env.g * strength * tint.g;
                 lit.b += env.b * strength * tint.b;
@@ -2123,6 +2246,72 @@ mod tests {
         for c in [a, b] {
             assert!([c.r, c.g, c.b].iter().all(|v| (0.0..=1.0).contains(v)));
         }
+    }
+
+    #[test]
+    fn weathering_edge_wear_scratches_and_panel_detail() {
+        // Edge wear: border UV reveals far more bare metal than
+        // panel center; more wear = more metal; deterministic.
+        let edge = weathering([0.01, 0.5], 42.0, 0.85).0;
+        let center = weathering([0.5, 0.5], 42.0, 0.85).0;
+        assert!(edge > 0.45 && edge > center + 0.3, "edge {edge} center {center}");
+        assert_eq!(weathering([0.01, 0.5], 42.0, 0.85),
+                   weathering([0.01, 0.5], 42.0, 0.85));
+        // Different seed = different scratch/chip layout.
+        let mut diff = 0;
+        for i in 0..20 {
+            let uv = [i as f32 / 20.0, (i * 7 % 20) as f32 / 20.0];
+            if (weathering(uv, 1.0, 0.9).0 - weathering(uv, 999.0, 0.9).0).abs() > 0.05 {
+                diff += 1;
+            }
+        }
+        assert!(diff > 3, "seed diff {diff}");
+        // Panel groove darkens at the inset line; rivet dome is
+        // metal at its center; grime keeps shade in range.
+        let groove = weathering([0.075, 0.5], 5.0, 0.65).1;
+        let plain = weathering([0.30, 0.5], 5.0, 0.65).1;
+        assert!(groove < plain, "groove {groove} plain {plain}");
+        assert!(weathering([0.5, 0.075], 5.0, 0.65).0 > 0.5);
+        for i in 0..50 {
+            let uv = [(i * 37 % 50) as f32 / 50.0, (i * 23 % 50) as f32 / 50.0];
+            let (metal, shade, rough) = weathering(uv, 3.0, 1.0);
+            assert!((0.0..=1.0).contains(&metal));
+            assert!((0.25..=1.25).contains(&shade));
+            assert!(rough.abs() < 0.4);
+        }
+        // Render proof: weathered beveled armor panel differs
+        // from clean paint — grey metal pixels appear (low
+        // saturation, mid brightness) where paint was green.
+        let scene_with = |wear: f32| {
+            let mut scene = Scene::studio_display_exact(
+                C::rgb(1.0, 1.0, 1.0), C::rgb(0.94, 0.95, 0.97),
+                C::rgb(0.97, 0.97, 0.98));
+            let mut armor = killer_core::scene::Material::preset(
+                "armor", C::rgb(0.20, 0.45, 0.20));
+            armor.wear = wear; armor.seed = 123.0;
+            scene.root.children.push(killer_core::scene::Node::new("Panel")
+                .with_mesh(killer_core::scene::Mesh::beveled_box(
+                    killer_core::math::Vec3::new(2.4, 2.4, 0.8), 0.18), armor)
+                .at(killer_core::math::Vec3::new(0.0, 1.8, 0.0)));
+            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.8, 0.0);
+            scene.camera.orbit(0.35, 6.0, 0.35);
+            scene
+        };
+        let mut r = SoftwareRenderer::with_quality(1);
+        let clean = r.render(&scene_with(0.0), 320, 320);
+        let worn = r.render(&scene_with(0.9), 320, 320);
+        let (mut changed, mut grey_metal) = (0, 0);
+        for y in 40..280 { for x in 40..280 {
+            let a = clean.pixel(x, y); let b = worn.pixel(x, y);
+            let d = (a[0] as i32 - b[0] as i32).abs()
+                + (a[1] as i32 - b[1] as i32).abs()
+                + (a[2] as i32 - b[2] as i32).abs();
+            if d > 30 { changed += 1; }
+            let (mx, mn) = (b.iter().max().unwrap(), b.iter().min().unwrap());
+            if *mx - *mn < 28 && *mx > 70 && *mx < 225 { grey_metal += 1; }
+        } }
+        assert!(changed > 800, "changed {changed}");
+        assert!(grey_metal > 150, "grey metal px {grey_metal}");
     }
 
     #[test]

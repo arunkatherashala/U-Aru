@@ -38,3 +38,33 @@ transmissive parts blend back-to-front over the opaque scene.
 See `examples/crystal_demo.killer` (rainbow stripes refracted
 through crystal/glass/iridescent shapes) and the crystal creature
 in `examples/reference_scene.killer`.
+
+## Hard-surface armor finishes (roadmap step 3)
+
+The `"beveled"` shape is a chamfered box — flat inset faces with
+45-degree edge strips that catch a highlight line, for robot/mech
+armor panels. Pair it with the `armor` / `weathered` finishes:
+procedural edge wear to bare metal (landing on the chamfers),
+seeded scratches, paint chips, grime, a recessed panel groove and
+rivets, all deterministic per part name + face.
+
+```killer
+hero.part("Mech", "Chest", "beveled", 1.4, "#3F7D3B", 0, 2.6, 0)
+hero.part_finish("Chest", "armor")          // wear 0.65 default
+hero.part_finish("Chest", "armor", 0.85)    // wear 0..=1
+hero.part_finish("Belly", "weathered", 0.95)
+hero.part_finish("Eye", "emissive", 2.0)    // self-lit, 0..=4
+```
+
+`wear` 0 = clean paint with panel detail only; 1 = heavy chipping
+and scratches. Out-of-range wear/intensity are script errors. The
+same presets work through `hero.material(...)`. Weathering is
+face-UV based, so it is designed for `box` / `beveled` parts;
+on spheres/capsules the UV seam can show a faint wear line, so
+keep wear low there (the mech dome uses 0.35).
+
+`emissive` makes a part self-lit in its own color (mech eye,
+lamps); add a small brighter core part for a hot center.
+
+See `examples/mech_demo.killer` and the mech in
+`examples/reference_scene.killer`.

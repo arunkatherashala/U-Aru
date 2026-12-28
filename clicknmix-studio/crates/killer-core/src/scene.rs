@@ -94,26 +94,32 @@ pub struct Material {
     /// Shade with the per-face normal instead of interpolated
     /// vertex normals — faceted gem look on smooth meshes.
     pub flat_shading: bool,
+    // --- Roadmap step 3: hard-surface weathering ---
+    /// 0 = clean paint. >0 = weathered armor: edge wear to bare
+    /// metal, scratches, paint chips, grime and panel grooves,
+    /// procedural in face UV space (box / beveled-box parts),
+    /// deterministic from `seed`.
+    pub wear: f32,
 }
 
 impl Material {
     pub fn matte(color: Color) -> Self {
-        Self { color, shininess: 0.18, clearcoat: 0.08, subsurface: 0.25, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.72, metallic: 0.0, specular: 0.28, normal_strength: 0.15, height: 0.10, ao: 0.35, variation: 0.10, noise_scale: 6.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.25, pore: 0.15, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false }
+        Self { color, shininess: 0.18, clearcoat: 0.08, subsurface: 0.25, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.72, metallic: 0.0, specular: 0.28, normal_strength: 0.15, height: 0.10, ao: 0.35, variation: 0.10, noise_scale: 6.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.25, pore: 0.15, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0 }
     }
     pub fn shiny(color: Color) -> Self {
         // Visual Quality 2.0: was roughness 0.30 / clearcoat 0.9
         // (glossy plastic toy look, blown highlights).
-        Self { color, shininess: 0.6, clearcoat: 0.45, subsurface: 0.45, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.42, metallic: 0.0, specular: 0.42, normal_strength: 0.22, height: 0.14, ao: 0.30, variation: 0.16, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.35, pore: 0.20, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false }
+        Self { color, shininess: 0.6, clearcoat: 0.45, subsurface: 0.45, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.42, metallic: 0.0, specular: 0.42, normal_strength: 0.22, height: 0.14, ao: 0.30, variation: 0.16, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.35, pore: 0.20, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0 }
     }
     pub fn glowing(color: Color, glow: Color) -> Self {
-        Self { color, shininess: 0.4, clearcoat: 0.35, subsurface: 0.3, emissive: glow, roughness: 0.45, metallic: 0.0, specular: 0.4, normal_strength: 0.1, height: 0.05, ao: 0.2, variation: 0.08, noise_scale: 5.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.15, pore: 0.08, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false }
+        Self { color, shininess: 0.4, clearcoat: 0.35, subsurface: 0.3, emissive: glow, roughness: 0.45, metallic: 0.0, specular: 0.4, normal_strength: 0.1, height: 0.05, ao: 0.2, variation: 0.08, noise_scale: 5.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.15, pore: 0.08, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0 }
     }
     /// Killer 2.0 PBR constructor: base_color/roughness/metallic/
     /// specular/subsurface/clearcoat (Sai's material table).
     pub fn pbr(color: Color, roughness: f32, metallic: f32, specular: f32, subsurface: f32, clearcoat: f32) -> Self {
         Self { color, shininess: (1.0 - roughness).clamp(0.05, 1.0), clearcoat, subsurface,
                emissive: Color::rgb(0.0,0.0,0.0), roughness, metallic, specular,
-               normal_strength: 0.25, height: 0.15, ao: 0.35, variation: 0.15, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.4, pore: 0.25, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false }
+               normal_strength: 0.25, height: 0.15, ao: 0.35, variation: 0.15, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.4, pore: 0.25, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0 }
     }
     /// Named physical presets (fruit skins differ per fruit).
     pub fn preset(name: &str, color: Color) -> Self {
@@ -150,6 +156,9 @@ impl Material {
             "glass" => Self::pbr(color, 0.05, 0.0, 0.95, 0.0, 1.0),
             "crystal" => Self::pbr(color, 0.08, 0.0, 0.95, 0.0, 1.0),
             "iridescent" => Self::pbr(color, 0.10, 0.0, 0.95, 0.0, 1.0),
+            // Roadmap step 3 hard-surface armor presets.
+            "armor" => Self::pbr(color, 0.46, 0.55, 0.55, 0.0, 0.25),
+            "weathered" => Self::pbr(color, 0.52, 0.65, 0.55, 0.0, 0.25),
             _ => Self::shiny(color),
         };
         match name {
@@ -194,6 +203,12 @@ impl Material {
             "iridescent" => { m.transmission=0.90; m.ior=1.45; m.iridescence=1.0;
                 m.alpha=0.90; m.flat_shading=true;
                 m.normal_strength=0.0; m.variation=0.0; m.detail=0.0; }
+            // Painted metal armor: low noise (the old high-detail
+            // noise read grassy), weathering carries the detail.
+            "armor" => { m.wear=0.65; m.shininess=0.55;
+                m.normal_strength=0.10; m.variation=0.05; m.detail=0.35; }
+            "weathered" => { m.wear=0.85; m.shininess=0.55;
+                m.normal_strength=0.12; m.variation=0.06; m.detail=0.40; }
             _ => {}
         }
         m
@@ -274,6 +289,96 @@ impl Mesh {
             mesh.indices.push([base, base + 1, base + 2]);
             mesh.indices.push([base, base + 2, base + 3]);
         }
+        mesh
+    }
+
+    /// Chamfered box (roadmap step 3 hard-surface armor): flat
+    /// inset faces, 45-degree chamfer strips on every edge and
+    /// triangular corner facets — real geometry, so edges catch
+    /// a highlight line like machined armor instead of the sharp
+    /// primitive corner of `box_mesh` or the pillow softness of
+    /// `rounded_box`. `bevel` is the chamfer width as a fraction
+    /// of the smallest half-extent (0.18 default in Killer).
+    /// UVs: inset faces map inside a border strip, chamfers and
+    /// corners map into the strip, so face-UV weathering (edge
+    /// wear) lands exactly on the chamfers.
+    pub fn beveled_box(size: Vec3, bevel: f32) -> Mesh {
+        let h = Vec3::new(size.x.abs() * 0.5, size.y.abs() * 0.5,
+                          size.z.abs() * 0.5);
+        let c = (bevel.clamp(0.02, 0.45) * h.x.min(h.y).min(h.z))
+            .min(h.x * 0.9).min(h.y * 0.9).min(h.z * 0.9);
+        let bu = (c / (2.0 * h.x.min(h.y).min(h.z))).clamp(0.02, 0.3);
+        // Vertex for corner signs s, pulled in along every axis
+        // except `axis` (the face it belongs to stays at full h).
+        let vert = |s: [f32; 3], axis: usize| -> Vec3 {
+            let hs = [h.x, h.y, h.z];
+            let mut v = [0.0f32; 3];
+            for a in 0..3 {
+                v[a] = s[a] * if a == axis { hs[a] } else { hs[a] - c };
+            }
+            Vec3::new(v[0], v[1], v[2])
+        };
+        let mut mesh = Mesh::default();
+        // One convex polygon, auto-oriented outward (centroid dot
+        // normal), flat normal, fan triangulation.
+        let mut poly = |mesh: &mut Mesh, pts: Vec<(Vec3, [f32; 2])>| {
+            let centroid = pts.iter().fold(Vec3::ZERO, |a, p| a + p.0)
+                * (1.0 / pts.len() as f32);
+            let mut n = Vec3::ZERO;
+            for i in 0..pts.len() {
+                n = n + pts[i].0.cross(pts[(i + 1) % pts.len()].0);
+            }
+            let mut pts = pts;
+            if n.dot(centroid) < 0.0 { pts.reverse(); n = n * -1.0; }
+            let normal = n.normalize();
+            let base = mesh.positions.len() as u32;
+            for (p, uv) in &pts { mesh.push(*p, normal, *uv); }
+            for i in 1..pts.len() - 1 {
+                mesh.indices.push([base, base + i as u32, base + i as u32 + 1]);
+            }
+        };
+        let signs = [-1.0f32, 1.0];
+        // 6 inset faces.
+        for axis in 0..3 {
+            let (b, d) = ((axis + 1) % 3, (axis + 2) % 3);
+            for &sa in &signs {
+                let mut pts = Vec::new();
+                for &(sb, sd) in &[(-1.0f32, -1.0f32), (1.0, -1.0),
+                                   (1.0, 1.0), (-1.0, 1.0)] {
+                    let mut s = [0.0f32; 3];
+                    s[axis] = sa; s[b] = sb; s[d] = sd;
+                    let uv = [bu + (sb * 0.5 + 0.5) * (1.0 - 2.0 * bu),
+                              bu + (sd * 0.5 + 0.5) * (1.0 - 2.0 * bu)];
+                    pts.push((vert(s, axis), uv));
+                }
+                poly(&mut mesh, pts);
+            }
+        }
+        // 12 chamfer strips: edge between faces axis a and b,
+        // running along axis e.
+        for &(a, b, e) in &[(0usize, 1usize, 2usize), (0, 2, 1), (1, 2, 0)] {
+            for &sa in &signs { for &sb in &signs {
+                let mut pts = Vec::new();
+                for &(se, axis) in &[(-1.0f32, a), (1.0, a), (1.0, b), (-1.0, b)] {
+                    let mut s = [0.0f32; 3];
+                    s[a] = sa; s[b] = sb; s[e] = se;
+                    let u = bu + (se * 0.5 + 0.5) * (1.0 - 2.0 * bu);
+                    let v = if axis == a { bu } else { 0.0 };
+                    pts.push((vert(s, axis), [u, v]));
+                }
+                poly(&mut mesh, pts);
+            } }
+        }
+        // 8 corner triangles.
+        for &sx in &signs { for &sy in &signs { for &sz in &signs {
+            let s = [sx, sy, sz];
+            let pts = vec![
+                (vert(s, 0), [0.0, bu]),
+                (vert(s, 1), [bu, bu]),
+                (vert(s, 2), [bu, 0.0]),
+            ];
+            poly(&mut mesh, pts);
+        } } }
         mesh
     }
 
@@ -1598,6 +1703,44 @@ mod tests {
             assert!(scene.root.find(name).is_some(), "{name}");
         }
         assert!(scene.root.count_nodes() > 220, "nodes {}", scene.root.count_nodes());
+    }
+
+    #[test]
+    fn beveled_box_is_chamfered_and_outward() {
+        // Roadmap step 3: 6 inset faces + 12 chamfers + 8 corners
+        // = 44 triangles, flat outward normals, bounds = size,
+        // chamfer/corner UVs inside the border strip (edge wear
+        // lands there), face UVs inset from it.
+        let mesh = Mesh::beveled_box(Vec3::new(2.0, 1.0, 1.0), 0.18);
+        assert_eq!(mesh.indices.len(), 44);
+        assert_eq!(mesh.positions.len(), mesh.normals.len());
+        assert_eq!(mesh.positions.len(), mesh.uvs.len());
+        let (lo, hi) = mesh.bounds();
+        assert!((hi.x - lo.x - 2.0).abs() < 1e-5);
+        assert!((hi.y - lo.y - 1.0).abs() < 1e-5);
+        let mut volume = 0.0;
+        for t in &mesh.indices {
+            let (a, b, c) = (mesh.positions[t[0] as usize],
+                             mesh.positions[t[1] as usize],
+                             mesh.positions[t[2] as usize]);
+            let face = (b - a).cross(c - a);
+            assert!(face.length() > 1e-9, "degenerate {t:?}");
+            assert!(face.dot(mesh.normals[t[0] as usize]) > 0.0);
+            assert!(mesh.normals[t[0] as usize].dot(a + b + c) > 0.0);
+            volume += a.dot(b.cross(c)) / 6.0;
+        }
+        // Chamfered: less than the sharp box (2.0), more than 85%.
+        assert!(volume > 1.7 && volume < 2.0, "volume {volume}");
+        // Some vertices in the UV border strip (chamfers/corners),
+        // face centers inset.
+        assert!(mesh.uvs.iter().any(|uv| uv[0] < 0.05 || uv[1] < 0.05));
+        assert!(mesh.uvs.iter().all(|uv| uv.iter().all(|v| (0.0..=1.0).contains(v))));
+        // Diagonal chamfer normals exist (not just axis faces).
+        assert!(mesh.normals.iter().any(|n| n.x.abs() > 0.3 && n.y.abs() > 0.3));
+        // Armor presets carry wear and validate.
+        assert!(Material::preset("armor", Color::rgb(0.2, 0.5, 0.2)).wear > 0.5);
+        assert!(Material::preset("weathered", Color::rgb(0.2, 0.5, 0.2)).wear > 0.8);
+        assert_eq!(Material::shiny(Color::rgb(1.0, 0.0, 0.0)).wear, 0.0);
     }
 
     #[test]

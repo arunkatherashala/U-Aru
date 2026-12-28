@@ -872,6 +872,11 @@ fn mesh_named_lod(shape: &str, size: f32, lod: u32) -> Mesh {
     let rings = (seg * 3 / 4).max(6);
     match shape {
         "box" => Mesh::box_mesh(Vec3::new(size, size, size)),
+        // Roadmap step 3 hard-surface armor: chamfered box —
+        // flat inset faces + 45-degree edge strips that catch a
+        // highlight line (mech/robot panels). Pair with the
+        // "armor"/"weathered" finishes for edge wear on chamfers.
+        "beveled" => Mesh::beveled_box(Vec3::new(size, size, size), 0.18),
         // Rounded box = squashed sphere: soft costume/pillow shapes.
         "rounded" => Mesh::rounded_box_lod(Vec3::new(size*1.24, size*1.24, size*1.24), 0.55, seg, rings),
         "stripe" => Mesh::capsule(0.085, 1.72, 14),
@@ -1346,7 +1351,58 @@ impl StudioApi for PlanBuilder {
                                 m.iridescence = irid;
                             }
                         }
-                        "weathered" => { m.shininess = 0.55; m.clearcoat = 0.25; m.roughness = 0.52; m.metallic = 0.65; m.specular = 0.55; m.variation = 0.09; m.normal_strength = 0.30; m.detail = 0.70; m.subsurface = 0.0; }
+                        // Roadmap step 3 hard-surface finishes:
+                        // painted metal armor with procedural edge
+                        // wear / scratches / chips / panel groove /
+                        // rivets / grime in face UV space. Optional
+                        // param: part_finish(name, "armor", wear)
+                        // with wear 0..=1 (0 = clean paint + panel
+                        // detail only). Seed derives from the part
+                        // name so each panel weathers differently
+                        // but deterministically.
+                        "armor" | "weathered" => {
+                            let preset = Material::preset(finish.as_str(), m.color);
+                            m.wear = preset.wear;
+                            m.shininess = 0.55; m.clearcoat = 0.25;
+                            m.roughness = preset.roughness;
+                            m.metallic = preset.metallic;
+                            m.specular = 0.55; m.variation = preset.variation;
+                            m.normal_strength = preset.normal_strength;
+                            m.detail = preset.detail; m.subsurface = 0.0;
+                            if m.seed == 0.0 {
+                                m.seed = name.bytes()
+                                    .fold(0.0f32, |a, b| a * 1.37 + b as f32)
+                                    % 997.0;
+                            }
+                            if let Some(v) = args.get(2) {
+                                let wear = v.as_f32()?;
+                                if !(0.0..=1.0).contains(&wear) {
+                                    return Err(ScriptError(format!(
+                                        "part_finish wear {wear} outside 0..=1")));
+                                }
+                                m.wear = wear;
+                            }
+                        }
+                        // Roadmap step 3 emissive finish: self-lit
+                        // part (mech eye, lamps). Optional param:
+                        // part_finish(name, "emissive", intensity)
+                        // 0..=4, default 1.2 — bright enough to
+                        // bloom slightly, color is the glow color.
+                        "emissive" => {
+                            let mut intensity = 1.2f32;
+                            if let Some(v) = args.get(2) {
+                                intensity = v.as_f32()?;
+                                if !(0.0..=4.0).contains(&intensity) {
+                                    return Err(ScriptError(format!(
+                                        "part_finish emissive intensity {intensity} outside 0..=4")));
+                                }
+                            }
+                            m.shininess = 0.8; m.clearcoat = 0.6;
+                            m.roughness = 0.30; m.specular = 0.6;
+                            m.subsurface = 0.0; m.variation = 0.0;
+                            m.normal_strength = 0.0; m.detail = 0.0;
+                            m.emissive = m.color.scaled(intensity);
+                        }
                         other => return Err(ScriptError(format!("unknown finish '{other}'"))),
                     }
                 }
@@ -3068,6 +3124,43 @@ mod tests {
             let bad = format!("let studio = ClickNMixStudio()\n\
                 let h = studio.character(\"Gem\")\n\
                 h.part(\"Gem\", \"Body\", \"box\", 1.0, \"crystal\", 0, 1, 0)\n{bad_finish}");
+            assert!(run_killer_script(&bad).is_err(), "{bad_finish}");
+        }
+    }
+    #[test]
+    fn armor_finishes_and_beveled_shape_parse_and_validate() {
+        let script = "let studio = ClickNMixStudio()\n\
+            let h = studio.character(\"Mech\")\n\
+            h.part(\"Mech\", \"Chest\", \"beveled\", 1.4, \"#3F7D3B\", 0, 2, 0)\n\
+            h.part_finish(\"Chest\", \"armor\")\n\
+            h.part(\"Mech\", \"Shoulder\", \"beveled\", 0.9, \"#3F7D3B\", 1.2, 2.4, 0)\n\
+            h.part_finish(\"Shoulder\", \"weathered\", 0.95)\n\
+            h.part(\"Mech\", \"Eye\", \"sphere\", 0.16, \"#19D3E6\", 0, 3.1, 0.4)\n\
+            h.part_finish(\"Eye\", \"emissive\", 1.6)\n\
+            h.clip(\"idle\", 1.0)\n\
+            studio.play(h, \"idle\", 1.0)";
+        let plan = run_killer_script(script).unwrap();
+        let node = &plan.character("Mech").unwrap().node;
+        let chest_node = node.find("Chest").unwrap();
+        // Beveled shape = chamfered box geometry (44 triangles).
+        assert_eq!(chest_node.mesh.as_ref().unwrap().indices.len(), 44);
+        let chest = chest_node.material.unwrap();
+        assert!(chest.wear > 0.5 && chest.metallic > 0.4);
+        assert!(chest.seed != 0.0, "seed from part name");
+        chest.validate().unwrap();
+        let shoulder = node.find("Shoulder").unwrap().material.unwrap();
+        assert!((shoulder.wear - 0.95).abs() < 0.01);
+        assert_ne!(chest.seed, shoulder.seed);
+        let eye = node.find("Eye").unwrap().material.unwrap();
+        assert!(eye.emissive.b > 1.0 && eye.emissive.g > 0.8);
+        eye.validate().unwrap();
+        for bad_finish in ["h.part_finish(\"Chest\", \"armor\", 1.5)",
+                           "h.part_finish(\"Chest\", \"weathered\", -0.2)",
+                           "h.part_finish(\"Eye\", \"emissive\", 9.0)"] {
+            let bad = format!("let studio = ClickNMixStudio()\n\
+                let h = studio.character(\"Mech\")\n\
+                h.part(\"Mech\", \"Chest\", \"beveled\", 1.0, \"#3F7D3B\", 0, 1, 0)\n\
+                h.part(\"Mech\", \"Eye\", \"sphere\", 0.16, \"#19D3E6\", 0, 2, 0)\n{bad_finish}");
             assert!(run_killer_script(&bad).is_err(), "{bad_finish}");
         }
     }
