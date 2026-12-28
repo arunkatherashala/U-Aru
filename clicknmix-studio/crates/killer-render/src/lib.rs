@@ -431,11 +431,19 @@ impl SoftwareRenderer {
                     let d = (dx * dx + dy * dy).sqrt();
                     let t = (d * 1.55).clamp(0.0, 1.0);
                     let t = t * t * (3.0 - 2.0 * t);
-                    Color::rgb(
+                    let base = Color::rgb(
                         scene.backdrop_center.r + (scene.backdrop_edge.r - scene.backdrop_center.r) * t,
                         scene.backdrop_center.g + (scene.backdrop_edge.g - scene.backdrop_center.g) * t,
                         scene.backdrop_center.b + (scene.backdrop_edge.b - scene.backdrop_center.b) * t,
-                    )
+                    );
+                    // Seamless cyclorama: lower backdrop melts into
+                    // the floor tone so no horizon line cuts the hero.
+                    let f = ((v - 0.52) * 3.2).clamp(0.0, 1.0);
+                    let f = f * f * (3.0 - 2.0 * f) * 0.85;
+                    let floor_tone = scene.backdrop_center.scaled(0.62);
+                    Color::rgb(base.r + (floor_tone.r - base.r) * f,
+                               base.g + (floor_tone.g - base.g) * f,
+                               base.b + (floor_tone.b - base.b) * f)
                 } else {
                     Color::rgb(
                         scene.sky_top.r + (scene.sky_bottom.r - scene.sky_top.r) * v,
@@ -900,16 +908,17 @@ fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32)
             // netting lines between stripes like real melon skin.
             let wobble = (uv[1] * std::f32::consts::TAU * 2.0).sin() * 0.35
                 + (n1 - 0.5) * 0.8;
-            let stripe = ((uv[0] * std::f32::consts::TAU * 7.0 + wobble).sin()
-                * 0.5 + 0.5).powf(1.7);
+            let stripe = ((uv[0] * std::f32::consts::TAU * 5.0 + 1.2 + wobble).sin()
+                * 0.5 + 0.5).powf(1.25);
             let net_u = ((uv[0] * std::f32::consts::TAU * 30.0).sin()).abs();
             let net_v = ((uv[1] * std::f32::consts::TAU * 24.0).sin()).abs();
             let net = ((net_u.max(net_v) - 0.86) * 7.0).clamp(0.0, 1.0)
                 * (1.0 - stripe) * d;
-            let m = 1.0 - stripe * 0.52 * d + (n3 - 0.5) * 0.10 * d;
-            (Color::rgb(m * (0.90 + net * 0.55), m * (1.0 + net * 0.30),
-                        m * (0.92 + net * 0.30)),
-             stripe * 0.06 * d + net * 0.16,
+            let m = 1.0 - stripe * 0.92 * d + (n3 - 0.5) * 0.06 * d;
+            (Color::rgb(m * (0.55 + (1.0 - stripe) * 0.45 + net * 0.10),
+                        m * (0.85 + (1.0 - stripe) * 0.15 + net * 0.05),
+                        m * (0.55 + (1.0 - stripe) * 0.45 + net * 0.10)),
+             stripe * 0.06 * d + net * 0.05,
              0.45 + stripe * 0.18 + net * 0.30)
         }
         PATTERN_STONE_BLOCKS => {

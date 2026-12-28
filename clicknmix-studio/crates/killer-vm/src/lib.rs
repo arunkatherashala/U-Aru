@@ -741,7 +741,7 @@ pub fn color_named(name: &str) -> Color {
         "grape_dark" => Color::rgb(0.34, 0.08, 0.65),
         "grape_light" => Color::rgb(0.62, 0.30, 0.98),
         "leaf" => Color::rgb(0.35, 0.85, 0.20),
-        "melon" => Color::rgb(0.25, 0.80, 0.28),
+        "melon" => Color::rgb(0.17, 0.72, 0.22),
         "melon_dark" => Color::rgb(0.06, 0.52, 0.18),
         "banana" => Color::rgb(1.0, 0.80, 0.12),
         "banana_dark" => Color::rgb(0.92, 0.62, 0.05),
@@ -1140,7 +1140,23 @@ impl StudioApi for PlanBuilder {
                         "glossy" => { m.shininess = 1.0; m.clearcoat = 1.0; }
                         // Reference range: soft satin fruit skin, not plastic.
                         "satin" => { m.shininess = 0.38; m.clearcoat = 0.22; m.roughness = 0.52; m.specular = 0.34; m.subsurface = 0.62; }
-                        "matte" => { m.shininess = 0.12; m.clearcoat = 0.05; }
+                        "matte" => { m.shininess = 0.12; m.clearcoat = 0.05; m.specular = 0.12; m.roughness = 0.85; if m.color.r > 0.95 && m.color.g > 0.95 { m.color = m.color.scaled(0.88); } }
+                        // Soft cloth costume (sash/shoes/bands): high
+                        // roughness, no plastic glare or color shift.
+                        "cloth" => { m.shininess = 0.18; m.clearcoat = 0.04; m.roughness = 0.82; m.specular = 0.16; m.subsurface = 0.18; }
+                        // Fruit-skin pattern finishes: procedural
+                        // surface pattern in the material (stripes/
+                        // seeds/ridges follow UVs), color preserved.
+                        "melon_rind" | "strawberry_skin" | "banana_skin" | "apple_skin" => {
+                            let preset = Material::preset(finish.as_str(), m.color);
+                            m.pattern = preset.pattern; m.detail = preset.detail;
+                            m.pore = preset.pore; m.normal_strength = preset.normal_strength;
+                            m.noise_scale = preset.noise_scale; m.variation = preset.variation;
+                            m.sss_color = preset.sss_color;
+                            m.shininess = 0.38; m.clearcoat = 0.22; m.roughness = 0.52;
+                            m.specular = 0.34; m.subsurface = 0.38;
+                            if finish == "melon_rind" { m.normal_strength = 0.30; }
+                        }
                         "glow" => { m.shininess = 0.6; m.emissive = m.color.scaled(0.35); }
                         "energy" => { m.shininess = 0.9; m.clearcoat = 1.0; m.emissive = m.color.scaled(0.85); }
                         "metal" => { m.shininess = 1.0; m.clearcoat = 1.0; m.subsurface = 0.0; }
@@ -2337,6 +2353,17 @@ mod tests {
         assert!(plan.character("GrapesHero").unwrap().node.find("LeftThumb").is_some());
         assert!(plan.character("WatermelonFighter").unwrap().node.find("LeftWristband").is_some());
         assert!(plan.character("WatermelonFighter").unwrap().node.find("SashTail0").is_some());
+        // Reference-range quality push: sculpted flex parts + rind
+        // pattern material + cloth sash finish.
+        let melon = &plan.character("WatermelonFighter").unwrap().node;
+        for part in ["LeftForearm", "RightForearm", "LeftFist", "RightFist",
+                     "Stripe0_0", "Stripe5_9", "BeltKnot"] {
+            assert!(melon.find(part).is_some(), "melon missing {part}");
+        }
+        let body_mat = melon.find("Body").unwrap().material.unwrap();
+        assert_ne!(body_mat.pattern, 0, "melon_rind pattern on body");
+        let belt_mat = melon.find("Belt").unwrap().material.unwrap();
+        assert!(belt_mat.roughness > 0.7, "cloth sash roughness");
         assert!(plan.character("BananaNinja").unwrap().node.find("Headband").is_some());
         assert!(plan.character("BananaNinja").unwrap().node.find("BandTail0").is_some());
         assert!(plan.character("StrawberryHero").unwrap().node.find("Cape").is_some());

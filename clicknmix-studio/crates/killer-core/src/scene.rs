@@ -710,24 +710,30 @@ impl Scene {
         scene.backdrop_center = center;
         scene.backdrop_edge = edge;
         scene.floor_color = floor;
-        scene.ambient = 0.34;
+        // Soft studio (reference range): big softbox key + gentle
+        // fill + weak rim, higher ambient so shadows stay soft and
+        // materials read satin, not hard plastic.
+        scene.ambient = 0.44;
         scene.lights = vec![
             Light { direction: Vec3::new(-0.45, -0.85, -0.55).normalize(),
-                    color: Color::rgb(1.0, 0.97, 0.90), intensity: 1.25, area_radius: 0.16, position: None },
+                    color: Color::rgb(1.0, 0.98, 0.94), intensity: 1.02, area_radius: 0.38, position: None },
             Light { direction: Vec3::new(0.65, -0.35, -0.75).normalize(),
-                    color: Color::rgb(0.75, 0.85, 1.0), intensity: 0.42, area_radius: 0.10, position: None },
+                    color: Color::rgb(0.88, 0.94, 1.0), intensity: 0.52, area_radius: 0.32, position: None },
             Light { direction: Vec3::new(0.25, -0.55, 0.85).normalize(),
-                    color: Color::rgb(1.0, 1.0, 1.0), intensity: 0.85, area_radius: 0.10, position: None },
+                    color: Color::rgb(1.0, 1.0, 1.0), intensity: 0.55, area_radius: 0.24, position: None },
         ];
         // Seamless cyclorama: floor carries backdrop color so no horizon line.
-        let mut floor_mat = Material::matte(floor.scaled(0.55));
-        floor_mat.emissive = floor.scaled(0.62);
+        // Floor tinted from backdrop center so the horizon melts
+        // into the radial gradient (seamless cyclorama).
+        let mut floor_mat = Material::matte(center.scaled(0.30));
+        floor_mat.emissive = center.scaled(0.70);
+        let _ = floor;
         floor_mat.shininess = 0.0;
         floor_mat.clearcoat = 0.0;
         floor_mat.subsurface = 0.0;
         floor_mat.variation = 0.0; floor_mat.normal_strength = 0.0; floor_mat.height = 0.0;
         let ground = Node::new("StudioFloor")
-            .with_mesh(Mesh::disc(90.0, 64), floor_mat);
+            .with_mesh(Mesh::disc(17.0, 64), floor_mat);
         scene.root.children.push(ground);
         scene
     }

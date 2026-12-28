@@ -728,6 +728,11 @@ fn main() -> ExitCode {
     let mut poster_renderer = SoftwareRenderer::with_quality(2);
     for poster in &plan.posters {
         let mut scene = plan.build_scene_on(&poster.background);
+        // Hero posters at CINEMATIC surface detail (full fruit-skin
+        // pattern), studio haze kept low for clean backdrop.
+        scene.profile = killer_core::QualityProfile::Cinematic;
+        scene.gi_strength = 0.85; scene.contact_shadow = 0.85;
+        scene.volumetric_density = 0.10;
         for hidden in &poster.hidden {
             if let Some(node) = scene.root.find_mut(hidden) { node.visible = false; }
         }
@@ -772,8 +777,10 @@ fn main() -> ExitCode {
                     clip.apply(node, rest, clip.duration * 0.62);
                 }
             }
-            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.72, 0.0);
-            scene.camera.orbit(-0.06, 7.5, 0.22);
+            // Dynamic flex poses are wider than the body: frame the
+            // whole silhouette (fists + shoes) like the reference.
+            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.45, 0.0);
+            scene.camera.orbit(-0.06, 8.6, 0.20);
             scene.camera.fov_degrees = 38.0;
             }
         } else {
