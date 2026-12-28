@@ -1,0 +1,14 @@
+# K Studios Mansion + Character animation validation
+# Pipeline: storyboard keys -> modular mansion -> rigged hero
+# walk/open-door -> keyframe ease + secondary motion ->
+# moonlight vs warm interior. Rendered via:
+#   clicknmix-studio --mansion-motion output/mansion_motion
+studio.profile("cinematic")
+scene.mansion(duration=4.0, modules="wall,pillar,step,window,banister,marble")
+hero.config(name="MansionHero", body="apple", crown="none", weapon="none")
+hero.rig("standard")
+anim.keyframes("walk_path,reach_handle,door_open,enter_foyer,settle")
+anim.secondary("cape_lag,chandelier_sway,candle_flicker")
+light.moonlight(color="cool_blue")
+light.interior(color="warm_chandelier")
+render.motion(frames=12, width=640, height=360)

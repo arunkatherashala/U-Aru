@@ -6,6 +6,7 @@
 pub mod ai_assist;
 pub mod core_engine;
 pub mod benchmark;
+pub mod mansion;
 pub mod editor;
 pub mod animation;
 pub mod camera;
