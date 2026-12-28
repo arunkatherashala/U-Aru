@@ -432,10 +432,17 @@ fn sdf_pbr(args: &[String]) -> ExitCode {
         samples: samples.clamp(1, 3), ..Default::default() };
     let _ = std::fs::create_dir_all("output");
     let t0 = std::time::Instant::now();
-    let frame = killer_render::sdf::render_fruit_heroes_sdf(width, height, &settings);
+    let solo = args.iter().any(|a| a == "solo");
+    let frame = if solo {
+        killer_render::sdf::render_watermelon_solo_sdf(width, height, &settings)
+    } else {
+        killer_render::sdf::render_fruit_heroes_sdf(width, height, &settings)
+    };
     let ms = t0.elapsed().as_millis();
-    if frame.write_png(Path::new("output/sdf_pbr_heroes.png")).is_err() {
-        eprintln!("Cannot write output/sdf_pbr_heroes.png");
+    let out_path = if solo { "output/sdf_watermelon_solo.png" }
+                   else { "output/sdf_pbr_heroes.png" };
+    if frame.write_png(Path::new(out_path)).is_err() {
+        eprintln!("Cannot write {out_path}");
         return ExitCode::FAILURE;
     }
     let m = killer_render::frame_metrics(&frame);
@@ -463,7 +470,7 @@ fn sdf_pbr(args: &[String]) -> ExitCode {
         if ok { "PASS" } else { "FAIL" });
     let _ = std::fs::write("output/sdf_pbr_report.md", &md);
     println!("{md}");
-    println!("Render: output/sdf_pbr_heroes.png ({width}x{height}, {ms} ms)");
+    println!("Render: {out_path} ({width}x{height}, {ms} ms)");
     if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 

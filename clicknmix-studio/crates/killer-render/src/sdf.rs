@@ -107,22 +107,24 @@ fn pattern_shade(m: &SdfMaterial, p: Vec3) -> (Vec3, f32) {
         SdfPattern::MelonRind => {
             // Bold wavy dark rind bands around the melon.
             let ang = q.x.atan2(q.z);
-            let wave = (ang * 7.0 + (q.y * 2.2).sin() * 0.55).sin();
-            let stripe = smoothstep(0.05, 0.55, wave);
-            let pale = lc(0.42, 0.78, 0.34);
-            let dark = lc(0.05, 0.34, 0.12);
+            let wave = (ang * 9.0 + (q.y * 2.6).sin() * 0.7
+                        + value_noise(p * 3.0) * 0.8).sin();
+            let stripe = smoothstep(-0.38, 0.38, wave);
+            let pale = lc(0.46, 0.84, 0.30);
+            let dark = lc(0.04, 0.44, 0.15);
             let grain = 0.94 + value_noise(p * 26.0) * 0.12;
             (dark.lerp(pale, stripe) * grain, m.roughness + stripe * 0.06)
         }
         SdfPattern::StrawberrySeeds => {
             // Seed pits in offset rows on the berry surface.
-            let u = q.x * 9.0 + (q.y * 6.0).floor() * 0.5;
-            let w = q.y * 8.0;
+            let u = q.x * 11.0 + (q.y * 7.0).floor() * 0.5;
+            let w = q.y * 9.0;
             let cell = v(u - u.floor() - 0.5, w - w.floor() - 0.5, 0.0);
-            let seed = smoothstep(0.24, 0.10, cell.length());
-            let blush = 0.92 + value_noise(p * 14.0) * 0.16;
+            let seed = smoothstep(0.20, 0.08, cell.length());
+            let blush = 0.90 + value_noise(p * 14.0) * 0.18
+                + smoothstep(-0.9, 0.8, q.y) * 0.14;
             let base = m.albedo * blush;
-            (base.lerp(lc(0.98, 0.82, 0.45), seed * 0.55),
+            (base.lerp(lc(0.99, 0.86, 0.52), seed * 0.30),
              m.roughness + seed * 0.18)
         }
         SdfPattern::BananaRidges => {
@@ -134,21 +136,29 @@ fn pattern_shade(m: &SdfMaterial, p: Vec3) -> (Vec3, f32) {
         }
         SdfPattern::GrapeBloom => {
             // Powdery bloom: pale dusty patches over deep purple.
-            let bloom = smoothstep(0.45, 0.85, value_noise(p * 6.0)) * 0.45;
+            let bloom = smoothstep(0.58, 0.95, value_noise(p * 6.0)) * 0.16;
             let base = m.albedo * (0.92 + value_noise(p * 30.0) * 0.16);
             (base.lerp(lc(0.78, 0.70, 0.95), bloom), m.roughness + bloom * 0.25)
         }
         SdfPattern::StudioFloor => {
-            let checker = ((p.x * 1.1).floor() + (p.z * 1.1).floor()) as i32;
-            let tone = if checker.rem_euclid(2) == 0 { 1.0 } else { 0.82 };
-            let radial = 1.0 - smoothstep(2.0, 7.5, (p.x * p.x + p.z * p.z).sqrt()) * 0.45;
-            (m.albedo * tone * radial, m.roughness)
+            // Glossy cyclorama floor: light pools under each hero,
+            // falling off to a deep edge. No checkerboard.
+            let mut pool = 0.0f32;
+            for hx in [-3.30f32, -1.10, 1.10, 3.30, 0.0] {
+                let d2 = (p.x - hx).powi(2) + (p.z - 0.3).powi(2);
+                pool = pool.max((-d2 * 0.55).exp());
+            }
+            let edge = 1.0 - smoothstep(3.0, 8.5,
+                (p.x * p.x * 0.35 + p.z * p.z).sqrt()) * 0.55;
+            (m.albedo * (0.55 + pool * 0.85) * edge, m.roughness)
         }
         SdfPattern::StudioWall => {
-            // Soft radial studio glow behind the heroes.
-            let d = ((p.x * 0.55).powi(2) + (p.y - 2.0).powi(2)).sqrt();
-            let glow = 1.25 - smoothstep(0.5, 4.2, d) * 0.75;
-            (m.albedo * glow, m.roughness)
+            // Saturated cyclorama: bright halo behind the heroes,
+            // richer/darker toward the corners (reference style).
+            let d = ((p.x * 0.42).powi(2) + (p.y - 1.9).powi(2)).sqrt();
+            let glow = 1.70 - smoothstep(0.4, 4.6, d) * 1.25;
+            let lift = 0.82 + smoothstep(-0.2, 3.6, p.y) * 0.30;
+            (m.albedo * glow * lift, m.roughness)
         }
     }
 }
@@ -229,16 +239,18 @@ fn shade(scene: &SdfScene, p: Vec3, n: Vec3, view: Vec3,
          depth: usize) -> Vec3 {
     let (albedo, roughness) = pattern_shade(material, p);
     let lights = [
-        Light { dir: v(0.55, 0.85, 0.65).normalize(),
-                color: v(3.4, 3.05, 2.65), shadow: true },   // warm key
-        Light { dir: v(-0.75, 0.35, 0.55).normalize(),
-                color: v(0.85, 1.0, 1.35), shadow: false },  // cool fill
-        Light { dir: v(-0.25, 0.75, -0.85).normalize(),
-                color: v(2.2, 1.9, 1.55), shadow: false },   // rim
+        Light { dir: v(0.50, 0.85, 0.70).normalize(),
+                color: v(3.9, 3.5, 3.0), shadow: true },     // warm key
+        Light { dir: v(-0.80, 0.30, 0.60).normalize(),
+                color: v(0.95, 1.15, 1.55), shadow: false }, // cool fill
+        Light { dir: v(0.15, 0.65, -0.95).normalize(),
+                color: v(2.6, 2.9, 3.2), shadow: false },    // cyan rim
+        Light { dir: v(0.0, 0.25, 1.0).normalize(),
+                color: v(0.85, 0.82, 0.78), shadow: false },
     ];
     let ao = if depth == 0 { ambient_occlusion(scene, p, n) } else { 0.85 };
     // Hemisphere ambient: sky tint up, floor bounce down.
-    let hemi = v(0.16, 0.18, 0.26).lerp(v(0.38, 0.42, 0.58), n.y * 0.5 + 0.5);
+    let hemi = v(0.20, 0.26, 0.30).lerp(v(0.48, 0.56, 0.62), n.y * 0.5 + 0.5);
     let mut col = mul(hemi, albedo) * ao * (1.0 - material.metallic * 0.75);
     for light in &lights {
         let n_dot_l = n.dot(light.dir).max(0.0);
@@ -283,7 +295,7 @@ fn shade(scene: &SdfScene, p: Vec3, n: Vec3, view: Vec3,
 
 fn sky(rd: Vec3) -> Vec3 {
     let t = clamp01(rd.y * 0.5 + 0.5);
-    v(0.10, 0.09, 0.18).lerp(v(0.42, 0.46, 0.68), t)
+    v(0.04, 0.22, 0.26).lerp(v(0.16, 0.58, 0.62), t)
 }
 
 fn render_pixel(scene: &SdfScene, ro: Vec3, rd: Vec3,
@@ -296,7 +308,7 @@ fn render_pixel(scene: &SdfScene, ro: Vec3, rd: Vec3,
                                 settings, 0);
             // Gentle distance fog toward the backdrop tone.
             let fog = 1.0 - (-0.0035 * hit.t * hit.t).exp();
-            col = col.lerp(v(0.20, 0.18, 0.32), fog.clamp(0.0, 0.55));
+            col = col.lerp(v(0.10, 0.34, 0.38), fog.clamp(0.0, 0.40));
             col
         }
         None => sky(rd),
@@ -343,7 +355,21 @@ pub fn render_sdf(scene: &SdfScene, width: u32, height: u32,
                             }
                         }
                         let n = (samples * samples) as f32;
-                        let col = aces_film(acc * (settings.exposure / n));
+                        let mut lin = acc * (settings.exposure / n);
+                        // Vibrance: push saturation like a poster
+                        // grade, protecting already-bright channels.
+                        let luma = lin.x * 0.2126 + lin.y * 0.7152
+                            + lin.z * 0.0722;
+                        let vib = 1.18;
+                        lin = v(luma + (lin.x - luma) * vib,
+                                luma + (lin.y - luma) * vib,
+                                luma + (lin.z - luma) * vib);
+                        lin = v(lin.x.max(0.0), lin.y.max(0.0), lin.z.max(0.0));
+                        // Gentle vignette focuses the team centre.
+                        let vx = x as f32 / width as f32 * 2.0 - 1.0;
+                        let vy = y as f32 / height as f32 * 2.0 - 1.0;
+                        lin = lin * (1.0 - 0.16 * (vx * vx + vy * vy).min(1.4));
+                        let col = aces_film(lin);
                         // sRGB encode.
                         let enc = |c: f32| (clamp01(c).powf(1.0 / 2.2) * 255.0 + 0.5) as u8;
                         out.extend_from_slice(&[enc(col.x), enc(col.y), enc(col.z)]);
@@ -365,8 +391,18 @@ pub fn render_sdf(scene: &SdfScene, width: u32, height: u32,
 pub fn render_fruit_heroes_sdf(width: u32, height: u32,
                                settings: &SdfRenderSettings) -> Frame {
     let scene = killer_core::sdf::fruit_heroes_sdf_scene();
+    let settings = SdfRenderSettings { exposure: 1.12, ..*settings };
     render_sdf(&scene, width, height,
-               v(0.0, 1.95, 8.9), v(0.0, 1.48, 0.0), 39.0, settings)
+               v(0.0, 1.80, 8.35), v(0.0, 1.52, 0.0), 38.0, &settings)
+}
+
+/// Solo watermelon poster, reference framing (hero ~85% of height).
+pub fn render_watermelon_solo_sdf(width: u32, height: u32,
+                                  settings: &SdfRenderSettings) -> Frame {
+    let scene = killer_core::sdf::watermelon_solo_sdf_scene();
+    let settings = SdfRenderSettings { exposure: 1.12, ..*settings };
+    render_sdf(&scene, width, height,
+               v(0.0, 1.72, 5.35), v(0.0, 1.55, 0.0), 40.0, &settings)
 }
 
 #[cfg(test)]
@@ -405,14 +441,15 @@ mod tests {
         let scene = killer_core::sdf::fruit_heroes_sdf_scene();
         let key = v(0.55, 0.85, 0.65).normalize();
         // Floor point in the watermelon's shadow cone vs open floor.
-        let shaded = soft_shadow(&scene, v(-4.1, 0.02, -0.7), key, 14.0, 14.0);
+        let shaded = soft_shadow(&scene, v(-4.0, 0.02, -0.7), key, 14.0, 14.0);
         let open = soft_shadow(&scene, v(0.0, 0.02, 3.2), key, 14.0, 14.0);
         assert!(shaded < open - 0.25, "shaded {shaded} open {open}");
         assert!(open > 0.9, "open {open}");
         // AO darker in the crevice between grapes than on top.
-        let crevice = ambient_occlusion(&scene, v(3.45, 1.55, 0.42),
+        let crevice = ambient_occlusion(&scene, v(3.30, 1.86, 0.42),
                                         v(0.0, 0.3, 0.95).normalize());
-        let top = ambient_occlusion(&scene, v(3.45, 2.75, 0.0), Vec3::Y);
+        let top = ambient_occlusion(&scene, v(2.75, 2.85, 0.25),
+                                    v(-0.4, 0.8, 0.4).normalize());
         assert!(crevice < top, "crevice {crevice} top {top}");
     }
 

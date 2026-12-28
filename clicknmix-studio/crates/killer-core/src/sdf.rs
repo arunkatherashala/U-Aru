@@ -272,7 +272,7 @@ impl SdfScene {
                         // Blend materials only inside the seam band;
                         // otherwise the nearer surface owns the color
                         // (prevents distant parts washing each other).
-                        if (d - best).abs() < prim.blend.max(0.001) {
+                        if prim.blend > 0.015 && (d - best).abs() < prim.blend.min(0.05) {
                             material = material.blend(prim.material, 1.0 - w);
                         } else if d < best {
                             material = prim.material;
@@ -312,393 +312,424 @@ impl SdfScene {
 }
 
 // ---------- shared hero construction helpers ----------
+// Quality push v2 (Sai: "1000% improve"): reference proportions are
+// a HUGE round body, short thick limbs, oversized fists/shoes, very
+// large brown eyes under thick angled brows and a big open mouth.
+// Every helper below is sized for that read, not the old noodle rig.
 
 fn mat(r: f32, g: f32, b: f32, rough: f32) -> SdfMaterial {
     SdfMaterial::new(v(r, g, b), rough)
 }
+fn skin_mat(r: f32, g: f32, b: f32) -> SdfMaterial {
+    SdfMaterial { subsurface: 0.55, ..mat(r, g, b, 0.40) }
+}
 
-/// Eyes/brows/nose/mouth shared by heroes. `s` = face scale,
-/// face front is +Z. Features use tiny blends to stay crisp.
-fn add_face(s: &mut SdfScene, c: Vec3, scale: f32, iris: Vec3, happy: f32) {
-    let white = mat(0.96, 0.95, 0.92, 0.18);
-    let dark = mat(0.05, 0.03, 0.03, 0.35);
+/// Big expressive face. `c` sits inside the body front; features
+/// protrude toward +Z. Mouth is a real carved cavity (subtract)
+/// with recessed back wall, teeth and tongue for depth.
+fn add_face(s: &mut SdfScene, c: Vec3, scale: f32, iris: Vec3,
+            determination: f32, lid: SdfMaterial) {
+    let white = mat(0.98, 0.97, 0.94, 0.14);
+    let dark = mat(0.04, 0.025, 0.02, 0.30);
     for side in [-1.0f32, 1.0] {
-        let eye = c + v(side * 0.21 * scale, 0.10 * scale, 0.46 * scale);
-        s.ellipsoid(eye, v(0.115, 0.145, 0.085) * scale, white, 0.012);
-        s.ellipsoid(eye + v(0.0, 0.0, 0.055 * scale),
-                    v(0.058, 0.075, 0.045) * scale,
-                    SdfMaterial { subsurface: 0.2, ..mat(iris.x, iris.y, iris.z, 0.15) },
-                    0.006);
-        s.ellipsoid(eye + v(0.0, 0.0, 0.088 * scale),
-                    v(0.028, 0.038, 0.03) * scale, dark, 0.004);
-        s.sphere(eye + v(0.03 * scale, 0.045 * scale, 0.105 * scale),
-                 0.018 * scale,
-                 SdfMaterial::emissive(v(1.0, 1.0, 1.0), v(1.4, 1.4, 1.4)), 0.0);
-        // Brow: tapered capsule angled for determination.
-        let brow_y = c.y + (0.30 + 0.03 * happy) * scale;
-        s.capsule(v(c.x + side * 0.07 * scale, brow_y - 0.035 * scale,
-                    c.z + 0.50 * scale),
-                  v(c.x + side * 0.34 * scale, brow_y + 0.045 * scale,
-                    c.z + 0.44 * scale),
-                  0.035 * scale, 0.022 * scale, mat(0.10, 0.06, 0.04, 0.7), 0.01);
-        // Cheek blush mass.
-        s.ellipsoid(c + v(side * 0.34 * scale, -0.10 * scale, 0.40 * scale),
-                    v(0.11, 0.07, 0.06) * scale,
-                    SdfMaterial { subsurface: 0.8, ..mat(0.95, 0.45, 0.38, 0.55) },
-                    0.05);
+        let eye = c + v(side * 0.27 * scale, 0.16 * scale, 0.36 * scale);
+        s.ellipsoid(eye, v(0.175, 0.215, 0.11) * scale, white, 0.010);
+        // Iris with dark limbal ring, then pupil, then catchlights.
+        s.ellipsoid(eye + v(0.0, -0.01 * scale, 0.075 * scale),
+                    v(0.105, 0.13, 0.06) * scale, mat(0.10, 0.05, 0.03, 0.2), 0.005);
+        s.ellipsoid(eye + v(0.0, -0.01 * scale, 0.095 * scale),
+                    v(0.088, 0.112, 0.055) * scale,
+                    SdfMaterial { subsurface: 0.25,
+                                  ..mat(iris.x, iris.y, iris.z, 0.12) }, 0.005);
+        s.ellipsoid(eye + v(0.0, -0.01 * scale, 0.135 * scale),
+                    v(0.045, 0.06, 0.04) * scale, dark, 0.004);
+        s.sphere(eye + v(0.045 * scale, 0.07 * scale, 0.16 * scale),
+                 0.028 * scale,
+                 SdfMaterial::emissive(v(1.0, 1.0, 1.0), v(2.2, 2.2, 2.2)), 0.0);
+        s.sphere(eye + v(-0.05 * scale, -0.06 * scale, 0.155 * scale),
+                 0.015 * scale,
+                 SdfMaterial::emissive(v(1.0, 1.0, 1.0), v(1.2, 1.2, 1.2)), 0.0);
+        // Upper lid pressing down = determination, not googly eyes.
+        s.ellipsoid(eye + v(0.0, (0.185 + 0.03 * determination) * scale,
+                            0.0),
+                    v(0.185, 0.065, 0.085) * scale, lid, 0.035);
+        // Thick angled brow: low at the nose, high outside.
+        let inner_y = c.y + (0.40 - 0.05 * determination) * scale;
+        let outer_y = c.y + (0.50 + 0.02 * determination) * scale;
+        s.capsule(v(c.x + side * 0.10 * scale, inner_y, c.z + 0.46 * scale),
+                  v(c.x + side * 0.41 * scale, outer_y, c.z + 0.36 * scale),
+                  0.055 * scale, 0.038 * scale, mat(0.07, 0.045, 0.03, 0.65), 0.012);
     }
-    // Nose.
-    s.ellipsoid(c + v(0.0, -0.045 * scale, 0.54 * scale),
-                v(0.055, 0.07, 0.06) * scale,
-                SdfMaterial { subsurface: 0.6, ..mat(0.92, 0.55, 0.42, 0.5) }, 0.03);
-    // Open smile: dark cavity, teeth band, tongue.
-    let mouth = c + v(0.0, -0.24 * scale, 0.47 * scale);
-    s.ellipsoid(mouth, v(0.17, 0.10 + 0.03 * happy, 0.07) * scale,
-                mat(0.16, 0.03, 0.05, 0.6), 0.008);
-    s.rounded_box(mouth + v(0.0, 0.055 * scale, 0.045 * scale),
-                  v(0.13, 0.035, 0.03) * scale, 0.02 * scale,
-                  Quat::IDENTITY, mat(0.98, 0.97, 0.94, 0.25), 0.004);
-    s.ellipsoid(mouth + v(0.0, -0.055 * scale, 0.04 * scale),
-                v(0.10, 0.04, 0.035) * scale,
-                SdfMaterial { subsurface: 0.7, ..mat(0.85, 0.25, 0.32, 0.45) }, 0.01);
+    // Small rounded nose bump in skin tone.
+    s.ellipsoid(c + v(0.0, -0.10 * scale, 0.50 * scale),
+                v(0.055, 0.07, 0.055) * scale, lid, 0.04);
+    // Big open mouth: carve, then build inside the cavity.
+    let mouth = c + v(0.0, -0.48 * scale, 0.40 * scale);
+    s.subtract(SdfShape::Ellipsoid {
+        center: mouth, radii: v(0.34, 0.21, 0.17) * scale });
+    s.ellipsoid(mouth + v(0.0, 0.0, -0.11 * scale),
+                v(0.32, 0.19, 0.09) * scale, mat(0.20, 0.03, 0.05, 0.55), 0.006);
+    s.rounded_box(mouth + v(0.0, 0.135 * scale, -0.03 * scale),
+                  v(0.20, 0.018, 0.02) * scale, 0.022 * scale,
+                  Quat::IDENTITY, mat(0.99, 0.98, 0.95, 0.22), 0.004);
+    s.ellipsoid(mouth + v(0.0, -0.12 * scale, 0.025 * scale),
+                v(0.20, 0.08, 0.065) * scale,
+                SdfMaterial { subsurface: 0.75, ..mat(0.92, 0.30, 0.34, 0.38) }, 0.008);
+    s.rounded_box(mouth + v(0.0, -0.185 * scale, 0.03 * scale),
+                  v(0.08, 0.012, 0.02) * scale, 0.018 * scale,
+                  Quat::IDENTITY, mat(0.97, 0.95, 0.90, 0.3), 0.004);
 }
 
-fn add_shoe(s: &mut SdfScene, foot: Vec3, main: SdfMaterial, accent: SdfMaterial) {
-    // Chunky sneaker: sole, upper, toe cap, heel tab.
-    s.rounded_box(foot + v(0.0, 0.055, 0.05), v(0.17, 0.055, 0.27), 0.05,
-                  Quat::IDENTITY, mat(0.94, 0.93, 0.90, 0.5), 0.02);
-    s.rounded_box(foot + v(0.0, 0.16, 0.02), v(0.155, 0.11, 0.24), 0.09,
-                  Quat::IDENTITY, main, 0.05);
-    s.ellipsoid(foot + v(0.0, 0.13, 0.24), v(0.15, 0.09, 0.10),
-                mat(0.96, 0.95, 0.92, 0.45), 0.03);
-    s.rounded_box(foot + v(0.0, 0.24, -0.16), v(0.13, 0.10, 0.07), 0.05,
-                  Quat::IDENTITY, accent, 0.03);
-    // Lace bars.
-    for i in 0..3 {
-        let z = 0.16 - i as f32 * 0.09;
-        s.capsule(foot + v(-0.09, 0.255 + i as f32 * 0.012, z),
-                  foot + v(0.09, 0.255 + i as f32 * 0.012, z),
-                  0.018, 0.018, mat(0.97, 0.96, 0.93, 0.6), 0.005);
+fn rot_y(p: Vec3, ang: f32) -> Vec3 {
+    let (s, c) = ang.sin_cos();
+    v(p.x * c + p.z * s, p.y, -p.x * s + p.z * c)
+}
+
+/// Oversized chunky sneaker, yawed outward like the reference.
+fn add_shoe(s: &mut SdfScene, foot: Vec3, main: SdfMaterial,
+            accent: SdfMaterial, yaw: f32) {
+    let rot = Quat::from_euler(0.0, yaw, 0.0);
+    let at = |p: Vec3| foot + rot_y(p, yaw);
+    let white = mat(0.97, 0.96, 0.93, 0.42);
+    s.rounded_box(at(v(0.0, 0.065, 0.07)), v(0.16, 0.02, 0.30), 0.05,
+                  rot, white, 0.02);                       // thick sole
+    s.rounded_box(at(v(0.0, 0.21, 0.03)), v(0.13, 0.085, 0.24), 0.07,
+                  rot, main, 0.05);                        // upper
+    s.ellipsoid(at(v(0.0, 0.14, 0.31)), v(0.18, 0.10, 0.12),
+                white, 0.03);                              // toe cap
+    s.rounded_box(at(v(0.0, 0.28, -0.20)), v(0.12, 0.08, 0.04), 0.05,
+                  rot, accent, 0.03);                      // ankle collar
+    for i in 0..3 {                                        // laces
+        let z = 0.20 - i as f32 * 0.11;
+        let y = 0.355 + i as f32 * 0.02;
+        s.capsule(at(v(-0.115, y, z)), at(v(0.115, y, z)),
+                  0.024, 0.024, white, 0.005);
+    }
+    for side in [-1.0f32, 1.0] {                           // side stripe
+        s.capsule(at(v(side * 0.205, 0.17, -0.16)),
+                  at(v(side * 0.205, 0.20, 0.22)),
+                  0.028, 0.028, white, 0.005);
     }
 }
 
-fn add_fist(s: &mut SdfScene, c: Vec3, skin: SdfMaterial, glove: Option<SdfMaterial>) {
-    let m = glove.unwrap_or(skin);
-    s.ellipsoid(c, v(0.16, 0.15, 0.16), m, 0.06);
+/// Oversized fist with knuckle row and curled fingers.
+fn add_fist(s: &mut SdfScene, c: Vec3, m: SdfMaterial) {
+    s.ellipsoid(c, v(0.23, 0.21, 0.22), m, 0.06);
     for i in 0..4 {
-        let x = -0.105 + i as f32 * 0.07;
-        s.capsule(c + v(x, 0.10, 0.10), c + v(x, -0.02, 0.155),
-                  0.037, 0.034, m, 0.025);
+        let x = -0.15 + i as f32 * 0.10;
+        s.sphere(c + v(x, 0.145, 0.10), 0.072, m, 0.035);  // knuckle
+        s.capsule(c + v(x, 0.13, 0.13), c + v(x, -0.04, 0.19),
+                  0.046, 0.042, m, 0.028);                 // curled finger
     }
-    s.capsule(c + v(0.15, -0.03, 0.08), c + v(0.10, 0.07, 0.15),
-              0.04, 0.036, m, 0.03); // thumb
+    s.capsule(c + v(0.18, -0.04, 0.09), c + v(0.12, 0.09, 0.18),
+              0.052, 0.046, m, 0.03);                      // thumb
+}
+
+/// Thick sculpted arm: deltoid, bicep belly, forearm belly, cuff, fist.
+fn add_arm(s: &mut SdfScene, shoulder: Vec3, elbow: Vec3, wrist: Vec3,
+           skin: SdfMaterial, cuff: Option<SdfMaterial>,
+           fist: SdfMaterial, fist_lift: f32) {
+    s.ellipsoid(shoulder, v(0.30, 0.32, 0.30), skin, 0.18);
+    s.capsule(shoulder, elbow, 0.24, 0.185, skin, 0.15);
+    s.ellipsoid(shoulder.lerp(elbow, 0.42) + v(0.0, 0.07, 0.06),
+                v(0.23, 0.27, 0.23), skin, 0.17);          // bicep
+    s.capsule(elbow, wrist, 0.20, 0.155, skin, 0.13);
+    s.ellipsoid(elbow.lerp(wrist, 0.38), v(0.20, 0.23, 0.20), skin, 0.15);
+    if let Some(cuff) = cuff {
+        s.capsule(elbow.lerp(wrist, 0.58), wrist + v(0.0, 0.12, 0.02),
+                  0.215, 0.21, cuff, 0.006);               // wrist cuff
+    }
+    add_fist(s, wrist + v(0.0, fist_lift, 0.04), fist);
+}
+
+/// Short thick leg: quad + calf bellies into an oversized shoe.
+fn add_leg(s: &mut SdfScene, hip: Vec3, knee: Vec3, ankle: Vec3,
+           skin: SdfMaterial, shoe: SdfMaterial, accent: SdfMaterial,
+           yaw: f32) {
+    s.capsule(hip, knee, 0.30, 0.22, skin, 0.16);
+    s.ellipsoid(hip.lerp(knee, 0.38) + v(0.0, 0.02, 0.09),
+                v(0.27, 0.32, 0.27), skin, 0.16);          // quad
+    s.capsule(knee, ankle, 0.21, 0.145, skin, 0.13);
+    s.ellipsoid(knee.lerp(ankle, 0.32) + v(0.0, 0.03, -0.07),
+                v(0.18, 0.22, 0.18), skin, 0.14);          // calf
+    add_shoe(s, v(ankle.x, 0.0, ankle.z + 0.04), shoe, accent, yaw);
 }
 
 // ---------- the four fruit heroes (smooth-union sculpted) ----------
 
-/// Muscular watermelon fighter at origin x (floor y=0).
-pub fn watermelon_hero(s: &mut SdfScene, x: f32) {
-    let origin = v(x, 1.72, 0.0);
-    let rind = SdfMaterial::fruit(v(0.16, 0.55, 0.20), SdfPattern::MelonRind, origin);
-    let skin = SdfMaterial { subsurface: 0.5, ..mat(0.20, 0.62, 0.24, 0.42) };
-    // Torso/body: one big melon mass + pecs + abs, all smooth-unioned.
-    s.ellipsoid(origin, v(0.62, 0.72, 0.55), rind, 0.10);
+/// Muscular watermelon fighter: huge round rind body, flex pose.
+pub fn watermelon_hero(s: &mut SdfScene, x: f32, z: f32) {
+    let origin = v(x, 1.94, z);
+    let rind = SdfMaterial::fruit(v(0.30, 0.72, 0.26), SdfPattern::MelonRind, origin);
+    let skin = skin_mat(0.33, 0.73, 0.26);
+    s.ellipsoid(origin, v(0.80, 0.84, 0.68), rind, 0.10);
+    // Trapezius shelf so arms grow out of the body, not stick on.
+    s.ellipsoid(origin + v(0.0, 0.42, -0.05), v(0.66, 0.42, 0.52), rind, 0.22);
+    let cuff = mat(0.85, 0.08, 0.12, 0.52);
     for side in [-1.0f32, 1.0] {
-        s.ellipsoid(origin + v(side * 0.27, -0.28, 0.42), v(0.27, 0.20, 0.20),
-                    rind, 0.16); // pec
-        for row in 0..3 {
-            s.ellipsoid(origin + v(side * 0.14, -0.62 - row as f32 * 0.17, 0.40),
-                        v(0.13, 0.085, 0.11), rind, 0.12); // abs
-        }
-        // Arm: deltoid -> bicep -> forearm -> fist (flex pose).
-        let shoulder = v(x + side * 0.62, 1.95, 0.0);
-        let elbow = v(x + side * 0.98, 1.55, 0.10);
-        let wrist = v(x + side * 0.88, 2.05, 0.22);
-        s.ellipsoid(shoulder, v(0.27, 0.29, 0.27), skin, 0.18);
-        s.capsule(shoulder, elbow, 0.21, 0.16, skin, 0.14);
-        s.ellipsoid(shoulder.lerp(elbow, 0.45) + v(side * 0.05, 0.06, 0.05),
-                    v(0.20, 0.24, 0.20), skin, 0.16); // bicep belly
-        s.capsule(elbow, wrist, 0.17, 0.13, skin, 0.12);
-        s.ellipsoid(elbow.lerp(wrist, 0.4), v(0.17, 0.20, 0.17), skin, 0.14);
-        add_fist(s, wrist + v(0.0, 0.16, 0.03), skin, None);
-        // Wrist cuff.
-        s.capsule(wrist + v(0.0, -0.10, 0.0), wrist + v(0.0, 0.02, 0.0),
-                  0.155, 0.155, mat(0.75, 0.10, 0.12, 0.55), 0.03);
-        // Leg: thigh -> calf -> shoe, wide stance.
-        let hip = v(x + side * 0.30, 0.92, 0.0);
-        let knee = v(x + side * 0.44, 0.52, 0.06);
-        let ankle = v(x + side * 0.50, 0.24, 0.02);
-        s.capsule(hip, knee, 0.23, 0.16, skin, 0.15);
-        s.ellipsoid(hip.lerp(knee, 0.4) + v(0.0, 0.0, 0.08),
-                    v(0.20, 0.26, 0.20), skin, 0.15); // quad
-        s.capsule(knee, ankle, 0.16, 0.11, skin, 0.12);
-        s.ellipsoid(knee.lerp(ankle, 0.35) + v(0.0, 0.02, -0.06),
-                    v(0.15, 0.19, 0.15), skin, 0.13); // calf
-        add_shoe(s, v(x + side * 0.50, 0.0, 0.05),
-                 mat(0.78, 0.12, 0.14, 0.5), mat(0.15, 0.45, 0.18, 0.5));
+        add_arm(s, v(x + side * 0.72, 2.14, z),
+                v(x + side * 1.06, 1.68, z + 0.14),
+                v(x + side * 0.96, 2.24, z + 0.30),
+                skin, Some(cuff), skin, 0.20);
+        add_leg(s, v(x + side * 0.38, 1.12, z),
+                v(x + side * 0.56, 0.66, z + 0.08),
+                v(x + side * 0.62, 0.32, z + 0.02),
+                skin, mat(0.88, 0.10, 0.14, 0.46),
+                mat(0.16, 0.55, 0.20, 0.5), side * 0.38);
     }
-    // Red sash: diagonal band + knot + tails.
-    let sash = mat(0.78, 0.10, 0.13, 0.6);
-    s.add(SdfShape::Torus {
-        center: origin + v(0.0, -0.68, 0.02), major: 0.52, minor: 0.095,
-        rotation: Quat::from_euler(std::f32::consts::FRAC_PI_2 - 0.18, 0.0, -0.28),
-    }, sash, 0.04);
-    s.ellipsoid(v(x + 0.52, 1.02, 0.34), v(0.13, 0.11, 0.11), sash, 0.04);
-    s.capsule(v(x + 0.56, 0.98, 0.30), v(x + 0.72, 0.55, 0.22),
-              0.075, 0.055, sash, 0.04);
-    s.capsule(v(x + 0.48, 0.96, 0.32), v(x + 0.52, 0.50, 0.26),
-              0.07, 0.05, sash, 0.04);
-    // Stem + leaf.
-    s.capsule(origin + v(0.0, 0.68, 0.0), origin + v(0.10, 0.92, -0.04),
-              0.055, 0.04, mat(0.25, 0.40, 0.15, 0.7), 0.05);
-    s.ellipsoid(origin + v(0.30, 0.86, 0.0), v(0.24, 0.07, 0.13),
-                SdfMaterial { subsurface: 0.6, ..mat(0.22, 0.68, 0.25, 0.5) }, 0.05);
-    add_face(s, origin + v(0.0, 0.28, 0.16), 1.05, v(0.30, 0.16, 0.07), 0.4);
+    // Red sash low on the belly + knot + hanging tails.
+    let sash = mat(0.86, 0.09, 0.13, 0.55);
+    for i in 0..8 {
+        let a0 = -1.05 + i as f32 * 0.30;
+        let a1 = a0 + 0.32;
+        let pt = |a: f32| v(x + a.sin() * 0.66,
+                            1.34 - a.cos() * 0.05 + a * 0.045,
+                            z + a.cos() * 0.50);
+        s.capsule(pt(a0), pt(a1), 0.095, 0.095, sash, 0.03);
+    }
+    s.ellipsoid(v(x + 0.28, 1.28, z + 0.44), v(0.13, 0.11, 0.11), sash, 0.04);
+    s.capsule(v(x + 0.32, 1.22, z + 0.42), v(x + 0.44, 0.72, z + 0.36),
+              0.075, 0.052, sash, 0.04);
+    s.capsule(v(x + 0.22, 1.20, z + 0.44), v(x + 0.26, 0.66, z + 0.40),
+              0.07, 0.048, sash, 0.04);
+    // Curled stem.
+    s.capsule(origin + v(0.0, 0.80, 0.0), origin + v(0.14, 1.02, -0.04),
+              0.06, 0.045, mat(0.28, 0.45, 0.16, 0.7), 0.05);
+    s.capsule(origin + v(0.14, 1.02, -0.04), origin + v(0.34, 1.04, 0.02),
+              0.045, 0.035, mat(0.32, 0.52, 0.18, 0.7), 0.04);
+    add_face(s, origin + v(0.0, 0.30, 0.20), 1.18, v(0.42, 0.20, 0.06), 0.9,
+             skin_mat(0.24, 0.60, 0.20));
 }
 
-pub fn strawberry_hero(s: &mut SdfScene, x: f32) {
-    let origin = v(x, 1.66, 0.0);
-    let berry = SdfMaterial::fruit(v(0.88, 0.10, 0.16),
+pub fn strawberry_hero(s: &mut SdfScene, x: f32, z: f32) {
+    let origin = v(x, 2.04, z);
+    let berry = SdfMaterial::fruit(v(0.92, 0.12, 0.18),
                                    SdfPattern::StrawberrySeeds, origin);
-    let skin = SdfMaterial { subsurface: 0.5, ..mat(0.90, 0.16, 0.20, 0.42) };
-    // Tapered berry body: wide shoulders -> pointed chin/waist.
-    s.ellipsoid(origin + v(0.0, 0.18, 0.0), v(0.58, 0.58, 0.52), berry, 0.12);
-    s.ellipsoid(origin + v(0.0, -0.42, 0.0), v(0.40, 0.48, 0.38), berry, 0.18);
-    s.ellipsoid(origin + v(0.0, -0.82, 0.0), v(0.20, 0.28, 0.20), berry, 0.16);
-    // Cape: layered flowing panels behind.
-    let cape = SdfMaterial { subsurface: 0.25, ..mat(0.55, 0.05, 0.22, 0.65) };
-    for (dx, dy, tilt) in [(-0.42, -0.35, 0.30), (0.0, -0.48, 0.0), (0.42, -0.35, -0.30)] {
-        s.rounded_box(v(x + dx, 1.35 + dy, -0.52), v(0.34, 0.85, 0.07), 0.06,
-                      Quat::from_euler(0.18, 0.0, tilt), cape, 0.08);
+    let skin = skin_mat(0.94, 0.20, 0.24);
+    s.ellipsoid(origin + v(0.0, 0.16, 0.0), v(0.72, 0.68, 0.60), berry, 0.12);
+    s.ellipsoid(origin + v(0.0, -0.48, 0.0), v(0.50, 0.54, 0.44), berry, 0.20);
+    s.ellipsoid(origin + v(0.0, -0.96, 0.0), v(0.23, 0.32, 0.23), berry, 0.18);
+    // Cape: wide layered panels flowing behind.
+    let cape = SdfMaterial { subsurface: 0.25, ..mat(0.58, 0.05, 0.24, 0.62) };
+    for (dx, dy, tilt) in [(-0.52, -0.30, 0.34), (0.0, -0.44, 0.0), (0.52, -0.30, -0.34)] {
+        s.rounded_box(v(x + dx, 1.42 + dy, z - 0.58), v(0.40, 0.95, 0.08), 0.07,
+                      Quat::from_euler(0.16, 0.0, tilt), cape, 0.08);
     }
-    s.torus_collar(x, 2.18);
-    // Leaf crown.
-    let leaf = SdfMaterial { subsurface: 0.6, ..mat(0.18, 0.62, 0.22, 0.5) };
-    for i in 0..7 {
-        let a = (i as f32 / 7.0) * std::f32::consts::TAU;
-        let c = origin + v(a.cos() * 0.32, 0.84, a.sin() * 0.28 - 0.06);
-        s.ellipsoid(c, v(0.18, 0.055, 0.10), leaf, 0.05);
+    s.add(SdfShape::Torus {
+        center: v(x, 2.30, z - 0.06), major: 0.48, minor: 0.10,
+        rotation: Quat::from_euler(std::f32::consts::FRAC_PI_2 - 0.35, 0.0, 0.0),
+    }, mat(0.66, 0.07, 0.27, 0.58), 0.05);
+    // Leaf crown: big pointed leaves radiating on top.
+    let leaf = skin_mat(0.20, 0.66, 0.24);
+    for i in 0..9 {
+        let a = (i as f32 / 9.0) * std::f32::consts::TAU;
+        let c = origin + v(a.cos() * 0.44, 0.90, a.sin() * 0.36 - 0.04);
+        s.ellipsoid(c, v(0.28, 0.07, 0.16), leaf, 0.05);
     }
-    s.capsule(origin + v(0.0, 0.74, 0.0), origin + v(-0.06, 1.0, -0.03),
-              0.045, 0.032, mat(0.25, 0.45, 0.16, 0.7), 0.04);
-    // Gold tiara gem.
-    s.sphere(origin + v(0.0, 0.62, 0.48), 0.075,
-             SdfMaterial::metal(v(0.95, 0.72, 0.25), 0.18), 0.01);
-    let glove = mat(0.95, 0.93, 0.88, 0.5);
+    s.capsule(origin + v(0.0, 0.80, 0.0), origin + v(-0.08, 1.10, -0.03),
+              0.05, 0.036, mat(0.28, 0.50, 0.18, 0.7), 0.04);
+    s.sphere(origin + v(0.0, 0.66, 0.54), 0.085,
+             SdfMaterial::metal(v(0.98, 0.75, 0.28), 0.16), 0.01);
+    let glove = mat(0.97, 0.95, 0.90, 0.48);
+    // Guard fist up (left), power fist low (right).
+    add_arm(s, v(x - 0.64, 2.06, z + 0.06), v(x - 0.98, 1.78, z + 0.26),
+            v(x - 0.82, 2.20, z + 0.44), skin, None, glove, 0.10);
+    add_arm(s, v(x + 0.64, 2.06, z + 0.06), v(x + 1.00, 1.74, z + 0.20),
+            v(x + 1.04, 1.34, z + 0.38), skin, None, glove, 0.02);
     for side in [-1.0f32, 1.0] {
-        let shoulder = v(x + side * 0.55, 1.92, 0.05);
-        let elbow = v(x + side * 0.88, 1.62, 0.18);
-        let wrist = if side < 0.0 { v(x - 0.72, 2.02, 0.38) }  // guard fist up
-                    else { v(x + 0.95, 1.30, 0.30) };          // low fist
-        s.ellipsoid(shoulder, v(0.22, 0.24, 0.22), skin, 0.16);
-        s.capsule(shoulder, elbow, 0.165, 0.13, skin, 0.13);
-        s.capsule(elbow, wrist, 0.14, 0.11, skin, 0.11);
-        add_fist(s, wrist, skin, Some(glove));
-        let hip = v(x + side * 0.24, 0.86, 0.0);
-        let knee = v(x + side * 0.38, 0.50, 0.08);
-        let ankle = v(x + side * 0.44, 0.24, 0.02);
-        s.capsule(hip, knee, 0.19, 0.14, skin, 0.14);
-        s.capsule(knee, ankle, 0.14, 0.10, skin, 0.11);
-        add_shoe(s, v(x + side * 0.44, 0.0, 0.05),
-                 mat(0.85, 0.12, 0.30, 0.5), mat(0.95, 0.75, 0.25, 0.45));
+        add_leg(s, v(x + side * 0.28, 0.98, z),
+                v(x + side * 0.46, 0.60, z + 0.08),
+                v(x + side * 0.52, 0.32, z + 0.02),
+                skin, mat(0.90, 0.14, 0.34, 0.46),
+                mat(0.98, 0.78, 0.28, 0.45), side * 0.34);
     }
-    add_face(s, origin + v(0.0, 0.30, 0.18), 1.0, v(0.35, 0.12, 0.20), 0.8);
+    add_face(s, origin + v(0.0, 0.30, 0.20), 1.08, v(0.40, 0.14, 0.22), 0.55, skin);
 }
 
-impl SdfScene {
-    fn torus_collar(&mut self, x: f32, y: f32) {
-        self.add(SdfShape::Torus {
-            center: v(x, y, -0.05), major: 0.42, minor: 0.09,
-            rotation: Quat::from_euler(std::f32::consts::FRAC_PI_2 - 0.35, 0.0, 0.0),
-        }, mat(0.62, 0.07, 0.25, 0.6), 0.05);
+pub fn banana_hero(s: &mut SdfScene, x: f32, z: f32) {
+    let peel = SdfMaterial::fruit(v(1.0, 0.80, 0.18),
+                                  SdfPattern::BananaRidges, v(x, 1.85, z));
+    let skin = skin_mat(1.0, 0.82, 0.26);
+    // Thick curved banana body along an arc.
+    for i in 0..8 {
+        let t = i as f32 / 7.0;
+        let y = 1.02 + t * 1.72;
+        let bend = (t - 0.38) * (t - 0.38) * 0.62 - 0.06;
+        let r = 0.52 - (t - 0.45).abs() * 0.26;
+        s.ellipsoid(v(x + bend, y, z), v(r, 0.38, r * 0.92), peel, 0.22);
     }
-}
-
-pub fn banana_hero(s: &mut SdfScene, x: f32) {
-    // Curved banana body: masses along an arc, smooth-unioned.
-    let peel = SdfMaterial::fruit(v(0.98, 0.78, 0.16),
-                                  SdfPattern::BananaRidges, v(x, 1.7, 0.0));
-    let skin = SdfMaterial { subsurface: 0.45, ..mat(0.98, 0.80, 0.22, 0.42) };
-    for i in 0..7 {
-        let t = i as f32 / 6.0;
-        let y = 0.95 + t * 1.55;
-        let bend = (t - 0.35) * (t - 0.35) * 0.55 - 0.05;
-        let r = 0.40 - (t - 0.45).abs() * 0.22;
-        s.ellipsoid(v(x + bend, y, 0.0), v(r, 0.34, r * 0.92), peel, 0.20);
-    }
-    s.capsule(v(x + 0.20, 2.52, 0.0), v(x + 0.30, 2.78, -0.03),
-              0.07, 0.05, mat(0.45, 0.32, 0.14, 0.75), 0.05); // stem
-    // Ninja gi: wrap panels + belt + knot tails.
-    let gi = mat(0.16, 0.20, 0.46, 0.68);
-    s.rounded_box(v(x - 0.28, 1.38, 0.24), v(0.19, 0.38, 0.10), 0.09,
-                  Quat::from_euler(0.0, 0.0, 0.42), gi, 0.06);
-    s.rounded_box(v(x + 0.30, 1.38, 0.26), v(0.19, 0.38, 0.10), 0.09,
-                  Quat::from_euler(0.0, 0.0, -0.42), gi, 0.06);
+    s.capsule(v(x + 0.24, 2.78, z), v(x + 0.36, 3.04, z - 0.03),
+              0.08, 0.055, mat(0.48, 0.34, 0.15, 0.75), 0.05);
+    // Ninja gi wrap + belt.
+    let gi = mat(0.15, 0.20, 0.50, 0.64);
+    s.rounded_box(v(x - 0.30, 1.42, z + 0.28), v(0.09, 0.28, 0.05), 0.06,
+                  Quat::from_euler(0.0, 0.0, 0.55), gi, 0.06);
+    s.rounded_box(v(x + 0.32, 1.42, z + 0.30), v(0.09, 0.28, 0.05), 0.06,
+                  Quat::from_euler(0.0, 0.0, -0.55), gi, 0.06);
     s.add(SdfShape::Torus {
-        center: v(x, 1.04, 0.0), major: 0.37, minor: 0.085,
+        center: v(x, 1.10, z), major: 0.41, minor: 0.085,
         rotation: Quat::from_euler(std::f32::consts::FRAC_PI_2, 0.0, 0.0),
-    }, mat(0.80, 0.12, 0.14, 0.6), 0.03); // belt
-    s.capsule(v(x + 0.30, 0.98, 0.36), v(x + 0.48, 0.62, 0.30),
-              0.06, 0.045, mat(0.80, 0.12, 0.14, 0.6), 0.03);
-    // Headband + flying tails.
-    let band = mat(0.82, 0.10, 0.16, 0.6);
+    }, mat(0.86, 0.12, 0.15, 0.58), 0.03);
+    s.capsule(v(x + 0.36, 1.04, z + 0.42), v(x + 0.56, 0.64, z + 0.34),
+              0.07, 0.052, mat(0.86, 0.12, 0.15, 0.58), 0.03);
+    // Headband + flying tails + steel plate.
+    let band = mat(0.88, 0.10, 0.17, 0.58);
     s.add(SdfShape::Torus {
-        center: v(x + 0.13, 2.34, 0.02), major: 0.34, minor: 0.075,
+        center: v(x + 0.16, 2.58, z + 0.02), major: 0.40, minor: 0.09,
         rotation: Quat::from_euler(std::f32::consts::FRAC_PI_2 - 0.22, 0.0, 0.18),
     }, band, 0.03);
-    s.capsule(v(x - 0.18, 2.36, -0.18), v(x - 0.72, 2.18, -0.34),
-              0.055, 0.04, band, 0.03);
-    s.capsule(v(x - 0.16, 2.28, -0.20), v(x - 0.66, 1.96, -0.36),
-              0.05, 0.035, band, 0.03);
-    s.sphere(v(x + 0.13, 2.36, 0.40), 0.065,
-             SdfMaterial::metal(v(0.85, 0.87, 0.90), 0.22), 0.01); // plate
-    for side in [-1.0f32, 1.0] {
-        let shoulder = v(x + side * 0.42, 1.86, 0.05);
-        if side < 0.0 {
-            // Open palm forward (ninja strike pose).
-            let elbow = v(x - 0.78, 1.70, 0.22);
-            let wrist = v(x - 0.92, 1.86, 0.55);
-            s.ellipsoid(shoulder, v(0.20, 0.22, 0.20), skin, 0.15);
-            s.capsule(shoulder, elbow, 0.155, 0.125, skin, 0.12);
-            s.capsule(elbow, wrist, 0.135, 0.105, skin, 0.11);
-            s.ellipsoid(wrist + v(0.0, 0.05, 0.10), v(0.15, 0.17, 0.07), skin, 0.05);
-            for i in 0..4 {
-                let fx = -0.09 + i as f32 * 0.06;
-                s.capsule(wrist + v(fx, 0.16, 0.14), wrist + v(fx * 1.25, 0.34, 0.16),
-                          0.030, 0.026, skin, 0.02);
-            }
-            s.capsule(wrist + v(0.14, 0.02, 0.12), wrist + v(0.26, 0.12, 0.14),
-                      0.034, 0.03, skin, 0.02);
-        } else {
-            // Chambered fist at hip.
-            let elbow = v(x + 0.80, 1.52, 0.10);
-            let wrist = v(x + 0.52, 1.18, 0.34);
-            s.ellipsoid(shoulder, v(0.20, 0.22, 0.20), skin, 0.15);
-            s.capsule(shoulder, elbow, 0.155, 0.125, skin, 0.12);
-            s.capsule(elbow, wrist, 0.14, 0.11, skin, 0.11);
-            add_fist(s, wrist, skin, None);
-        }
-        // Wide-stance gi pants legs.
-        let hip = v(x + side * 0.22, 0.92, 0.0);
-        let knee = v(x + side * 0.52, 0.55, 0.10);
-        let ankle = v(x + side * 0.62, 0.24, 0.02);
-        s.capsule(hip, knee, 0.21, 0.17, gi, 0.13);
-        s.capsule(knee, ankle, 0.17, 0.12, gi, 0.11);
-        add_shoe(s, v(x + side * 0.62, 0.0, 0.05),
-                 mat(0.12, 0.14, 0.32, 0.55), mat(0.82, 0.12, 0.16, 0.5));
+    s.capsule(v(x - 0.20, 2.60, z - 0.20), v(x - 0.84, 2.40, z - 0.38),
+              0.065, 0.045, band, 0.03);
+    s.capsule(v(x - 0.18, 2.50, z - 0.22), v(x - 0.76, 2.14, z - 0.40),
+              0.058, 0.04, band, 0.03);
+    s.sphere(v(x + 0.16, 2.60, z + 0.46), 0.075,
+             SdfMaterial::metal(v(0.88, 0.90, 0.93), 0.20), 0.01);
+    // Open palm strike (left), chambered fist (right).
+    let shoulder = v(x - 0.50, 2.02, z + 0.06);
+    let elbow = v(x - 0.90, 1.86, z + 0.28);
+    let wrist = v(x - 1.02, 2.04, z + 0.62);
+    s.ellipsoid(shoulder, v(0.26, 0.28, 0.26), skin, 0.16);
+    s.capsule(shoulder, elbow, 0.20, 0.16, skin, 0.13);
+    s.capsule(elbow, wrist, 0.17, 0.135, skin, 0.12);
+    s.ellipsoid(wrist + v(0.0, 0.06, 0.12), v(0.18, 0.20, 0.08), skin, 0.05);
+    for i in 0..4 {
+        let fx = -0.11 + i as f32 * 0.073;
+        s.capsule(wrist + v(fx, 0.19, 0.16), wrist + v(fx * 1.3, 0.42, 0.18),
+                  0.036, 0.031, skin, 0.02);
     }
-    add_face(s, v(x + 0.10, 2.02, 0.08), 0.92, v(0.25, 0.14, 0.06), 0.2);
+    s.capsule(wrist + v(0.17, 0.02, 0.14), wrist + v(0.31, 0.15, 0.16),
+              0.04, 0.035, skin, 0.02);
+    add_arm(s, v(x + 0.50, 2.02, z + 0.06), v(x + 0.92, 1.66, z + 0.14),
+            v(x + 0.62, 1.26, z + 0.42), skin, None, skin, 0.02);
+    for side in [-1.0f32, 1.0] {
+        add_leg(s, v(x + side * 0.26, 0.98, z),
+                v(x + side * 0.58, 0.62, z + 0.10),
+                v(x + side * 0.68, 0.32, z + 0.02),
+                gi, mat(0.12, 0.15, 0.38, 0.52),
+                mat(0.88, 0.12, 0.17, 0.5), side * 0.42);
+    }
+    add_face(s, v(x + 0.12, 2.16, z + 0.10), 1.02, v(0.30, 0.16, 0.06), 0.75, skin);
 }
 
-pub fn grapes_hero(s: &mut SdfScene, x: f32) {
-    let origin = v(x, 1.78, 0.0);
-    let tones = [v(0.42, 0.16, 0.72), v(0.50, 0.22, 0.80),
-                 v(0.36, 0.12, 0.62), v(0.56, 0.28, 0.86)];
-    // Cluster: layered spheres, varied tone/size, smooth-unioned
-    // into one bunch with a tapered bottom.
+pub fn grapes_hero(s: &mut SdfScene, x: f32, z: f32) {
+    let origin = v(x, 1.98, z);
+    let tones = [v(0.46, 0.18, 0.78), v(0.54, 0.24, 0.86),
+                 v(0.40, 0.14, 0.68), v(0.60, 0.30, 0.90)];
     let rows: [(f32, i32, f32); 5] = [
-        (0.52, 3, 0.30), (0.22, 4, 0.34), (-0.10, 4, 0.35),
-        (-0.42, 3, 0.32), (-0.72, 2, 0.28),
+        (0.58, 3, 0.36), (0.24, 4, 0.41), (-0.12, 4, 0.42),
+        (-0.48, 3, 0.38), (-0.80, 2, 0.33),
     ];
     let mut n = 0usize;
     for (ry, count, r) in rows {
         for i in 0..count {
             let t = if count > 1 { i as f32 / (count - 1) as f32 } else { 0.5 };
-            let gx = (t - 0.5) * (count as f32 - 1.0) * 0.42;
-            let gz = ((n * 37) % 5) as f32 * 0.07 - 0.14;
-            let tone = tones[n % tones.len()];
-            let m = SdfMaterial::fruit(tone, SdfPattern::GrapeBloom, origin);
-            s.sphere(origin + v(gx, ry, gz), r * (0.92 + (n % 3) as f32 * 0.06),
-                     m, 0.14);
+            let gx = (t - 0.5) * (count as f32 - 1.0) * 0.50;
+            let gz = ((n * 37) % 5) as f32 * 0.08 - 0.16;
+            let m = SdfMaterial::fruit(tones[n % 4], SdfPattern::GrapeBloom, origin);
+            s.sphere(origin + v(gx, ry, gz), r * (0.94 + (n % 3) as f32 * 0.05),
+                     m, 0.13);
             n += 1;
         }
-        // Back layer for volume.
-        s.sphere(origin + v(0.0, ry - 0.05, -0.34), r * 0.95,
+        s.sphere(origin + v(0.0, ry - 0.06, -0.40), r * 0.98,
                  SdfMaterial::fruit(tones[n % 4], SdfPattern::GrapeBloom, origin),
-                 0.14);
+                 0.13);
         n += 1;
     }
-    let skin = SdfMaterial { subsurface: 0.5, ..mat(0.48, 0.22, 0.78, 0.42) };
-    // Leaf + curly stem.
-    let leaf = SdfMaterial { subsurface: 0.6, ..mat(0.20, 0.64, 0.24, 0.5) };
-    s.ellipsoid(origin + v(0.34, 0.88, 0.0), v(0.34, 0.08, 0.20), leaf, 0.06);
-    s.ellipsoid(origin + v(-0.28, 0.84, -0.06), v(0.26, 0.07, 0.16), leaf, 0.06);
-    let mut prev = origin + v(0.0, 0.82, 0.0);
+    let skin = skin_mat(0.52, 0.24, 0.82);
+    let leaf = skin_mat(0.22, 0.68, 0.26);
+    s.ellipsoid(origin + v(0.40, 0.98, 0.0), v(0.40, 0.09, 0.24), leaf, 0.06);
+    s.ellipsoid(origin + v(-0.33, 0.94, -0.06), v(0.31, 0.08, 0.19), leaf, 0.06);
+    let mut prev = origin + v(0.0, 0.92, 0.0);
     for i in 1..=6 {
         let t = i as f32 / 6.0;
-        let p = origin + v((t * 4.2).sin() * 0.16, 0.82 + t * 0.42,
-                           (t * 4.2).cos() * 0.08);
-        s.capsule(prev, p, 0.045, 0.034, mat(0.35, 0.42, 0.16, 0.7), 0.04);
+        let p = origin + v((t * 4.2).sin() * 0.18, 0.92 + t * 0.46,
+                           (t * 4.2).cos() * 0.09);
+        s.capsule(prev, p, 0.052, 0.04, mat(0.38, 0.45, 0.17, 0.7), 0.04);
         prev = p;
     }
-    // Sunglasses: chunky frames, glossy lenses, shine streaks.
-    let frame = mat(0.06, 0.06, 0.09, 0.35);
-    let lens = SdfMaterial::metal(v(0.22, 0.34, 0.62), 0.10);
+    // Chunky sunglasses with glossy reflective lenses.
+    let frame = mat(0.05, 0.05, 0.08, 0.32);
+    let lens = SdfMaterial::metal(v(0.20, 0.36, 0.72), 0.08);
     for side in [-1.0f32, 1.0] {
-        let c = origin + v(side * 0.29, 0.32, 0.54);
-        s.rounded_box(c, v(0.215, 0.145, 0.05), 0.045, Quat::IDENTITY, frame, 0.015);
-        s.rounded_box(c + v(0.0, 0.0, 0.04), v(0.18, 0.11, 0.028), 0.035,
+        let c = origin + v(side * 0.34, 0.36, 0.62);
+        s.rounded_box(c, v(0.26, 0.175, 0.06), 0.055, Quat::IDENTITY, frame, 0.015);
+        s.rounded_box(c + v(0.0, 0.0, 0.045), v(0.22, 0.135, 0.034), 0.045,
                       Quat::IDENTITY, lens, 0.01);
-        s.capsule(c + v(-0.12, 0.08, 0.085), c + v(0.02, -0.06, 0.085),
-                  0.022, 0.022,
-                  SdfMaterial::emissive(v(0.9, 0.95, 1.0), v(0.7, 0.8, 0.9)), 0.0);
-        s.capsule(c + v(side * 0.24, 0.08, -0.02),
-                  origin + v(side * 0.72, 0.42, -0.30),
-                  0.035, 0.03, frame, 0.01); // temple arm
+        s.capsule(c + v(-0.15, 0.10, 0.10), c + v(0.03, -0.08, 0.10),
+                  0.026, 0.026,
+                  SdfMaterial::emissive(v(0.92, 0.96, 1.0), v(0.9, 1.0, 1.1)), 0.0);
+        s.capsule(c + v(side * 0.29, 0.10, -0.02),
+                  origin + v(side * 0.84, 0.48, -0.34),
+                  0.04, 0.035, frame, 0.01);
     }
-    s.rounded_box(origin + v(0.0, 0.40, 0.55), v(0.10, 0.035, 0.04), 0.03,
-                  Quat::IDENTITY, frame, 0.01); // bridge
-    // Smile under the glasses (mouth only; eyes hidden by design).
-    let mouth = origin + v(0.0, -0.28, 0.50);
-    s.ellipsoid(mouth, v(0.20, 0.11, 0.08), mat(0.18, 0.04, 0.10, 0.6), 0.01);
-    s.rounded_box(mouth + v(0.0, 0.06, 0.05), v(0.15, 0.04, 0.03), 0.02,
-                  Quat::IDENTITY, mat(0.98, 0.97, 0.94, 0.25), 0.005);
-    s.ellipsoid(mouth + v(0.0, -0.06, 0.045), v(0.11, 0.045, 0.04),
-                SdfMaterial { subsurface: 0.7, ..mat(0.85, 0.30, 0.45, 0.45) }, 0.01);
+    s.rounded_box(origin + v(0.0, 0.46, 0.63), v(0.12, 0.04, 0.045), 0.035,
+                  Quat::IDENTITY, frame, 0.01);
+    // Big grin under the glasses: carved cavity + teeth + tongue.
+    let mouth = origin + v(0.0, -0.34, 0.56);
+    s.subtract(SdfShape::Ellipsoid { center: mouth, radii: v(0.28, 0.20, 0.17) });
+    s.ellipsoid(mouth + v(0.0, 0.0, -0.11), v(0.26, 0.18, 0.09),
+                mat(0.22, 0.04, 0.14, 0.55), 0.006);
+    s.rounded_box(mouth + v(0.0, 0.15, -0.03), v(0.14, 0.018, 0.02), 0.025,
+                  Quat::IDENTITY, mat(0.99, 0.98, 0.95, 0.22), 0.004);
+    s.ellipsoid(mouth + v(0.0, -0.105, 0.025), v(0.16, 0.075, 0.06),
+                SdfMaterial { subsurface: 0.75, ..mat(0.92, 0.34, 0.52, 0.38) }, 0.008);
     for side in [-1.0f32, 1.0] {
-        let shoulder = v(x + side * 0.68, 1.80, 0.05);
-        let elbow = v(x + side * 1.0, 1.52, 0.16);
-        let wrist = v(x + side * 0.92, 1.92, 0.36);
-        s.ellipsoid(shoulder, v(0.21, 0.23, 0.21), skin, 0.16);
-        s.capsule(shoulder, elbow, 0.16, 0.13, skin, 0.13);
-        s.capsule(elbow, wrist, 0.14, 0.11, skin, 0.11);
-        // Thumbs-up fist.
-        s.ellipsoid(wrist, v(0.155, 0.145, 0.155), skin, 0.06);
+        // Double thumbs-up, thick arms.
+        let shoulder = v(x + side * 0.78, 1.98, z + 0.06);
+        let elbow = v(x + side * 1.14, 1.66, z + 0.20);
+        let wrist = v(x + side * 1.04, 2.08, z + 0.42);
+        s.ellipsoid(shoulder, v(0.27, 0.29, 0.27), skin, 0.17);
+        s.capsule(shoulder, elbow, 0.21, 0.165, skin, 0.14);
+        s.capsule(elbow, wrist, 0.18, 0.14, skin, 0.12);
+        s.ellipsoid(elbow.lerp(wrist, 0.4), v(0.19, 0.22, 0.19), skin, 0.14);
+        s.ellipsoid(wrist, v(0.19, 0.18, 0.19), skin, 0.06);
         for i in 0..4 {
-            let fx = -0.10 + i as f32 * 0.067;
-            s.capsule(wrist + v(fx, 0.09, 0.10), wrist + v(fx, -0.03, 0.15),
-                      0.036, 0.033, skin, 0.025);
+            let fx = -0.12 + i as f32 * 0.08;
+            s.capsule(wrist + v(fx, 0.11, 0.12), wrist + v(fx, -0.04, 0.18),
+                      0.044, 0.04, skin, 0.028);
         }
-        s.capsule(wrist + v(-side * 0.13, 0.02, 0.10),
-                  wrist + v(-side * 0.16, 0.30, 0.13),
-                  0.045, 0.04, skin, 0.03); // thumb up
-        let hip = v(x + side * 0.26, 0.88, 0.0);
-        let knee = v(x + side * 0.42, 0.52, 0.07);
-        let ankle = v(x + side * 0.48, 0.24, 0.02);
-        s.capsule(hip, knee, 0.20, 0.15, skin, 0.14);
-        s.capsule(knee, ankle, 0.15, 0.11, skin, 0.12);
-        add_shoe(s, v(x + side * 0.48, 0.0, 0.05),
-                 mat(0.45, 0.18, 0.75, 0.5), mat(0.95, 0.80, 0.25, 0.45));
+        s.capsule(wrist + v(-side * 0.15, 0.02, 0.12),
+                  wrist + v(-side * 0.19, 0.38, 0.16),
+                  0.055, 0.048, skin, 0.03);   // thumb up
+        add_leg(s, v(x + side * 0.30, 1.00, z),
+                v(x + side * 0.50, 0.62, z + 0.08),
+                v(x + side * 0.56, 0.32, z + 0.02),
+                skin, mat(0.50, 0.20, 0.80, 0.46),
+                mat(0.98, 0.82, 0.28, 0.45), side * 0.36);
     }
 }
 
-/// Studio set + all four heroes: the SDF/PBR benchmark scene.
-pub fn fruit_heroes_sdf_scene() -> SdfScene {
-    let mut s = SdfScene::new();
-    // Reflective studio floor + backdrop wall (pattern-shaded).
-    let mut floor = mat(0.30, 0.28, 0.40, 0.32);
-    floor.metallic = 0.05;
+fn studio_set(s: &mut SdfScene, floor_albedo: Vec3, wall_albedo: Vec3) {
+    let mut floor = mat(floor_albedo.x, floor_albedo.y, floor_albedo.z, 0.24);
+    floor.metallic = 0.08;
     floor.pattern = SdfPattern::StudioFloor;
     s.add(SdfShape::Plane { normal: Vec3::Y, offset: 0.0 }, floor, 0.0);
-    let mut wall = mat(0.44, 0.40, 0.64, 0.85);
+    let mut wall = mat(wall_albedo.x, wall_albedo.y, wall_albedo.z, 0.85);
     wall.pattern = SdfPattern::StudioWall;
-    s.add(SdfShape::Plane { normal: v(0.0, 0.0, 1.0), offset: -2.6 }, wall, 0.0);
-    watermelon_hero(&mut s, -3.45);
-    strawberry_hero(&mut s, -1.15);
-    banana_hero(&mut s, 1.15);
-    grapes_hero(&mut s, 3.45);
+    s.add(SdfShape::Plane { normal: v(0.0, 0.0, 1.0), offset: -2.7 }, wall, 0.0);
+}
+
+/// Studio set + all four heroes, staggered in depth like a team
+/// poster so bodies overlap and fill the frame.
+pub fn fruit_heroes_sdf_scene() -> SdfScene {
+    let mut s = SdfScene::new();
+    studio_set(&mut s, v(0.10, 0.34, 0.38), v(0.12, 0.52, 0.58));
+    watermelon_hero(&mut s, -3.30, 0.18);
+    strawberry_hero(&mut s, -1.10, -0.14);
+    banana_hero(&mut s, 1.10, 0.14);
+    grapes_hero(&mut s, 3.30, -0.10);
     s
 }
+
+/// Solo watermelon poster scene on a saturated green cyclorama,
+/// framed like Sai's reference (hero fills ~85% of frame height).
+pub fn watermelon_solo_sdf_scene() -> SdfScene {
+    let mut s = SdfScene::new();
+    studio_set(&mut s, v(0.20, 0.60, 0.18), v(0.24, 0.74, 0.20));
+    watermelon_hero(&mut s, 0.0, 0.0);
+    s
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -742,14 +773,26 @@ mod tests {
         assert!(scene.primitives.len() > 220,
                 "primitives {}", scene.primitives.len());
         // Hero centres are inside the field; empty space is outside.
-        for x in [-3.45, -1.15, 1.15, 3.45] {
+        for x in [-3.30, -1.10, 1.10, 3.30] {
             assert!(scene.distance(v(x, 1.7, 0.0)) < 0.0, "hero at {x} hollow");
         }
         assert!(scene.distance(v(0.0, 3.4, 0.0)) > 0.2);
         // Normals point outward on the watermelon belly.
-        let p = v(-3.45, 1.72, 0.55);
+        let p = v(-3.30, 1.94, 0.86);
         let n = scene.normal(p);
         assert!(n.z > 0.7 && n.length() > 0.99, "normal {n:?}");
+    }
+
+    #[test]
+    fn solo_scene_and_carved_mouth() {
+        let scene = watermelon_solo_sdf_scene();
+        scene.validate().unwrap();
+        assert!(scene.distance(v(0.0, 1.94, 0.0)) < 0.0, "body hollow");
+        // Mouth cavity is carved air in front of the back wall,
+        // not a painted-on dark blob.
+        assert!(scene.distance(v(0.0, 1.72, 0.72)) > 0.0, "mouth not carved");
+        // Eye white sits proud of the rind.
+        assert!(scene.distance(v(0.32, 2.43, 0.62)) < 0.05);
     }
 
     #[test]
