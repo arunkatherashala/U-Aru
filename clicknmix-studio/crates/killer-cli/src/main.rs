@@ -492,6 +492,165 @@ fn cinematic_motion(out_dir: &str) -> ExitCode {
     if report.passed() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
+/// K Studios roadmap milestone 1 — watermelon benchmark acceptance:
+/// editable mesh, anatomy, procedural rind shader, independent face
+/// controls, studio lighting/contact shadows, raise-arms/punch/jump
+/// animation, same character/materials across all frames.
+/// Renders a 12-frame sequence + report; exit code = gate result.
+fn watermelon_benchmark(out_dir: &str) -> ExitCode {
+    use killer_core::facial::FacialController;
+    use killer_core::math::Vec3;
+    use killer_core::scene::PATTERN_MELON_STRIPES;
+    let script = PathBuf::from("examples/fruit_heroes.killer");
+    let source = std::fs::read_to_string(&script).unwrap_or_default();
+    let base = script.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let plan = match run_killer_script_in(&source, &base) {
+        Ok(p) => p,
+        Err(e) => { eprintln!("Watermelon benchmark: {e}"); return ExitCode::FAILURE; }
+    };
+    let hero = "WatermelonFighter";
+    let _ = std::fs::create_dir_all(out_dir);
+
+    // --- Acceptance checks on the authored character ---
+    let mut scene0 = plan.build_scene_on("green");
+    scene0.root.children.retain(|n| n.name == hero || n.name == "StudioFloor");
+    let node = match scene0.root.find(hero) {
+        Some(n) => n.clone(),
+        None => { eprintln!("{hero} not found"); return ExitCode::FAILURE; }
+    };
+    fn count(node: &killer_core::scene::Node, nodes: &mut usize, meshes: &mut usize) {
+        *nodes += 1;
+        if node.mesh.is_some() { *meshes += 1; }
+        for c in &node.children { count(c, nodes, meshes); }
+    }
+    let (mut nodes_n, mut meshes_n) = (0usize, 0usize);
+    count(&node, &mut nodes_n, &mut meshes_n);
+    let report = killer_core::validate_scene(&node);
+    // Editable mesh: scale a named part, geometry counts unchanged.
+    let mut edited = node.clone();
+    let before = edited.find("Body").map(|n| n.transform.scale);
+    if let Some(b) = edited.find_mut("Body") {
+        b.transform.scale = Vec3::new(b.transform.scale.x * 1.05,
+            b.transform.scale.y * 1.05, b.transform.scale.z * 1.05);
+    }
+    let edit_ok = before.is_some()
+        && edited.find("Body").map(|n| n.transform.scale) != before
+        && killer_core::validate_scene(&edited).faces == report.faces;
+    // Anatomy: defined arms/chest/legs/fists present as named parts.
+    let anatomy = ["LeftDeltoid","LeftBicep","LeftTricep","LeftForearm",
+        "RightDeltoid","RightBicep","RightTricep","RightForearm",
+        "LeftThigh","LeftCalf","RightThigh","RightCalf",
+        "LeftFist","RightFist","LeftFinger0","LeftThumb",
+        "RightFinger3","RightThumb","Belt","LeftShoe","RightShoe"];
+    let anatomy_ok = anatomy.iter().all(|p| node.find(p).is_some());
+    // Procedural rind shader on body + thighs.
+    let rind_ok = ["Body","LeftThigh","RightThigh"].iter().all(|p|
+        node.find(p).and_then(|n| n.material.as_ref())
+            .map(|m| m.pattern == PATTERN_MELON_STRIPES && m.detail > 0.5)
+            .unwrap_or(false));
+    // Face controls: independent eye/mouth parts + controller moves them.
+    let rest = capture_rest(&node);
+    let mut face_node = node.clone();
+    let mut fc = FacialController::default();
+    let _ = fc.set("smile", 0.8); let _ = fc.set("jaw_open", 0.6);
+    let _ = fc.set("brow_angry", 0.7); fc.set_gaze(0.6, 0.3);
+    fc.apply(&mut face_node, &rest);
+    let moved = |name: &str| {
+        let a = node.find(name).map(|n| n.transform.position);
+        let b = face_node.find(name).map(|n| n.transform.position);
+        a.is_some() && a != b
+    };
+    let face_ok = ["LeftEye","RightEye","LeftIris","RightIris","Mouth",
+        "Teeth","Tongue","LeftBrow","RightBrow"].iter()
+        .all(|p| node.find(p).is_some())
+        && moved("LeftIris") && moved("Mouth") && moved("LeftBrow");
+    let clips_ok = ["idle","raise_arms","punch","jump"].iter()
+        .all(|c| plan.clip_for(hero, c).is_some());
+
+    // --- 12-frame animation sequence, fixed studio setup ---
+    let seq: [(&str, &str, (f32, f32)); 4] = [
+        ("idle", "happy", (0.0, 0.0)),
+        ("raise_arms", "determined", (0.0, 0.4)),
+        ("punch", "angry", (0.5, 0.0)),
+        ("jump", "surprised", (0.0, 0.5)),
+    ];
+    let (w, h) = (540u32, 675u32);
+    let mut rows = String::new();
+    let mut consistent = true;
+    let mut frame_idx = 0usize;
+    for (clip_name, expr, gaze) in seq {
+        let clip = plan.clip_for(hero, clip_name).unwrap();
+        for f in 0..3 {
+            let t = clip.duration * [0.15, 0.55, 0.9][f];
+            let mut scene = plan.build_scene_on("green");
+            scene.profile = killer_core::QualityProfile::Cinematic;
+            scene.gi_strength = 0.85; scene.contact_shadow = 0.85;
+            scene.volumetric_density = 0.10;
+            scene.root.children.retain(|n| n.name == hero || n.name == "StudioFloor");
+            if let Some(n) = scene.root.find_mut(hero) {
+                n.transform.position = Vec3::new(0.0, 0.0, 0.0);
+                n.transform.scale = Vec3::new(1.06, 1.06, 1.06);
+                clip.apply(n, &rest, t);
+                let mut fc = FacialController::default();
+                let _ = fc.set_expression(expr);
+                fc.set_gaze(gaze.0, gaze.1);
+                fc.apply(n, &rest);
+            }
+            // Consistency: same node/mesh/face counts every frame.
+            let (mut nn, mut mm) = (0usize, 0usize);
+            if let Some(n) = scene.root.find(hero) { count(n, &mut nn, &mut mm); }
+            let faces = scene.root.find(hero)
+                .map(|n| killer_core::validate_scene(n).faces).unwrap_or(0);
+            if nn != nodes_n || mm != meshes_n || faces != report.faces {
+                consistent = false;
+            }
+            scene.camera.target = Vec3::new(0.0, 1.55, 0.0);
+            scene.camera.orbit(-0.06, 8.7, 0.20);
+            scene.camera.fov_degrees = 38.0;
+            let mut renderer = SoftwareRenderer::with_quality(2);
+            let frame = renderer.render(&scene, w, h);
+            let path = format!("{out_dir}/frame_{frame_idx:02}_{clip_name}.png");
+            if frame.write_png(Path::new(&path)).is_err() {
+                eprintln!("Cannot write {path}"); return ExitCode::FAILURE;
+            }
+            let m = killer_render::frame_metrics(&frame);
+            rows.push_str(&format!("| {frame_idx} | {clip_name} | {t:.2} | {expr} | {:.3} | {:.2}% |\n",
+                m.mean_luma, m.clipped_white_pct));
+            println!("Render: {path} luma={:.3} clip={:.2}%", m.mean_luma, m.clipped_white_pct);
+            frame_idx += 1;
+        }
+    }
+    let gate = edit_ok && anatomy_ok && rind_ok && face_ok && clips_ok
+        && consistent && report.degenerate_faces == 0 && report.uv_errors == 0;
+    let md = format!(
+        "# K Studios Milestone 1 — Watermelon Benchmark\n\n\
+         | Test | Acceptance | Result |\n|---|---|---|\n\
+         | Geometry | complete editable character mesh | {} nodes, {} meshes, {} faces, degenerate {}, UV errors {}; edit {} |\n\
+         | Anatomy | defined arms, chest, legs | {} |\n\
+         | Materials | procedural watermelon shader | {} (melon_rind pattern on body+thighs) |\n\
+         | Face | independent eye/mouth controls | {} (gaze/smile/jaw/brow move parts) |\n\
+         | Lighting | professional studio + contact shadows | green cyclorama, CINEMATIC profile, contact_shadow 0.85, GI 0.85 |\n\
+         | Animation | raise arms, punch, jump | clips present: {} |\n\
+         | Consistency | same character across frames | {} (node/mesh/face counts identical in 12 frames) |\n\n\
+         | Frame | Clip | t | Expression | Luma | Clip |\n|---|---|---|---|---|---|\n{rows}\n\
+         **Gate: {}**\n\n\
+         Honest limits: procedural sphere-mass anatomy (not sculpted \
+         muscle mesh), CPU renderer (no GPU in this VM), facial control \
+         is part-transform blendshape approximation, contact shadow is \
+         renderer approximation. Stylized prototype, not Pixar quality yet.\n",
+        nodes_n, meshes_n, report.faces, report.degenerate_faces,
+        report.uv_errors, if edit_ok { "PASS" } else { "FAIL" },
+        if anatomy_ok { "PASS" } else { "FAIL" },
+        if rind_ok { "PASS" } else { "FAIL" },
+        if face_ok { "PASS" } else { "FAIL" },
+        if clips_ok { "PASS" } else { "FAIL" },
+        if consistent { "PASS" } else { "FAIL" },
+        if gate { "PASS" } else { "FAIL" });
+    let _ = std::fs::write(format!("{out_dir}/watermelon_benchmark_report.md"), &md);
+    println!("{md}");
+    if gate { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut script_path = PathBuf::from("examples/watermelon_hero.killer");
@@ -519,6 +678,11 @@ fn main() -> ExitCode {
                 let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))
                     .cloned().unwrap_or_else(|| "output/vq39_motion".into());
                 return vq39_motion(&dir);
+            }
+            "--watermelon-benchmark" => {
+                let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))
+                    .cloned().unwrap_or_else(|| "output/watermelon_benchmark".into());
+                return watermelon_benchmark(&dir);
             }
             "--cinematic-motion" => {
                 let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))
