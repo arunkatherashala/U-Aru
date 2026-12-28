@@ -38,6 +38,7 @@ use killer_core::muscle::Muscle;
 use killer_core::vehicle::Vehicle;
 use killer_core::worldgen::{City, WorldStreamer};
 use killer_core::concept::{cad_snap, concept_variants, environment_concept, PaintCanvas};
+use killer_core::editor::Editor;
 use killer_core::capture::{ai_inbetween, beat_grid, deep_composite, foley_footstep,
     hdr_metadata, multicam_offset, pq_encode, production_schedule, proxy_size,
     solve_blendshapes, split_tiles, surround_gains, tracked_project, usd_export,
@@ -842,6 +843,7 @@ pub fn backdrop_scene(name: &str) -> Scene {
 
 struct PlanBuilder {
     plan: MoviePlan,
+    editor: Editor,
     lod: u32,
     camera_angle: f32,
     camera_radius: f32,
@@ -1971,6 +1973,30 @@ impl StudioApi for PlanBuilder {
                 self.plan.usd_export = Some(usd_export(&prims));
                 Ok(Value::Num(prims.len() as f64))
             }
+            ("studio", "editor") => {
+                // studio.editor("model.add name=Hero op=sphere ...")
+                // Editor UI command bus (panels/modeling/sculpting/
+                // fur/materials/viewport) driven from Killer; edited
+                // objects sync into the movie props for rendering.
+                let cmd = args.first()
+                    .ok_or_else(|| ScriptError("editor(command)".into()))?.as_str()?;
+                let summary = self.editor.execute(&cmd).map_err(ScriptError)?;
+                for obj in &self.editor.objects {
+                    match self.plan.props.iter_mut().find(|p| p.name == obj.node.name) {
+                        Some(existing) => *existing = obj.node.clone(),
+                        None => self.plan.props.push(obj.node.clone()),
+                    }
+                }
+                self.plan.viewport = Some(self.editor.viewport.camera);
+                let q = self.editor.quality_report();
+                self.plan.batch_results.push(("editor_faces".into(), q.faces as f64));
+                self.plan.batch_results.push(("editor_fur_strands".into(), q.fur_strands as f64));
+                self.plan.batch_results.push(("editor_painted_px".into(), q.painted_pixels as f64));
+                self.plan.batch_results.push(("editor_clean".into(),
+                    if q.clean() { 1.0 } else { 0.0 }));
+                let _ = summary;
+                Ok(Value::Num(q.faces as f64))
+            }
             (obj, "cape") if obj.starts_with("hero:") => Ok(Value::None),
             (obj, m) => Err(ScriptError(format!("unknown Studio call {obj}.{m}()"))),
         }
@@ -2123,7 +2149,7 @@ pub fn run_killer_script_in(source: &str, base_dir: &std::path::Path) -> Result<
     let program = parser.parse_program()?;
     let mut interp = Interpreter {
         vars: HashMap::new(),
-        api: PlanBuilder { plan: MoviePlan::default(), lod: 2, camera_angle: 0.0, camera_radius: 7.5, camera_target: (0.0, 1.6), background: "magic_forest".into() },
+        api: PlanBuilder { plan: MoviePlan::default(), editor: Editor::default(), lod: 2, camera_angle: 0.0, camera_radius: 7.5, camera_target: (0.0, 1.6), background: "magic_forest".into() },
         base_dir: base_dir.to_path_buf(),
     };
     interp.run(&program)?;
@@ -2479,6 +2505,29 @@ mod tests {
         ] {
             assert!(run_killer_script(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn editor_batch1_killer_native() {
+        // Partial->done batch 1: editor panels/commands from Killer.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let script = std::fs::read_to_string(
+            root.join("examples/k_studios_editor_batch1.killer")).unwrap();
+        let plan = run_killer_script_in(&script, &root.join("examples")).unwrap();
+        let scene = plan.build_scene();
+        for name in ["Crate", "MelonBall", "Fur_MelonBall"] {
+            assert!(scene.root.find(name).is_some(), "{name} in scene");
+        }
+        let get = |k: &str| plan.batch_results.iter().rev()
+            .find(|(n, _)| n == k).map(|(_, v)| *v).unwrap_or(0.0);
+        assert!(get("editor_faces") > 500.0, "faces {}", get("editor_faces"));
+        assert!(get("editor_fur_strands") >= 600.0);
+        assert!(get("editor_painted_px") > 1000.0);
+        assert_eq!(get("editor_clean"), 1.0, "quality gate clean");
+        assert!(plan.viewport.is_some(), "editor viewport synced");
+        assert!(run_killer_script(
+            "studio.editor(\"bogus.verb\")\nstudio.play(studio.watermelon_hero(), \"idle\", 1.0)")
+            .is_err());
     }
 
     #[test]

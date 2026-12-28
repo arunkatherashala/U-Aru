@@ -4,6 +4,7 @@
 //! Scripted from Sai's own language, Killer (see `studio-script`).
 
 pub mod ai_assist;
+pub mod editor;
 pub mod animation;
 pub mod camera;
 pub mod compositing;
@@ -93,3 +94,5 @@ pub use capture::{ai_inbetween, audio_declick, beat_grid, cleanup_track, deep_co
     split_tiles, surround_gains, tile_checksum, track_template, tracked_project,
     usd_export, usd_import, virtual_set_parallax, DeepSample, LedTile, MarkerTrack,
     ProdTask, RenderTile, RotoShape, UsdPrim};
+
+pub use editor::{hit_test, layout, panel_definitions, Control, ControlKind, Editor, EditorObject, Panel, PanelDef, QualityReport, Rect, Region};
