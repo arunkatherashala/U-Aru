@@ -119,6 +119,36 @@ fn draw_caption_bar(frame: &mut killer_render::Frame) {
     }
 }
 
+
+/// K Studios Benchmark 01 (Phase 2): build the fixed production
+/// scene through the editor command bus, render the Wide camera
+/// at 960x540, write output/benchmark01.png + report. Exit
+/// failure if the L2 gate does not pass.
+fn benchmark01() -> ExitCode {
+    let (scene, _ed, report) = match killer_core::build_benchmark01() {
+        Ok(v) => v,
+        Err(e) => { eprintln!("Benchmark01 failed: {e}"); return ExitCode::FAILURE; }
+    };
+    let (w, h) = (960usize, 540usize);
+    let mut renderer = SoftwareRenderer::with_quality(1);
+    renderer.composite.bloom = 0.55;
+    renderer.composite.glare = 0.35;
+    renderer.composite.saturation = 1.12;
+    let start = std::time::Instant::now();
+    let frame = renderer.render(&scene, w as u32, h as u32);
+    let render_ms = start.elapsed().as_secs_f32() * 1000.0;
+    let _ = std::fs::create_dir_all("output");
+    if let Err(e) = frame.write_png(Path::new("output/benchmark01.png")) {
+        eprintln!("Cannot write output/benchmark01.png: {e}");
+        return ExitCode::FAILURE;
+    }
+    let md = report.to_markdown(render_ms, w, h);
+    let _ = std::fs::write("output/benchmark01_report.md", &md);
+    println!("{md}");
+    println!("Render: output/benchmark01.png ({w}x{h}, {render_ms:.0} ms)");
+    if report.passed() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut script_path = PathBuf::from("examples/watermelon_hero.killer");
@@ -135,6 +165,7 @@ fn main() -> ExitCode {
             "--quality" => { i += 1; quality = args.get(i).and_then(|v| v.parse().ok()).unwrap_or(quality); }
             "--posters-only" => posters_only = true,
             "--benchmark" => return benchmark(),
+            "--benchmark01" => return benchmark01(),
             "--help" | "-h" => {
                 println!("ClickNMix Studio v0.1\nUsage: clicknmix-studio [script.killer] [--frames N] [--width W] [--height H]");
                 return ExitCode::SUCCESS;
@@ -474,7 +505,7 @@ fn benchmark() -> ExitCode {
     let report = validate_scene(&scene.root);
     let (w, h) = (540u32, 675u32);
     let start = std::time::Instant::now();
-    let frame = renderer.render(&scene, w, h);
+    let frame = renderer.render(&scene, w as u32, h as u32);
     let frame_ms = start.elapsed().as_secs_f64() * 1000.0;
     let stats = renderer.stats;
     let _ = frame.write_png(Path::new("output/grape2_benchmark_after.png"));

@@ -2,16 +2,16 @@
 
 Source: U-Aru kore-studio/docs/KORE_STUDIO_MASTER_SPEC.md (134 commits) + Luna studio missing-6 phase2 (81 tests, main pushed).
 Honest status: done = verified/spec done, partial = code undi kani UI/full quality ledu, missing = inka ledu. Missing anni partial ayyayi — ippudu partial ni done cheyyali (UI connect, GPU, quality).
-**Summary: ✅ done 28 · 🟡 partial 101 · ❌ missing 21 / 150** (150 plan: +30 core/production/rendering/AI/quality; Phase1 core foundation built, tests 152)
+**Summary: ✅ done 50 · 🟡 partial 79 · ❌ missing 21 / 150** (Phase2 editor connect + Benchmark01 gate PASS, tests 155; 22 partial L1→L2 done)
 Acceptance levels: L0 missing · L1 implemented (code+tests) · L2 integrated (UI/engine connected, render verified) · L3 production (perf+quality validated) · L4 verified (auto+visual tests, documented release). Partial = L1, editor-verified done = L2, spec-done = L1 honest ga.
 
 ## Story Development
-1. 🟡 **Scriptwriting** — partial (Luna production.rs screenplay parser: INT/EXT, dialogue, runtime estimate; editor UI pending) [L1]
+1. ✅ **Scriptwriting** — done (Phase2 editor connect: Story panel story.parse screenplay in Benchmark01 (2 scenes, dialogue counted)) [L2]
 2. 🟡 **Storyboards** — partial (in progress) [L1]
 3. ✅ **Shot lists** — done (spec: done) [L1]
-4. 🟡 **Animatics** — partial (Luna Animatic timing/panel_at/from_screenplay; panel art UI pending) [L1]
+4. ✅ **Animatics** — done (Phase2 editor connect: Story panel story.animatic 8.0s panels in Benchmark01) [L2]
 5. 🟡 **Previsualization** — partial (in progress) [L1]
-6. 🟡 **Continuity tracking** — partial (Luna ContinuityTracker unexplained-change flags; shot UI pending) [L1]
+6. ✅ **Continuity tracking** — done (Phase2 editor connect: Story panel story.continuity 2 shots, unexplained-change flags) [L2]
 
 ## Concept Art
 7. 🟡 **Digital painting** — partial (Luna concept.rs PaintCanvas soft brush/layers/coverage, studio.paint; brush UI pending) [L1]
@@ -19,14 +19,14 @@ Acceptance levels: L0 missing · L1 implemented (code+tests) · L2 integrated (U
 9. 🟡 **Character sheets** — partial (Luna character_sheet views/palette/height-heads; sheet render UI pending) [L1]
 10. 🟡 **Environment concept** — partial (Luna environment_concept matte layers; concept UI pending) [L1]
 11. 🟡 **Matte painting** — partial (Luna MattePainting parallax/sample layers, studio.matte; paint UI pending) [L1]
-12. 🟡 **Reference boards** — partial (Luna ReferenceBoard tags/by_tag; board UI pending) [L1]
+12. ✅ **Reference boards** — done (Phase2 editor connect: Story panel story.reference tagged board in Benchmark01) [L2]
 
 ## 3D Modeling
 13. ✅ **Polygon modeling** — done (editor Modeling panel+commands: add/extrude/mirror/array/subdivide, undo/redo, render verified editor_batch1.png) [L2]
-14. 🟡 **NURBS/curves** — partial (Luna curves.rs Bezier/Catmull-Rom/rational NURBS/arc-length/transport frames; curve editor UI pending) [L1]
-15. 🟡 **Subdivision surfaces** — partial (Luna subdivision code, UI pending) [L1]
+14. ✅ **NURBS/curves** — done (Phase2 editor connect: Character panel curve.add bezier tube render-verified Benchmark01 SolarArc) [L2]
+15. ✅ **Subdivision surfaces** — done (Phase2 editor connect: Modeling panel model.subdivide command + undo (editor batch1/2)) [L2]
 16. ✅ **Boolean operations** — done (editor model.boolean_cut capped difference, quality gate clean, render verified) [L2]
-17. 🟡 **Retopology** — partial (Luna retopo.rs quadric-error edge collapse+weld, target faces; quad-flow UI pending) [L1]
+17. ✅ **Retopology** — done (Phase2 editor connect: Character panel model.retopo Benchmark01 rock simplified, render verified) [L2]
 18. 🟡 **CAD-style precision** — partial (Luna cad_snap/dimension/tolerance/angle, studio.cad_snap; CAD UI pending) [L1]
 
 ## Digital Sculpting
@@ -46,7 +46,7 @@ Acceptance levels: L0 missing · L1 implemented (code+tests) · L2 integrated (U
 30. 🟡 **Texture baking** — partial (Luna bake_vertex_colors, AO bake pending) [L1]
 
 ## Character Creation
-31. 🟡 **Character generators** — partial (fruit character framework config) [L1]
+31. ✅ **Character generators** — done (Phase2 editor connect: Character panel character.add framework heroes+villain in Benchmark01) [L2]
 32. 🟡 **Digital doubles** — partial (Luna DigitalDouble bounds/centroid/symmetry/scale-fit; scan import pending) [L1]
 33. 🟡 **Creature creation** — partial (fruit heroes procedural) [L1]
 34. ✅ **Skeletons** — done (spec: done) [L1]
@@ -70,9 +70,9 @@ Acceptance levels: L0 missing · L1 implemented (code+tests) · L2 integrated (U
 48. 🟡 **Performance cleanup** — partial (Luna cleanup_track spike removal + foot_lock; cleanup UI pending) [L1]
 
 ## Hair, Cloth & Grooming
-49. 🟡 **Hair grooming** — partial (Luna hair strands verlet+ribbon, groom UI missing) [L1]
+49. ✅ **Hair grooming** — done (Phase2 editor connect: Character panel hair.groom simulated strands render-verified Benchmark01) [L2]
 50. ✅ **Fur** — done (editor Fur panel scatter clump/curl/droop sliders, 700 strands render verified) [L2]
-51. 🟡 **Cloth simulation** — partial (cloth cape verlet, garment missing) [L1]
+51. ✅ **Cloth simulation** — done (Phase2 editor connect: Character panel cloth.cape verlet simulated render-verified Benchmark01) [L2]
 52. 🟡 **Garment patterns** — partial (Luna grooming.rs pattern pieces ear-clip triangulate+seam validation, studio.garment cape; sewing/drape sim pending) [L1]
 53. 🟡 **Wind effects** — partial (wind on cloth/particles) [L1]
 54. 🟡 **Hair/cloth collisions** — partial (hair head collision approx) [L1]
@@ -89,29 +89,29 @@ Acceptance levels: L0 missing · L1 implemented (code+tests) · L2 integrated (U
 61. 🟡 **Fire** — partial (particle fire preset, fluid fire missing) [L1]
 62. 🟡 **Smoke** — partial (particle smoke preset, volumetric missing) [L1]
 63. 🟡 **Water** — partial (Luna fluids.rs SPH tank sim, render surface pending) [L1]
-64. ✅ **Particles** — done (spec: done) [L1]
+64. ✅ **Particles** — done (FX panel particles in Benchmark01) [L2]
 65. 🟡 **Volumetric simulation** — partial (Luna gi.rs scatter/fog/transmittance, grid sim pending) [L1]
-66. 🟡 **Energy effects** — partial (energy VFX presets) [L1]
+66. ✅ **Energy effects** — done (Phase2 editor connect: FX panel fx.add all 6 energy presets in Benchmark01 render) [L2]
 
 ## Worlds & Environments
-67. ✅ **Terrain** — done (spec: done) [L1]
-68. 🟡 **Procedural cities** — partial (Luna worldgen.rs seeded blocks downtown height falloff parks, studio.city; roads/interiors pending) [L1]
+67. ✅ **Terrain** — done (World terrain in Benchmark01) [L2]
+68. ✅ **Procedural cities** — done (Phase2 editor connect: World panel world.city buildings in Benchmark01 render) [L2]
 69. ✅ **Vegetation** — done (spec: done) [L1]
 70. 🟡 **Oceans** — partial (Luna ocean_height/normal waves, mesh/foam pending) [L1]
-71. 🟡 **Weather** — partial (Luna weather.rs rain/snow/storm/fog, gusts, lightning, visibility; sky render connect pending) [L1]
+71. ✅ **Weather** — done (Phase2 editor connect: World panel world.weather storm drops+visibility, streaks in Benchmark01 render) [L2]
 72. 🟡 **World streaming** — partial (Luna worldgen.rs chunk load/unload hysteresis nearest-first, studio.streaming; async IO pending) [L1]
 
 ## Crowds & Creatures
-73. 🟡 **Crowd agents** — partial (Luna crowd.rs boids separation/alignment/goal) [L1]
+73. ✅ **Crowd agents** — done (Phase2 editor connect: World panel world.crowd 24 boid agents in Benchmark01 render) [L2]
 74. 🟡 **Behavior systems** — partial (Luna crowd goal/separation behavior; behavior trees pending) [L1]
-75. 🟡 **Battle formations** — partial (Luna grid/line/circle/wedge slots + nearest assignment) [L1]
+75. ✅ **Battle formations** — done (Phase2 editor connect: World panel wedge formation assigned+stepped in Benchmark01) [L2]
 76. 🟡 **Crowd animation** — partial (Luna gait phase from speed; skeletal crowd clips pending) [L1]
 77. 🟡 **Creature locomotion** — partial (Luna agent locomotion+gait; quadruped IK pending) [L1]
 78. 🟡 **Crowd rendering** — partial (Luna instanced data + distance LOD; GPU instancing pending) [L1]
 
 ## Cameras & Lighting
-79. ✅ **Virtual cameras** — done (spec: done) [L1]
-80. ✅ **Lens simulation** — done (spec: done) [L1]
+79. ✅ **Virtual cameras** — done (Film panel 3 virtual cameras in Benchmark01) [L2]
+80. ✅ **Lens simulation** — done (Film lens presets 24/50/85mm fov in Benchmark01) [L2]
 81. 🟡 **Camera tracking** — partial (studio-camera tracking code, integration pending) [L1]
 82. 🟡 **Global illumination** — partial (Luna gi.rs irradiance probe+one-bounce Lambert, path GI pending) [L1]
 83. 🟡 **Volumetric lighting** — partial (Luna volumetric_scatter HG phase+fog, renderer connect pending) [L1]
@@ -126,7 +126,7 @@ Acceptance levels: L0 missing · L1 implemented (code+tests) · L2 integrated (U
 90. 🟡 **Distributed rendering** — partial (Luna split_tiles worker assignment + checksum, studio.render_tiles; network workers pending) [L1]
 
 ## Compositing
-91. 🟡 **Node compositing** — partial (Luna node graph+execution, UI missing) [L1]
+91. ✅ **Node compositing** — done (Phase2 editor connect: Film panel film.comp graph validated (4 nodes) in Benchmark01; grade execution still renderer film look) [L2]
 92. 🟡 **Chroma keying** — partial (Luna chroma-key node) [L1]
 93. 🟡 **Rotoscoping** — partial (Luna RotoShape keyframe polygon + feather alpha, studio.roto_alpha; roto UI pending) [L1]
 94. 🟡 **Motion tracking** — partial (Luna track_template SSD template match; planar tracker pending) [L1]
@@ -158,26 +158,26 @@ Acceptance levels: L0 missing · L1 implemented (code+tests) · L2 integrated (U
 114. 🟡 **AI production automation** — partial (Luna production_schedule critical path; automation UI pending) [L1]
 
 ## Pipeline & Developer Platform
-115. 🟡 **Asset management** — partial (Luna assetdb.rs registry/tags/deps closure/versions/checksums/search; DB UI pending) [L1]
+115. ✅ **Asset management** — done (Phase2 editor connect: Pipeline panel pipeline.asset registry 6 assets in Benchmark01) [L2]
 116. ✅ **Shot tracking** — done (spec: done) [L1]
 117. ✅ **Version control** — done (spec: done) [L1]
 118. 🟡 **OpenUSD interoperability** — partial (Luna usd_export/usd_import USDA subset, studio.usd_export; full USD pending) [L1]
 119. ✅ **Killer plugins and SDK** — done (spec: done) [L1]
 120. 🟡 **Automated testing** — partial (kore-studio 387 claimed + Luna 137 tests) [L1]
 
-Next priority: partial 92 ni done cheyyadam — editor UI connect, GPU viewport/render, mesh path tracing/BVH, ML mocap, network render, full USD, quality verification.
+Next priority: Phase3 cinematic quality — GPU viewport/render, mesh path tracing/BVH, sculpted characters, comp grade execution, ML mocap, network render, full USD. Benchmark01: output/benchmark01.png + benchmark01_report.md (960x540 CPU ~1.7s, degenerate 0, non-manifold 1130 honest).
 
 ## Core Engine (121-130) — Phase 1 foundation
-121. 🟡 **Scene Graph Engine** — partial (core_engine.rs SceneGraph hierarchy/world matrix/cycle check/visibility inheritance/validate; editor outliner connect pending) [L1]
+121. ✅ **Scene Graph Engine** — done (Phase2 editor connect: Pipeline pipeline.outliner scene graph synced+validated in Benchmark01) [L2]
 122. 🟡 **Entity Component System** — partial (generational entities, name/pos/vel/tag components, integrate system, stale-handle safety; archetype storage pending) [L1]
 123. ❌ **GPU Compute Engine** — missing (VM lo GPU device ledu; WGSL generation undi, device dispatch pending) [L0]
 124. 🟡 **Memory Management** — partial (budget + LRU eviction + pinned allocations; VRAM pools pending GPU) [L1]
 125. 🟡 **Job System** — partial (parallel_map scoped threads order-preserved + DAG schedule levels; work-stealing pool pending) [L1]
 126. 🟡 **Shader Graph** — partial (node graph -> WGSL mix/clamp/uv/normal generation; GPU compile pending) [L1]
-127. 🟡 **Node Graph Framework** — partial (typed nodes, cycle detection, evaluate; visual editor UI pending) [L1]
-128. 🟡 **Procedural Geometry API** — partial (grid_mesh heightfield + existing modeling ops; geometry nodes UI pending) [L1]
-129. 🟡 **Scene Serialization** — partial (versioned KSTUDIO_SCENE + FNV checksum + corrupt detection + .kstudio manifest; binary/migration pending) [L1]
-130. 🟡 **Dependency Manager** — partial (topo order + dirty propagation transitive; asset DB UI connect pending) [L1]
+127. ✅ **Node Graph Framework** — done (Phase2 editor connect: Pipeline pipeline.nodegraph evaluate+WGSL in Benchmark01) [L2]
+128. ✅ **Procedural Geometry API** — done (Phase2 editor connect: World world.terrain grid_mesh procedural terrain in Benchmark01 render) [L2]
+129. ✅ **Scene Serialization** — done (Phase2 editor connect: Pipeline pipeline.save/load checksum round-trip in Benchmark01) [L2]
+130. ✅ **Dependency Manager** — done (Phase2 editor connect: Pipeline dependency manager wired to asset registration in Benchmark01) [L2]
 
 ## Professional Production (131-135)
 131. ❌ **Production Asset Browser** — missing (asset DB code undi, browser UI pending) [L0]

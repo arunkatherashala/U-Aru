@@ -22,24 +22,50 @@ use crate::sculpting::{apply_brush, Brush};
 use crate::texture::{uv_planar, uv_spherical, Texture};
 use crate::validate::validate_mesh;
 use crate::viewport::{GizmoMode, NavAction, ShadingMode, ViewPreset, Viewport};
+use crate::assetdb::{AssetDb, AssetKind};
+use crate::camera::lens_fov_degrees;
+use crate::compositing::CompGraph;
+use crate::core_engine::{deserialize_scene, grid_mesh, serialize_scene,
+                         DependencyManager, NodeGraph, SceneGraph};
+use crate::crowd::{Crowd, Formation};
+use crate::curves::{arc_length, cubic_bezier};
+use crate::framework::{build_character, CharacterConfig};
+use crate::hair::HairSystem;
+use crate::physics::Cloth;
+use crate::production::{parse_screenplay, Animatic, ContinuityTracker,
+                        ReferenceBoard, Screenplay};
+use crate::retopo::{simplify, SimpleMesh};
+use crate::scene::{Camera, Transform};
+use crate::vfx::{build_vfx_node, PRESETS as VFX_PRESETS};
+use crate::weather::{Weather, WeatherKind};
+use crate::worldgen::City;
+use std::collections::BTreeMap;
 
 // ------------------------------------------------------------------ panels
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Panel { Modeling, Sculpting, Fur, Materials, Viewport }
+pub enum Panel { Story, Modeling, Sculpting, Fur, Materials, Character, Fx, World, Film, Pipeline, Viewport }
 
 impl Panel {
     pub fn from_name(s: &str) -> Result<Panel, String> {
         Ok(match s {
+            "story" => Panel::Story,
             "modeling" => Panel::Modeling, "sculpting" => Panel::Sculpting,
             "fur" => Panel::Fur, "materials" => Panel::Materials,
+            "character" => Panel::Character, "fx" => Panel::Fx,
+            "world" => Panel::World, "film" => Panel::Film,
+            "pipeline" => Panel::Pipeline,
             "viewport" => Panel::Viewport,
             other => return Err(format!("unknown panel '{other}'")),
         })
     }
     pub fn name(&self) -> &'static str {
-        match self { Panel::Modeling => "modeling", Panel::Sculpting => "sculpting",
+        match self { Panel::Story => "story",
+            Panel::Modeling => "modeling", Panel::Sculpting => "sculpting",
             Panel::Fur => "fur", Panel::Materials => "materials",
+            Panel::Character => "character", Panel::Fx => "fx",
+            Panel::World => "world", Panel::Film => "film",
+            Panel::Pipeline => "pipeline",
             Panel::Viewport => "viewport" }
     }
 }
@@ -110,6 +136,56 @@ pub fn panel_definitions() -> Vec<PanelDef> {
             slider("paint_radius", "Paint Radius", 0.01, 0.5, 0.18, "texture.paint"),
             button("paint", "Paint Texture", "texture.paint"),
             button("checker", "Checker Texture", "texture.checker"),
+        ]},
+        PanelDef { panel: Panel::Story, title: "Story", controls: vec![
+            button("parse", "Parse Screenplay", "story.parse"),
+            slider("secs_per_scene", "Animatic Secs/Scene", 0.5, 30.0, 4.0, "story.animatic"),
+            button("animatic", "Build Animatic", "story.animatic"),
+            button("continuity", "Add Continuity Shot", "story.continuity"),
+            button("reference", "Add Reference", "story.reference"),
+        ]},
+        PanelDef { panel: Panel::Character, title: "Character", controls: vec![
+            choice("body", "Body", vec!["apple", "dragon"], "character.add"),
+            choice("role", "Role", vec!["hero", "villain"], "character.add"),
+            slider("body_width", "Body Width", 0.6, 1.6, 1.04, "character.add"),
+            button("add", "Add Character", "character.add"),
+            button("hair", "Groom Hair", "hair.groom"),
+            button("cape", "Cloth Cape", "cloth.cape"),
+            button("curve", "Curve Tube", "curve.add"),
+            button("retopo", "Retopologize", "model.retopo"),
+        ]},
+        PanelDef { panel: Panel::Fx, title: "FX", controls: vec![
+            choice("preset", "VFX Preset",
+                   vec!["solar_sword", "void_portal", "lightning",
+                        "energy_shield", "shockwave", "energy_beam"], "fx.add"),
+            slider("seed", "Seed", 1.0, 999.0, 11.0, "fx.add"),
+            slider("time", "Effect Time", 0.0, 3.0, 0.6, "fx.add"),
+            button("add", "Add VFX", "fx.add"),
+        ]},
+        PanelDef { panel: Panel::World, title: "World", controls: vec![
+            button("terrain", "Terrain", "world.terrain"),
+            button("city", "Procedural City", "world.city"),
+            choice("weather_kind", "Weather",
+                   vec!["clear", "rain", "snow", "storm", "fog"], "world.weather"),
+            slider("weather_intensity", "Weather Intensity", 0.0, 1.0, 0.6, "world.weather"),
+            button("weather", "Apply Weather", "world.weather"),
+            slider("crowd_count", "Crowd Agents", 1.0, 200.0, 24.0, "world.crowd"),
+            choice("formation", "Formation",
+                   vec!["grid", "line", "circle", "wedge"], "world.crowd"),
+            button("crowd", "Spawn Crowd", "world.crowd"),
+        ]},
+        PanelDef { panel: Panel::Film, title: "Film", controls: vec![
+            choice("lens", "Lens mm", vec!["24", "35", "50", "85"], "film.camera"),
+            button("camera", "Add Camera", "film.camera"),
+            button("comp", "Film-Look Comp", "film.comp"),
+            slider("grade", "Grade Strength", 0.0, 1.0, 0.7, "film.comp"),
+        ]},
+        PanelDef { panel: Panel::Pipeline, title: "Pipeline", controls: vec![
+            button("asset", "Register Asset", "pipeline.asset"),
+            button("outliner", "Sync Scene Graph", "pipeline.outliner"),
+            button("save", "Save Scene", "pipeline.save"),
+            button("load", "Load Scene", "pipeline.load"),
+            button("nodegraph", "Shader Node Graph", "pipeline.nodegraph"),
         ]},
         PanelDef { panel: Panel::Viewport, title: "Viewport", controls: vec![
             choice("shading", "Shading",
@@ -183,6 +259,23 @@ pub struct Editor {
     pub properties: HashMap<String, f32>,
     pub choices: HashMap<String, String>,
     pub log: Vec<String>,
+    // Phase 2 integrated studio state (Story/Character/FX/World/
+    // Film/Pipeline panels drive the same engines as Benchmark01).
+    pub screenplay: Option<Screenplay>,
+    pub animatic: Animatic,
+    pub continuity: ContinuityTracker,
+    pub references: ReferenceBoard,
+    pub characters: Vec<String>,
+    pub vfx_effects: Vec<String>,
+    pub cameras: Vec<(String, Camera)>,
+    pub weather: Option<Weather>,
+    pub crowd_agents: usize,
+    pub comp_nodes: usize,
+    pub assets: AssetDb,
+    pub scene_graph: SceneGraph,
+    pub dependencies: DependencyManager,
+    pub saved_scene: String,
+    pub node_graph_value: f32,
     undo: Vec<Vec<EditorObject>>,
     redo: Vec<Vec<EditorObject>>,
 }
@@ -207,8 +300,21 @@ impl Default for Editor {
         }
         Self { objects: Vec::new(), viewport: Viewport::default(),
                panel: Panel::Modeling, properties, choices,
-               log: Vec::new(), undo: Vec::new(), redo: Vec::new() }
+               log: Vec::new(), screenplay: None, animatic: Animatic::default(),
+               continuity: ContinuityTracker::default(),
+               references: ReferenceBoard::default(), characters: Vec::new(),
+               vfx_effects: Vec::new(), cameras: Vec::new(), weather: None,
+               crowd_agents: 0, comp_nodes: 0, assets: AssetDb::new(),
+               scene_graph: SceneGraph::new(),
+               dependencies: DependencyManager::default(),
+               saved_scene: String::new(), node_graph_value: 0.0,
+               undo: Vec::new(), redo: Vec::new() }
     }
+}
+
+pub fn count_faces(node: &Node) -> usize {
+    node.mesh.as_ref().map(|m| m.indices.len()).unwrap_or(0)
+        + node.children.iter().map(count_faces).sum::<usize>()
 }
 
 fn color_of(name: &str) -> Color {
@@ -218,7 +324,7 @@ fn color_of(name: &str) -> Color {
         "purple" => Color::rgb(0.55, 0.30, 0.90), "orange" => Color::rgb(1.0, 0.55, 0.10),
         "pink" => Color::rgb(1.0, 0.62, 0.68), "brown" => Color::rgb(0.45, 0.28, 0.15),
         "white" => Color::rgb(1.0, 1.0, 1.0), "black" => Color::rgb(0.05, 0.05, 0.08),
-        "melon" => Color::rgb(0.25, 0.80, 0.28), "banana" => Color::rgb(1.0, 0.80, 0.12),
+        "melon" => Color::rgb(0.25, 0.80, 0.28), "slate" => Color::rgb(0.23, 0.26, 0.38), "banana" => Color::rgb(1.0, 0.80, 0.12),
         _ => Color::rgb(0.8, 0.8, 0.85),
     }
 }
@@ -290,6 +396,30 @@ impl Editor {
             }
         }
         Err(format!("unknown choice '{key}'"))
+    }
+
+    fn push_object(&mut self, node: Node) {
+        match self.objects.iter_mut().find(|o| o.node.name == node.name) {
+            Some(e) => e.node = node,
+            None => self.objects.push(EditorObject {
+                node, texture: None, painted_pixels: 0 }),
+        }
+    }
+    /// Rebuild the core SceneGraph (121) from the outliner so the
+    /// editor hierarchy, serialization (129) and dependency
+    /// manager (130) always describe the same scene.
+    pub fn sync_scene_graph(&mut self) -> usize {
+        let mut g = SceneGraph::new();
+        for o in &self.objects {
+            let id = g.add(&o.node.name, Some(0),
+                           Transform::at(o.node.transform.position));
+            g.nodes[id].tag = if self.characters.contains(&o.node.name) {
+                "character".into()
+            } else if o.node.name.starts_with("VFX_") { "vfx".into() }
+              else { "prop".into() };
+        }
+        self.scene_graph = g;
+        self.scene_graph.nodes.len()
     }
 
     /// Execute one editor command: `verb key=value key=value`.
@@ -536,6 +666,363 @@ impl Editor {
                 self.viewport.needs_redraw = true;
                 format!("framed {name}")
             }
+
+            // ---- Phase 2: Story panel (1,4,6,12) ----
+            "story.parse" => {
+                let title = args.get("title").cloned()
+                    .unwrap_or_else(|| "Fruit Wars Benchmark01".into())
+                    .replace('_', " ");
+                let text = format!("TITLE: {title}\n\
+                    EXT. DARK CASTLE BATTLEFIELD - NIGHT\n\
+                    Apple King and Watermelon Titan face the Dragon Fruit Dark King.\n\
+                    APPLE KING\nWe protect the kingdom together.\n\
+                    DARK KING\nThe void will take this castle.\n\
+                    EXT. CASTLE WALL - NIGHT\n\
+                    Lightning splits the sky as the battle begins.\n\
+                    WATERMELON TITAN\nStand behind me, friends.\n");
+                let sp = parse_screenplay(&text);
+                let (scenes, chars, words) =
+                    (sp.scenes.len(), sp.characters().len(), sp.dialogue_words());
+                self.screenplay = Some(sp);
+                format!("screenplay '{title}': {scenes} scenes, {chars} characters, {words} dialogue words")
+            }
+            "story.animatic" => {
+                let sp = self.screenplay.clone()
+                    .ok_or("story.parse first")?;
+                let secs = self.prop(&args, "secs", "story.secs_per_scene");
+                self.animatic = Animatic::from_screenplay(&sp, secs);
+                format!("animatic: {} panels, {:.1}s total",
+                        self.animatic.panels.len(), self.animatic.total_secs())
+            }
+            "story.continuity" => {
+                let mut state = BTreeMap::new();
+                for (k, v) in &args { state.insert(k.clone(), v.clone()); }
+                if state.is_empty() {
+                    state.insert("cape".into(), "on".into());
+                    state.insert("sword".into(), "drawn".into());
+                }
+                self.continuity.add_shot(state);
+                let flags = self.continuity.unexplained_changes(&["sword"]);
+                format!("continuity shot {}: {} unexplained changes",
+                        self.continuity.shots.len(), flags.len())
+            }
+            "story.reference" => {
+                let title = args.get("title").cloned()
+                    .unwrap_or_else(|| "Castle mood".into()).replace('_', " ");
+                let tag = args.get("tag").cloned().unwrap_or_else(|| "environment".into());
+                self.references.add(&title, "refs/benchmark01", &[&tag]);
+                format!("reference '{title}' tagged {tag}: {} refs",
+                        self.references.items.len())
+            }
+            // ---- Phase 2: Character panel (31,49,51,14,17) ----
+            "character.add" => {
+                let name = args.get("name").cloned().unwrap_or_else(|| "Hero".into());
+                let body = args.get("body").cloned()
+                    .unwrap_or_else(|| self.choices.get("character.body")
+                        .cloned().unwrap_or_else(|| "apple".into()));
+                let role = args.get("role").cloned()
+                    .unwrap_or_else(|| self.choices.get("character.role")
+                        .cloned().unwrap_or_else(|| "hero".into()));
+                let width = self.prop(&args, "body_width", "character.body_width");
+                let mut cfg = CharacterConfig { name: name.clone(), body,
+                    body_width: width.clamp(0.6, 1.6), ..Default::default() };
+                if role == "villain" || cfg.body == "dragon" {
+                    cfg.skin = Color::rgb(0.85, 0.15, 0.55);
+                    cfg.skin_dark = Color::rgb(0.45, 0.05, 0.35);
+                    cfg.skin_light = Color::rgb(1.0, 0.45, 0.75);
+                    cfg.skin_preset = "dragon_skin".into();
+                    cfg.armor = Color::rgb(0.16, 0.08, 0.28);
+                    cfg.trim = Color::rgb(0.65, 0.30, 1.0);
+                    cfg.cape = Color::rgb(0.10, 0.04, 0.22);
+                    cfg.iris = Color::rgb(0.75, 0.30, 1.0);
+                    cfg.energy = Color::rgb(0.62, 0.22, 1.0);
+                    cfg.energy_core = Color::rgb(0.88, 0.62, 1.0);
+                    cfg.crown = "horned".into();
+                    cfg.weapon = "void_staff".into();
+                } else if let Some(c) = args.get("color") {
+                    cfg.skin = color_of(c);
+                    cfg.cape = color_of(c).scaled(0.55);
+                }
+                if let Some(a) = args.get("armor") { cfg.armor = color_of(a); }
+                let (mut node, _rig) = build_character(&cfg)?;
+                node.transform.position = Vec3::new(
+                    f(&args, "x", 0.0), f(&args, "y", 0.0), f(&args, "z", 0.0));
+                let faces = count_faces(&node);
+                self.snapshot();
+                self.push_object(node);
+                if !self.characters.contains(&name) {
+                    self.characters.push(name.clone());
+                }
+                self.viewport.select(Some(name.clone()));
+                format!("character {name} ({role}): {faces} faces")
+            }
+            "hair.groom" => {
+                let name = self.selected_name(&args)?;
+                let pos = self.object_mut(&name)?.node.transform.position;
+                let count = f(&args, "count", 220.0) as usize;
+                let mut hair = HairSystem::groom(
+                    pos + Vec3::new(0.0, 2.85, 0.0), 0.85, count,
+                    f(&args, "length", 0.55), 7);
+                hair.simulate(0.5);
+                let node = hair.to_ribbon_node(&format!("Hair_{name}"),
+                    color_of(args.get("color").map(|x| x.as_str()).unwrap_or("brown")),
+                    pos + Vec3::new(0.0, 2.6, 12.0), 0.035, 0.008);
+                let strands = hair.strands.len();
+                self.snapshot();
+                self.push_object(node);
+                format!("hair on {name}: {strands} strands simulated")
+            }
+            "cloth.cape" => {
+                let name = self.selected_name(&args)?;
+                let pos = self.object_mut(&name)?.node.transform.position;
+                let mut cloth = Cloth::cape(
+                    pos + Vec3::new(0.0, 2.6, -0.75), 1.7, 2.3, 10, 12);
+                cloth.simulate_to(1.0, |_| pos + Vec3::new(0.0, 2.6, -0.75));
+                let stretch = cloth.max_stretch();
+                let node = cloth.to_node(&format!("Cape_{name}"),
+                    color_of(args.get("color").map(|x| x.as_str()).unwrap_or("red")));
+                self.snapshot();
+                self.push_object(node);
+                format!("cloth cape on {name}: max stretch {stretch:.3}")
+            }
+            "curve.add" => {
+                let name = args.get("name").cloned().unwrap_or_else(|| "Curve".into());
+                let x = f(&args, "x", 0.0);
+                let pts = [Vec3::new(x - 1.6, 0.4, 0.0), Vec3::new(x - 0.5, 2.6, 0.0),
+                           Vec3::new(x + 0.6, 2.6, 0.0), Vec3::new(x + 1.6, 0.4, 0.0)];
+                let samples: Vec<Vec3> = (0..=24)
+                    .map(|i| cubic_bezier(pts, i as f32 / 24.0)).collect();
+                let len = arc_length(&samples);
+                let mut node = Node::new(&name);
+                let color = color_of(args.get("color").map(|v| v.as_str()).unwrap_or("gold"));
+                let mut mat = Material::shiny(color);
+                mat.emissive = color.scaled(0.7);
+                for (i, p) in samples.iter().enumerate() {
+                    node.children.push(Node::new(&format!("{name}_{i}"))
+                        .with_mesh(Mesh::sphere(0.055, 10, 8), mat).at(*p));
+                }
+                self.snapshot();
+                self.push_object(node);
+                format!("curve {name}: bezier arc {len:.2} units, {} samples",
+                        samples.len())
+            }
+            "model.retopo" => {
+                let name = self.selected_name(&args)?;
+                let target = f(&args, "target", 400.0) as usize;
+                self.snapshot();
+                let obj = self.object_mut(&name)?;
+                let mesh = obj.node.mesh.as_ref().ok_or("object has no mesh")?.clone();
+                let simple = SimpleMesh { positions: mesh.positions.clone(),
+                    faces: mesh.indices.clone() };
+                let before = simple.faces.len();
+                let report = simplify(&simple, target);
+                let mut out = Mesh::box_mesh(Vec3::new(0.001, 0.001, 0.001));
+                out.positions = report.mesh.positions.clone();
+                out.indices = report.mesh.faces.clone();
+                out.uvs = vec![[0.5, 0.5]; out.positions.len()];
+                out.normals = vec![Vec3::new(0.0, 1.0, 0.0); out.positions.len()];
+                out.recompute_smooth_normals();
+                let after = out.indices.len();
+                obj.node.mesh = Some(out);
+                format!("retopo {name}: {before} -> {after} faces, {} collapses",
+                        report.collapses)
+            }
+            // ---- Phase 2: FX panel (66 energy, 64 particles) ----
+            "fx.add" => {
+                let preset = args.get("preset").cloned()
+                    .unwrap_or_else(|| self.choices.get("fx.preset")
+                        .cloned().unwrap_or_else(|| "solar_sword".into()));
+                if !VFX_PRESETS.contains(&preset.as_str()) {
+                    return Err(format!("unknown VFX preset '{preset}'"));
+                }
+                let origin = Vec3::new(f(&args, "x", 0.0),
+                                       f(&args, "y", 1.8), f(&args, "z", 0.0));
+                let seed = self.prop(&args, "seed", "fx.seed") as u64;
+                let t = self.prop(&args, "t", "fx.time");
+                let node = build_vfx_node(&preset, seed, t, origin)?;
+                let particles = node.children.len();
+                self.snapshot();
+                self.push_object(node);
+                if !self.vfx_effects.contains(&preset) {
+                    self.vfx_effects.push(preset.clone());
+                }
+                format!("vfx {preset}: {particles} particles at {origin:?}")
+            }
+            // ---- Phase 2: World panel (67,68,71,73,75,128) ----
+            "world.terrain" => {
+                let size = f(&args, "size", 26.0);
+                let mesh = grid_mesh(24, 24, size, |x, z| {
+                    let d = (x * x + z * z).sqrt();
+                    if d < 6.0 { 0.0 } else { (d - 6.0) * 0.12 }
+                });
+                let faces = mesh.indices.len();
+                let node = Node::new("Terrain").with_mesh(mesh,
+                    Material::matte(color_of(
+                        args.get("color").map(|v| v.as_str()).unwrap_or("green"))));
+                self.snapshot();
+                self.push_object(node);
+                format!("terrain: {faces} faces, {size} units")
+            }
+            "world.city" => {
+                let city = City::generate(
+                    f(&args, "seed", 7.0) as u64,
+                    f(&args, "blocks", 4.0) as usize,
+                    f(&args, "blocks", 4.0) as usize, 2.2);
+                let buildings = city.buildings.len();
+                let mut node = city.to_node("City");
+                node.transform.position = Vec3::new(
+                    f(&args, "x", -9.0), 0.0, f(&args, "z", -9.0));
+                self.snapshot();
+                self.push_object(node);
+                format!("city: {buildings} buildings")
+            }
+            "world.weather" => {
+                let kind_name = args.get("kind").cloned()
+                    .unwrap_or_else(|| self.choices.get("world.weather_kind")
+                        .cloned().unwrap_or_else(|| "storm".into()));
+                let kind = match kind_name.as_str() {
+                    "clear" => WeatherKind::Clear, "rain" => WeatherKind::Rain,
+                    "snow" => WeatherKind::Snow, "storm" => WeatherKind::Storm,
+                    "fog" => WeatherKind::Fog,
+                    other => return Err(format!("unknown weather '{other}'")),
+                };
+                let intensity = self.prop(&args, "intensity", "world.weather_intensity");
+                let mut w = Weather::new(kind, intensity);
+                for _ in 0..30 { w.step(1.0 / 30.0); }
+                let (drops, vis, wind) =
+                    (w.drops.len(), w.visibility(), w.effective_wind().length());
+                // Renderable precipitation streaks so weather is
+                // visible in the benchmark frame, not just state.
+                let mut node = Node::new("Weather");
+                let mut mat = Material::shiny(Color::rgb(0.75, 0.85, 1.0));
+                mat.emissive = Color::rgb(0.35, 0.45, 0.7);
+                for (i, d) in w.drops.iter().take(160).enumerate() {
+                    node.children.push(Node::new(&format!("Drop_{i}"))
+                        .with_mesh(Mesh::box_mesh(Vec3::new(0.02, 0.32, 0.02)), mat)
+                        .at(Vec3::new(d.x.clamp(-11.0, 11.0),
+                                      d.y.clamp(0.4, 9.0), d.z.clamp(-6.0, 4.0))));
+                }
+                self.weather = Some(w);
+                self.snapshot();
+                self.push_object(node);
+                format!("weather {kind_name}: {drops} drops, visibility {vis:.0}m, wind {wind:.1}")
+            }
+            "world.crowd" => {
+                let count = self.prop(&args, "count", "world.crowd_count") as usize;
+                let formation_name = args.get("formation").cloned()
+                    .unwrap_or_else(|| self.choices.get("world.formation")
+                        .cloned().unwrap_or_else(|| "wedge".into()));
+                let formation = match formation_name.as_str() {
+                    "grid" => Formation::Grid, "line" => Formation::Line,
+                    "circle" => Formation::Circle, "wedge" => Formation::Wedge,
+                    other => return Err(format!("unknown formation '{other}'")),
+                };
+                let center = Vec3::new(f(&args, "x", 0.0), 0.0, f(&args, "z", -4.5));
+                let mut crowd = Crowd::spawn(count, center + Vec3::new(0.0, 0.0, -2.0), 0.9);
+                crowd.assign_formation(formation, center, 0.9, Vec3::new(0.0, 0.0, 1.0));
+                for _ in 0..90 { crowd.step(1.0 / 30.0); }
+                let arrived = crowd.arrived(0.6);
+                let mut node = Node::new("Crowd");
+                let colors = [Color::rgb(0.9, 0.3, 0.3), Color::rgb(0.3, 0.6, 0.9),
+                              Color::rgb(0.95, 0.8, 0.25), Color::rgb(0.4, 0.85, 0.4)];
+                for (i, a) in crowd.agents.iter().enumerate() {
+                    let bob = (a.gait_phase * std::f32::consts::TAU).sin().abs() * 0.08;
+                    node.children.push(Node::new(&format!("Agent_{i}"))
+                        .with_mesh(Mesh::capsule(0.16, 0.55, 10),
+                                   Material::matte(colors[a.variant as usize % 4]))
+                        .at(a.pos + Vec3::new(0.0, 0.55 + bob, 0.0)));
+                }
+                self.crowd_agents = count;
+                self.snapshot();
+                self.push_object(node);
+                format!("crowd {formation_name}: {count} agents, {arrived} arrived")
+            }
+            // ---- Phase 2: Film panel (79,80,91,100) ----
+            "film.camera" => {
+                let name = args.get("name").cloned()
+                    .unwrap_or_else(|| format!("Camera{}", self.cameras.len() + 1));
+                let lens = args.get("lens").and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or_else(|| self.choices.get("film.lens")
+                        .and_then(|v| v.parse().ok()).unwrap_or(35.0));
+                if ![24.0, 35.0, 50.0, 85.0].contains(&lens) {
+                    return Err(format!("lens {lens}mm not a preset (24/35/50/85)"));
+                }
+                let mut cam = Camera::default();
+                cam.position = Vec3::new(f(&args, "x", 0.0),
+                                         f(&args, "y", 3.2), f(&args, "z", 11.0));
+                cam.target = Vec3::new(f(&args, "tx", 0.0),
+                                       f(&args, "ty", 1.8), f(&args, "tz", 0.0));
+                cam.lens_mm = lens;
+                cam.fov_degrees = lens_fov_degrees(lens);
+                cam.aperture = f(&args, "aperture", 0.25);
+                match self.cameras.iter_mut().find(|(n, _)| *n == name) {
+                    Some(e) => e.1 = cam,
+                    None => self.cameras.push((name.clone(), cam)),
+                }
+                format!("camera {name}: {lens}mm fov {:.1}deg, {} cameras",
+                        cam.fov_degrees, self.cameras.len())
+            }
+            "film.comp" => {
+                let graph = CompGraph::from_spec(
+                    args.get("spec").map(|v| v.as_str())
+                        .unwrap_or("beauty>bloom:0.75,0.55>grade:1.08,1.18,1.05>vignette:0.32"))?;
+                graph.validate()?;
+                self.comp_nodes = graph.nodes.len();
+                format!("comp graph: {} nodes validated", self.comp_nodes)
+            }
+            // ---- Phase 2: Pipeline panel (115,121,127,129,130) ----
+            "pipeline.asset" => {
+                let name = args.get("name").cloned().unwrap_or_else(|| "Asset".into());
+                let kind = match args.get("kind").map(|v| v.as_str()).unwrap_or("character") {
+                    "character" => AssetKind::Character,
+                    "environment" => AssetKind::Environment,
+                    "material" => AssetKind::Material,
+                    "animation" => AssetKind::Animation,
+                    "audio" => AssetKind::Audio, "vfx" => AssetKind::Vfx,
+                    "script" => AssetKind::Script, "texture" => AssetKind::Texture,
+                    other => return Err(format!("unknown asset kind '{other}'")),
+                };
+                let tag = args.get("tag").cloned().unwrap_or_else(|| "benchmark01".into());
+                let dep = args.get("dep").cloned().unwrap_or_default();
+                let deps: Vec<&str> = if dep.is_empty() { vec![] } else { vec![dep.as_str()] };
+                let id = self.assets.register(&name, kind, &[&tag], &deps,
+                                              name.as_bytes());
+                self.dependencies.add(&name,
+                    &deps.iter().copied().collect::<Vec<_>>());
+                format!("asset {name} registered id={id}, {} assets",
+                        self.assets.len())
+            }
+            "pipeline.outliner" => {
+                let n = self.sync_scene_graph();
+                let errors = self.scene_graph.validate();
+                if !errors.is_empty() {
+                    return Err(format!("scene graph invalid: {errors:?}"));
+                }
+                format!("scene graph synced: {n} nodes, valid")
+            }
+            "pipeline.save" => {
+                self.sync_scene_graph();
+                self.saved_scene = serialize_scene(&self.scene_graph);
+                format!("scene saved: {} bytes with checksum", self.saved_scene.len())
+            }
+            "pipeline.load" => {
+                if self.saved_scene.is_empty() { return Err("pipeline.save first".into()); }
+                let g = deserialize_scene(&self.saved_scene)?;
+                let n = g.nodes.len();
+                self.scene_graph = g;
+                format!("scene loaded: {n} nodes, checksum ok")
+            }
+            "pipeline.nodegraph" => {
+                let mut ng = NodeGraph::default();
+                let a = ng.add("const", vec![], 0.85);
+                let b = ng.add("const", vec![], 0.25);
+                let t = ng.add("const", vec![], self.prop(&args, "t", "film.grade"));
+                let mix = ng.add("mix", vec![a, b, t], 0.0);
+                self.node_graph_value = ng.evaluate(mix)?;
+                let wgsl = ng.to_wgsl(mix)?;
+                format!("node graph mix={:.3}, wgsl {} bytes",
+                        self.node_graph_value, wgsl.len())
+            }
             "undo" => if self.undo() { "undo".into() } else { return Err("nothing to undo".into()) },
             "redo" => if self.redo() { "redo".into() } else { return Err("nothing to redo".into()) },
             other => return Err(format!("unknown editor command '{other}'")),
@@ -582,7 +1069,7 @@ mod tests {
     #[test]
     fn panels_declare_all_controls() {
         let defs = panel_definitions();
-        assert_eq!(defs.len(), 5);
+        assert_eq!(defs.len(), 11);
         for d in &defs { assert!(d.controls.len() >= 4, "{}", d.title); }
         // Every button/choice command is a real editor verb.
         let mut ed = Editor::default();

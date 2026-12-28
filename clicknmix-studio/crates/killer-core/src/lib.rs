@@ -5,6 +5,7 @@
 
 pub mod ai_assist;
 pub mod core_engine;
+pub mod benchmark;
 pub mod editor;
 pub mod animation;
 pub mod camera;
@@ -96,6 +97,7 @@ pub use capture::{ai_inbetween, audio_declick, beat_grid, cleanup_track, deep_co
     usd_export, usd_import, virtual_set_parallax, DeepSample, LedTile, MarkerTrack,
     ProdTask, RenderTile, RotoShape, UsdPrim};
 
-pub use editor::{hit_test, layout, panel_definitions, Control, ControlKind, Editor, EditorObject, Panel, PanelDef, QualityReport, Rect, Region};
+pub use editor::{count_faces, hit_test, layout, panel_definitions, Control, ControlKind, Editor, EditorObject, Panel, PanelDef, QualityReport, Rect, Region};
+pub use benchmark::{build_benchmark01, BenchmarkReport, BENCHMARK01_COMMANDS};
 
 pub use core_engine::{checksum, deserialize_scene, grid_mesh, parallel_map, project_manifest, schedule_levels, serialize_scene, DependencyManager, Ecs, Entity, MemoryManager, NodeGraph, SceneGraph, KSTUDIO_FOLDERS};
