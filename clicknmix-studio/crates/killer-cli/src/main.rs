@@ -205,12 +205,14 @@ fn benchmark02() -> ExitCode {
         for (shot, cam) in &report.shots {
             if profile == QualityProfile::Stylized && shot != "wide" { continue; }
             scene.camera = *cam;
-            let mut renderer = SoftwareRenderer::with_quality(1);
+            // VQ3.9: supersample 2 — quality 1 aliased thin
+            // hair/rings/rain into frame-to-frame shimmer.
+            let mut renderer = SoftwareRenderer::with_quality(2);
             renderer.exposure = if shot == "close" { 0.80 } else { 0.88 };
-            renderer.composite.bloom = 0.30;
+            renderer.composite.bloom = 0.24; // VQ3.9 soft-knee bloom, calmer
             renderer.composite.bloom_threshold = 0.78;
             renderer.composite.glare = 0.05;
-            renderer.composite.saturation = 1.04;
+            renderer.composite.saturation = 1.0;
             // Volumetric haze comes from the scene profile.
             let frame = renderer.render(&scene, w, h);
             let name = format!("benchmark02_{}_{}.png",
@@ -252,6 +254,194 @@ fn benchmark02() -> ExitCode {
     if report.passed() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
+/// K Studios VQ3.9 motion validation: 12-frame animated sequence
+/// (camera dolly/orbit + character bob/yaw + VFX particle drift +
+/// rain fall) on the fixed Benchmark02 CINEMATIC scene. Still
+/// renders hide temporal defects; this sequence exposes flicker,
+/// aliasing shimmer, bloom popping, purple-cast drift and opaque
+/// VFX occlusion across frames. Writes frames + metrics report.
+fn vq39_motion(out_dir: &str) -> ExitCode {
+    use killer_core::math::{Quat, Vec3};
+    use killer_core::QualityProfile;
+    let (base_scene, report) = match killer_core::build_benchmark02(QualityProfile::Cinematic) {
+        Ok(v) => v,
+        Err(e) => { eprintln!("VQ3.9 motion failed: {e}"); return ExitCode::FAILURE; }
+    };
+    let wide = report.shots[0].1;
+    let _ = std::fs::create_dir_all(out_dir);
+    let (w, h) = (640u32, 360u32);
+    let frames_n = 12usize;
+    // Base transforms for animated nodes (hair/cape are separate
+    // editor objects, so they must follow their character).
+    let movers: Vec<(&str, f32, f32)> = vec![
+        ("AppleKing", 0.0, 0.055), ("Hair_AppleKing", 0.0, 0.055),
+        ("WatermelonTitan", 2.1, 0.045),
+        ("DarkKing", 4.2, 0.07), ("Cape_DarkKing", 4.2, 0.07),
+    ];
+    let base_pos: Vec<(String, Vec3)> = movers.iter()
+        .filter_map(|(n, _, _)| base_scene.root.find(n)
+            .map(|node| (n.to_string(), node.transform.position)))
+        .collect();
+    let mut prev: Option<killer_render::Frame> = None;
+    let mut rows = String::new();
+    let (mut lumas, mut purples, mut diffs, mut pops) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for i in 0..frames_n {
+        let t = i as f32 / (frames_n - 1) as f32;
+        let phase = t * std::f32::consts::TAU;
+        let mut scene = base_scene.clone();
+        // Camera: slow dolly-in + lateral drift, lens 24 -> 30mm.
+        scene.camera = wide;
+        scene.camera.position = Vec3::new(
+            wide.position.x - 1.3 * t, wide.position.y - 0.25 * t,
+            wide.position.z - 1.7 * t);
+        scene.camera.target = Vec3::new(
+            wide.target.x - 0.4 * t, wide.target.y - 0.05 * t, wide.target.z);
+        scene.camera.set_lens(24.0 + 6.0 * t);
+        // Characters bob + yaw (attached hair/cape follow).
+        for (name, ph, amp) in &movers {
+            if let Some((_, base)) = base_pos.iter().find(|(n, _)| n == name) {
+                if let Some(node) = scene.root.find_mut(name) {
+                    node.transform.position =
+                        *base + Vec3::new(0.0, (phase + ph).sin() * amp, 0.0);
+                    if !name.starts_with("Hair") && !name.starts_with("Cape") {
+                        node.transform.rotation =
+                            Quat::from_euler(0.0, (phase + ph).sin() * 0.05, 0.0);
+                    }
+                }
+            }
+        }
+        // VFX particles drift upward/sideways; rain falls and wraps.
+        fn drift(node: &mut killer_core::scene::Node, phase: f32, idx: &mut usize) {
+            if node.name.starts_with("Particle") {
+                let k = *idx as f32;
+                node.transform.position = node.transform.position + Vec3::new(
+                    (phase * 1.3 + k * 1.7).sin() * 0.045,
+                    (phase + k * 2.3).sin() * 0.06, 0.0);
+                *idx += 1;
+            } else if node.name.starts_with("Drop_") {
+                let fall = (phase * 1.6 + *idx as f32 * 0.37) % 2.4;
+                node.transform.position.y -= fall;
+                if node.transform.position.y < 0.3 {
+                    node.transform.position.y += 2.4;
+                }
+                *idx += 1;
+            }
+            for child in &mut node.children { drift(child, phase, idx); }
+        }
+        let mut idx = 0usize;
+        drift(&mut scene.root, phase, &mut idx);
+        let mut renderer = SoftwareRenderer::with_quality(2);
+        renderer.exposure = 0.88;
+        renderer.composite.bloom = 0.24; // VQ3.9 soft-knee bloom, calmer
+        renderer.composite.bloom_threshold = 0.78;
+        renderer.composite.glare = 0.05;
+        renderer.composite.saturation = 1.0;
+        let frame = renderer.render(&scene, w, h);
+        let path = format!("{out_dir}/frame_{i:02}.png");
+        if frame.write_png(Path::new(&path)).is_err() {
+            eprintln!("Cannot write {path}");
+            return ExitCode::FAILURE;
+        }
+        let m = killer_render::frame_metrics(&frame);
+        // Purple-cast index: mean blue excess over red/green mean.
+        let (mut sr, mut sg, mut sb, mut purple) = (0f64, 0f64, 0f64, 0f64);
+        for px in frame.pixels.chunks_exact(3) {
+            sr += px[0] as f64; sg += px[1] as f64; sb += px[2] as f64;
+            purple += (px[2] as f64 - (px[0] as f64 + px[1] as f64) / 2.0).max(0.0);
+        }
+        let n = (w * h) as f64;
+        let purple = purple / n;
+        let (mut mad, mut pop) = (0f64, 0f64);
+        if let Some(p) = &prev {
+            let mut total = 0f64;
+            let mut pop_px = 0u64;
+            for (a, b) in frame.pixels.chunks_exact(3).zip(p.pixels.chunks_exact(3)) {
+                let d = (0..3).map(|c| (a[c] as f64 - b[c] as f64).abs())
+                    .fold(0f64, f64::max);
+                total += d;
+                if d > 24.0 { pop_px += 1; }
+            }
+            mad = total / n;
+            pop = pop_px as f64 / n * 100.0;
+            diffs.push(mad); pops.push(pop);
+        }
+        lumas.push(m.mean_luma); purples.push(purple);
+        rows.push_str(&format!(
+            "| {i} | {:.3} | {:.2}% | {:.1} | {:.1}/{:.1}/{:.1} | {:.2} | {:.2}% |\n",
+            m.mean_luma, m.clipped_white_pct, purple,
+            sr / n, sg / n, sb / n, mad, pop));
+        println!("Render: {path}");
+        prev = Some(frame);
+    }
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
+    let std = |v: &[f64]| {
+        let m = mean(v);
+        (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / v.len().max(1) as f64).sqrt()
+    };
+    let md = format!(
+        "# K Studios VQ3.9 — Motion Validation\n\n\
+         12 frames, {w}x{h}, Benchmark02 CINEMATIC scene: camera \
+         dolly/orbit (24->30mm), character bob/yaw, VFX particle \
+         drift, rain fall. Metrics measure temporal stability, \
+         not artistic quality.\n\n\
+         | Frame | Luma | Clip | Purple idx | Mean R/G/B | MAD vs prev | Pop>24 |\n\
+         |---|---|---|---|---|---|---|\n{rows}\n\
+         Summary: luma mean {:.3} std {:.4}; purple idx mean {:.1} \
+         std {:.2}; consecutive MAD mean {:.2}; pop-pixel mean \
+         {:.2}% max {:.2}%.\n",
+        mean(&lumas), std(&lumas), mean(&purples), std(&purples),
+        mean(&diffs), mean(&pops),
+        pops.iter().cloned().fold(0f64, f64::max));
+    let _ = std::fs::write(format!("{out_dir}/motion_report.md"), &md);
+    println!("{md}");
+    ExitCode::SUCCESS
+}
+
+/// K Studios Mansion + Character animation validation: 12 frames
+/// over the 4s shot (walk path -> steps -> door open -> foyer),
+/// modular mansion, rigged hero, secondary motion, moonlight vs
+/// warm interior. Writes frames + report to the given directory.
+fn mansion_motion(out_dir: &str) -> ExitCode {
+    use std::time::Instant;
+    let report = match killer_core::mansion::mansion_report() {
+        Ok(r) => r,
+        Err(e) => { eprintln!("Mansion failed: {e}"); return ExitCode::FAILURE; }
+    };
+    let _ = std::fs::create_dir_all(out_dir);
+    let (w, h) = (640u32, 360u32);
+    let frames_n = 12usize;
+    let start = Instant::now();
+    for i in 0..frames_n {
+        let t = killer_core::mansion::MANSION_DURATION * i as f32
+            / (frames_n - 1) as f32;
+        let scene = match killer_core::mansion::build_mansion_scene(t) {
+            Ok(s) => s,
+            Err(e) => { eprintln!("Mansion t={t}: {e}"); return ExitCode::FAILURE; }
+        };
+        let mut renderer = SoftwareRenderer::with_quality(2);
+        renderer.exposure = 0.92;
+        renderer.composite.bloom = 0.34;
+        renderer.composite.bloom_threshold = 0.72;
+        renderer.composite.glare = 0.05;
+        renderer.composite.saturation = 1.05;
+        let frame = renderer.render(&scene, w, h);
+        let path = format!("{out_dir}/frame_{i:02}.png");
+        if frame.write_png(Path::new(&path)).is_err() {
+            eprintln!("Cannot write {path}");
+            return ExitCode::FAILURE;
+        }
+        let m = killer_render::frame_metrics(&frame);
+        println!("Render: {path} t={t:.2}s luma={:.3} clip={:.2}%",
+                 m.mean_luma, m.clipped_white_pct);
+    }
+    let ms = start.elapsed().as_secs_f32() * 1000.0;
+    let md = report.to_markdown(frames_n, ms);
+    let _ = std::fs::write(format!("{out_dir}/mansion_report.md"), &md);
+    println!("{md}");
+    if report.passed() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut script_path = PathBuf::from("examples/watermelon_hero.killer");
@@ -270,6 +460,16 @@ fn main() -> ExitCode {
             "--benchmark" => return benchmark(),
             "--benchmark01" => return benchmark01(),
             "--benchmark02" => return benchmark02(),
+            "--mansion-motion" => {
+                let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))
+                    .cloned().unwrap_or_else(|| "output/mansion_motion".into());
+                return mansion_motion(&dir);
+            }
+            "--vq39-motion" => {
+                let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))
+                    .cloned().unwrap_or_else(|| "output/vq39_motion".into());
+                return vq39_motion(&dir);
+            }
             "--help" | "-h" => {
                 println!("ClickNMix Studio v0.1\nUsage: clicknmix-studio [script.killer] [--frames N] [--width W] [--height H]");
                 return ExitCode::SUCCESS;

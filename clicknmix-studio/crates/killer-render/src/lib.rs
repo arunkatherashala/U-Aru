@@ -235,7 +235,7 @@ fn collect(node: &Node, parent: Mat4, frustum: &Frustum,
             // dark acne-like patterns in Benchmark 01.
             let em = material.emissive;
             let em_lum = 0.2126 * em.r + 0.7152 * em.g + 0.0722 * em.b;
-            if em_lum < 0.16 { shadow.push(t.clone()); }
+            if em_lum < 0.16 && material.alpha >= 0.99 { shadow.push(t.clone()); }
             if !culled { draw.push(t); }
         }
     }
@@ -534,10 +534,18 @@ impl SoftwareRenderer {
                 projected.push((sub, [a, b, c]));
             }
         }
+        // VQ3.9 transparent pass: opaque front-to-back (early-z),
+        // then alpha<1 back-to-front so VFX/rain/hair blend over
+        // the finished opaque image instead of occluding it.
         projected.sort_by(|a, b| {
             let za = (a.1[0].2 + a.1[1].2 + a.1[2].2) / 3.0;
             let zb = (b.1[0].2 + b.1[1].2 + b.1[2].2) / 3.0;
-            za.partial_cmp(&zb).unwrap_or(std::cmp::Ordering::Equal)
+            match (a.0.material.alpha < 0.99, b.0.material.alpha < 0.99) {
+                (false, true) => std::cmp::Ordering::Less,
+                (true, false) => std::cmp::Ordering::Greater,
+                (true, true) => zb.partial_cmp(&za).unwrap_or(std::cmp::Ordering::Equal),
+                (false, false) => za.partial_cmp(&zb).unwrap_or(std::cmp::Ordering::Equal),
+            }
         });
         self.stats.triangles_drawn = projected.len();
         let bands = 4usize.min(height as usize).max(1);
@@ -586,8 +594,13 @@ impl SoftwareRenderer {
                     let p = src.pixel(x as u32, y as u32);
                     let lum = (p[0] as f32 + p[1] as f32 + p[2] as f32) / 765.0;
                     let thr = self.composite.bloom_threshold;
-                    if lum < thr { continue; }
-                    let strength = (lum - thr) / (1.0 - thr).max(0.05) * self.composite.bloom;
+                    // VQ3.9 soft knee: hard threshold made bloom
+                    // pop on/off frame-to-frame in motion.
+                    let knee = ((lum - (thr - 0.12)) / 0.24).clamp(0.0, 1.0);
+                    let knee = knee * knee * (3.0 - 2.0 * knee);
+                    if knee <= 0.0 { continue; }
+                    let strength = knee * ((lum - thr).max(0.0) / (1.0 - thr).max(0.05) + 0.10)
+                        * self.composite.bloom;
                     for dy in -r..=r { for dx in -r..=r {
                         let (nx, ny) = (x + dx, y + dy);
                         if nx < 0 || ny < 0 || nx >= width as i32 || ny >= height as i32 { continue; }
@@ -610,8 +623,11 @@ impl SoftwareRenderer {
                     let z = self.zbuffer[(y * width + x) as usize];
                     let dof_range = 2.2 / (0.25 + scene.camera.aperture);
                     if !z.is_finite() || (z - focus).abs() < dof_range { continue; }
-                    let blur = ((((z - focus).abs() - dof_range) / 6.0)
-                        * (0.3 + scene.camera.aperture)).clamp(0.0, 0.65);
+                    // VQ3.9 smooth DOF ramp (hard onset haloed/
+                    // flickered at depth edges during camera move).
+                    let ramp = (((z - focus).abs() - dof_range) / 6.0).clamp(0.0, 1.0);
+                    let ramp = ramp * ramp * (3.0 - 2.0 * ramp);
+                    let blur = (ramp * (0.3 + scene.camera.aperture)).clamp(0.0, 0.65);
                     let mut acc = [0f32; 3];
                     for dy in -1i32..=1 { for dx in -1i32..=1 {
                         let q = src.pixel((x as i32 + dx) as u32, (y as i32 + dy) as u32);
@@ -1021,7 +1037,12 @@ fn rasterize(
             // Visual Quality 3.0: micro scale (pores/speckle) +
             // analytic fruit/stone pattern. CINEMATIC profile uses
             // full detail, STYLIZED softens it — same assets.
-            let detail = mat.detail * scene.profile.detail_scale();
+            // VQ3.9: fade micro-detail with distance — ultra-micro
+            // noise/patterns alias and shimmer in motion when a
+            // texel is sub-pixel (castle/ground at wide shot).
+            let cam_dist0 = (cam_pos - world).length();
+            let dist_fade = (1.15 - (cam_dist0 - 7.0).max(0.0) * 0.055).clamp(0.35, 1.0);
+            let detail = mat.detail * scene.profile.detail_scale() * dist_fade;
             let n3 = if detail > 0.01 {
                 sample_uv_texture(uv, mat.noise_scale * 6.0, mat.seed + 11.0)
             } else { 0.5 };
@@ -1249,8 +1270,19 @@ fn rasterize(
             let em = srgb_to_linear(mat.emissive).scaled(0.55 * depth_fade);
             lit.r += em.r; lit.g += em.g; lit.b += em.b;
 
-            zbuffer[idx] = z;
             let c = grade_exposed(lit, exposure);
+            let alpha = mat.alpha.clamp(0.0, 1.0);
+            if alpha < 0.99 {
+                // VQ3.9 transparent: depth-test only, blend over
+                // opaque result, diagnostic passes untouched.
+                for ch in 0..3 {
+                    let dst = pixels[idx * 3 + ch] as f32;
+                    pixels[idx * 3 + ch] =
+                        (c[ch] as f32 * alpha + dst * (1.0 - alpha)) as u8;
+                }
+                continue;
+            }
+            zbuffer[idx] = z;
             pixels[idx * 3..idx * 3 + 3].copy_from_slice(&c);
             normal_buffer[idx * 3] = ((normal.x * 0.5 + 0.5) * 255.0) as u8;
             normal_buffer[idx * 3 + 1] = ((normal.y * 0.5 + 0.5) * 255.0) as u8;
@@ -1577,6 +1609,34 @@ mod tests {
             C::rgb(0.8, 0.4, 1.0), C::rgb(0.7, 0.35, 0.95)));
         let solid = shadow_dark_pct(killer_core::scene::Material::matte(C::rgb(0.5, 0.5, 0.5)));
         assert!(glow < 0.001 && solid > glow + 0.002, "solid shadow {solid} vs glow {glow}");
+    }
+
+    #[test]
+    fn transparent_material_blends_over_opaque_vq39() {
+        // VQ3.9: alpha<1 VFX must blend over the opaque scene
+        // (depth-tested, no depth write), not occlude it solid.
+        let scene_with = |alpha: f32| {
+            let mut scene = Scene::studio(C::rgb(0.5,0.5,0.6), C::rgb(0.15,0.15,0.25), C::rgb(0.2,0.2,0.3));
+            scene.root.children.push(killer_core::scene::Node::new("Back")
+                .with_mesh(killer_core::scene::Mesh::sphere(1.2, 40, 28),
+                    killer_core::scene::Material::matte(C::rgb(0.9, 0.1, 0.1)))
+                .at(killer_core::math::Vec3::new(0.0, 1.8, 0.0)));
+            let mut front = killer_core::scene::Material::glowing(
+                C::rgb(0.1, 0.3, 1.0), C::rgb(0.05, 0.15, 0.6));
+            front.alpha = alpha;
+            scene.root.children.push(killer_core::scene::Node::new("Front")
+                .with_mesh(killer_core::scene::Mesh::sphere(0.9, 40, 28), front)
+                .at(killer_core::math::Vec3::new(0.0, 1.8, 1.6)));
+            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.8, 0.0);
+            scene.camera.orbit(0.0, 7.0, 0.4);
+            scene
+        };
+        let mut r = SoftwareRenderer::with_quality(1);
+        let opaque = r.render(&scene_with(1.0), 240, 240).pixel(120, 120);
+        let blended = r.render(&scene_with(0.4), 240, 240).pixel(120, 120);
+        // Blended center keeps red from behind + blue from front.
+        assert!(blended[0] > opaque[0] + 25 && blended[2] > 60,
+            "opaque {opaque:?} blended {blended:?}");
     }
 
     #[test]

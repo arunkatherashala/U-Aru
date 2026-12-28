@@ -167,7 +167,8 @@ pub fn simulate(emitter: &Emitter, seed: u64, t: f32, origin: Vec3) -> Vec<Parti
 
 fn glow(color: Color) -> Material {
     let mut m = Material::shiny(color);
-    m.emissive = color.scaled(0.48); // VQ3.5: calmer, depth-faded in renderer
+    m.emissive = color.scaled(0.55); // VQ3.5: calmer, depth-faded in renderer
+    m.alpha = 0.55; // VQ3.9: translucent magic, faces stay readable in motion
     m
 }
 

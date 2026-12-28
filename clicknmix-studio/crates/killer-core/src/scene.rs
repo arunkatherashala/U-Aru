@@ -74,26 +74,30 @@ pub struct Material {
     pub pore: f32,
     /// Subsurface scattering tint (transmitted light color).
     pub sss_color: Color,
+    /// VQ3.9 transparency: 1 = opaque. <1 renders in the
+    /// transparent pass (depth-tested, no depth write, blended)
+    /// so VFX/rain/hair stop occluding faces as solid geometry.
+    pub alpha: f32,
 }
 
 impl Material {
     pub fn matte(color: Color) -> Self {
-        Self { color, shininess: 0.18, clearcoat: 0.08, subsurface: 0.25, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.72, metallic: 0.0, specular: 0.28, normal_strength: 0.15, height: 0.10, ao: 0.35, variation: 0.10, noise_scale: 6.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.25, pore: 0.15, sss_color: color }
+        Self { color, shininess: 0.18, clearcoat: 0.08, subsurface: 0.25, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.72, metallic: 0.0, specular: 0.28, normal_strength: 0.15, height: 0.10, ao: 0.35, variation: 0.10, noise_scale: 6.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.25, pore: 0.15, sss_color: color, alpha: 1.0 }
     }
     pub fn shiny(color: Color) -> Self {
         // Visual Quality 2.0: was roughness 0.30 / clearcoat 0.9
         // (glossy plastic toy look, blown highlights).
-        Self { color, shininess: 0.6, clearcoat: 0.45, subsurface: 0.45, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.42, metallic: 0.0, specular: 0.42, normal_strength: 0.22, height: 0.14, ao: 0.30, variation: 0.16, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.35, pore: 0.20, sss_color: color }
+        Self { color, shininess: 0.6, clearcoat: 0.45, subsurface: 0.45, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.42, metallic: 0.0, specular: 0.42, normal_strength: 0.22, height: 0.14, ao: 0.30, variation: 0.16, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.35, pore: 0.20, sss_color: color, alpha: 1.0 }
     }
     pub fn glowing(color: Color, glow: Color) -> Self {
-        Self { color, shininess: 0.4, clearcoat: 0.35, subsurface: 0.3, emissive: glow, roughness: 0.45, metallic: 0.0, specular: 0.4, normal_strength: 0.1, height: 0.05, ao: 0.2, variation: 0.08, noise_scale: 5.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.15, pore: 0.08, sss_color: color }
+        Self { color, shininess: 0.4, clearcoat: 0.35, subsurface: 0.3, emissive: glow, roughness: 0.45, metallic: 0.0, specular: 0.4, normal_strength: 0.1, height: 0.05, ao: 0.2, variation: 0.08, noise_scale: 5.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.15, pore: 0.08, sss_color: color, alpha: 1.0 }
     }
     /// Killer 2.0 PBR constructor: base_color/roughness/metallic/
     /// specular/subsurface/clearcoat (Sai's material table).
     pub fn pbr(color: Color, roughness: f32, metallic: f32, specular: f32, subsurface: f32, clearcoat: f32) -> Self {
         Self { color, shininess: (1.0 - roughness).clamp(0.05, 1.0), clearcoat, subsurface,
                emissive: Color::rgb(0.0,0.0,0.0), roughness, metallic, specular,
-               normal_strength: 0.25, height: 0.15, ao: 0.35, variation: 0.15, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.4, pore: 0.25, sss_color: color }
+               normal_strength: 0.25, height: 0.15, ao: 0.35, variation: 0.15, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.4, pore: 0.25, sss_color: color, alpha: 1.0 }
     }
     /// Named physical presets (fruit skins differ per fruit).
     pub fn preset(name: &str, color: Color) -> Self {
@@ -791,33 +795,34 @@ impl Scene {
     pub fn dark_castle() -> Scene {
         let mut scene = Scene::new();
         scene.sky_top = Color::rgb(0.05, 0.06, 0.18);
-        scene.sky_bottom = Color::rgb(0.30, 0.25, 0.40);
-        scene.env_top = Color::rgb(0.16, 0.20, 0.45);
-        scene.env_horizon = Color::rgb(0.42, 0.43, 0.58);
+        scene.sky_bottom = Color::rgb(0.27, 0.27, 0.38);
+        scene.env_top = Color::rgb(0.20, 0.26, 0.42);
+        scene.env_horizon = Color::rgb(0.45, 0.48, 0.58);
         scene.env_bottom = Color::rgb(0.10, 0.08, 0.16);
         scene.env_intensity = 0.70;
         scene.ambient = 0.36;
         scene.lights = vec![
             Light { direction: Vec3::new(-0.45, -0.85, -0.45).normalize(),
-                    color: Color::rgb(0.75, 0.82, 1.0), intensity: 0.95, area_radius: 0.14, position: None },
+                    color: Color::rgb(0.88, 0.90, 1.0), intensity: 0.95, area_radius: 0.14, position: None },
             Light { direction: Vec3::new(0.55, -0.35, -0.8).normalize(),
                     color: Color::rgb(1.0, 0.82, 0.55), intensity: 0.55, area_radius: 0.10, position: None },
             Light { direction: Vec3::new(0.2, -0.5, 0.85).normalize(),
-                    color: Color::rgb(0.72, 0.74, 1.0), intensity: 0.50, area_radius: 0.10, position: None },
+                    color: Color::rgb(0.82, 0.84, 1.0), intensity: 0.50, area_radius: 0.10, position: None },
         ];
         scene.apply_profile(QualityProfile::Cinematic);
-        scene.volumetric_color = Color::rgb(0.38, 0.37, 0.54);
+        scene.volumetric_color = Color::rgb(0.36, 0.38, 0.48);
         // VQ3.8: stronger atmospheric depth so castle/mountains
         // separate from arena (fog starts past the characters).
         scene.volumetric_density = 0.58;
         // Visual Quality 3.0 environment: stone-block / roof-tile /
         // ground-rock procedural materials (displacement-feel via
         // micro-normal + height), not flat matte primitives.
-        let stone = Material::preset("stone", Color::rgb(0.37, 0.38, 0.46));
+        let stone = Material::preset("stone", Color::rgb(0.39, 0.40, 0.45));
         let stone_dark = Material::preset("stone", Color::rgb(0.23, 0.24, 0.33));
-        let roof = Material::preset("roof_tile", Color::rgb(0.32, 0.19, 0.44));
+        let roof = Material::preset("roof_tile", Color::rgb(0.30, 0.20, 0.40));
         let window = Material::glowing(Color::rgb(1.0, 0.78, 0.30), Color::rgb(0.55, 0.32, 0.05));
-        let void_glow = Material::glowing(Color::rgb(0.72, 0.30, 1.0), Color::rgb(0.38, 0.10, 0.55));
+        let mut void_glow = Material::glowing(Color::rgb(0.72, 0.30, 1.0), Color::rgb(0.38, 0.10, 0.55));
+        void_glow.alpha = 0.72; // VQ3.9 translucent void orbs
         // Rocky ground + battlefield platform
         // VQ3.5 ground investigation: the large dark ellipse was
         // intentional BattlePlatform geometry (r=4.6 cylinder)
@@ -827,11 +832,11 @@ impl Scene {
         // so the arena reads as stone, not a black shadow patch.
         scene.root.children.push(
             Node::new("CastleGround")
-                .with_mesh(Mesh::disc(34.0, 64), Material::preset("ground_rock", Color::rgb(0.35, 0.36, 0.44))),
+                .with_mesh(Mesh::disc(34.0, 64), Material::preset("ground_rock", Color::rgb(0.36, 0.37, 0.42))),
         );
         scene.root.children.push(
             Node::new("BattlePlatform")
-                .with_mesh(Mesh::cylinder(4.6, 0.22, 48), Material::preset("stone", Color::rgb(0.52, 0.53, 0.62)))
+                .with_mesh(Mesh::cylinder(4.6, 0.22, 48), Material::preset("stone", Color::rgb(0.54, 0.54, 0.58)))
                 .at(Vec3::new(0.0, 0.05, 0.0)),
         );
         // VQ3.6 ground fix: the radial "debug lines" were these
@@ -844,7 +849,7 @@ impl Scene {
         // plain matte stone slightly darker than the platform.
         // Close to platform albedo (0.52,0.50,0.64): in linear
         // space 0.40 vs 0.52 is ~half brightness = black lines.
-        let joint_mat = Material::matte(Color::rgb(0.47, 0.48, 0.57));
+        let joint_mat = Material::matte(Color::rgb(0.49, 0.49, 0.54));
         for (i, r) in [1.6f32, 2.7, 3.8].iter().enumerate() {
             scene.root.children.push(
                 Node::new(&format!("PlatformPavingRing{i}"))
@@ -890,6 +895,7 @@ impl Scene {
         }
         let mut ring_mat = Material::glowing(Color::rgb(0.85, 0.55, 1.0), Color::rgb(0.30, 0.12, 0.45));
         ring_mat.shininess = 0.4;
+        ring_mat.alpha = 0.62; // VQ3.9 magic ring blends over arena
         scene.root.children.push(
             Node::new("MagicRing")
                 .with_mesh(Mesh::torus(3.4, 0.045, 72, 10), ring_mat)

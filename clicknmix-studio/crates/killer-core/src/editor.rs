@@ -766,7 +766,7 @@ impl Editor {
                 hair.simulate(0.5);
                 let node = hair.to_ribbon_node(&format!("Hair_{name}"),
                     color_of(args.get("color").map(|x| x.as_str()).unwrap_or("brown")),
-                    pos + Vec3::new(0.0, 2.6, 12.0), 0.035, 0.008);
+                    pos + Vec3::new(0.0, 2.6, 12.0), 0.026, 0.006); // VQ3.9 thinner ribbons, less cage/alias
                 let strands = hair.strands.len();
                 self.snapshot();
                 self.push_object(node);
@@ -902,10 +902,11 @@ impl Editor {
                 // visible in the benchmark frame, not just state.
                 let mut node = Node::new("Weather");
                 let mut mat = Material::shiny(Color::rgb(0.75, 0.85, 1.0));
-                mat.emissive = Color::rgb(0.35, 0.45, 0.7);
+                mat.emissive = Color::rgb(0.18, 0.24, 0.38);
+                mat.alpha = 0.35; // VQ3.9: rain streaks translucent, no solid dashes
                 for (i, d) in w.drops.iter().take(160).enumerate() {
                     node.children.push(Node::new(&format!("Drop_{i}"))
-                        .with_mesh(Mesh::box_mesh(Vec3::new(0.02, 0.32, 0.02)), mat)
+                        .with_mesh(Mesh::box_mesh(Vec3::new(0.014, 0.26, 0.014)), mat)
                         .at(Vec3::new(d.x.clamp(-11.0, 11.0),
                                       d.y.clamp(0.4, 9.0), d.z.clamp(-6.0, 4.0))));
                 }

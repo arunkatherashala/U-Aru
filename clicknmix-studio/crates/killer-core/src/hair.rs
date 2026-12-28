@@ -146,7 +146,9 @@ impl HairSystem {
                 mesh.indices.push([base, base + 3, base + 2]);
             }
         }
-        Node::new(name).with_mesh(mesh, Material::preset("cloth", color))
+        let mut mat = Material::preset("cloth", color);
+        mat.alpha = 0.85; // VQ3.9: softens strand cage over face
+        Node::new(name).with_mesh(mesh, mat)
     }
 
     /// True tube node (phase 2): `sides`-gon tube per strand with
@@ -196,7 +198,9 @@ impl HairSystem {
                 }
             }
         }
-        Node::new(name).with_mesh(mesh, Material::preset("cloth", color))
+        let mut mat = Material::preset("cloth", color);
+        mat.alpha = 0.85; // VQ3.9: softens strand cage over face
+        Node::new(name).with_mesh(mesh, mat)
     }
 
     /// Renderable node: each strand as a thin tube of quads
@@ -220,7 +224,9 @@ impl HairSystem {
                 mesh.indices.push([base, base + 2, base + 3]);
             }
         }
-        Node::new(name).with_mesh(mesh, Material::preset("cloth", color))
+        let mut mat = Material::preset("cloth", color);
+        mat.alpha = 0.85; // VQ3.9: softens strand cage over face
+        Node::new(name).with_mesh(mesh, mat)
     }
 }
 
