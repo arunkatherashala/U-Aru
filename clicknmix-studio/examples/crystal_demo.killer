@@ -1,0 +1,49 @@
+// Killer transmission demo (roadmap step 2): crystal / glass /
+// iridescent finishes refract the scene behind them.
+// Run: cargo run --release -- examples/crystal_demo.killer --posters-only
+let studio = ClickNMixStudio()
+studio.title("Crystal Transmission")
+studio.environment("#FFFFFF")
+studio.background("#FFFFFF")
+
+let demo = studio.character("CrystalDemo")
+// Opaque rainbow stripes behind the gems: refraction displaces
+// these inside the crystal, which flat alpha never could.
+demo.part("CrystalDemo", "Stripe0", "box", 0.55, "#E23B3B", -2.55, 1.5, -1.4)
+demo.part_scale("Stripe0", 1.55, 8, 0.25)
+demo.part_finish("Stripe0", "matte")
+demo.part("CrystalDemo", "Stripe1", "box", 0.55, "#F28C28", -1.7, 1.5, -1.4)
+demo.part_scale("Stripe1", 1.55, 8, 0.25)
+demo.part_finish("Stripe1", "matte")
+demo.part("CrystalDemo", "Stripe2", "box", 0.55, "#F2C230", -0.85, 1.5, -1.4)
+demo.part_scale("Stripe2", 1.55, 8, 0.25)
+demo.part_finish("Stripe2", "matte")
+demo.part("CrystalDemo", "Stripe3", "box", 0.55, "#3E9C4A", 0.0, 1.5, -1.4)
+demo.part_scale("Stripe3", 1.55, 8, 0.25)
+demo.part_finish("Stripe3", "matte")
+demo.part("CrystalDemo", "Stripe4", "box", 0.55, "#2E7CD6", 0.85, 1.5, -1.4)
+demo.part_scale("Stripe4", 1.55, 8, 0.25)
+demo.part_finish("Stripe4", "matte")
+demo.part("CrystalDemo", "Stripe5", "box", 0.55, "#7A4FD0", 1.7, 1.5, -1.4)
+demo.part_scale("Stripe5", 1.55, 8, 0.25)
+demo.part_finish("Stripe5", "matte")
+
+// Faceted crystal sphere: flat shading + iridescence.
+demo.part("CrystalDemo", "GemOrb", "sphere", 1.0, "#7FB8E8", 0, 1.55, 0)
+demo.part_finish("GemOrb", "crystal")
+// Crystal block, stronger IOR.
+demo.part("CrystalDemo", "GemBlock", "box", 1.05, "#6FA8DC", -1.65, 0.95, 0.25)
+demo.part_rot("GemBlock", 0.15, 0.45, 0.1)
+demo.part_finish("GemBlock", "crystal", 1.7, 0.7)
+// Clear glass orb, water-like IOR, almost no iridescence.
+demo.part("CrystalDemo", "GlassOrb", "sphere", 0.68, "#D8EEFF", 1.65, 1.05, 0.25)
+demo.part_finish("GlassOrb", "glass", 1.33, 0.05)
+// Iridescent shard: full thin-film rainbow.
+demo.part("CrystalDemo", "Shard", "cone", 0.95, "#CDE8FF", 1.55, 2.35, 0)
+demo.part_rot("Shard", 0, 0, -0.25)
+demo.part_finish("Shard", "iridescent", 1.45, 1.0)
+
+demo.clip("idle", 1.0)
+studio.play(demo, "idle", 1.0)
+studio.team_poster("crystal_demo.png", "#FFFFFF")
+studio.render_movie("output", 1)

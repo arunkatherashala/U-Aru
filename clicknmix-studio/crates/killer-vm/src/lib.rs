@@ -1275,7 +1275,9 @@ impl StudioApi for PlanBuilder {
                 Ok(Value::None)
             }
             (obj, "part_finish") if obj.starts_with("hero:") => {
-                // part_finish(name, "glossy"|"matte"|"glow") — costume shine.
+                // part_finish(name, finish[, ior, iridescence]) —
+                // costume shine; ior/iridescence only for the
+                // transmissive glass/crystal/iridescent finishes.
                 let name = args.first().ok_or_else(|| ScriptError("part_finish(name, finish)".into()))?.as_str()?;
                 let finish = args.get(1).ok_or_else(|| ScriptError("part_finish(name, finish)".into()))?.as_str()?;
                 let cname = hero_name(obj);
@@ -1310,11 +1312,40 @@ impl StudioApi for PlanBuilder {
                         // Translucent energy aura shell (VQ3.9 alpha pass).
                         "aura" => { m.shininess = 0.7; m.clearcoat = 0.6; m.emissive = m.color.scaled(0.55); m.alpha = 0.20; m.roughness = 0.35; }
                         "metal" => { m.shininess = 1.0; m.clearcoat = 1.0; m.subsurface = 0.0; }
-                        // Generic finishes (reference-test): alpha-blended
-                        // glass/crystal (no refraction yet) and weathered
-                        // painted metal (rough, high variation).
-                        "glass" => { m.shininess = 1.0; m.clearcoat = 1.0; m.roughness = 0.08; m.specular = 0.95; m.alpha = 0.38; m.subsurface = 0.0; }
-                        "crystal" => { m.shininess = 1.0; m.clearcoat = 1.0; m.roughness = 0.12; m.specular = 0.95; m.alpha = 0.58; m.emissive = m.color.scaled(0.05); m.subsurface = 0.0; }
+                        // Roadmap step 2: transmissive finishes.
+                        // Screen-space refraction + fresnel +
+                        // iridescence in the poster renderer.
+                        // Optional params: part_finish(name,
+                        // "crystal", ior, iridescence).
+                        "glass" | "crystal" | "iridescent" => {
+                            let preset = Material::preset(finish.as_str(), m.color);
+                            m.transmission = preset.transmission;
+                            m.ior = preset.ior;
+                            m.iridescence = preset.iridescence;
+                            m.flat_shading = preset.flat_shading;
+                            m.alpha = preset.alpha;
+                            m.shininess = 1.0; m.clearcoat = 1.0;
+                            m.roughness = preset.roughness; m.specular = 0.95;
+                            m.subsurface = 0.0; m.metallic = 0.0;
+                            m.normal_strength = 0.0; m.variation = 0.0; m.detail = 0.0;
+                            if finish == "crystal" { m.emissive = m.color.scaled(0.03); }
+                            if let Some(v) = args.get(2) {
+                                let ior = v.as_f32()?;
+                                if !(1.0..=2.5).contains(&ior) {
+                                    return Err(ScriptError(format!(
+                                        "part_finish ior {ior} outside 1.0..=2.5")));
+                                }
+                                m.ior = ior;
+                            }
+                            if let Some(v) = args.get(3) {
+                                let irid = v.as_f32()?;
+                                if !(0.0..=1.0).contains(&irid) {
+                                    return Err(ScriptError(format!(
+                                        "part_finish iridescence {irid} outside 0..=1")));
+                                }
+                                m.iridescence = irid;
+                            }
+                        }
                         "weathered" => { m.shininess = 0.55; m.clearcoat = 0.25; m.roughness = 0.52; m.metallic = 0.65; m.specular = 0.55; m.variation = 0.09; m.normal_strength = 0.30; m.detail = 0.70; m.subsurface = 0.0; }
                         other => return Err(ScriptError(format!("unknown finish '{other}'"))),
                     }
@@ -3006,5 +3037,38 @@ mod tests {
         assert!(parse_backdrop("dark_castle").is_ok());
         assert!(parse_backdrop("no_such_backdrop").is_err());
         assert!(parse_backdrop("#1234").is_err());
+    }
+
+    #[test]
+    fn transmissive_finishes_parse_and_validate() {
+        let script = "let studio = ClickNMixStudio()\n\
+            let h = studio.character(\"Gem\")\n\
+            h.part(\"Gem\", \"Body\", \"box\", 1.0, \"#8FC3EC\", 0, 1, 0)\n\
+            h.part_finish(\"Body\", \"crystal\")\n\
+            h.part(\"Gem\", \"Orb\", \"sphere\", 0.4, \"#FFFFFF\", 1, 1, 0)\n\
+            h.part_finish(\"Orb\", \"glass\", 1.33, 0.2)\n\
+            h.part(\"Gem\", \"Shard\", \"box\", 0.3, \"#E8F4FF\", -1, 1, 0)\n\
+            h.part_finish(\"Shard\", \"iridescent\", 1.45, 1.0)\n\
+            h.clip(\"idle\", 1.0)\n\
+            studio.play(h, \"idle\", 1.0)";
+        let plan = run_killer_script(script).unwrap();
+        let node = &plan.character("Gem").unwrap().node;
+        let body = node.find("Body").unwrap().material.unwrap();
+        assert!(body.transmission > 0.9 && body.flat_shading);
+        assert!((body.ior - 1.55).abs() < 0.01 && body.iridescence > 0.5);
+        body.validate().unwrap();
+        let orb = node.find("Orb").unwrap().material.unwrap();
+        assert!((orb.ior - 1.33).abs() < 0.01 && (orb.iridescence - 0.2).abs() < 0.01);
+        assert!(!orb.flat_shading);
+        let shard = node.find("Shard").unwrap().material.unwrap();
+        assert_eq!(shard.iridescence, 1.0);
+        // Out-of-range params are script errors, not silent clamps.
+        for bad_finish in ["h.part_finish(\"Body\", \"crystal\", 3.0)",
+                           "h.part_finish(\"Body\", \"crystal\", 1.5, 2.0)"] {
+            let bad = format!("let studio = ClickNMixStudio()\n\
+                let h = studio.character(\"Gem\")\n\
+                h.part(\"Gem\", \"Body\", \"box\", 1.0, \"crystal\", 0, 1, 0)\n{bad_finish}");
+            assert!(run_killer_script(&bad).is_err(), "{bad_finish}");
+        }
     }
 }

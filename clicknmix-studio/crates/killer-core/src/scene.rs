@@ -78,26 +78,42 @@ pub struct Material {
     /// transparent pass (depth-tested, no depth write, blended)
     /// so VFX/rain/hair stop occluding faces as solid geometry.
     pub alpha: f32,
+    // --- Roadmap step 2: transmission material ---
+    /// 0 = opaque surface shading only. >0 = transmissive:
+    /// the poster renderer samples the finished opaque scene
+    /// behind the part with a normal-offset (screen-space
+    /// refraction), tinted by Beer-Lambert absorption.
+    pub transmission: f32,
+    /// Index of refraction (1.0 air, ~1.5 glass, ~1.55 gem).
+    /// Drives fresnel F0 and refraction offset strength.
+    pub ior: f32,
+    /// Thin-film iridescence strength 0..1: rainbow hue shift
+    /// by view angle + facet normal, plus chromatic dispersion
+    /// of the refracted sample.
+    pub iridescence: f32,
+    /// Shade with the per-face normal instead of interpolated
+    /// vertex normals — faceted gem look on smooth meshes.
+    pub flat_shading: bool,
 }
 
 impl Material {
     pub fn matte(color: Color) -> Self {
-        Self { color, shininess: 0.18, clearcoat: 0.08, subsurface: 0.25, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.72, metallic: 0.0, specular: 0.28, normal_strength: 0.15, height: 0.10, ao: 0.35, variation: 0.10, noise_scale: 6.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.25, pore: 0.15, sss_color: color, alpha: 1.0 }
+        Self { color, shininess: 0.18, clearcoat: 0.08, subsurface: 0.25, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.72, metallic: 0.0, specular: 0.28, normal_strength: 0.15, height: 0.10, ao: 0.35, variation: 0.10, noise_scale: 6.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.25, pore: 0.15, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false }
     }
     pub fn shiny(color: Color) -> Self {
         // Visual Quality 2.0: was roughness 0.30 / clearcoat 0.9
         // (glossy plastic toy look, blown highlights).
-        Self { color, shininess: 0.6, clearcoat: 0.45, subsurface: 0.45, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.42, metallic: 0.0, specular: 0.42, normal_strength: 0.22, height: 0.14, ao: 0.30, variation: 0.16, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.35, pore: 0.20, sss_color: color, alpha: 1.0 }
+        Self { color, shininess: 0.6, clearcoat: 0.45, subsurface: 0.45, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.42, metallic: 0.0, specular: 0.42, normal_strength: 0.22, height: 0.14, ao: 0.30, variation: 0.16, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.35, pore: 0.20, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false }
     }
     pub fn glowing(color: Color, glow: Color) -> Self {
-        Self { color, shininess: 0.4, clearcoat: 0.35, subsurface: 0.3, emissive: glow, roughness: 0.45, metallic: 0.0, specular: 0.4, normal_strength: 0.1, height: 0.05, ao: 0.2, variation: 0.08, noise_scale: 5.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.15, pore: 0.08, sss_color: color, alpha: 1.0 }
+        Self { color, shininess: 0.4, clearcoat: 0.35, subsurface: 0.3, emissive: glow, roughness: 0.45, metallic: 0.0, specular: 0.4, normal_strength: 0.1, height: 0.05, ao: 0.2, variation: 0.08, noise_scale: 5.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.15, pore: 0.08, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false }
     }
     /// Killer 2.0 PBR constructor: base_color/roughness/metallic/
     /// specular/subsurface/clearcoat (Sai's material table).
     pub fn pbr(color: Color, roughness: f32, metallic: f32, specular: f32, subsurface: f32, clearcoat: f32) -> Self {
         Self { color, shininess: (1.0 - roughness).clamp(0.05, 1.0), clearcoat, subsurface,
                emissive: Color::rgb(0.0,0.0,0.0), roughness, metallic, specular,
-               normal_strength: 0.25, height: 0.15, ao: 0.35, variation: 0.15, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.4, pore: 0.25, sss_color: color, alpha: 1.0 }
+               normal_strength: 0.25, height: 0.15, ao: 0.35, variation: 0.15, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.4, pore: 0.25, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false }
     }
     /// Named physical presets (fruit skins differ per fruit).
     pub fn preset(name: &str, color: Color) -> Self {
@@ -130,6 +146,10 @@ impl Material {
             "iris" => Self::pbr(color, 0.22, 0.0, 0.60, 0.20, 0.9),
             "cornea" => Self::pbr(color, 0.05, 0.0, 0.95, 0.10, 1.0),
             "sunglass" => Self::pbr(color, 0.34, 0.05, 0.28, 0.0, 0.55),
+            // Roadmap step 2 transmission presets.
+            "glass" => Self::pbr(color, 0.05, 0.0, 0.95, 0.0, 1.0),
+            "crystal" => Self::pbr(color, 0.08, 0.0, 0.95, 0.0, 1.0),
+            "iridescent" => Self::pbr(color, 0.10, 0.0, 0.95, 0.0, 1.0),
             _ => Self::shiny(color),
         };
         match name {
@@ -166,6 +186,14 @@ impl Material {
                 m.normal_strength=0.70; m.height=0.45; m.noise_scale=4.0; m.variation=0.34; m.ao=0.60; }
             "iris" => { m.pattern=PATTERN_IRIS_RAYS; m.detail=0.80; m.pore=0.0;
                 m.normal_strength=0.05; m.variation=0.30; }
+            "glass" => { m.transmission=0.92; m.ior=1.50; m.iridescence=0.15;
+                m.alpha=0.88; m.normal_strength=0.0; m.variation=0.0; m.detail=0.0; }
+            "crystal" => { m.transmission=0.95; m.ior=1.55; m.iridescence=0.55;
+                m.alpha=0.92; m.flat_shading=true;
+                m.normal_strength=0.0; m.variation=0.0; m.detail=0.0; }
+            "iridescent" => { m.transmission=0.90; m.ior=1.45; m.iridescence=1.0;
+                m.alpha=0.90; m.flat_shading=true;
+                m.normal_strength=0.0; m.variation=0.0; m.detail=0.0; }
             _ => {}
         }
         m

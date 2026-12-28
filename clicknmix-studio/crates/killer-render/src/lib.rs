@@ -653,42 +653,62 @@ impl SoftwareRenderer {
         self.stats.triangles_drawn = projected.len();
         let bands = 4usize.min(height as usize).max(1);
         let band_h = (height as usize).div_ceil(bands);
-        // Bin triangles into the row bands they overlap so each band
-        // thread scans only its own triangles.
-        let mut band_tris: Vec<Vec<usize>> = vec![Vec::new(); bands];
-        for (idx, (_, screen)) in projected.iter().enumerate() {
-            let min_y = screen.iter().map(|p| p.1).fold(f32::INFINITY, f32::min).floor() as i32;
-            let max_y = screen.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max).ceil() as i32;
-            let b0 = (min_y.max(0) as usize / band_h).min(bands - 1);
-            let b1 = (max_y.max(0) as usize / band_h).min(bands - 1);
-            for b in b0..=b1 { band_tris[b].push(idx); }
-        }
-        let shadow_ref = shadow.as_ref();
-        let cam_pos = cam.position;
-        std::thread::scope(|scope| {
-            let pixel_bands: Vec<&mut [u8]> = frame.pixels.chunks_mut(width as usize * 3 * band_h).collect();
-            let z_bands: Vec<&mut [f32]> = self.zbuffer.chunks_mut(width as usize * band_h).collect();
-            let n_bands: Vec<&mut [u8]> = self.normal_buffer.chunks_mut(width as usize * 3 * band_h).collect();
-            let e_bands: Vec<&mut [u8]> = self.emission_buffer.chunks_mut(width as usize * 3 * band_h).collect();
-            let a_bands: Vec<&mut [u8]> = self.albedo_buffer.chunks_mut(width as usize * 3 * band_h).collect();
-            let s_bands: Vec<&mut [u8]> = self.shadow_buffer.chunks_mut(width as usize * 3 * band_h).collect();
-            let exposure = self.exposure;
-            let (tone, softbox) = (tone, softbox);
-            for (band_idx, (((((pixels, zbuf), nbuf), ebuf), abuf), sbuf)) in pixel_bands.into_iter()
-                .zip(z_bands).zip(n_bands).zip(e_bands).zip(a_bands).zip(s_bands).enumerate() {
-                let projected = &projected;
-                let indices = &band_tris[band_idx];
-                scope.spawn(move || {
-                    let y_offset = (band_idx * band_h) as i32;
-                    for &idx in indices {
-                        let (tri, screen) = &projected[idx];
-                        rasterize(pixels, width, height, y_offset, zbuf, nbuf, ebuf,
-                                  abuf, sbuf, exposure, tone, softbox,
-                                  scene, tri, *screen, cam_pos, shadow_ref);
-                    }
-                });
+        // Roadmap step 2: two raster phases. Phase 0 draws the
+        // opaque scene; we snapshot it; phase 1 draws transparent
+        // + transmissive parts back-to-front, and transmissive
+        // materials sample that snapshot with a normal offset
+        // (screen-space refraction). Without the snapshot a
+        // crystal could only alpha-blend the pixel under itself.
+        for phase in 0..2 {
+            let want_transparent = phase == 1;
+            if want_transparent
+                && !projected.iter().any(|(t, _)| t.material.alpha < 0.99) {
+                break;
             }
-        });
+            let background: Option<Vec<u8>> = if want_transparent {
+                Some(frame.pixels.clone())
+            } else { None };
+            // Bin triangles into the row bands they overlap so each
+            // band thread scans only its own triangles.
+            let mut band_tris: Vec<Vec<usize>> = vec![Vec::new(); bands];
+            for (idx, (tri, screen)) in projected.iter().enumerate() {
+                if (tri.material.alpha < 0.99) != want_transparent { continue; }
+                let min_y = screen.iter().map(|p| p.1).fold(f32::INFINITY, f32::min).floor() as i32;
+                let max_y = screen.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max).ceil() as i32;
+                let b0 = (min_y.max(0) as usize / band_h).min(bands - 1);
+                let b1 = (max_y.max(0) as usize / band_h).min(bands - 1);
+                for b in b0..=b1 { band_tris[b].push(idx); }
+            }
+            let shadow_ref = shadow.as_ref();
+            let cam_pos = cam.position;
+            let (cam_right, cam_up) = (right, up);
+            let bg_ref = background.as_deref();
+            std::thread::scope(|scope| {
+                let pixel_bands: Vec<&mut [u8]> = frame.pixels.chunks_mut(width as usize * 3 * band_h).collect();
+                let z_bands: Vec<&mut [f32]> = self.zbuffer.chunks_mut(width as usize * band_h).collect();
+                let n_bands: Vec<&mut [u8]> = self.normal_buffer.chunks_mut(width as usize * 3 * band_h).collect();
+                let e_bands: Vec<&mut [u8]> = self.emission_buffer.chunks_mut(width as usize * 3 * band_h).collect();
+                let a_bands: Vec<&mut [u8]> = self.albedo_buffer.chunks_mut(width as usize * 3 * band_h).collect();
+                let s_bands: Vec<&mut [u8]> = self.shadow_buffer.chunks_mut(width as usize * 3 * band_h).collect();
+                let exposure = self.exposure;
+                let (tone, softbox) = (tone, softbox);
+                for (band_idx, (((((pixels, zbuf), nbuf), ebuf), abuf), sbuf)) in pixel_bands.into_iter()
+                    .zip(z_bands).zip(n_bands).zip(e_bands).zip(a_bands).zip(s_bands).enumerate() {
+                    let projected = &projected;
+                    let indices = &band_tris[band_idx];
+                    scope.spawn(move || {
+                        let y_offset = (band_idx * band_h) as i32;
+                        for &idx in indices {
+                            let (tri, screen) = &projected[idx];
+                            rasterize(pixels, width, height, y_offset, zbuf, nbuf, ebuf,
+                                      abuf, sbuf, exposure, tone, softbox,
+                                      scene, tri, *screen, cam_pos, shadow_ref,
+                                      bg_ref, cam_right, cam_up);
+                        }
+                    });
+                }
+            });
+        }
         // Native denoise approximation (ULTRA): edge-aware 3x3
         // bilateral filter — luminance + depth edges stop the
         // blur so micro-detail speckle smooths without melting
@@ -1128,6 +1148,58 @@ fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32)
 }
 
 #[allow(clippy::too_many_arguments)]
+// ------------------------------------------------- transmission (step 2)
+/// Schlick fresnel with the true dielectric F0 from IOR:
+/// head-on glass reflects ~4%, grazing angles approach 100%.
+fn fresnel_schlick(ndv: f32, ior: f32) -> f32 {
+    let f0 = ((ior - 1.0) / (ior + 1.0)).powi(2);
+    f0 + (1.0 - f0) * (1.0 - ndv.clamp(0.0, 1.0)).powf(5.0)
+}
+
+/// Screen-space refraction offset in pixels: the view-space
+/// normal bends the background sample, scaled by (ior-1),
+/// transmission strength and an approximate thickness
+/// (thick through the middle of a gem, thin at the rim).
+fn refraction_offset_px(normal: Vec3, cam_right: Vec3, cam_up: Vec3,
+                        ior: f32, transmission: f32, thickness: f32,
+                        frame_h: u32) -> (f32, f32) {
+    let k = (ior - 1.0).max(0.0) * transmission.clamp(0.0, 1.0)
+        * (0.35 + 0.65 * thickness.clamp(0.0, 1.0))
+        * frame_h as f32 * 0.055;
+    (normal.dot(cam_right) * k, -normal.dot(cam_up) * k)
+}
+
+/// Beer-Lambert absorption: light through a tinted gem loses
+/// the channels the tint lacks, more through thicker parts.
+fn beer_transmittance(tint: Color, thickness: f32, density: f32) -> Color {
+    let d = density * thickness.clamp(0.0, 1.0);
+    Color::rgb((-(1.0 - tint.r.clamp(0.0, 1.0)) * d).exp(),
+               (-(1.0 - tint.g.clamp(0.0, 1.0)) * d).exp(),
+               (-(1.0 - tint.b.clamp(0.0, 1.0)) * d).exp())
+}
+
+/// Thin-film iridescence approximation: cosine palette whose
+/// phase shifts with view angle and facet orientation, so
+/// neighbouring facets flash different rainbow hues.
+fn iridescence_color(phase: f32) -> Color {
+    let ch = |off: f32| 0.5 + 0.5
+        * (std::f32::consts::TAU * (phase + off)).cos();
+    Color::rgb(ch(0.0), ch(0.33), ch(0.67))
+}
+
+/// Bilinear sample of one channel of the opaque-scene snapshot.
+fn sample_background(bg: &[u8], width: u32, height: u32,
+                     x: f32, y: f32, ch: usize) -> f32 {
+    let (w, h) = (width as f32 - 1.0, height as f32 - 1.0);
+    let (x, y) = (x.clamp(0.0, w), y.clamp(0.0, h));
+    let (x0, y0) = (x.floor() as u32, y.floor() as u32);
+    let (x1, y1) = ((x0 + 1).min(width - 1), (y0 + 1).min(height - 1));
+    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+    let at = |px: u32, py: u32| bg[((py * width + px) * 3) as usize + ch] as f32;
+    (at(x0, y0) * (1.0 - fx) + at(x1, y0) * fx) * (1.0 - fy)
+        + (at(x0, y1) * (1.0 - fx) + at(x1, y1) * fx) * fy
+}
+
 fn rasterize(
     pixels: &mut [u8],
     frame_w: u32,
@@ -1146,6 +1218,9 @@ fn rasterize(
     screen: [(f32, f32, f32); 3],
     cam_pos: Vec3,
     shadow: Option<&ShadowMap>,
+    background: Option<&[u8]>,
+    cam_right: Vec3,
+    cam_up: Vec3,
 ) {
     let (width, height) = (frame_w as i32, frame_h as i32);
     let min_x = screen.iter().map(|p| p.0).fold(f32::INFINITY, f32::min).floor() as i32;
@@ -1166,6 +1241,8 @@ fn rasterize(
     }
     // UV tangent frame (for normal-map perturbation direction).
     let (e1, e2) = (tri.pts[1] - tri.pts[0], tri.pts[2] - tri.pts[0]);
+    // Per-face normal for flat-shaded (faceted gem) materials.
+    let face_normal = e1.cross(e2).normalize();
     let (du1, dv1) = (tri.uvs[1][0] - tri.uvs[0][0], tri.uvs[1][1] - tri.uvs[0][1]);
     let (du2, dv2) = (tri.uvs[2][0] - tri.uvs[0][0], tri.uvs[2][1] - tri.uvs[0][1]);
     let det = du1 * dv2 - du2 * dv1;
@@ -1191,7 +1268,11 @@ fn rasterize(
                 continue;
             }
             let (pw0, pw1, pw2) = (w0 / a.2 * z, w1 / b.2 * z, w2 / c.2 * z);
-            let base_normal = (tri.normals[0] * pw0 + tri.normals[1] * pw1 + tri.normals[2] * pw2).normalize();
+            let base_normal = if tri.material.flat_shading {
+                face_normal
+            } else {
+                (tri.normals[0] * pw0 + tri.normals[1] * pw1 + tri.normals[2] * pw2).normalize()
+            };
             let world = tri.pts[0] * pw0 + tri.pts[1] * pw1 + tri.pts[2] * pw2;
             // Seamless cyclorama (heroes jump): the studio floor is
             // shaded with the EXACT backdrop gradient function at
@@ -1272,7 +1353,11 @@ fn rasterize(
                 * (0.65 + mat.pore * detail + (pat_height - 0.5).abs() * detail);
             let plen = perturb.length();
             if plen > 0.38 { perturb = perturb * (0.38 / plen); }
-            let normal = (base_normal + perturb - base_normal * perturb.dot(base_normal)).normalize();
+            let normal = if mat.flat_shading {
+                base_normal // facets stay crisp, no noise perturbation
+            } else {
+                (base_normal + perturb - base_normal * perturb.dot(base_normal)).normalize()
+            };
             // Roughness variation (micro surface detail): without
             // it fruit skin reads as uniform glossy plastic.
             let mut roughness = (mat.roughness + (n2 - 0.5) * 0.22
@@ -1488,10 +1573,52 @@ fn rasterize(
             if alpha < 0.99 {
                 // VQ3.9 transparent: depth-test only, blend over
                 // opaque result, diagnostic passes untouched.
+                let mut out = c;
+                if mat.transmission > 0.01 {
+                    if let Some(bg) = background {
+                        // Roadmap step 2 transmission: refract the
+                        // opaque scene behind the part (normal-
+                        // offset sample, per-channel dispersion),
+                        // absorb through the tint (Beer-Lambert),
+                        // then mix surface reflection back in by
+                        // fresnel + thin-film iridescence.
+                        let fres = fresnel_schlick(ndv, mat.ior);
+                        let thickness = 0.25 + 0.75 * ndv.clamp(0.0, 1.0);
+                        let (ox, oy) = refraction_offset_px(
+                            normal, cam_right, cam_up, mat.ior,
+                            mat.transmission, thickness, frame_h);
+                        let beer = beer_transmittance(
+                            mat.color, thickness, 1.05 * mat.transmission);
+                        let beer_ch = [beer.r, beer.g, beer.b];
+                        // Dispersion: red bends most, blue least.
+                        let disp = 0.10 * mat.iridescence;
+                        let scales = [1.0 + disp, 1.0, 1.0 - disp];
+                        let phase = (1.0 - ndv) * 1.4
+                            + face_normal.x * 0.35 + face_normal.y * 0.55
+                            + face_normal.z * 0.20;
+                        let irid = iridescence_color(phase);
+                        let irid_ch = [irid.r, irid.g, irid.b];
+                        let irid_strength = mat.iridescence
+                            * (0.08 + 0.50 * fres) * mat.transmission;
+                        let surface_w = ((1.0 - mat.transmission)
+                            + mat.transmission * fres * 0.85).clamp(0.22, 1.0);
+                        for ch in 0..3 {
+                            let refr = sample_background(
+                                bg, frame_w, frame_h,
+                                x as f32 + ox * scales[ch],
+                                y as f32 + oy * scales[ch], ch)
+                                * beer_ch[ch];
+                            out[ch] = (refr * (1.0 - surface_w)
+                                + c[ch] as f32 * surface_w
+                                + irid_ch[ch] * 255.0 * irid_strength)
+                                .clamp(0.0, 255.0) as u8;
+                        }
+                    }
+                }
                 for ch in 0..3 {
                     let dst = pixels[idx * 3 + ch] as f32;
                     pixels[idx * 3 + ch] =
-                        (c[ch] as f32 * alpha + dst * (1.0 - alpha)) as u8;
+                        (out[ch] as f32 * alpha + dst * (1.0 - alpha)) as u8;
                 }
                 continue;
             }
@@ -1956,5 +2083,95 @@ mod tests {
         assert!(!purple.backdrop_display_exact);
         let px = r.render(&purple, 320, 240).pixel(160, 60);
         assert!(px[2] > px[0] && px[0] > px[1], "purple backdrop {px:?}");
+    }
+
+    #[test]
+    fn transmission_math_fresnel_iridescence_beer() {
+        // Fresnel: ~4% head-on for glass, ~100% at grazing,
+        // higher IOR reflects more head-on.
+        let head = fresnel_schlick(1.0, 1.5);
+        assert!((head - 0.04).abs() < 0.005, "head {head}");
+        assert!(fresnel_schlick(0.0, 1.5) > 0.99);
+        assert!(fresnel_schlick(0.5, 1.5) > head);
+        assert!(fresnel_schlick(1.0, 2.0) > head);
+        assert!(fresnel_schlick(1.0, 1.0) < 0.001);
+        // Refraction offset: zero for air / no transmission,
+        // grows with IOR and thickness, follows normal direction.
+        let right = Vec3::new(1.0, 0.0, 0.0);
+        let up = Vec3::Y;
+        let n = Vec3::new(0.6, 0.0, 0.8).normalize();
+        assert_eq!(refraction_offset_px(n, right, up, 1.0, 1.0, 1.0, 1080).0, 0.0);
+        assert_eq!(refraction_offset_px(n, right, up, 1.5, 0.0, 1.0, 1080).0, 0.0);
+        let lo = refraction_offset_px(n, right, up, 1.33, 1.0, 1.0, 1080).0;
+        let hi = refraction_offset_px(n, right, up, 1.55, 1.0, 1.0, 1080).0;
+        assert!(hi > lo && lo > 1.0, "lo {lo} hi {hi}");
+        let thin = refraction_offset_px(n, right, up, 1.55, 1.0, 0.0, 1080).0;
+        assert!(hi > thin);
+        // Beer: blue tint absorbs red most; thicker = darker.
+        let tint = C::rgb(0.56, 0.76, 0.93);
+        let thin_b = beer_transmittance(tint, 0.2, 1.0);
+        let thick_b = beer_transmittance(tint, 1.0, 1.0);
+        assert!(thick_b.r < thick_b.g && thick_b.g < thick_b.b);
+        assert!(thick_b.r < thin_b.r && thick_b.b < thin_b.b);
+        let clear = beer_transmittance(C::rgb(1.0, 1.0, 1.0), 1.0, 1.0);
+        assert_eq!((clear.r, clear.g, clear.b), (1.0, 1.0, 1.0));
+        // Iridescence: channels differ and hue rotates with phase.
+        let a = iridescence_color(0.0);
+        let b = iridescence_color(0.4);
+        assert!((a.r - a.g).abs() > 0.3, "{a:?}");
+        assert!((a.r - b.r).abs() + (a.g - b.g).abs() + (a.b - b.b).abs() > 0.5);
+        for c in [a, b] {
+            assert!([c.r, c.g, c.b].iter().all(|v| (0.0..=1.0).contains(v)));
+        }
+    }
+
+    #[test]
+    fn crystal_refracts_background_behind_it() {
+        // Red/blue blocks behind a crystal sphere: with
+        // transmission the background inside the sphere is
+        // displaced/tinted vs the same material alpha-only.
+        let scene_with = |transmission: f32| {
+            let mut scene = Scene::studio_display_exact(
+                C::rgb(1.0, 1.0, 1.0), C::rgb(0.94, 0.95, 0.97),
+                C::rgb(0.97, 0.97, 0.98));
+            for (x, col) in [(-1.15, C::rgb(0.9, 0.08, 0.08)),
+                             (1.15, C::rgb(0.08, 0.15, 0.95))] {
+                scene.root.children.push(killer_core::scene::Node::new("Block")
+                    .with_mesh(killer_core::scene::Mesh::box_mesh(
+                        killer_core::math::Vec3::new(1.5, 3.4, 0.2)),
+                        killer_core::scene::Material::matte(col))
+                    .at(killer_core::math::Vec3::new(x, 1.8, -1.6)));
+            }
+            let mut gem = killer_core::scene::Material::preset(
+                "crystal", C::rgb(0.56, 0.76, 0.93));
+            gem.transmission = transmission;
+            scene.root.children.push(killer_core::scene::Node::new("Gem")
+                .with_mesh(killer_core::scene::Mesh::sphere(0.95, 40, 28), gem)
+                .at(killer_core::math::Vec3::new(0.0, 1.8, 0.0)));
+            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.8, 0.0);
+            scene.camera.orbit(0.0, 7.0, 0.4);
+            scene
+        };
+        let mut r = SoftwareRenderer::with_quality(1);
+        let alpha_only = r.render(&scene_with(0.0), 320, 320);
+        let refracted = r.render(&scene_with(0.95), 320, 320);
+        // Many pixels inside the gem must change (displaced
+        // background), and refracted red/blue from the blocks
+        // must appear inside the gem silhouette.
+        let (mut changed, mut red_in, mut blue_in) = (0, 0, 0);
+        for y in 70..250 {
+            for x in 70..250 {
+                let a = alpha_only.pixel(x, y);
+                let b = refracted.pixel(x, y);
+                let d = (a[0] as i32 - b[0] as i32).abs()
+                    + (a[1] as i32 - b[1] as i32).abs()
+                    + (a[2] as i32 - b[2] as i32).abs();
+                if d > 36 { changed += 1; }
+                if b[0] > 110 && b[0] > b[2] + 25 { red_in += 1; }
+                if b[2] > 110 && b[2] > b[0] + 25 { blue_in += 1; }
+            }
+        }
+        assert!(changed > 400, "changed {changed}");
+        assert!(red_in > 40 && blue_in > 40, "red {red_in} blue {blue_in}");
     }
 }

@@ -66,6 +66,8 @@ impl Material {
             ("detail", self.detail),
             ("pore", self.pore),
             ("alpha", self.alpha),
+            ("transmission", self.transmission),
+            ("iridescence", self.iridescence),
         ];
         for (name, v) in unit {
             if !v.is_finite() || !(0.0..=1.0).contains(&v) {
@@ -77,6 +79,9 @@ impl Material {
             if ![c.r, c.g, c.b].iter().all(|v| v.is_finite() && *v >= 0.0) {
                 return Err(format!("material {name} has negative/non-finite channel"));
             }
+        }
+        if !self.ior.is_finite() || !(1.0..=2.5).contains(&self.ior) {
+            return Err(format!("material ior={} outside 1.0..=2.5", self.ior));
         }
         if !self.noise_scale.is_finite() || self.noise_scale <= 0.0 {
             return Err(format!("material noise_scale={} must be > 0", self.noise_scale));
@@ -96,7 +101,7 @@ pub fn validate_all_presets() -> Result<(), String> {
                  "orange_skin", "banana_skin", "strawberry_skin", "stone",
                  "roof_tile", "ground_rock", "leaf", "cloth", "leather",
                  "metal", "gold_metal", "eye_white", "iris", "cornea",
-                 "sunglass"] {
+                 "sunglass", "glass", "crystal", "iridescent"] {
         Material::preset(name, Color::rgb(0.8, 0.4, 0.3)).validate()
             .map_err(|e| format!("preset {name}: {e}"))?;
     }
