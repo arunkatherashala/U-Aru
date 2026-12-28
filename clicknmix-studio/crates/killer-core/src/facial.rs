@@ -226,3 +226,120 @@ mod tests {
         assert!(mid.get("smile") > 0.3 && mid.get("brow_angry") > 0.3);
     }
 }
+
+// ---- K Studios Facial phase 1 extension: lip-sync + auto blink ----
+// Viseme track from dialogue text: each character maps to a mouth
+// shape (jaw_open / smile weights), keyframed over the line's
+// duration and sampled smoothly. Deterministic, no audio needed;
+// when audio exists, pass its duration and the same track syncs.
+
+/// Mouth shapes (visemes) as (jaw_open, smile) weights.
+pub fn viseme_for(ch: char) -> (f32, f32) {
+    match ch.to_ascii_lowercase() {
+        'a' => (0.95, 0.25), 'e' => (0.45, 0.75), 'i' => (0.30, 0.85),
+        'o' => (0.80, 0.05), 'u' => (0.55, 0.10),
+        'm' | 'b' | 'p' => (0.02, 0.10),           // lips closed
+        'f' | 'v' => (0.18, 0.30),
+        's' | 'z' | 'c' => (0.22, 0.55),
+        'w' => (0.50, 0.05), 'r' | 'l' => (0.40, 0.35),
+        ' ' | '.' | ',' | '!' | '?' => (0.05, 0.20), // pause
+        _ => (0.38, 0.30),
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct LipSyncTrack {
+    pub keys: Vec<(f32, f32, f32)>, // time, jaw_open, smile
+    pub duration: f32,
+}
+impl LipSyncTrack {
+    /// Build from a dialogue line spoken over `duration` seconds.
+    pub fn from_text(text: &str, duration: f32) -> LipSyncTrack {
+        let chars: Vec<char> = text.chars().collect();
+        let duration = duration.max(0.1);
+        let mut keys = vec![(0.0, 0.05, 0.2)];
+        if !chars.is_empty() {
+            let step = duration / chars.len() as f32;
+            for (i, ch) in chars.iter().enumerate() {
+                let (jaw, smile) = viseme_for(*ch);
+                keys.push(((i as f32 + 0.5) * step, jaw, smile));
+            }
+        }
+        keys.push((duration, 0.05, 0.25));
+        LipSyncTrack { keys, duration }
+    }
+    /// Smooth sample: (jaw_open, smile) at time t.
+    pub fn sample(&self, t: f32) -> (f32, f32) {
+        let t = t.clamp(0.0, self.duration);
+        for w in self.keys.windows(2) {
+            let (t0, j0, s0) = w[0];
+            let (t1, j1, s1) = w[1];
+            if t >= t0 && t <= t1 {
+                let f = if t1 > t0 { (t - t0) / (t1 - t0) } else { 0.0 };
+                let f = f * f * (3.0 - 2.0 * f);
+                return (j0 + (j1 - j0) * f, s0 + (s1 - s0) * f);
+            }
+        }
+        (0.05, 0.25)
+    }
+    /// Apply onto a controller (keeps expression, adds mouth).
+    pub fn apply(&self, face: &mut FacialController, t: f32) {
+        let (jaw, smile) = self.sample(t);
+        face.weights.insert("jaw_open".into(), jaw);
+        let base_smile = face.get("smile");
+        face.weights.insert("smile".into(), base_smile.max(smile * 0.8));
+    }
+}
+
+/// Automatic blinking: deterministic blink weight at time t
+/// (blink every ~3.2s, 0.18s close-open). Characters feel alive.
+pub fn auto_blink(t: f32) -> f32 {
+    let cycle = 3.2;
+    let phase = t.rem_euclid(cycle);
+    if phase < 0.18 {
+        let f = phase / 0.18;
+        (f * std::f32::consts::PI).sin()
+    } else { 0.0 }
+}
+
+/// Gaze saccades: small deterministic eye darts (seeded by time
+/// bucket) so eyes never stare frozen.
+pub fn gaze_saccade(t: f32, seed: u64) -> (f32, f32) {
+    let bucket = (t / 0.9).floor() as u64;
+    let mut h = seed ^ bucket.wrapping_mul(0x9E3779B97F4A7C15);
+    h ^= h >> 29; h = h.wrapping_mul(0xBF58476D1CE4E5B9); h ^= h >> 32;
+    let x = ((h & 0xffff) as f32 / 65535.0) * 0.7 - 0.35;
+    let y = (((h >> 16) & 0xffff) as f32 / 65535.0) * 0.4 - 0.2;
+    (x, y)
+}
+
+#[cfg(test)]
+mod lipsync_tests {
+    use super::*;
+
+    #[test]
+    fn lip_sync_opens_for_vowels_closes_for_m() {
+        let track = LipSyncTrack::from_text("mama", 1.0);
+        // 'm' at ~0.125s closed, 'a' at ~0.375s open.
+        assert!(track.sample(0.125).0 < 0.25, "{}", track.sample(0.125).0);
+        assert!(track.sample(0.375).0 > 0.6, "{}", track.sample(0.375).0);
+        let mut face = FacialController::default();
+        face.set_expression("happy").unwrap();
+        track.apply(&mut face, 0.375);
+        assert!(face.get("jaw_open") > 0.6 && face.get("smile") > 0.5);
+        // Empty line is safe.
+        assert!(LipSyncTrack::from_text("", 1.0).sample(0.5).0 < 0.2);
+    }
+
+    #[test]
+    fn blink_and_saccade_are_alive_and_bounded() {
+        assert!(auto_blink(0.09) > 0.9);
+        assert_eq!(auto_blink(1.5), 0.0);
+        assert!(auto_blink(3.29) > 0.9); // next cycle
+        for t in [0.0, 0.9, 1.8, 5.0] {
+            let (x, y) = gaze_saccade(t, 42);
+            assert!(x.abs() <= 0.36 && y.abs() <= 0.21);
+        }
+        assert_eq!(gaze_saccade(0.1, 7), gaze_saccade(0.8, 7)); // stable in bucket
+    }
+}

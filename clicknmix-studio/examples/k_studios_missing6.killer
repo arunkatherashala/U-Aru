@@ -1,0 +1,19 @@
+// K Studios — Missing 6 engines, phase 1 (2026-12-27)
+// Modeling / Sculpting / Facial lip-sync / Hair / Compositing / AI
+// Engine code: crates/killer-core/src/{modeling,sculpting,hair,
+// compositing,ai_assist}.rs + facial.rs lip-sync extension.
+// Killer natives studio.model / studio.sculpt / hero.hair are
+// phase 2; the AI assistant validates plans and emits Killer.
+// The shot below uses only natives that run today.
+let studio = ClickNMixStudio()
+studio.title("K STUDIOS: Missing 6")
+studio.environment("dark_castle")
+include("../killer/characters/apple_king2.killer")
+apple2.place(0, 0.15)
+studio.vfx("lightning", 0, 3.4, -1.2, 7, 0, 1.2)
+studio.background("dark_castle")
+studio.focus_at(0, 1.95)
+studio.camera("cinematic", 10.6)
+studio.composite(0.42, 0.22, 0.32, 0.22, 0.12, 1.06)
+studio.play(apple2, "attack", 2.2, "K Studios!")
+studio.render_movie("output", 90)
