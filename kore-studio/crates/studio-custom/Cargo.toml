@@ -1,7 +1,0 @@
-[package]
-name = "studio-custom"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-
-[dependencies]

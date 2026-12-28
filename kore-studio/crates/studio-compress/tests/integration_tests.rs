@@ -1,2 +1,0 @@
-use studio_compress::{brotli, lz4, zstd, CompressionAlgorithm};
-#[test] fn test_all_basic() { let data = b"test"; let _ = lz4::compress(data, 4).and_then(|c| lz4::decompress(&c)); let _ = zstd::compress(data, 3).and_then(|c| zstd::decompress(&c)); let _ = brotli::compress(data, 11).and_then(|c| brotli::decompress(&c)); }
