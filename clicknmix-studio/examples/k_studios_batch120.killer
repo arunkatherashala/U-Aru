@@ -1,0 +1,22 @@
+// K Studios 120 batch — Killer natives (2026-12-28)
+// Items: dyntopo 20, displacement 24, UDIM 26, muscle 36,
+// fur 50, garment 52, vehicle 60, city 68, streaming 72.
+// Anni Killer language lone mama — studio.* natives.
+let studio = ClickNMixStudio()
+studio.title("K STUDIOS: City Drive")
+studio.environment("magic_forest")
+let hero = studio.watermelon_hero()
+studio.city("FruitCity", 42, 5, 3.2, 0, -14)
+studio.streaming(50, 2, 0, 0)
+studio.vehicle("HeroCar", 1.0, 0.35, 3.0, -3.5, -2, 0, "red")
+studio.fur("BabluFur", 600, 0.22, "brown", 2.2, 1.1, 0, 0.55, 7)
+studio.garment("HeroCape", 1.1, 1.5, "purple", 0, 1.9, -0.45)
+studio.model("ArmProp", "sphere", "orange", -2.0, 1.0, 0, 1.4)
+studio.muscle("ArmProp", 1.0, 0.22)
+studio.model("RockProp", "sphere", "stone", 3.4, 0.6, -1.5, 1.2)
+studio.dyntopo("RockProp", 0.18)
+studio.bake_displacement("RockProp", 0.08)
+let tile = studio.udim_tile(1.5, 0.5)
+studio.viewport(20, 12, 13.0, 1.8, 35)
+studio.play(hero, "idle", 2.0, "K Studios city!")
+studio.render_movie("output", 60)

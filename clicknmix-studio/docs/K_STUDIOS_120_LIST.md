@@ -2,7 +2,7 @@
 
 Source: U-Aru kore-studio/docs/KORE_STUDIO_MASTER_SPEC.md (134 commits) + Luna studio missing-6 phase2 (81 tests, main pushed).
 Honest status: done = verified/spec done, partial = code undi kani UI/full quality ledu, missing = inka ledu.
-**Summary: ✅ done 22 · 🟡 partial 51 · ❌ missing 47 / 120** (batch: curves/path-tracing/denoise/story-production, tests 103)
+**Summary: ✅ done 22 · 🟡 partial 69 · ❌ missing 29 / 120** (batch: dyntopo/displacement/UDIM/muscle/fur/garment/vehicle/city/streaming via Killer studio.* natives, tests 130)
 
 ## Story Development
 1. 🟡 **Scriptwriting** — partial (Luna production.rs screenplay parser: INT/EXT, dialogue, runtime estimate; editor UI pending)
@@ -25,20 +25,20 @@ Honest status: done = verified/spec done, partial = code undi kani UI/full quali
 14. 🟡 **NURBS/curves** — partial (Luna curves.rs Bezier/Catmull-Rom/rational NURBS/arc-length/transport frames; curve editor UI pending)
 15. 🟡 **Subdivision surfaces** — partial (Luna subdivision code, UI pending)
 16. 🟡 **Boolean operations** — partial (Luna boolean union/intersect/difference+cap verified, UI pending)
-17. ❌ **Retopology** — missing (planned/future)
+17. 🟡 **Retopology** — partial (Luna retopo.rs quadric-error edge collapse+weld, target faces; quad-flow UI pending)
 18. ❌ **CAD-style precision** — missing (planned/future)
 
 ## Digital Sculpting
 19. 🟡 **Multiresolution sculpting** — partial (Luna multires delta framework, full sculpt UI pending)
-20. ❌ **Dynamic topology** — missing (planned/future)
+20. 🟡 **Dynamic topology** — partial (Luna dyntopo.rs conforming edge bisect+collapse, studio.dyntopo Killer native; brush UI pending)
 21. 🟡 **Sculpt brushes** — partial (Luna 7 brushes grab/smooth/crease/flatten/pinch/twist/inflate)
 22. 🟡 **Facial detailing** — partial (Luna facial blendshapes+lip-sync visemes)
 23. ❌ **Anatomical sculpting** — missing (planned/future)
-24. ❌ **Displacement baking** — missing (planned/future)
+24. 🟡 **Displacement baking** — partial (Luna bake.rs signed-distance bake+apply, studio.bake_displacement; cage/ray bake pending)
 
 ## Materials & Textures
 25. 🟡 **UV editing** — partial (Luna uv_planar/uv_spherical/coverage, UV editor UI missing)
-26. ❌ **UDIM workflows** — missing (planned/future)
+26. 🟡 **UDIM workflows** — partial (Luna bake.rs UdimSet 1001 tiles paint/sample, studio.udim_tile; tile files on disk pending)
 27. ✅ **PBR materials** — done (spec: done)
 28. 🟡 **Texture painting** — partial (Luna texture.rs UV brush paint+checker, UI pending)
 29. 🟡 **Procedural materials** — partial (in progress)
@@ -50,7 +50,7 @@ Honest status: done = verified/spec done, partial = code undi kani UI/full quali
 33. 🟡 **Creature creation** — partial (fruit heroes procedural)
 34. ✅ **Skeletons** — done (spec: done)
 35. ✅ **Skin weights** — done (spec: done)
-36. ❌ **Muscle deformation** — missing (planned/future)
+36. 🟡 **Muscle deformation** — partial (Luna muscle.rs belly bulge+activation curve, studio.muscle; FEM pending)
 
 ## Character Animation
 37. ✅ **Keyframes** — done (spec: done)
@@ -70,19 +70,19 @@ Honest status: done = verified/spec done, partial = code undi kani UI/full quali
 
 ## Hair, Cloth & Grooming
 49. 🟡 **Hair grooming** — partial (Luna hair strands verlet+ribbon, groom UI missing)
-50. ❌ **Fur** — missing (fur not verified in repo)
+50. 🟡 **Fur** — partial (Luna grooming.rs area-weighted scatter clump/curl/droop ribbons, studio.fur; groom UI pending)
 51. 🟡 **Cloth simulation** — partial (cloth cape verlet, garment missing)
-52. ❌ **Garment patterns** — missing (planned/future)
+52. 🟡 **Garment patterns** — partial (Luna grooming.rs pattern pieces ear-clip triangulate+seam validation, studio.garment cape; sewing/drape sim pending)
 53. 🟡 **Wind effects** — partial (wind on cloth/particles)
 54. 🟡 **Hair/cloth collisions** — partial (hair head collision approx)
 
 ## Physics & Destruction
 55. ✅ **Rigid bodies** — done (spec: done)
-56. ❌ **Soft bodies** — missing (planned/future)
+56. 🟡 **Soft bodies** — partial (Luna softbody.rs mass-spring lattice+pressure+ground; FEM/tearing pending)
 57. ✅ **Collision detection** — done (spec: done)
 58. ✅ **Fracturing** — done (spec: done)
 59. ✅ **Destruction simulation** — done (spec: done)
-60. ❌ **Vehicle dynamics** — missing (planned/future)
+60. 🟡 **Vehicle dynamics** — partial (Luna vehicle.rs bicycle model throttle/brake/drag/steering/suspension pose, studio.vehicle; tyre slip/chassis collision pending)
 
 ## Fluids & VFX
 61. 🟡 **Fire** — partial (particle fire preset, fluid fire missing)
@@ -94,19 +94,19 @@ Honest status: done = verified/spec done, partial = code undi kani UI/full quali
 
 ## Worlds & Environments
 67. ✅ **Terrain** — done (spec: done)
-68. ❌ **Procedural cities** — missing (planned/future)
+68. 🟡 **Procedural cities** — partial (Luna worldgen.rs seeded blocks downtown height falloff parks, studio.city; roads/interiors pending)
 69. ✅ **Vegetation** — done (spec: done)
 70. 🟡 **Oceans** — partial (Luna ocean_height/normal waves, mesh/foam pending)
-71. ❌ **Weather** — missing (planned/future)
-72. ❌ **World streaming** — missing (planned/future)
+71. 🟡 **Weather** — partial (Luna weather.rs rain/snow/storm/fog, gusts, lightning, visibility; sky render connect pending)
+72. 🟡 **World streaming** — partial (Luna worldgen.rs chunk load/unload hysteresis nearest-first, studio.streaming; async IO pending)
 
 ## Crowds & Creatures
-73. ❌ **Crowd agents** — missing (planned/future)
-74. ❌ **Behavior systems** — missing (planned/future)
-75. ❌ **Battle formations** — missing (planned/future)
-76. ❌ **Crowd animation** — missing (planned/future)
-77. ❌ **Creature locomotion** — missing (planned/future)
-78. ❌ **Crowd rendering** — missing (planned/future)
+73. 🟡 **Crowd agents** — partial (Luna crowd.rs boids separation/alignment/goal)
+74. 🟡 **Behavior systems** — partial (Luna crowd goal/separation behavior; behavior trees pending)
+75. 🟡 **Battle formations** — partial (Luna grid/line/circle/wedge slots + nearest assignment)
+76. 🟡 **Crowd animation** — partial (Luna gait phase from speed; skeletal crowd clips pending)
+77. 🟡 **Creature locomotion** — partial (Luna agent locomotion+gait; quadruped IK pending)
+78. 🟡 **Crowd rendering** — partial (Luna instanced data + distance LOD; GPU instancing pending)
 
 ## Cameras & Lighting
 79. ✅ **Virtual cameras** — done (spec: done)
@@ -157,11 +157,11 @@ Honest status: done = verified/spec done, partial = code undi kani UI/full quali
 114. ❌ **AI production automation** — missing (planned/future)
 
 ## Pipeline & Developer Platform
-115. 🟡 **Asset management** — partial (.killer library, asset DB missing)
+115. 🟡 **Asset management** — partial (Luna assetdb.rs registry/tags/deps closure/versions/checksums/search; DB UI pending)
 116. ✅ **Shot tracking** — done (spec: done)
 117. ✅ **Version control** — done (spec: done)
 118. ❌ **OpenUSD interoperability** — missing (planned/future)
 119. ✅ **Killer plugins and SDK** — done (spec: done)
-120. 🟡 **Automated testing** — partial (kore-studio 387 claimed + Luna 103 tests)
+120. 🟡 **Automated testing** — partial (kore-studio 387 claimed + Luna 130 tests)
 
-Next priority: soft bodies (56), weather (71), crowds (73-78), retopology (17), asset DB (115), mesh path tracing/BVH (86,87), UI connect.
+Next priority: concept art (7-11), CAD precision (18), anatomical sculpting (23), digital doubles (32), mocap/capture (43-45,48), distributed rendering (90), rotoscoping/tracking/deep comp (93-95), multicam/proxy/HDR (98,99,101), audio (104,106-108), virtual production/AI (109-111,113,114), OpenUSD (118), mesh path tracing/BVH (86,87), UI connect.

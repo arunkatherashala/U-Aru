@@ -22,6 +22,12 @@ pub mod weather;
 pub mod crowd;
 pub mod retopo;
 pub mod assetdb;
+pub mod dyntopo;
+pub mod bake;
+pub mod muscle;
+pub mod grooming;
+pub mod vehicle;
+pub mod worldgen;
 pub mod physics;
 pub mod character;
 pub mod facial;
@@ -65,3 +71,12 @@ pub use pathtrace::{denoise_bilateral, hit_scene as pt_hit_scene,
                     trace as pathtrace_trace, PtMaterial, PtRay, PtSphere, Rng as PtRng};
 pub use production::{parse_screenplay, Animatic, AnimaticPanel,
                      ContinuityTracker, ReferenceBoard, Screenplay, ScriptLine};
+pub use dyntopo::{dyntopo_collapse, dyntopo_dab, dyntopo_refine,
+                  edge_length_stats, DynTopoStats};
+pub use bake::{apply_displacement, bake_displacement, decode_displacement,
+               udim_tile, UdimSet};
+pub use muscle::{Muscle, MuscleSystem};
+pub use grooming::{FurStrand, FurSystem, GarmentPattern, PatternPiece};
+pub use vehicle::Vehicle;
+pub use worldgen::{Building, ChunkCoord, City, District, StreamDelta,
+                   WorldStreamer};
