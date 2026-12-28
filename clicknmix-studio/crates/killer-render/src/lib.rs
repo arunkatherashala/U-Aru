@@ -909,18 +909,31 @@ fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32)
             // Bold rind bands (reference range): sharpened stripe
             // mask with wavy edges, pale yellow-green rind between,
             // no netting grid (it read as graph paper at poster size).
-            let wobble = (uv[1] * std::f32::consts::TAU * 2.0).sin() * 0.30
-                + (n1 - 0.5) * 0.55;
-            let raw = (uv[0] * std::f32::consts::TAU * 9.0 + 1.2 + wobble).sin()
-                * 0.5 + 0.5;
-            let t = ((raw - 0.32) / 0.36).clamp(0.0, 1.0);
+            // Iter3: irregular rind — per-stripe width/phase jitter
+            // (hash by stripe index), stronger edge wobble, pale
+            // groove highlight beside each dark band, fine pores.
+            let su = uv[0] * 9.0 + 0.19;
+            let idx = su.floor();
+            let jitter = hash3(idx as i32, 7, 3, 1.3) - 0.5;
+            let wobble = (uv[1] * std::f32::consts::TAU * 2.0
+                    + jitter * 2.4).sin() * 0.34
+                + (n1 - 0.5) * 0.85;
+            let raw = ((su + jitter * 0.55) * std::f32::consts::TAU
+                + wobble).sin() * 0.5 + 0.5;
+            let width = 0.30 + jitter * 0.16;
+            let t = ((raw - width) / 0.34).clamp(0.0, 1.0);
             let stripe = t * t * (3.0 - 2.0 * t);
-            let m = 1.0 - stripe * 0.80 * d + (n3 - 0.5) * 0.05 * d;
+            let groove = ((raw - width + 0.16) / 0.16).clamp(0.0, 1.0)
+                * (1.0 - stripe);
+            let pore_dist = dots(uv[0], uv[1], 48.0, 36.0);
+            let pore = ((0.15 - pore_dist) * 7.0).clamp(0.0, 1.0) * d;
+            let m = 1.0 - stripe * 0.80 * d + groove * 0.10 * d
+                - pore * 0.08 + (n3 - 0.5) * 0.07 * d;
             (Color::rgb(m * (1.08 - stripe * 0.72),
                         m * (1.02 - stripe * 0.38),
                         m * (0.78 - stripe * 0.42)),
-             stripe * 0.05 * d,
-             0.45 + stripe * 0.15)
+             stripe * 0.05 * d + pore * 0.14,
+             0.45 + stripe * 0.15 + groove * 0.10 - pore * 0.22)
         }
         PATTERN_STONE_BLOCKS => {
             // Ashlar blocks: mortar seams + per-block tone shift.

@@ -741,7 +741,7 @@ pub fn color_named(name: &str) -> Color {
         "grape_dark" => Color::rgb(0.34, 0.08, 0.65),
         "grape_light" => Color::rgb(0.62, 0.30, 0.98),
         "leaf" => Color::rgb(0.35, 0.85, 0.20),
-        "melon" => Color::rgb(0.30, 0.74, 0.22),
+        "melon" => Color::rgb(0.26, 0.68, 0.20),
         "melon_dark" => Color::rgb(0.03, 0.40, 0.11),
         "eye_white" => Color::rgb(0.72, 0.70, 0.66),
         "mouth_dark" => Color::rgb(0.30, 0.04, 0.07),
@@ -833,7 +833,7 @@ pub fn backdrop_scene(name: &str) -> Scene {
         "purple" => Scene::studio(
             Color::rgb(0.72, 0.38, 1.0), Color::rgb(0.34, 0.06, 0.68), Color::rgb(0.44, 0.14, 0.80)),
         "green" => Scene::studio(
-            Color::rgb(0.55, 0.98, 0.35), Color::rgb(0.10, 0.62, 0.12), Color::rgb(0.22, 0.78, 0.20)),
+            Color::rgb(0.48, 0.90, 0.32), Color::rgb(0.08, 0.54, 0.10), Color::rgb(0.18, 0.70, 0.17)),
         "yellow" => Scene::studio(
             Color::rgb(1.0, 0.82, 0.25), Color::rgb(0.96, 0.55, 0.04), Color::rgb(0.98, 0.66, 0.10)),
         "red" => Scene::studio(

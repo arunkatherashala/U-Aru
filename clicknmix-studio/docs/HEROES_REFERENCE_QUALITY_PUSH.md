@@ -47,3 +47,17 @@ textures, GPU renderer on Sai's machine.
   fixed after inspection). Tests 177 pass.
 - Honest gap: still procedural sphere anatomy, stiff pose, faint
   horizon line, sash tails oval, shoes simple vs reference.
+
+## Iteration 3 (muscular anatomy review)
+- Arms 30-40% thicker: deltoid + bicep + tricep + thick forearm
+  masses; five-finger fists (4 curled fingers + thumb).
+- Thick striped thighs + calves; wider sneakers, heel, toe cap,
+  front laces; sash lowered to waist with knot + wide tails.
+- Rind: per-stripe width/phase jitter, stronger wobble, pale
+  groove highlight, fine pores. Melon/backdrop greens deepened.
+- Face: smaller iris, teeth inside mouth top; poster camera
+  widened so fists are not cropped. Tests 177 pass.
+- Honest gap: still procedural sphere masses (no sculpted muscle
+  anatomy), sash band partly occluded by body, shoes still
+  mushroom-like from low camera, horizon line visible, mouth
+  smaller than reference. Not reference range yet.
