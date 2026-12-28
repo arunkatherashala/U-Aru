@@ -237,70 +237,128 @@ pub fn build_character(cfg: &CharacterConfig) -> Result<(Node, Rig), String> {
                    Vec3::new(1.0, 1.28, 0.58));
             sphere(head, &format!("{side}Iris"), 0.15, Material::preset("iris", cfg.iris),
                    Vec3::new(x, -0.38, 1.02), Vec3::new(1.0, 1.15, 0.42));
-            for i in 0..8 {
-                let a = i as f32 / 8.0 * std::f32::consts::TAU;
-                part(head, &format!("{side}IrisRay{i}"),
-                     Mesh::box_mesh(Vec3::new(0.035, 0.035, 0.02)), energy_mat(cfg.energy_core),
-                     Vec3::new(x + a.cos() * 0.075, -0.38 + a.sin() * 0.085, 1.045));
+            // VQ3.7: iris rays are thin dark radial fibres (were
+            // emissive dots reading as confetti on the eye), pupil
+            // smaller/deeper with a rim, cornea + catchlights small
+            // reflection patches instead of white balls.
+            for i in 0..12 {
+                let a = i as f32 / 12.0 * std::f32::consts::TAU;
+                let mut ray = Node::new(&format!("{side}IrisRay{i}"))
+                    .with_mesh(Mesh::box_mesh(Vec3::new(0.014, 0.075, 0.012)),
+                        Material::matte(cfg.iris.scaled(0.45)))
+                    .at(Vec3::new(x + a.cos() * 0.098, -0.38 + a.sin() * 0.112, 1.055));
+                ray.transform.rotation = Quat::from_euler(0.0, 0.0, a + 1.5708);
+                head.children.push(ray);
             }
-            sphere(head, &format!("{side}Pupil"), 0.072, black, Vec3::new(x, -0.38, 1.13),
-                   Vec3::new(1.0, 1.15, 0.45));
+            sphere(head, &format!("{side}Pupil"), 0.064, black, Vec3::new(x, -0.38, 1.10),
+                   Vec3::new(1.0, 1.15, 0.40));
+            {
+                let prim = Node::new(&format!("{side}PupilRim"))
+                    .with_mesh(Mesh::torus(0.066, 0.010, 28, 8),
+                        Material::matte(cfg.iris.scaled(0.65)))
+                    .at(Vec3::new(x, -0.38, 1.115))
+                    .rotated(Quat::from_euler(1.57, 0.0, 0.0));
+                head.children.push(prim);
+                let collarette = Node::new(&format!("{side}Collarette"))
+                    .with_mesh(Mesh::torus(0.105, 0.008, 32, 8),
+                        Material::matte(cfg.iris.scaled(0.85)))
+                    .at(Vec3::new(x, -0.38, 1.075))
+                    .rotated(Quat::from_euler(1.57, 0.0, 0.0));
+                head.children.push(collarette);
+            }
             sphere(head, &format!("{side}Cornea"), 0.16, Material::preset("cornea", Color::rgb(1.0,1.0,1.0)),
-                   Vec3::new(x - 0.05, -0.27, 1.10), Vec3::new(0.20, 0.26, 0.07));
-            sphere(head, &format!("{side}EyeShine"), 0.026, energy_mat(Color::rgb(1.0,1.0,1.0)),
-                   Vec3::new(x - 0.045, -0.29, 1.14), Vec3::ONE);
-            sphere(head, &format!("{side}Lid"), 0.23, skin_dark, Vec3::new(x, -0.18, 0.86),
-                   Vec3::new(1.05, 0.42, 0.55));
+                   Vec3::new(x - 0.055, -0.28, 1.12), Vec3::new(0.13, 0.18, 0.05));
+            sphere(head, &format!("{side}EyeShine"), 0.017, energy_mat(Color::rgb(1.0,1.0,1.0)),
+                   Vec3::new(x - 0.05, -0.30, 1.14), Vec3::ONE);
+            sphere(head, &format!("{side}Lid"), 0.23, skin_dark, Vec3::new(x, -0.16, 0.84),
+                   Vec3::new(1.02, 0.30, 0.48));
             // Visual Quality 3.0 character detail: eye socket rim,
             // limbal ring, lower lid, second catchlight — identity
             // (proportions/face) unchanged, surface detail up.
             {
                 let socket = Node::new(&format!("{side}EyeSocket"))
-                    .with_mesh(Mesh::torus(0.235, 0.038, 36, 10), skin_dark)
+                    .with_mesh(Mesh::torus(0.232, 0.026, 36, 10), skin_dark)
                     .at(Vec3::new(x, -0.40, 0.94))
                     .rotated(Quat::from_euler(1.57, 0.0, 0.0));
                 head.children.push(socket);
                 let limbal = Node::new(&format!("{side}LimbalRing"))
-                    .with_mesh(Mesh::torus(0.145, 0.020, 36, 8),
+                    .with_mesh(Mesh::torus(0.143, 0.013, 36, 8),
                         Material::matte(Color::rgb(0.10, 0.06, 0.16)))
                     .at(Vec3::new(x, -0.38, 1.07))
                     .rotated(Quat::from_euler(1.57, 0.0, 0.0));
                 head.children.push(limbal);
             }
             sphere(head, &format!("{side}LowerLid"), 0.20, skin_dark,
-                   Vec3::new(x, -0.64, 0.88), Vec3::new(1.0, 0.30, 0.48));
-            sphere(head, &format!("{side}EyeShine2"), 0.014,
+                   Vec3::new(x, -0.65, 0.86), Vec3::new(0.98, 0.20, 0.42));
+            // Lower waterline: thin pale line where lid meets eye.
+            sphere(head, &format!("{side}Waterline"), 0.17,
+                   Material::matte(Color::rgb(0.96, 0.72, 0.72)),
+                   Vec3::new(x, -0.605, 0.93), Vec3::new(0.90, 0.045, 0.24));
+            sphere(head, &format!("{side}EyeShine2"), 0.009,
                    energy_mat(Color::rgb(1.0,1.0,1.0)),
                    Vec3::new(x + 0.055, -0.47, 1.13), Vec3::ONE);
+            // VQ3.7 brows: thinner warm-dark brow + tapered tail,
+            // sitting closer to the lid (was a floating black bar).
+            let brow_m = Material::matte(Color::rgb(0.30, 0.19, 0.15));
             let mut brow = Node::new(&format!("{side}Brow"))
-                .with_mesh(Mesh::capsule(0.06, 0.30, 12), black)
-                .at(Vec3::new(x, -0.04, 0.94));
+                .with_mesh(Mesh::capsule(0.030, 0.24, 12), brow_m)
+                .at(Vec3::new(x, -0.02, 0.95));
             brow.transform.rotation = Quat::from_euler(0.0, 0.0,
-                if x < 0.0 { 1.35 - cfg.brow_tilt } else { -1.35 + cfg.brow_tilt });
+                if x < 0.0 { 1.42 - cfg.brow_tilt * 0.8 } else { -1.42 + cfg.brow_tilt * 0.8 });
+            brow.transform.scale = Vec3::new(1.0, 1.0, 0.55);
             head.children.push(brow);
+            let mut brow_tail = Node::new(&format!("{side}BrowTail"))
+                .with_mesh(Mesh::capsule(0.022, 0.14, 10), brow_m)
+                .at(Vec3::new(x * 1.52, 0.02, 0.90));
+            brow_tail.transform.rotation = Quat::from_euler(0.0, 0.0,
+                if x < 0.0 { 1.85 - cfg.brow_tilt * 0.8 } else { -1.85 + cfg.brow_tilt * 0.8 });
+            brow_tail.transform.scale = Vec3::new(1.0, 1.0, 0.5);
+            head.children.push(brow_tail);
             // VQ3.5 facial: upper eyelid crease + tear duct +
             // nostril hint — identity unchanged, close-up detail up.
             sphere(head, &format!("{side}LidCrease"), 0.20, skin_dark,
-                   Vec3::new(x, -0.08, 0.86), Vec3::new(1.02, 0.10, 0.36));
+                   Vec3::new(x, -0.06, 0.84), Vec3::new(1.0, 0.07, 0.32));
             sphere(head, &format!("{side}TearDuct"), 0.020,
                    Material::matte(Color::rgb(1.0, 0.72, 0.72)),
                    Vec3::new(x * 0.62, -0.52, 1.02), Vec3::ONE);
-            sphere(head, &format!("{side}Cheek"), 0.135,
-                   Material::matte(Color::rgb(1.0, 0.62, 0.68)),
-                   Vec3::new(x * 1.78, -0.78, 0.80), Vec3::new(1.0, 0.7, 0.4));
+            // Cheek blush embedded flatter (was a floating disc).
+            sphere(head, &format!("{side}Cheek"), 0.12,
+                   Material::matte(Color::rgb(1.0, 0.66, 0.66)),
+                   Vec3::new(x * 1.70, -0.82, 0.70), Vec3::new(1.0, 0.55, 0.20));
         }
-        sphere(head, "Mouth", 0.30, black, Vec3::new(0.0, -0.94, 0.90),
-               Vec3::new(0.95, 0.74, 0.30));
+        // VQ3.7 mouth: segmented teeth with gaps, smaller tongue
+        // set deeper, thinner lips, mouth-corner dimples, subtle
+        // nose bridge + nostrils. Identity/expression preserved.
+        sphere(head, "NoseBridge", 0.075, skin,
+               Vec3::new(0.0, -0.64, 0.94), Vec3::new(0.50, 1.05, 0.38));
+        for (side, x) in [("Left", -0.055f32), ("Right", 0.055f32)] {
+            sphere(head, &format!("{side}Nostril"), 0.018, skin_dark,
+                   Vec3::new(x, -0.76, 1.00), Vec3::ONE);
+        }
+        sphere(head, "Mouth", 0.30, Material::matte(Color::rgb(0.16, 0.05, 0.08)),
+               Vec3::new(0.0, -0.96, 0.88), Vec3::new(0.88, 0.66, 0.28));
         sphere(head, "UpperLip", 0.24, Material::preset(&cfg.skin_preset, cfg.skin_light),
-               Vec3::new(0.0, -0.82, 0.97), Vec3::new(0.72, 0.26, 0.30));
-        part(head, "Teeth", Mesh::box_mesh(Vec3::new(0.34, 0.07, 0.04)), white,
-             Vec3::new(0.0, -0.86, 0.99));
-        sphere(head, "Tongue", 0.17, Material::matte(Color::rgb(1.0,0.45,0.45)),
-               Vec3::new(0.0, -1.07, 0.97), Vec3::new(0.85, 0.42, 0.28));
+               Vec3::new(0.0, -0.83, 0.95), Vec3::new(0.68, 0.20, 0.26));
+        let tooth_m = Material::matte(Color::rgb(0.93, 0.90, 0.84));
+        for i in 0..4 {
+            part(head, &format!("Tooth{i}"),
+                 Mesh::box_mesh(Vec3::new(0.068, 0.062, 0.030)), tooth_m,
+                 Vec3::new(-0.128 + i as f32 * 0.085, -0.895, 0.97));
+        }
+        part(head, "Teeth", Mesh::box_mesh(Vec3::new(0.28, 0.018, 0.025)), tooth_m,
+             Vec3::new(0.0, -0.862, 0.965));
+        sphere(head, "Tongue", 0.15, Material::matte(Color::rgb(0.92,0.42,0.46)),
+               Vec3::new(0.0, -1.09, 0.94), Vec3::new(0.78, 0.36, 0.24));
+        sphere(head, "TongueGroove", 0.10, Material::matte(Color::rgb(0.78,0.32,0.38)),
+               Vec3::new(0.0, -1.06, 0.97), Vec3::new(0.16, 0.30, 0.18));
         sphere(head, "LowerLip", 0.22, Material::preset(&cfg.skin_preset, cfg.skin_light),
-               Vec3::new(0.0, -1.16, 0.94), Vec3::new(0.66, 0.22, 0.28));
+               Vec3::new(0.0, -1.17, 0.92), Vec3::new(0.62, 0.18, 0.25));
+        for (side, x) in [("Left", -0.30f32), ("Right", 0.30f32)] {
+            sphere(head, &format!("{side}MouthCorner"), 0.035, skin_dark,
+                   Vec3::new(x, -0.92, 0.90), Vec3::new(1.0, 0.7, 0.5));
+        }
         sphere(head, "ChinCrease", 0.16, skin_dark,
-               Vec3::new(0.0, -1.30, 0.88), Vec3::new(0.80, 0.16, 0.30));
+               Vec3::new(0.0, -1.31, 0.86), Vec3::new(0.72, 0.12, 0.26));
 
         // Crown: band + spikes/horns + gems.
         if cfg.crown != "none" {
@@ -364,6 +422,9 @@ pub fn build_character(cfg: &CharacterConfig) -> Result<(Node, Rig), String> {
         }
         {
             let fore = root.find_mut(&format!("{side}Forearm")).unwrap();
+            // VQ3.7 elbow joint sphere so the arm bends without a gap.
+            sphere(fore, &format!("{side}Elbow"), 0.20, skin,
+                   Vec3::new(0.0, 0.02, 0.0), Vec3::ONE);
             let mut mesh = Node::new(&format!("{side}ArmMesh"))
                 .with_mesh(Mesh::capsule(0.16, 0.52, 22), skin_dark)
                 .at(Vec3::new(sign * 0.04, -0.20, 0.0));
@@ -379,12 +440,27 @@ pub fn build_character(cfg: &CharacterConfig) -> Result<(Node, Rig), String> {
             let hand = root.find_mut(&format!("{side}Hand")).unwrap();
             sphere(hand, &format!("{side}Gauntlet"), 0.30, armor,
                    Vec3::new(0.0, -0.12, 0.02), Vec3::ONE);
-            for f in 0..3 {
-                let finger = Node::new(&format!("{side}Finger{f}"))
-                    .with_mesh(Mesh::capsule(0.055, 0.20, 10), armor)
-                    .at(Vec3::new((f as f32 - 1.0) * 0.15, -0.38, 0.12));
+            // VQ3.7 hand: wrist cuff, knuckle row, 4 fingers + thumb.
+            let cuff = Node::new(&format!("{side}WristCuff"))
+                .with_mesh(Mesh::torus(0.20, 0.05, 28, 10), trim)
+                .at(Vec3::new(0.0, 0.10, 0.02))
+                .rotated(Quat::from_euler(1.57, 0.0, 0.0));
+            hand.children.push(cuff);
+            for f in 0..4 {
+                let fx = (f as f32 - 1.5) * 0.13;
+                sphere(hand, &format!("{side}Knuckle{f}"), 0.075, armor,
+                       Vec3::new(fx, -0.34, 0.14), Vec3::ONE);
+                let mut finger = Node::new(&format!("{side}Finger{f}"))
+                    .with_mesh(Mesh::capsule(0.048, 0.18, 10), armor)
+                    .at(Vec3::new(fx, -0.47, 0.16));
+                finger.transform.rotation = Quat::from_euler(0.35, 0.0, (f as f32 - 1.5) * 0.06);
                 hand.children.push(finger);
             }
+            let mut thumb = Node::new(&format!("{side}Thumb"))
+                .with_mesh(Mesh::capsule(0.055, 0.16, 10), armor)
+                .at(Vec3::new(-sign * 0.28, -0.26, 0.14));
+            thumb.transform.rotation = Quat::from_euler(0.2, 0.0, sign * 0.7);
+            hand.children.push(thumb);
         }
     }
 
@@ -443,6 +519,11 @@ pub fn build_character(cfg: &CharacterConfig) -> Result<(Node, Rig), String> {
             shin.children.push(mesh);
             sphere(shin, &format!("{side}KneeGuard"), 0.17, trim,
                    Vec3::new(0.0, -0.02, 0.16), Vec3::new(1.0, 1.0, 0.6));
+            // VQ3.7 knee joint + calf so leg bends without a gap.
+            sphere(shin, &format!("{side}Knee"), 0.19, skin_dark,
+                   Vec3::new(0.0, 0.0, 0.0), Vec3::ONE);
+            sphere(shin, &format!("{side}Calf"), 0.20, skin_dark,
+                   Vec3::new(0.0, -0.16, -0.08), Vec3::new(0.9, 1.25, 0.9));
         }
         {
             let foot = root.find_mut(&format!("{side}Foot")).unwrap();
@@ -450,6 +531,18 @@ pub fn build_character(cfg: &CharacterConfig) -> Result<(Node, Rig), String> {
                    Vec3::new(0.0, -0.12, 0.06), Vec3::new(0.98, 0.64, 1.42));
             part(foot, &format!("{side}Sole"), Mesh::box_mesh(Vec3::new(0.57, 0.10, 0.66)), trim,
                  Vec3::new(0.0, -0.28, 0.08));
+            // VQ3.7 foot: ankle joint, toe cap + toe grooves, heel.
+            sphere(foot, &format!("{side}Ankle"), 0.17, skin_dark,
+                   Vec3::new(0.0, 0.02, 0.0), Vec3::ONE);
+            sphere(foot, &format!("{side}ToeCap"), 0.22, armor,
+                   Vec3::new(0.0, -0.15, 0.40), Vec3::new(1.0, 0.58, 0.70));
+            for t in 0..3 {
+                part(foot, &format!("{side}ToeGroove{t}"),
+                     Mesh::box_mesh(Vec3::new(0.022, 0.09, 0.14)), trim,
+                     Vec3::new((t as f32 - 1.0) * 0.16, -0.16, 0.52));
+            }
+            part(foot, &format!("{side}Heel"), Mesh::box_mesh(Vec3::new(0.48, 0.16, 0.20)), armor,
+                 Vec3::new(0.0, -0.24, -0.24));
         }
     }
 
@@ -631,10 +724,38 @@ mod tests {
             assert_eq!(report.uv_errors, 0, "{body}");
             assert!(report.faces > 10_000 && report.faces < 120_000, "{body} faces {}", report.faces);
         }
+        // VQ3.7 character detail parts exist on both kings.
+        for (body, crown, weapon) in [("apple","gold","solar_blade"), ("dragon","horned","void_staff")] {
+            let cfg = CharacterConfig { body: body.into(), crown: crown.into(),
+                weapon: weapon.into(), ..Default::default() };
+            let (node, _) = build_character(&cfg).unwrap();
+            for part in ["LeftPupilRim","RightCollarette","LeftWaterline",
+                         "LeftBrowTail","RightBrowTail","NoseBridge","Tooth0","Tooth3",
+                         "TongueGroove","LeftMouthCorner","LeftElbow","RightThumb",
+                         "LeftKnuckle3","RightKnee","LeftCalf","RightAnkle",
+                         "LeftToeCap","RightToeGroove2","LeftWristCuff"] {
+                assert!(node.find(part).is_some(), "{body} missing VQ3.7 {part}");
+            }
+        }
         let bad = CharacterConfig { body: "banana".into(), ..Default::default() };
         assert!(build_character(&bad).is_err());
         let cluster = CharacterConfig { body: "cluster".into(), ..Default::default() };
         assert!(build_character(&cluster).is_err());
+    }
+
+    #[test]
+    fn vq37_character_detail_preserves_identity() {
+        // Same proportions/identity anchors, richer detail parts.
+        let (node, _) = build_character(&CharacterConfig::default()).unwrap();
+        let body = node.find("Body").unwrap();
+        assert!((body.transform.scale.x - 1.04).abs() < 0.001);
+        for part in ["LeftEye","RightIris","Mouth","Crown","LeftPupilRim",
+                     "Tooth2","LeftThumb","RightToeCap"] {
+            assert!(node.find(part).is_some(), "missing {part}");
+        }
+        let report = validate_scene(&node);
+        assert_eq!(report.degenerate_faces, 0);
+        assert_eq!(report.uv_errors, 0);
     }
 
     #[test]
