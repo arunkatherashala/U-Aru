@@ -62,7 +62,7 @@ pub use ai_assist::{parse_instruction, parse_plan, plan_to_killer, validate, Ins
 pub use math::{Mat4, Quat, Vec3};
 pub use rig::{ik_pose, limb_fk, two_bone_ik, Bone, Rig, SkinBinding};
 pub use validate::{validate_mesh, validate_scene, MeshReport};
-pub use scene::{Camera, Color, Light, Material, Mesh, Node, Scene, Transform};
+pub use scene::{Camera, Color, Light, Material, Mesh, Node, QualityProfile, Scene, Transform};
 pub use camera::{handheld_offset, lens_fov_degrees, shake_offset, CameraKey, CameraPath, LENS_PRESETS};
 pub use physics::{debris_at, debris_node, spawn_debris, Cloth, Constraint, RigidBody, Shape, World, FIXED_DT};
 
@@ -98,6 +98,6 @@ pub use capture::{ai_inbetween, audio_declick, beat_grid, cleanup_track, deep_co
     ProdTask, RenderTile, RotoShape, UsdPrim};
 
 pub use editor::{count_faces, hit_test, layout, panel_definitions, Control, ControlKind, Editor, EditorObject, Panel, PanelDef, QualityReport, Rect, Region};
-pub use benchmark::{build_benchmark01, BenchmarkReport, BENCHMARK01_COMMANDS};
+pub use benchmark::{build_benchmark01, build_benchmark02, Benchmark02Report, BenchmarkReport, BENCHMARK01_COMMANDS};
 
 pub use core_engine::{checksum, deserialize_scene, grid_mesh, parallel_map, project_manifest, schedule_levels, serialize_scene, DependencyManager, Ecs, Entity, MemoryManager, NodeGraph, SceneGraph, KSTUDIO_FOLDERS};

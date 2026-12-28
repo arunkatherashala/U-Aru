@@ -251,6 +251,27 @@ pub fn build_character(cfg: &CharacterConfig) -> Result<(Node, Rig), String> {
                    Vec3::new(x - 0.045, -0.29, 1.14), Vec3::ONE);
             sphere(head, &format!("{side}Lid"), 0.23, skin_dark, Vec3::new(x, -0.18, 0.86),
                    Vec3::new(1.05, 0.42, 0.55));
+            // Visual Quality 3.0 character detail: eye socket rim,
+            // limbal ring, lower lid, second catchlight — identity
+            // (proportions/face) unchanged, surface detail up.
+            {
+                let socket = Node::new(&format!("{side}EyeSocket"))
+                    .with_mesh(Mesh::torus(0.235, 0.038, 36, 10), skin_dark)
+                    .at(Vec3::new(x, -0.40, 0.94))
+                    .rotated(Quat::from_euler(1.57, 0.0, 0.0));
+                head.children.push(socket);
+                let limbal = Node::new(&format!("{side}LimbalRing"))
+                    .with_mesh(Mesh::torus(0.145, 0.020, 36, 8),
+                        Material::matte(Color::rgb(0.10, 0.06, 0.16)))
+                    .at(Vec3::new(x, -0.38, 1.07))
+                    .rotated(Quat::from_euler(1.57, 0.0, 0.0));
+                head.children.push(limbal);
+            }
+            sphere(head, &format!("{side}LowerLid"), 0.20, skin_dark,
+                   Vec3::new(x, -0.64, 0.88), Vec3::new(1.0, 0.30, 0.48));
+            sphere(head, &format!("{side}EyeShine2"), 0.022,
+                   energy_mat(Color::rgb(1.0,1.0,1.0)),
+                   Vec3::new(x + 0.055, -0.47, 1.13), Vec3::ONE);
             let mut brow = Node::new(&format!("{side}Brow"))
                 .with_mesh(Mesh::capsule(0.06, 0.30, 12), black)
                 .at(Vec3::new(x, -0.04, 0.94));
@@ -324,6 +345,11 @@ pub fn build_character(cfg: &CharacterConfig) -> Result<(Node, Rig), String> {
                    Vec3::new(sign * 0.16, -0.28, 0.0), Vec3::new(1.0, 1.3, 1.0));
             sphere(upper, &format!("{side}PauldronGem"), 0.09, energy,
                    Vec3::new(sign * 0.42, 0.18, 0.30), Vec3::ONE);
+            let rim = Node::new(&format!("{side}PauldronRim"))
+                .with_mesh(Mesh::torus(0.40, 0.045, 36, 8), trim)
+                .at(Vec3::new(sign * 0.10, -0.10, 0.0))
+                .rotated(Quat::from_euler(1.57, 0.0, 0.0));
+            upper.children.push(rim);
         }
         {
             let fore = root.find_mut(&format!("{side}Forearm")).unwrap();

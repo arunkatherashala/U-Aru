@@ -25,6 +25,21 @@ impl Color {
     }
 }
 
+/// Procedural surface pattern kinds (Visual Quality 3.0 fruit
+/// surface engine). Renderer interprets these in UV space:
+/// multi-scale albedo / roughness / micro-normal detail.
+pub const PATTERN_NONE: u8 = 0;
+pub const PATTERN_APPLE_SPECKLE: u8 = 1;
+pub const PATTERN_GRAPE_BLOOM: u8 = 2;
+pub const PATTERN_DRAGON_SCALES: u8 = 3;
+pub const PATTERN_ORANGE_PORES: u8 = 4;
+pub const PATTERN_BANANA_RIDGES: u8 = 5;
+pub const PATTERN_STRAWBERRY_SEEDS: u8 = 6;
+pub const PATTERN_STONE_BLOCKS: u8 = 7;
+pub const PATTERN_ROOF_TILES: u8 = 8;
+pub const PATTERN_IRIS_RAYS: u8 = 9;
+pub const PATTERN_MELON_STRIPES: u8 = 10;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Material {
     pub color: Color,
@@ -50,26 +65,35 @@ pub struct Material {
     pub variation: f32,
     pub noise_scale: f32,
     pub seed: f32,
+    // --- Visual Quality 3.0 fruit surface engine ---
+    /// Procedural pattern kind (PATTERN_* constants).
+    pub pattern: u8,
+    /// Micro-detail strength (pores / speckle / seed contrast).
+    pub detail: f32,
+    /// Pore depth: normal perturbation + roughness in pores.
+    pub pore: f32,
+    /// Subsurface scattering tint (transmitted light color).
+    pub sss_color: Color,
 }
 
 impl Material {
     pub fn matte(color: Color) -> Self {
-        Self { color, shininess: 0.18, clearcoat: 0.08, subsurface: 0.25, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.72, metallic: 0.0, specular: 0.28, normal_strength: 0.15, height: 0.10, ao: 0.35, variation: 0.10, noise_scale: 6.0, seed: 0.0 }
+        Self { color, shininess: 0.18, clearcoat: 0.08, subsurface: 0.25, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.72, metallic: 0.0, specular: 0.28, normal_strength: 0.15, height: 0.10, ao: 0.35, variation: 0.10, noise_scale: 6.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.25, pore: 0.15, sss_color: color }
     }
     pub fn shiny(color: Color) -> Self {
         // Visual Quality 2.0: was roughness 0.30 / clearcoat 0.9
         // (glossy plastic toy look, blown highlights).
-        Self { color, shininess: 0.6, clearcoat: 0.45, subsurface: 0.45, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.42, metallic: 0.0, specular: 0.42, normal_strength: 0.22, height: 0.14, ao: 0.30, variation: 0.16, noise_scale: 7.0, seed: 0.0 }
+        Self { color, shininess: 0.6, clearcoat: 0.45, subsurface: 0.45, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.42, metallic: 0.0, specular: 0.42, normal_strength: 0.22, height: 0.14, ao: 0.30, variation: 0.16, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.35, pore: 0.20, sss_color: color }
     }
     pub fn glowing(color: Color, glow: Color) -> Self {
-        Self { color, shininess: 0.4, clearcoat: 0.35, subsurface: 0.3, emissive: glow, roughness: 0.45, metallic: 0.0, specular: 0.4, normal_strength: 0.1, height: 0.05, ao: 0.2, variation: 0.08, noise_scale: 5.0, seed: 0.0 }
+        Self { color, shininess: 0.4, clearcoat: 0.35, subsurface: 0.3, emissive: glow, roughness: 0.45, metallic: 0.0, specular: 0.4, normal_strength: 0.1, height: 0.05, ao: 0.2, variation: 0.08, noise_scale: 5.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.15, pore: 0.08, sss_color: color }
     }
     /// Killer 2.0 PBR constructor: base_color/roughness/metallic/
     /// specular/subsurface/clearcoat (Sai's material table).
     pub fn pbr(color: Color, roughness: f32, metallic: f32, specular: f32, subsurface: f32, clearcoat: f32) -> Self {
         Self { color, shininess: (1.0 - roughness).clamp(0.05, 1.0), clearcoat, subsurface,
                emissive: Color::rgb(0.0,0.0,0.0), roughness, metallic, specular,
-               normal_strength: 0.25, height: 0.15, ao: 0.35, variation: 0.15, noise_scale: 7.0, seed: 0.0 }
+               normal_strength: 0.25, height: 0.15, ao: 0.35, variation: 0.15, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.4, pore: 0.25, sss_color: color }
     }
     /// Named physical presets (fruit skins differ per fruit).
     pub fn preset(name: &str, color: Color) -> Self {
@@ -80,6 +104,12 @@ impl Material {
             "apple_skin" => Self::pbr(color, 0.46, 0.0, 0.32, 0.38, 0.12),
             "dragon_skin" => Self::pbr(color, 0.58, 0.0, 0.28, 0.38, 0.16),
             "melon_rind" => Self::pbr(color, 0.64, 0.0, 0.24, 0.32, 0.08),
+            "orange_skin" => Self::pbr(color, 0.52, 0.0, 0.30, 0.42, 0.10),
+            "banana_skin" => Self::pbr(color, 0.50, 0.0, 0.30, 0.40, 0.12),
+            "strawberry_skin" => Self::pbr(color, 0.48, 0.0, 0.34, 0.46, 0.18),
+            "stone" => Self::pbr(color, 0.82, 0.0, 0.16, 0.02, 0.0),
+            "roof_tile" => Self::pbr(color, 0.62, 0.0, 0.26, 0.04, 0.22),
+            "ground_rock" => Self::pbr(color, 0.88, 0.0, 0.14, 0.02, 0.0),
             "leaf" => Self::pbr(color, 0.58, 0.0, 0.28, 0.35, 0.12),
             "cloth" => Self::pbr(color, 0.88, 0.0, 0.12, 0.05, 0.0),
             "leather" => Self::pbr(color, 0.66, 0.0, 0.30, 0.05, 0.18),
@@ -92,12 +122,39 @@ impl Material {
             _ => Self::shiny(color),
         };
         match name {
-            "grape_skin" => { m.normal_strength=0.28; m.height=0.18; m.variation=0.17; m.noise_scale=5.5; m.ao=0.40; }
-            "apple_skin" => { m.normal_strength=0.35; m.variation=0.20; m.noise_scale=11.0; }
-            "dragon_skin" => { m.normal_strength=0.7; m.height=0.5; m.variation=0.3; m.noise_scale=8.0; }
             "cloth" => { m.normal_strength=0.4; m.noise_scale=14.0; m.variation=0.12; }
             "sunglass" | "cornea" | "eye_white" => { m.normal_strength=0.0; m.height=0.0; m.variation=0.0; }
             "leaf" => { m.normal_strength=0.45; m.noise_scale=8.0; m.variation=0.25; }
+            // Visual Quality 3.0: fruit-specific multi-scale detail.
+            "apple_skin" => { m.normal_strength=0.35; m.variation=0.20; m.noise_scale=11.0;
+                m.pattern=PATTERN_APPLE_SPECKLE; m.detail=0.55; m.pore=0.30;
+                m.sss_color=Color::rgb(1.0,0.42,0.30); }
+            "grape_skin" => { m.normal_strength=0.28; m.height=0.18; m.variation=0.17; m.noise_scale=5.5; m.ao=0.40;
+                m.pattern=PATTERN_GRAPE_BLOOM; m.detail=0.60; m.pore=0.22;
+                m.sss_color=Color::rgb(0.72,0.42,1.0); }
+            "dragon_skin" => { m.normal_strength=0.7; m.height=0.5; m.variation=0.3; m.noise_scale=8.0;
+                m.pattern=PATTERN_DRAGON_SCALES; m.detail=0.85; m.pore=0.45;
+                m.sss_color=Color::rgb(1.0,0.36,0.72); }
+            "orange_skin" => { m.pattern=PATTERN_ORANGE_PORES; m.detail=0.80; m.pore=0.75;
+                m.normal_strength=0.55; m.noise_scale=13.0; m.variation=0.12;
+                m.sss_color=Color::rgb(1.0,0.62,0.18); }
+            "banana_skin" => { m.pattern=PATTERN_BANANA_RIDGES; m.detail=0.55; m.pore=0.28;
+                m.normal_strength=0.38; m.noise_scale=9.0; m.variation=0.10;
+                m.sss_color=Color::rgb(1.0,0.88,0.38); }
+            "strawberry_skin" => { m.pattern=PATTERN_STRAWBERRY_SEEDS; m.detail=0.85; m.pore=0.55;
+                m.normal_strength=0.50; m.noise_scale=12.0; m.variation=0.12;
+                m.sss_color=Color::rgb(1.0,0.34,0.42); }
+            "melon_rind" => { m.pattern=PATTERN_MELON_STRIPES; m.detail=0.65; m.pore=0.35;
+                m.normal_strength=0.42; m.noise_scale=8.0; m.variation=0.24;
+                m.sss_color=Color::rgb(0.55,1.0,0.55); }
+            "stone" => { m.pattern=PATTERN_STONE_BLOCKS; m.detail=0.85; m.pore=0.70;
+                m.normal_strength=0.80; m.height=0.55; m.noise_scale=6.0; m.variation=0.30; m.ao=0.55; }
+            "roof_tile" => { m.pattern=PATTERN_ROOF_TILES; m.detail=0.70; m.pore=0.40;
+                m.normal_strength=0.60; m.height=0.40; m.noise_scale=7.0; m.variation=0.26; }
+            "ground_rock" => { m.pattern=PATTERN_STONE_BLOCKS; m.detail=0.60; m.pore=0.65;
+                m.normal_strength=0.70; m.height=0.45; m.noise_scale=4.0; m.variation=0.34; m.ao=0.60; }
+            "iris" => { m.pattern=PATTERN_IRIS_RAYS; m.detail=0.80; m.pore=0.0;
+                m.normal_strength=0.05; m.variation=0.30; }
             _ => {}
         }
         m
@@ -538,6 +595,30 @@ impl Light {
     }
 }
 
+/// Visual Quality 3.0 quality profiles: same character assets,
+/// skeleton, animation and materials — only the rendering
+/// profile changes (Sai: STYLIZED identity vs CINEMATIC surface).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QualityProfile { Stylized, Cinematic }
+impl QualityProfile {
+    pub fn name(self) -> &'static str {
+        match self { QualityProfile::Stylized => "STYLIZED",
+                     QualityProfile::Cinematic => "CINEMATIC" }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "stylized" | "style" => Some(QualityProfile::Stylized),
+            "cinematic" | "cine" => Some(QualityProfile::Cinematic),
+            _ => None,
+        }
+    }
+    /// Micro-detail multiplier applied by the renderer.
+    pub fn detail_scale(self) -> f32 {
+        match self { QualityProfile::Stylized => 0.45,
+                     QualityProfile::Cinematic => 1.0 }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Scene {
     pub root: Node,
@@ -559,6 +640,15 @@ pub struct Scene {
     pub env_horizon: Color,
     pub env_bottom: Color,
     pub env_intensity: f32,
+    /// Visual Quality 3.0: STYLIZED / CINEMATIC profile (same assets).
+    pub profile: QualityProfile,
+    /// One-bounce GI / irradiance-probe strength (0..1).
+    pub gi_strength: f32,
+    /// Contact-shadow darkening near the ground / crevices (0..1).
+    pub contact_shadow: f32,
+    /// Volumetric fog / light-shaft density (0..1).
+    pub volumetric_density: f32,
+    pub volumetric_color: Color,
 }
 
 impl Scene {
@@ -578,6 +668,29 @@ impl Scene {
             env_horizon: Color::rgb(0.90, 0.95, 1.0),
             env_bottom: Color::rgb(0.30, 0.45, 0.28),
             env_intensity: 0.55,
+            profile: QualityProfile::Stylized,
+            gi_strength: 0.35,
+            contact_shadow: 0.45,
+            volumetric_density: 0.12,
+            volumetric_color: Color::rgb(0.55, 0.48, 0.78),
+        }
+    }
+
+    /// Switch STYLIZED <-> CINEMATIC without touching any asset:
+    /// only profile-driven lighting/detail parameters change.
+    pub fn apply_profile(&mut self, profile: QualityProfile) {
+        self.profile = profile;
+        match profile {
+            QualityProfile::Stylized => {
+                self.gi_strength = 0.35;
+                self.contact_shadow = 0.45;
+                self.volumetric_density = 0.12;
+            }
+            QualityProfile::Cinematic => {
+                self.gi_strength = 0.85;
+                self.contact_shadow = 0.85;
+                self.volumetric_density = 0.42;
+            }
         }
     }
 
@@ -692,19 +805,24 @@ impl Scene {
             Light { direction: Vec3::new(0.2, -0.5, 0.85).normalize(),
                     color: Color::rgb(0.72, 0.45, 1.0), intensity: 0.80, area_radius: 0.10, position: None },
         ];
-        let stone = Material::matte(Color::rgb(0.30, 0.30, 0.40));
-        let stone_dark = Material::matte(Color::rgb(0.18, 0.18, 0.28));
-        let roof = Material::shiny(Color::rgb(0.30, 0.10, 0.48));
+        scene.apply_profile(QualityProfile::Cinematic);
+        scene.volumetric_color = Color::rgb(0.42, 0.34, 0.66);
+        // Visual Quality 3.0 environment: stone-block / roof-tile /
+        // ground-rock procedural materials (displacement-feel via
+        // micro-normal + height), not flat matte primitives.
+        let stone = Material::preset("stone", Color::rgb(0.34, 0.34, 0.46));
+        let stone_dark = Material::preset("stone", Color::rgb(0.20, 0.20, 0.32));
+        let roof = Material::preset("roof_tile", Color::rgb(0.34, 0.12, 0.54));
         let window = Material::glowing(Color::rgb(1.0, 0.78, 0.30), Color::rgb(0.55, 0.32, 0.05));
         let void_glow = Material::glowing(Color::rgb(0.72, 0.30, 1.0), Color::rgb(0.38, 0.10, 0.55));
         // Rocky ground + battlefield platform
         scene.root.children.push(
             Node::new("CastleGround")
-                .with_mesh(Mesh::disc(34.0, 64), Material::matte(Color::rgb(0.16, 0.15, 0.24))),
+                .with_mesh(Mesh::disc(34.0, 64), Material::preset("ground_rock", Color::rgb(0.19, 0.18, 0.28))),
         );
         scene.root.children.push(
             Node::new("BattlePlatform")
-                .with_mesh(Mesh::cylinder(4.6, 0.22, 48), Material::matte(Color::rgb(0.28, 0.27, 0.38)))
+                .with_mesh(Mesh::cylinder(4.6, 0.22, 48), Material::preset("stone", Color::rgb(0.32, 0.31, 0.44)))
                 .at(Vec3::new(0.0, 0.05, 0.0)),
         );
         let mut ring_mat = Material::glowing(Color::rgb(0.85, 0.55, 1.0), Color::rgb(0.30, 0.12, 0.45));
@@ -789,7 +907,84 @@ impl Scene {
                 );
             }
         }
+        // Visual Quality 3.0 architectural detail: buttresses,
+        // gate arch + columns, window frames/sills, tower rings,
+        // keep cornice — depth at wide/medium/close shots.
+        for (i, x) in [-2.45f32, -0.95, 0.95, 2.45].iter().enumerate() {
+            castle.children.push(
+                Node::new(&format!("Buttress{i}"))
+                    .with_mesh(Mesh::box_mesh(Vec3::new(0.42, 4.6, 0.55)), stone_dark)
+                    .at(Vec3::new(*x, 2.3, 1.18)),
+            );
+            castle.children.push(
+                Node::new(&format!("ButtressCap{i}"))
+                    .with_mesh(Mesh::cone(0.36, 0.7, 4), roof)
+                    .at(Vec3::new(*x, 4.95, 1.18))
+                    .rotated(Quat::from_euler(0.0, std::f32::consts::FRAC_PI_4, 0.0)),
+            );
+        }
+        castle.children.push(
+            Node::new("Cornice")
+                .with_mesh(Mesh::box_mesh(Vec3::new(5.9, 0.34, 2.7)), stone_dark)
+                .at(Vec3::new(0.0, 6.35, 0.0)),
+        );
+        castle.children.push(
+            Node::new("GateArch")
+                .with_mesh(Mesh::torus(0.95, 0.16, 40, 10), stone_dark)
+                .at(Vec3::new(0.0, 2.35, 1.22))
+                .rotated(Quat::from_euler(1.57, 0.0, 0.0)),
+        );
+        for (side, x) in [("Left", -0.95f32), ("Right", 0.95f32)] {
+            castle.children.push(
+                Node::new(&format!("GateColumn{side}"))
+                    .with_mesh(Mesh::cylinder(0.17, 2.5, 16), stone)
+                    .at(Vec3::new(x, 1.25, 1.22)),
+            );
+            castle.children.push(
+                Node::new(&format!("GateTorch{side}"))
+                    .with_mesh(Mesh::sphere(0.17, 18, 12), window)
+                    .at(Vec3::new(x * 1.45, 2.15, 1.30)),
+            );
+        }
+        for row in 0..3 {
+            for col in 0..4 {
+                if row == 0 && (col == 1 || col == 2) { continue; }
+                let (wx, wy) = (-1.95 + col as f32 * 1.3, 1.7 + row as f32 * 1.75);
+                castle.children.push(
+                    Node::new(&format!("WindowFrame{row}_{col}"))
+                        .with_mesh(Mesh::box_mesh(Vec3::new(0.58, 0.88, 0.06)), stone_dark)
+                        .at(Vec3::new(wx, wy, 1.10)),
+                );
+                castle.children.push(
+                    Node::new(&format!("WindowSill{row}_{col}"))
+                        .with_mesh(Mesh::box_mesh(Vec3::new(0.66, 0.10, 0.18)), stone)
+                        .at(Vec3::new(wx, wy - 0.48, 1.16)),
+                );
+            }
+        }
+        for (side, x) in [("Left", -3.7f32), ("Right", 3.7f32)] {
+            for j in 0..3 {
+                castle.children.push(
+                    Node::new(&format!("{side}TowerRing{j}"))
+                        .with_mesh(Mesh::torus(1.30, 0.09, 36, 8), stone_dark)
+                        .at(Vec3::new(x, 2.2 + j as f32 * 2.4, 0.3)),
+                );
+            }
+        }
         scene.root.children.push(castle);
+        // Foreground props for depth separation (broken pillars).
+        for (i, (x, z, h)) in [(-6.4f32, 2.6f32, 1.7f32), (6.8, 2.2, 1.3), (-7.6, -1.8, 2.3)].iter().enumerate() {
+            scene.root.children.push(
+                Node::new(&format!("BrokenPillar{i}"))
+                    .with_mesh(Mesh::cylinder(0.34, *h, 18), stone)
+                    .at(Vec3::new(*x, h * 0.5, *z)),
+            );
+            scene.root.children.push(
+                Node::new(&format!("PillarCapital{i}"))
+                    .with_mesh(Mesh::box_mesh(Vec3::new(0.85, 0.22, 0.85)), stone_dark)
+                    .at(Vec3::new(*x, h + 0.11, *z)),
+            );
+        }
         // Broken tower (Apple King's perch) + rocks
         let broken = Node::new("BrokenTower")
             .with_mesh(Mesh::cylinder(0.95, 3.4, 24), stone_dark)
@@ -879,6 +1074,52 @@ mod tests {
             assert!(scene.root.find(name).is_some(), "{name}");
         }
         assert!(scene.root.count_nodes() > 80);
+    }
+
+    #[test]
+    fn fruit_surface_presets_vq3() {
+        for (name, pattern) in [
+            ("apple_skin", PATTERN_APPLE_SPECKLE),
+            ("grape_skin", PATTERN_GRAPE_BLOOM),
+            ("dragon_skin", PATTERN_DRAGON_SCALES),
+            ("orange_skin", PATTERN_ORANGE_PORES),
+            ("banana_skin", PATTERN_BANANA_RIDGES),
+            ("strawberry_skin", PATTERN_STRAWBERRY_SEEDS),
+            ("melon_rind", PATTERN_MELON_STRIPES),
+            ("stone", PATTERN_STONE_BLOCKS),
+            ("roof_tile", PATTERN_ROOF_TILES),
+            ("iris", PATTERN_IRIS_RAYS),
+        ] {
+            let m = Material::preset(name, Color::rgb(0.8, 0.3, 0.3));
+            assert_eq!(m.pattern, pattern, "{name}");
+            assert!(m.detail > 0.4, "{name} detail {}", m.detail);
+            assert!(m.subsurface > 0.0 || name == "stone" || name == "roof_tile", "{name} sss");
+        }
+        // Orange pores deeper than apple speckle; stone roughest.
+        let orange = Material::preset("orange_skin", Color::rgb(1.0, 0.5, 0.1));
+        let apple = Material::preset("apple_skin", Color::rgb(0.9, 0.1, 0.1));
+        assert!(orange.pore > apple.pore);
+        assert!(Material::preset("stone", Color::rgb(0.5,0.5,0.5)).roughness > orange.roughness);
+    }
+
+    #[test]
+    fn quality_profiles_same_assets() {
+        let mut scene = Scene::dark_castle();
+        let nodes_before = scene.root.count_nodes();
+        assert_eq!(scene.profile, QualityProfile::Cinematic);
+        scene.apply_profile(QualityProfile::Stylized);
+        assert_eq!(scene.root.count_nodes(), nodes_before);
+        assert!(scene.gi_strength < 0.5);
+        scene.apply_profile(QualityProfile::Cinematic);
+        assert_eq!(scene.root.count_nodes(), nodes_before);
+        assert!(scene.gi_strength > 0.8 && scene.contact_shadow > 0.8);
+        assert_eq!(QualityProfile::parse("cinematic"), Some(QualityProfile::Cinematic));
+        assert_eq!(QualityProfile::parse("STYLIZED"), Some(QualityProfile::Stylized));
+        // Castle detail present.
+        for name in ["Buttress0", "GateArch", "Cornice", "WindowFrame1_0",
+                     "LeftTowerRing0", "BrokenPillar0"] {
+            assert!(scene.root.find(name).is_some(), "{name}");
+        }
     }
 
     #[test]

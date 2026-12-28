@@ -184,6 +184,74 @@ fn benchmark01() -> ExitCode {
     if report.passed() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
+/// K Studios Benchmark 02 (Visual Quality 3.0): same Benchmark 01
+/// assets under CINEMATIC profile — wide/medium/close shots +
+/// fruit-surface material test + STYLIZED wide for comparison.
+fn benchmark02() -> ExitCode {
+    use killer_core::QualityProfile;
+    let (w, h) = (960u32, 540u32);
+    let _ = std::fs::create_dir_all("output");
+    let start = std::time::Instant::now();
+    let mut metrics = String::new();
+    let mut report_md = String::new();
+    for profile in [QualityProfile::Cinematic, QualityProfile::Stylized] {
+        let (mut scene, report) = match killer_core::build_benchmark02(profile) {
+            Ok(v) => v,
+            Err(e) => { eprintln!("Benchmark02 failed: {e}"); return ExitCode::FAILURE; }
+        };
+        if profile == QualityProfile::Cinematic {
+            report_md = report.to_markdown(0.0);
+        }
+        for (shot, cam) in &report.shots {
+            if profile == QualityProfile::Stylized && shot != "wide" { continue; }
+            scene.camera = *cam;
+            let mut renderer = SoftwareRenderer::with_quality(1);
+            renderer.exposure = if shot == "close" { 0.80 } else { 0.88 };
+            renderer.composite.bloom = 0.30;
+            renderer.composite.bloom_threshold = 0.78;
+            renderer.composite.glare = 0.05;
+            renderer.composite.saturation = 1.04;
+            // Volumetric haze comes from the scene profile.
+            let frame = renderer.render(&scene, w, h);
+            let name = format!("benchmark02_{}_{}.png",
+                profile.name().to_lowercase(), shot);
+            if frame.write_png(Path::new(&format!("output/{name}"))).is_err() {
+                eprintln!("Cannot write output/{name}");
+                return ExitCode::FAILURE;
+            }
+            let m = killer_render::frame_metrics(&frame);
+            metrics.push_str(&format!(
+                "| {} {} | {:.2}% | {:.3} | {:.2}% |\n",
+                profile.name(), shot, m.clipped_white_pct,
+                m.mean_luma, m.near_black_pct));
+            println!("Render: output/{name}");
+        }
+    }
+    // Fruit-surface material test (CINEMATIC).
+    let scene = killer_core::benchmark::fruit_surface_test_scene(
+        QualityProfile::Cinematic);
+    let mut renderer = SoftwareRenderer::with_quality(2);
+    renderer.exposure = 0.92;
+    renderer.composite.bloom = 0.18;
+    renderer.composite.glare = 0.03;
+    let frame = renderer.render(&scene, w, h);
+    if frame.write_png(Path::new("output/benchmark02_fruit_surfaces.png")).is_err() {
+        eprintln!("Cannot write fruit surface test");
+        return ExitCode::FAILURE;
+    }
+    println!("Render: output/benchmark02_fruit_surfaces.png");
+    let ms = start.elapsed().as_secs_f32() * 1000.0;
+    let (_, report) = killer_core::build_benchmark02(QualityProfile::Cinematic).unwrap();
+    let mut md = report.to_markdown(ms);
+    md.push_str(&format!(
+        "\n## Frame metrics (clipping/luminance only, not artistic quality)\n\n\
+         | Shot | Clipped white | Mean luma | Near-black |\n|---|---|---|---|\n{metrics}"));
+    let _ = report_md;
+    let _ = std::fs::write("output/benchmark02_report.md", &md);
+    println!("{md}");
+    if report.passed() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut script_path = PathBuf::from("examples/watermelon_hero.killer");
@@ -201,6 +269,7 @@ fn main() -> ExitCode {
             "--posters-only" => posters_only = true,
             "--benchmark" => return benchmark(),
             "--benchmark01" => return benchmark01(),
+            "--benchmark02" => return benchmark02(),
             "--help" | "-h" => {
                 println!("ClickNMix Studio v0.1\nUsage: clicknmix-studio [script.killer] [--frames N] [--width W] [--height H]");
                 return ExitCode::SUCCESS;

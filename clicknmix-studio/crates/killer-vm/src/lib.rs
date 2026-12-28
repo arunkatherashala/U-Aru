@@ -148,6 +148,8 @@ pub struct MoviePlan {
     /// Concept/matte/capture batch results (items 7-118) from Killer.
     pub batch_results: Vec<(String, f64)>,
     pub usd_export: Option<String>,
+    /// Visual Quality 3.0 profile: studio.profile("cinematic").
+    pub profile: Option<killer_core::QualityProfile>,
 }
 
 /// A vehicle after its Killer-scripted drive (studio.vehicle).
@@ -257,6 +259,7 @@ impl Default for MoviePlan {
             vehicles: Vec::new(),
             batch_results: Vec::new(),
             usd_export: None,
+            profile: None,
         }
     }
 }
@@ -304,6 +307,9 @@ impl MoviePlan {
         }
         if let Some(viewport) = &self.viewport {
             scene.camera = viewport.to_camera();
+        }
+        if let Some(profile) = self.profile {
+            scene.apply_profile(profile);
         }
         for vfx in &self.vfx {
             let origin = match &vfx.hero {
@@ -1516,6 +1522,16 @@ impl StudioApi for PlanBuilder {
                     seed: n(1,42.0)? as u64, start: n(2,0.0)?, duration: n(3,1.6)? });
                 Ok(Value::None)
             }
+            ("studio", "profile") => {
+                // studio.profile("stylized"|"cinematic") — Visual
+                // Quality 3.0: same assets, rendering profile only.
+                let name = args.first()
+                    .ok_or_else(|| ScriptError("profile(name)".into()))?.as_str()?;
+                self.plan.profile = Some(killer_core::QualityProfile::parse(&name)
+                    .ok_or_else(|| ScriptError(format!(
+                        "unknown profile '{name}' (stylized/cinematic)")))?);
+                Ok(Value::None)
+            }
             ("studio", "model") => {
                 // studio.model(name, op, color, x, y, z, size [, detail])
                 // op: beveled_box (detail=bevel) | box | sphere |
@@ -2475,6 +2491,26 @@ mod tests {
         // Invalid transition + unknown channel are Killer errors.
         assert!(run_killer_script(&script.replace("hero.state(\"fall\")", "hero.state(\"walk\")")).is_err());
         assert!(run_killer_script(&script.replace("\"blink\"", "\"nope\"")).is_err());
+    }
+
+    #[test]
+    fn visual_quality3_profile_native() {
+        let script = r#"
+            studio.title("VQ3")
+            studio.environment("dark_castle")
+            studio.profile("cinematic")
+            let hero = studio.character("Hero")
+            hero.part("Hero", "Body", "sphere", 1.0, "orange", 0, 1.8, 0)
+            hero.material("Body", "orange_skin")
+            studio.play(hero, "idle", 1.0)
+            studio.render_movie("output", 12)
+        "#;
+        let plan = run_killer_script(script).unwrap();
+        assert_eq!(plan.profile, Some(killer_core::QualityProfile::Cinematic));
+        let scene = plan.build_scene();
+        assert_eq!(scene.profile, killer_core::QualityProfile::Cinematic);
+        assert!(scene.gi_strength > 0.8);
+        assert!(run_killer_script("studio.profile(\"nope\")").is_err());
     }
 
     #[test]

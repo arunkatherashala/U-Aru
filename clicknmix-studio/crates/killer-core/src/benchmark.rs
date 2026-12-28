@@ -12,7 +12,7 @@
 
 use crate::editor::{count_faces, Editor};
 use crate::math::Vec3;
-use crate::scene::{Camera, Scene};
+use crate::scene::{Camera, Color, Material, Mesh, Node, QualityProfile, Scene};
 use crate::validate::validate_scene;
 
 #[derive(Clone, Debug, Default)]
@@ -210,6 +210,123 @@ pub fn build_benchmark01() -> Result<(Scene, Editor, BenchmarkReport), String> {
     Ok((scene, ed, report))
 }
 
+/// K Studios Benchmark 02 (Visual Quality 3.0): same Benchmark 01
+/// scene/assets/cameras, rendered under a quality profile.
+/// Wide / Medium / Close shots + fruit-surface material test.
+/// Fixed camera/animation/settings so before/after is reliable.
+#[derive(Clone, Debug)]
+pub struct Benchmark02Report {
+    pub profile: QualityProfile,
+    pub base: BenchmarkReport,
+    /// (shot name, camera) — wide, medium, close-up.
+    pub shots: Vec<(String, Camera)>,
+    pub fruit_presets: Vec<String>,
+}
+impl Benchmark02Report {
+    pub fn passed(&self) -> bool {
+        self.base.passed() && self.shots.len() == 3
+            && self.fruit_presets.len() == 6
+    }
+    pub fn to_markdown(&self, render_ms: f32) -> String {
+        format!(
+            "# K Studios Benchmark 02 — Visual Quality 3.0\n\n\
+             Profile: **{}** (same assets as Benchmark 01; only the\
+             rendering profile changes).\n\n\
+             | Check | Result |\n|---|---|\n\
+             | Heroes / villain | {} / {} |\n\
+             | VFX effects | {} |\n\
+             | Shots | {} |\n\
+             | Fruit surface presets | {} |\n\
+             | Total faces | {} |\n\
+             | Degenerate / UV errors | {} / {} |\n\
+             | Render (3 shots + material test) | {:.0} ms CPU |\n\
+             | **Gate** | **{}** |\n\n\
+             Honest limits: CPU renderer (no GPU device in this VM),\
+             characters framework-procedural (not sculpted), GI is a\
+             one-bounce irradiance probe, volumetrics are depth-fog\
+             haze, SSS is wrap+transmission approximation. This is a\
+             stylized prototype upgraded toward cinematic — not\
+             photorealistic, not Hollywood quality yet.\n",
+            self.profile.name(),
+            self.base.heroes.join(", "), self.base.villain,
+            self.base.vfx_effects.join(", "),
+            self.shots.iter().map(|(n, c)| format!("{n} {:.0}mm", c.lens_mm))
+                .collect::<Vec<_>>().join(", "),
+            self.fruit_presets.join(", "),
+            self.base.total_faces, self.base.degenerate,
+            self.base.uv_errors, render_ms,
+            if self.passed() { "PASS" } else { "FAIL" })
+    }
+}
+
+/// Fruit-surface material test scene: one sphere per preset
+/// (apple/grape/dragon/orange/banana/strawberry) on stone plinths.
+pub fn fruit_surface_test_scene(profile: QualityProfile) -> Scene {
+    let mut scene = Scene::studio(Color::rgb(0.30, 0.26, 0.44),
+                                  Color::rgb(0.12, 0.10, 0.22),
+                                  Color::rgb(0.16, 0.14, 0.26));
+    scene.apply_profile(profile);
+    let fruits: [(&str, Color); 6] = [
+        ("apple_skin", Color::rgb(0.92, 0.16, 0.20)),
+        ("grape_skin", Color::rgb(0.48, 0.18, 0.85)),
+        ("dragon_skin", Color::rgb(0.92, 0.20, 0.58)),
+        ("orange_skin", Color::rgb(1.0, 0.55, 0.10)),
+        ("banana_skin", Color::rgb(1.0, 0.82, 0.14)),
+        ("strawberry_skin", Color::rgb(0.98, 0.16, 0.24)),
+    ];
+    for (i, (preset, color)) in fruits.iter().enumerate() {
+        let x = -3.75 + i as f32 * 1.5;
+        scene.root.children.push(
+            Node::new(&format!("Plinth{i}"))
+                .with_mesh(Mesh::cylinder(0.52, 0.55, 28),
+                    Material::preset("stone", Color::rgb(0.42, 0.42, 0.52)))
+                .at(Vec3::new(x, 0.28, 0.0)));
+        scene.root.children.push(
+            Node::new(&format!("Fruit_{preset}"))
+                .with_mesh(Mesh::sphere(0.62, 48, 34),
+                    Material::preset(preset, *color))
+                .at(Vec3::new(x, 1.22, 0.0)));
+    }
+    scene.camera.position = Vec3::new(0.0, 1.7, 7.6);
+    scene.camera.target = Vec3::new(0.0, 1.05, 0.0);
+    scene.camera.set_lens(35.0);
+    scene
+}
+
+/// Build Benchmark 02 under a quality profile. Returns the scene
+/// (Benchmark 01 assets, profile applied) and the report with
+/// wide/medium/close cameras.
+pub fn build_benchmark02(profile: QualityProfile)
+    -> Result<(Scene, Benchmark02Report), String> {
+    let (mut scene, ed, base) = build_benchmark01()?;
+    scene.apply_profile(profile);
+    let cam = |name: &str| ed.cameras.iter().find(|(n, _)| n == name)
+        .map(|(_, c)| *c);
+    let wide = cam("Wide").ok_or("Wide camera missing")?;
+    let mut medium = cam("HeroClose").ok_or("HeroClose camera missing")?;
+    medium.position = Vec3::new(-1.4, 2.5, 7.8);
+    medium.target = Vec3::new(-0.6, 1.9, 0.0);
+    medium.set_lens(35.0);
+    medium.aperture = 0.45;
+    let mut close = cam("VillainClose").ok_or("VillainClose camera missing")?;
+    close.position = Vec3::new(-2.9, 2.7, 6.4);
+    close.target = Vec3::new(-2.6, 2.25, 0.0);
+    close.set_lens(85.0);
+    close.aperture = 0.6;
+    let mut wide = wide;
+    wide.aperture = 0.55;
+    scene.camera = wide;
+    let report = Benchmark02Report {
+        profile, base,
+        shots: vec![("wide".into(), wide), ("medium".into(), medium),
+                    ("close".into(), close)],
+        fruit_presets: ["apple_skin", "grape_skin", "dragon_skin",
+            "orange_skin", "banana_skin", "strawberry_skin"]
+            .iter().map(|s| s.to_string()).collect(),
+    };
+    Ok((scene, report))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,6 +360,26 @@ mod tests {
         assert_eq!(a.objects, b.objects);
         assert_eq!(a.scene_nodes, b.scene_nodes);
         assert_eq!(a.saved_scene_bytes, b.saved_scene_bytes);
+    }
+
+    #[test]
+    fn benchmark02_profiles_and_shots() {
+        for profile in [QualityProfile::Stylized, QualityProfile::Cinematic] {
+            let (scene, report) = build_benchmark02(profile).unwrap();
+            assert!(report.passed(), "{}", report.to_markdown(0.0));
+            assert_eq!(scene.profile, profile);
+            assert_eq!(report.shots.len(), 3);
+            assert_eq!(report.shots[0].1.lens_mm, 24.0);
+            assert_eq!(report.shots[2].1.lens_mm, 85.0);
+            // Same assets both profiles.
+            assert_eq!(report.base.total_faces,
+                build_benchmark01().unwrap().2.total_faces);
+        }
+        let test_scene = fruit_surface_test_scene(QualityProfile::Cinematic);
+        for preset in ["apple_skin", "grape_skin", "dragon_skin",
+                       "orange_skin", "banana_skin", "strawberry_skin"] {
+            assert!(test_scene.root.find(&format!("Fruit_{preset}")).is_some(), "{preset}");
+        }
     }
 
     #[test]

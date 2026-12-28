@@ -14,7 +14,11 @@ pub mod gpu;
 use std::path::Path;
 
 use killer_core::math::{Mat4, Vec3};
-use killer_core::scene::{Color, Material, Node, Scene};
+use killer_core::scene::{Color, Material, Node, Scene,
+    PATTERN_APPLE_SPECKLE, PATTERN_BANANA_RIDGES, PATTERN_DRAGON_SCALES,
+    PATTERN_GRAPE_BLOOM, PATTERN_IRIS_RAYS, PATTERN_MELON_STRIPES,
+    PATTERN_ORANGE_PORES, PATTERN_ROOF_TILES, PATTERN_STONE_BLOCKS,
+    PATTERN_STRAWBERRY_SEEDS};
 
 #[derive(Clone, Debug)]
 pub struct Frame {
@@ -640,7 +644,14 @@ impl SoftwareRenderer {
             }
         }
         // ---- Compositor: glare, depth fog, color grade, grain ----
-        let comp = self.composite;
+        let mut comp = self.composite;
+        // Visual Quality 3.0 volumetric atmosphere: scene density
+        // drives depth fog (light-shaft haze) unless the caller
+        // set a stronger fog explicitly.
+        if scene.volumetric_density > comp.fog_density {
+            comp.fog_density = scene.volumetric_density;
+            comp.fog_color = scene.volumetric_color.to_u8();
+        }
         if comp.glare > 0.01 {
             // Anamorphic horizontal streak from bright pixels.
             let src = frame.clone();
@@ -785,6 +796,108 @@ fn sample_env(scene: &Scene, dir: Vec3, roughness: f32) -> Color {
                sharp.b * (1.0 - blur) + hor.b * blur)
 }
 
+/// Visual Quality 3.0 fruit-surface pattern sample in UV space.
+/// Returns (albedo multiplier, roughness add, height 0..1).
+/// Multi-scale: coarse noise (n1) + micro noise (n3) + analytic
+/// pattern (pores / seeds / scales / blocks / ridges / rays).
+fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32)
+    -> (Color, f32, f32) {
+    let d = detail.clamp(0.0, 1.0);
+    let frac = |v: f32| v - v.floor();
+    // Offset dot grid (pores / seeds): distance to nearest dot.
+    let dots = |u: f32, v: f32, cols: f32, rows: f32| -> f32 {
+        let row = (v * rows).floor();
+        let off = if (row as i32) % 2 == 0 { 0.0 } else { 0.5 };
+        let gu = frac(u * cols + off) - 0.5;
+        let gv = frac(v * rows) - 0.5;
+        (gu * gu + gv * gv).sqrt()
+    };
+    match pattern {
+        PATTERN_APPLE_SPECKLE => {
+            // Pale lenticel speckles on smooth waxy skin.
+            let spot = ((n3 - 0.72) * 4.0).clamp(0.0, 1.0) * d;
+            (Color::rgb(1.0 + spot * 0.55, 1.0 + spot * 0.42, 1.0 + spot * 0.30),
+             -spot * 0.08, 0.5 + (n3 - 0.5) * 0.3 * d)
+        }
+        PATTERN_GRAPE_BLOOM => {
+            // Powdery bloom: pale matte patches, roughness up.
+            let bloom = ((n1 - 0.45) * 1.8).clamp(0.0, 1.0) * d;
+            (Color::rgb(1.0 + bloom * 0.52, 1.0 + bloom * 0.48, 1.0 + bloom * 0.66),
+             bloom * 0.28, 0.5 + (n3 - 0.5) * 0.2 * d)
+        }
+        PATTERN_DRAGON_SCALES => {
+            // Overlapping scale cells: dark seams, bright centers.
+            let cell = dots(uv[0], uv[1], 14.0, 10.0);
+            let seam = ((cell - 0.30) * 5.0).clamp(0.0, 1.0) * d;
+            let m = 1.0 - seam * 0.42 + (n3 - 0.5) * 0.18 * d;
+            (Color::rgb(m, m * 0.97, m * 1.03), seam * 0.18, 1.0 - cell * 1.4)
+        }
+        PATTERN_ORANGE_PORES => {
+            // Deep oil-gland pores: dark dots, rough inside.
+            let dist = dots(uv[0], uv[1], 18.0, 14.0);
+            let pore = ((0.26 - dist) * 5.0).clamp(0.0, 1.0) * d;
+            let m = 1.0 - pore * 0.52;
+            (Color::rgb(m, m * 0.94, m * 0.88), pore * 0.30, 0.55 - pore * 0.55)
+        }
+        PATTERN_BANANA_RIDGES => {
+            // Longitudinal ridges + faint brown sugar spots.
+            let ridge = (uv[0] * std::f32::consts::TAU * 5.0).sin() * 0.5 + 0.5;
+            let spot = ((n3 - 0.80) * 5.0).clamp(0.0, 1.0) * d;
+            let m = 0.84 + ridge * 0.26 * d;
+            (Color::rgb(m * (1.0 - spot * 0.45), m * (1.0 - spot * 0.55),
+                        m * (1.0 - spot * 0.70)),
+             (1.0 - ridge) * 0.10 * d + spot * 0.15, ridge)
+        }
+        PATTERN_STRAWBERRY_SEEDS => {
+            // Pale achenes in dimples on glossy red skin.
+            let dist = dots(uv[0], uv[1], 14.0, 12.0);
+            let seed = ((0.22 - dist) * 6.0).clamp(0.0, 1.0) * d;
+            let dimple = ((0.30 - dist) * 3.5).clamp(0.0, 1.0) * d;
+            (Color::rgb(1.0 + seed * 0.85 - dimple * 0.10,
+                        1.0 + seed * 1.15 - dimple * 0.16,
+                        1.0 + seed * 0.55 - dimple * 0.16),
+             seed * 0.22 - dimple * 0.05, 0.6 - dimple * 0.45 + seed * 0.25)
+        }
+        PATTERN_MELON_STRIPES => {
+            let stripe = ((uv[0] * std::f32::consts::TAU * 7.0).sin() * 0.5 + 0.5)
+                .powf(1.6);
+            let m = 1.0 - stripe * 0.48 * d + (n3 - 0.5) * 0.12 * d;
+            (Color::rgb(m * 0.92, m, m * 0.94), stripe * 0.08 * d, 0.5 + stripe * 0.2)
+        }
+        PATTERN_STONE_BLOCKS => {
+            // Ashlar blocks: mortar seams + per-block tone shift.
+            let rows = 7.0;
+            let row = (uv[1] * rows).floor();
+            let off = if (row as i32) % 2 == 0 { 0.0 } else { 0.5 };
+            let bu = frac(uv[0] * 5.0 + off);
+            let bv = frac(uv[1] * rows);
+            let seam_u = (bu.min(1.0 - bu) * 14.0).clamp(0.0, 1.0);
+            let seam_v = (bv.min(1.0 - bv) * 14.0).clamp(0.0, 1.0);
+            let mortar = (1.0 - seam_u.min(seam_v)) * d;
+            let block_tone = 0.82 + hash3((uv[0] * 5.0 + off).floor() as i32,
+                row as i32, 3, 1.7) * 0.36;
+            let m = (block_tone + (n3 - 0.5) * 0.30 * d) * (1.0 - mortar * 0.55);
+            (Color::rgb(m, m * 0.99, m * 1.04), mortar * 0.20, seam_u.min(seam_v))
+        }
+        PATTERN_ROOF_TILES => {
+            // Overlapping tile rows with scalloped shadow line.
+            let rows = 9.0;
+            let bv = frac(uv[1] * rows);
+            let scallop = (uv[0] * std::f32::consts::TAU * 12.0).sin() * 0.06;
+            let lip = ((bv + scallop - 0.82) * 8.0).clamp(0.0, 1.0) * d;
+            let m = (0.90 + bv * 0.18 + (n3 - 0.5) * 0.22 * d) * (1.0 - lip * 0.45);
+            (Color::rgb(m, m * 0.96, m * 1.05), lip * 0.12, bv)
+        }
+        PATTERN_IRIS_RAYS => {
+            // Radial iris fibres (UV u wraps around the iris disc).
+            let ray = (uv[0] * std::f32::consts::TAU * 28.0).sin() * 0.5 + 0.5;
+            let m = 0.78 + ray * 0.45 * d + (n3 - 0.5) * 0.15 * d;
+            (Color::rgb(m, m, m * 1.06), 0.0, 0.5)
+        }
+        _ => (Color::rgb(1.0, 1.0, 1.0), 0.0, 0.5),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn rasterize(
     pixels: &mut [u8],
@@ -860,24 +973,36 @@ fn rasterize(
             ];
             let n1 = sample_uv_texture(uv, mat.noise_scale, mat.seed);
             let n2 = sample_uv_texture(uv, mat.noise_scale * 2.7, mat.seed + 3.0);
+            // Visual Quality 3.0: micro scale (pores/speckle) +
+            // analytic fruit/stone pattern. CINEMATIC profile uses
+            // full detail, STYLIZED softens it — same assets.
+            let detail = mat.detail * scene.profile.detail_scale();
+            let n3 = if detail > 0.01 {
+                sample_uv_texture(uv, mat.noise_scale * 6.0, mat.seed + 11.0)
+            } else { 0.5 };
+            let (pat_mul, pat_rough, pat_height) =
+                pattern_sample(mat.pattern, uv, n1, n3, detail);
             let variation = 1.0 + (n1 - 0.5) * mat.variation + (n2 - 0.5) * mat.variation * 0.7;
             let lin = srgb_to_linear(mat.color);
             let base_color = Color::rgb(
-                (lin.r * variation).clamp(0.0, 1.2),
-                (lin.g * (1.0 + (n2 - 0.5) * mat.variation * 0.8)).clamp(0.0, 1.2),
-                (lin.b * (1.0 + (n1 - 0.5) * mat.variation * 1.15)).clamp(0.0, 1.2),
+                (lin.r * variation * pat_mul.r).clamp(0.0, 1.2),
+                (lin.g * (1.0 + (n2 - 0.5) * mat.variation * 0.8) * pat_mul.g).clamp(0.0, 1.2),
+                (lin.b * (1.0 + (n1 - 0.5) * mat.variation * 1.15) * pat_mul.b).clamp(0.0, 1.2),
             );
             // Normal-map approximation: UV-space noise gradient
             // projected onto the surface tangent frame.
             let e = 0.012;
             let gx = sample_uv_texture([uv[0] + e, uv[1]], mat.noise_scale * 2.2, mat.seed) - n1;
             let gy = sample_uv_texture([uv[0], uv[1] + e], mat.noise_scale * 2.2, mat.seed) - n1;
-            let perturb = (tangent * gx + bitangent * gy) * mat.normal_strength * (0.9 + mat.height * 2.7);
+            let perturb = (tangent * gx + bitangent * gy) * mat.normal_strength
+                * (0.9 + mat.height * 2.7)
+                * (0.65 + mat.pore * detail + (pat_height - 0.5).abs() * detail);
             let normal = (base_normal + perturb - base_normal * perturb.dot(base_normal)).normalize();
             // Roughness variation (micro surface detail): without
             // it fruit skin reads as uniform glossy plastic.
             let roughness = (mat.roughness + (n2 - 0.5) * 0.22
-                + (n1 - 0.5) * 0.12 * mat.variation * 2.0).clamp(0.08, 1.0);
+                + (n1 - 0.5) * 0.12 * mat.variation * 2.0
+                + pat_rough + (n3 - 0.5) * 0.14 * detail).clamp(0.08, 1.0);
 
             // Hemisphere ambient + AO approximation (down-facing and
             // near-ground surfaces receive less ambient).
@@ -885,6 +1010,33 @@ fn rasterize(
             let ground_ao = (world.y / 1.6).clamp(0.45, 1.0);
             let ambient = scene.ambient * hemi * ground_ao * (1.0 - mat.ao * 0.45 * (1.0 - ground_ao));
             let mut lit = base_color.scaled(ambient);
+            // Visual Quality 3.0 lighting: one-bounce GI irradiance
+            // probe (sky above / ground bounce below, tinted by the
+            // scene env) + contact-shadow darkening near the ground
+            // so feet/props sit in the scene instead of floating.
+            {
+                let gi = scene.gi_strength;
+                if gi > 0.01 {
+                    let up = (normal.y * 0.5 + 0.5).clamp(0.0, 1.0);
+                    let sky = srgb_to_linear(scene.env_top);
+                    let gnd = srgb_to_linear(scene.env_bottom);
+                    let probe = Color::rgb(
+                        gnd.r + (sky.r - gnd.r) * up,
+                        gnd.g + (sky.g - gnd.g) * up,
+                        gnd.b + (sky.b - gnd.b) * up);
+                    let bounce = gi * 0.30 * ground_ao;
+                    lit.r += base_color.r * probe.r * bounce;
+                    lit.g += base_color.g * probe.g * bounce;
+                    lit.b += base_color.b * probe.b * bounce;
+                }
+                let contact = scene.contact_shadow
+                    * (-world.y.max(0.0) * 1.15).exp()
+                    * (0.35 + 0.65 * (1.0 - normal.y.abs()));
+                if contact > 0.01 {
+                    let k = 1.0 - contact * 0.38;
+                    lit = lit.scaled(k);
+                }
+            }
 
             // Shadow applies at all heights (review fix: old y<1.35
             // hack left upper-body self-shadowing missing).
@@ -954,17 +1106,23 @@ fn rasterize(
                 let amount = diffuse * light.intensity * shadowed * falloff;
                 let diff = amount * (1.0 - mat.metallic * 0.85);
                 let trans = transmission * light.intensity * shadowed * falloff;
+                // SSS tint: transmitted light takes the fruit's
+                // subsurface color (apple red-orange, grape violet).
+                let sss = srgb_to_linear(mat.sss_color);
                 let spec_scale = ndl.max(0.0) * light.intensity * shadowed * falloff;
                 // Energy clamp: unbounded GGX peaks at grazing
                 // angles blew castle roofs / character highlights
                 // into featureless white patches.
                 let spec = Color::rgb(spec.r.min(1.1), spec.g.min(1.1), spec.b.min(1.1));
                 let coat = coat.min(0.8);
-                lit.r += base_color.r * light.color.r * (diff + trans)
+                lit.r += base_color.r * light.color.r * diff
+                    + sss.r * light.color.r * trans
                     + (spec.r + coat) * light.color.r * spec_scale;
-                lit.g += base_color.g * light.color.g * (diff + trans)
+                lit.g += base_color.g * light.color.g * diff
+                    + sss.g * light.color.g * trans
                     + (spec.g + coat) * light.color.g * spec_scale;
-                lit.b += base_color.b * light.color.b * (diff + trans)
+                lit.b += base_color.b * light.color.b * diff
+                    + sss.b * light.color.b * trans
                     + (spec.b + coat) * light.color.b * spec_scale;
             }
             // Environment reflection probe approx: gradient env by
@@ -1091,6 +1249,47 @@ mod tests {
     use super::*;
     use killer_core::scene::Color as C;
     use killer_core::watermelon_superhero;
+
+    #[test]
+    fn pattern_sample_fruit_and_stone() {
+        // Orange pore center darker + rougher than between pores.
+        let (dark, rough_dark, _) = pattern_sample(
+            PATTERN_ORANGE_PORES, [0.5 / 18.0, 0.5 / 14.0], 0.5, 0.5, 1.0);
+        let (light, rough_light, _) = pattern_sample(
+            PATTERN_ORANGE_PORES, [0.0, 0.0], 0.5, 0.5, 1.0);
+        assert!(dark.r < light.r && rough_dark > rough_light);
+        // Stone mortar seam darker than block center.
+        let (seam, _, _) = pattern_sample(
+            PATTERN_STONE_BLOCKS, [0.0, 0.5 / 7.0], 0.5, 0.5, 1.0);
+        let (block, _, _) = pattern_sample(
+            PATTERN_STONE_BLOCKS, [0.5 / 5.0, 0.5 / 7.0], 0.5, 0.5, 1.0);
+        assert!(seam.r < block.r, "seam {} block {}", seam.r, block.r);
+        // Strawberry seed paler than skin; detail 0 = neutral-ish.
+        let (seed, _, _) = pattern_sample(
+            PATTERN_STRAWBERRY_SEEDS, [0.5 / 14.0, 0.5 / 12.0], 0.5, 0.5, 1.0);
+        assert!(seed.g > 1.2, "seed {seed:?}");
+        let (neutral, _, _) = pattern_sample(
+            PATTERN_ORANGE_PORES, [0.5 / 18.0, 0.5 / 14.0], 0.5, 0.5, 0.0);
+        assert!((neutral.r - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn cinematic_profile_changes_render_same_assets() {
+        let (mut scene, _) = killer_core::build_benchmark02(
+            killer_core::QualityProfile::Stylized).unwrap();
+        let nodes = scene.root.count_nodes();
+        let mut r = SoftwareRenderer::with_quality(1);
+        r.exposure = 0.88;
+        let stylized = r.render(&scene, 320, 180);
+        scene.apply_profile(killer_core::QualityProfile::Cinematic);
+        assert_eq!(scene.root.count_nodes(), nodes);
+        let cinematic = r.render(&scene, 320, 180);
+        // Same assets, visibly different profile render, no clipping blowout.
+        assert!(psnr(&stylized, &cinematic) < 45.0);
+        assert!(frame_metrics(&cinematic).clipped_white_pct < 1.0,
+            "clip {}", frame_metrics(&cinematic).clipped_white_pct);
+        assert!(frame_metrics(&cinematic).mean_luma > 0.05);
+    }
 
     #[test]
     fn renders_hero_frame() {
