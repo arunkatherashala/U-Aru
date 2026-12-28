@@ -167,7 +167,7 @@ pub fn simulate(emitter: &Emitter, seed: u64, t: f32, origin: Vec3) -> Vec<Parti
 
 fn glow(color: Color) -> Material {
     let mut m = Material::shiny(color);
-    m.emissive = color.scaled(0.95);
+    m.emissive = color.scaled(0.62); // VQ2: was 0.95, blew to white
     m
 }
 

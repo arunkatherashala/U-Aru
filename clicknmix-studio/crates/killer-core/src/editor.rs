@@ -856,9 +856,13 @@ impl Editor {
                     if d < 6.0 { 0.0 } else { (d - 6.0) * 0.12 }
                 });
                 let faces = mesh.indices.len();
+                // y=-0.08: flat centre must not be coplanar with the
+                // castle ground disc (z-fighting checker pattern
+                // across the battlefield, seen in albedo pass).
                 let node = Node::new("Terrain").with_mesh(mesh,
                     Material::matte(color_of(
-                        args.get("color").map(|v| v.as_str()).unwrap_or("green"))));
+                        args.get("color").map(|v| v.as_str()).unwrap_or("green"))))
+                    .at(Vec3::new(0.0, -0.08, 0.0));
                 self.snapshot();
                 self.push_object(node);
                 format!("terrain: {faces} faces, {size} units")

@@ -125,15 +125,26 @@ fn draw_caption_bar(frame: &mut killer_render::Frame) {
 /// at 960x540, write output/benchmark01.png + report. Exit
 /// failure if the L2 gate does not pass.
 fn benchmark01() -> ExitCode {
-    let (scene, _ed, report) = match killer_core::build_benchmark01() {
+    let (mut scene, _ed, report) = match killer_core::build_benchmark01() {
         Ok(v) => v,
         Err(e) => { eprintln!("Benchmark01 failed: {e}"); return ExitCode::FAILURE; }
     };
     let (w, h) = (960usize, 540usize);
+    // Visual Quality 2.0: focus on the heroes (DOF softens the
+    // castle/city background), gentle bloom/glare, atmospheric fog
+    // for foreground/background separation. The old settings
+    // (bloom 0.55 / glare 0.35 / saturation 1.12) clipped magic
+    // highlights to white and streaked horizontally.
+    scene.camera.aperture = 0.55;
     let mut renderer = SoftwareRenderer::with_quality(1);
-    renderer.composite.bloom = 0.55;
-    renderer.composite.glare = 0.35;
-    renderer.composite.saturation = 1.12;
+    renderer.exposure = 0.88;
+    renderer.capture_passes = true;
+    renderer.composite.bloom = 0.32;
+    renderer.composite.bloom_threshold = 0.78;
+    renderer.composite.glare = 0.07;
+    renderer.composite.saturation = 1.04;
+    renderer.composite.fog_density = 0.32;
+    renderer.composite.fog_color = [46, 38, 78];
     let start = std::time::Instant::now();
     let frame = renderer.render(&scene, w as u32, h as u32);
     let render_ms = start.elapsed().as_secs_f32() * 1000.0;
@@ -142,7 +153,31 @@ fn benchmark01() -> ExitCode {
         eprintln!("Cannot write output/benchmark01.png: {e}");
         return ExitCode::FAILURE;
     }
-    let md = report.to_markdown(render_ms, w, h);
+    // Diagnostic passes (beauty/albedo/normal/depth/shadow/emission).
+    if let Some(p) = &renderer.passes {
+        for (name, f) in [("albedo", &p.albedo), ("normal", &p.normal),
+                          ("depth", &p.depth), ("shadow", &p.shadow),
+                          ("emission", &p.emission)] {
+            let _ = f.write_png(Path::new(&format!("output/benchmark01_pass_{name}.png")));
+        }
+    }
+    // Before/after visual-regression metrics (same scene objects;
+    // Wide camera reframed closer for composition).
+    let after = killer_render::frame_metrics(&frame);
+    let mut md = report.to_markdown(render_ms, w, h);
+    md.push_str(&format!(
+        "\n## Visual Quality 2.0\n\n| Metric | Before | After |\n|---|---|---|\n"));
+    if let Ok(before) = killer_render::Frame::read_png(Path::new("output/benchmark01_before.png")) {
+        let b = killer_render::frame_metrics(&before);
+        md.push_str(&format!(
+            "| Clipped white pixels | {:.2}% | {:.2}% |\n             | Mean luminance | {:.3} | {:.3} |\n             | Near-black pixels | {:.2}% | {:.2}% |\n             | PSNR vs before | — | {:.1} dB |\n",
+            b.clipped_white_pct, after.clipped_white_pct,
+            b.mean_luma, after.mean_luma,
+            b.near_black_pct, after.near_black_pct,
+            killer_render::psnr(&before, &frame)));
+    }
+    md.push_str(
+        "\nDiagnostic passes: output/benchmark01_pass_{albedo,normal,depth,shadow,emission}.png.\n         Fixes: ACES exposure 0.88 + highlight roll-off, specular energy clamp,          emissive separated (0.55x) and non-shadow-casting, focused shadow map          + texel-scaled bias + fractional 4x4 PCF, fruit-skin roughness/SSS,          bloom threshold 0.78, glare 0.35->0.07, camera reframed closer, DOF focus on heroes, depth fog.\n         Honest limit: metrics measure clipping/luminance, not artistic quality;          characters remain framework-procedural, CPU renderer, no GPU in this VM.\n");
     let _ = std::fs::write("output/benchmark01_report.md", &md);
     println!("{md}");
     println!("Render: output/benchmark01.png ({w}x{h}, {render_ms:.0} ms)");

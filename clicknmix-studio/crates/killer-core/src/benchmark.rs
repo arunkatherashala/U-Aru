@@ -113,9 +113,9 @@ pub const BENCHMARK01_COMMANDS: &[&str] = &[
     // World studio: environment first so heroes stage on it
     "panel name=world",
     "world.terrain size=30 color=slate",
-    "world.city seed=7 blocks=3 x=-12.5 z=-12.5",
+    "world.city seed=7 blocks=3 x=-15.5 z=-15.5",
     "world.weather kind=storm intensity=0.55",
-    "world.crowd count=24 formation=wedge x=-7.6 z=2.4",
+    "world.crowd count=24 formation=wedge x=-8.4 z=-0.6",
     // Character studio: 2 heroes + 1 villain
     "panel name=character",
     "character.add name=AppleKing body=apple role=hero x=-2.6 z=0",
@@ -140,7 +140,7 @@ pub const BENCHMARK01_COMMANDS: &[&str] = &[
     "fx.add preset=energy_beam seed=67 t=0.45 x=2.2 y=2.4 z=0.2",
     // Film studio: 3 cameras + comp
     "panel name=film",
-    "film.camera name=Wide lens=24 x=0 y=3.1 z=12.6 tx=0 ty=1.9 tz=0",
+    "film.camera name=Wide lens=24 x=-0.3 y=2.7 z=10.3 tx=-0.3 ty=2.0 tz=0",
     "film.camera name=HeroClose lens=50 x=-3.4 y=2.6 z=6.5 tx=-2.6 ty=2.0 tz=0",
     "film.camera name=VillainClose lens=85 x=4.2 y=2.8 z=7.5 tx=3.4 ty=2.2 tz=-0.4",
     "film.comp",

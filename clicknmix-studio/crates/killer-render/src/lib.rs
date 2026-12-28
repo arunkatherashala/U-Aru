@@ -100,6 +100,10 @@ pub struct RenderPasses {
     pub depth: Frame,
     pub normal: Frame,
     pub emission: Frame,
+    /// Unlit base color (material diagnostics).
+    pub albedo: Frame,
+    /// Key-light shadow factor, white = lit (shadow diagnostics).
+    pub shadow: Frame,
 }
 
 /// Compositor settings: bloom/glare, color grade, depth fog,
@@ -107,6 +111,7 @@ pub struct RenderPasses {
 #[derive(Clone, Copy, Debug)]
 pub struct CompositeSettings {
     pub bloom: f32,       // 0..1 strength
+    pub bloom_threshold: f32, // luminance 0..1 where bloom starts
     pub glare: f32,       // horizontal anamorphic streak 0..1
     pub exposure: f32,    // multiplier
     pub temperature: f32, // -1 cool .. +1 warm
@@ -120,7 +125,7 @@ pub struct CompositeSettings {
 
 impl Default for CompositeSettings {
     fn default() -> Self {
-        Self { bloom: 0.55, glare: 0.25, exposure: 1.0, temperature: 0.05,
+        Self { bloom: 0.35, bloom_threshold: 0.78, glare: 0.08, exposure: 1.0, temperature: 0.05,
                saturation: 1.0, fog_density: 0.0, fog_color: [90, 70, 130],
                grain: 0.0, vignette: 0.55, seed: 0 }
     }
@@ -130,6 +135,11 @@ pub struct SoftwareRenderer {
     zbuffer: Vec<f32>,
     normal_buffer: Vec<u8>,
     emission_buffer: Vec<u8>,
+    albedo_buffer: Vec<u8>,
+    shadow_buffer: Vec<u8>,
+    /// HDR exposure multiplier applied before ACES (Visual Quality
+    /// 2.0: <1 tames white clipping in magic-heavy scenes).
+    pub exposure: f32,
     /// Supersampling factor: 1 = off, 2 = quality, 3 = poster.
     pub supersample: u32,
     pub stats: RenderStats,
@@ -148,12 +158,14 @@ impl Default for SoftwareRenderer {
 impl SoftwareRenderer {
     pub fn new() -> Self {
         Self { zbuffer: Vec::new(), normal_buffer: Vec::new(), emission_buffer: Vec::new(),
+               albedo_buffer: Vec::new(), shadow_buffer: Vec::new(), exposure: 0.82,
                supersample: 2, stats: RenderStats::default(),
                composite: CompositeSettings::default(),
                capture_passes: false, passes: None }
     }
     pub fn with_quality(supersample: u32) -> Self {
         Self { zbuffer: Vec::new(), normal_buffer: Vec::new(), emission_buffer: Vec::new(),
+               albedo_buffer: Vec::new(), shadow_buffer: Vec::new(), exposure: 0.82,
                supersample: supersample.clamp(1, 3), stats: RenderStats::default(),
                composite: CompositeSettings::default(),
                capture_passes: false, passes: None }
@@ -213,7 +225,13 @@ fn collect(node: &Node, parent: Mat4, frustum: &Frustum,
                 uvs: [mesh.uv(tri[0] as usize), mesh.uv(tri[1] as usize), mesh.uv(tri[2] as usize)],
                 material: *material,
             };
-            shadow.push(t.clone());
+            // Visual Quality 2.0 root-cause fix: emissive geometry
+            // (VFX particles/rings, rain streaks, glowing windows)
+            // must not cast shadows — it fragmented the ground with
+            // dark acne-like patterns in Benchmark 01.
+            let em = material.emissive;
+            let em_lum = 0.2126 * em.r + 0.7152 * em.g + 0.0722 * em.b;
+            if em_lum < 0.16 { shadow.push(t.clone()); }
             if !culled { draw.push(t); }
         }
     }
@@ -243,7 +261,10 @@ impl ShadowMap {
         for tri in tris { for p in &tri.pts {
             extent = extent.max(p.dot(right).abs()).max(p.dot(up).abs());
         }}
-        let extent = (extent * 1.05).clamp(8.0, 40.0);
+        // Focus the map on the battle area: fitting the whole
+        // city/terrain (extent 40) made texels ~8cm and shadows
+        // blocky/fragmented. Casters outside simply don't shadow.
+        let extent = (extent * 1.05).clamp(8.0, 17.0);
         let mut depth = vec![f32::INFINITY; size * size];
         let proj = |p: Vec3| {
             (
@@ -288,32 +309,37 @@ impl ShadowMap {
         ShadowMap { size, depth, right, up, forward, extent }
     }
 
-    /// 1.0 = fully lit, 0.0 = full shadow. 3x3 PCF for soft edges.
+    /// 1.0 = fully lit, 0.0 = full shadow. Fractional 4x4 PCF
+    /// (Visual Quality 2.0: the old rounded 3x3 taps produced
+    /// blocky, fragmented shadow edges; bias now scales with
+    /// shadow texel size and surface slope to stop acne without
+    /// peter-panning).
     fn sample(&self, world: Vec3, normal: Vec3) -> f32 {
         let slope = 1.0 - normal.dot(self.forward * -1.0).abs().clamp(0.0, 1.0);
-        let biased = world + normal * (0.02 + 0.10 * slope);
+        let texel = 2.0 * self.extent / self.size as f32;
+        let biased = world + normal * texel * (1.2 + 3.0 * slope);
         let u = (biased.dot(self.right) / self.extent * 0.5 + 0.5) * self.size as f32;
         let v = (0.5 - biased.dot(self.up) / self.extent * 0.5) * self.size as f32;
         let d = biased.dot(self.forward);
-        let (cx, cy) = (u.round() as i32, v.round() as i32);
-        let mut lit = 0.0f32;
-        let mut count = 0.0f32;
-        for dy in -1..=1 {
-            for dx in -1..=1 {
-                let (x, y) = (cx + dx, cy + dy);
+        let bias = texel * (0.6 + 1.8 * slope);
+        let (mut lit, mut count) = (0.0f32, 0.0f32);
+        for dy in -1..=2 {
+            for dx in -1..=2 {
+                // Fractional tap position -> smooth PCF weights.
+                let (fx, fy) = (u + dx as f32 - 0.5, v + dy as f32 - 0.5);
+                let (x, y) = (fx.floor() as i32, fy.floor() as i32);
+                let w = (1.0 - (fx - x as f32 - 0.5).abs())
+                    * (1.0 - (fy - y as f32 - 0.5).abs());
                 if x < 0 || y < 0 || x >= self.size as i32 || y >= self.size as i32 {
-                    lit += 1.0;
-                    count += 1.0;
-                    continue;
+                    lit += w;
+                } else {
+                    let stored = self.depth[y as usize * self.size + x as usize];
+                    if d <= stored + bias { lit += w; }
                 }
-                let stored = self.depth[y as usize * self.size + x as usize];
-                if d <= stored + 0.02 + 0.08 * slope {
-                    lit += 1.0;
-                }
-                count += 1.0;
+                count += w;
             }
         }
-        lit / count.max(1.0)
+        (lit / count.max(1e-6)).clamp(0.0, 1.0)
     }
 }
 
@@ -330,22 +356,26 @@ fn linear_to_srgb(v: f32) -> f32 {
     let v = v.clamp(0.0, 1.0);
     if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0/2.4) - 0.055 }
 }
-fn grade(c: Color) -> [u8; 3] {
-    // Filmic-ish tonemap + saturation boost + gentle contrast.
-    // ACES filmic approximation (Killer 2.0 cinematic pipeline).
+/// ACES filmic approximation with exposure + highlight roll-off
+/// (Visual Quality 2.0). The shoulder compresses HDR magic
+/// highlights toward white gradually instead of clipping large
+/// white patches; saturation/contrast boosts were reduced
+/// because they pushed bright colors into clipping.
+pub fn grade_exposed(c: Color, exposure: f32) -> [u8; 3] {
     let tonemap = |v: f32| {
-        let v = (v.max(0.0)) * 0.95;
+        let v = v.max(0.0) * exposure;
         ((v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14)).clamp(0.0, 1.0)
     };
     let (mut r, mut g, mut b) = (tonemap(c.r), tonemap(c.g), tonemap(c.b));
     let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    let sat = 1.08;
+    let sat = 1.02;
     r = luma + (r - luma) * sat;
     g = luma + (g - luma) * sat;
     b = luma + (b - luma) * sat;
-    let contrast = |v: f32| ((v - 0.5) * 1.06 + 0.5).clamp(0.0, 1.0);
+    let contrast = |v: f32| ((v - 0.5) * 1.02 + 0.5).clamp(0.0, 1.0);
     Color::rgb(linear_to_srgb(contrast(r)), linear_to_srgb(contrast(g)), linear_to_srgb(contrast(b))).to_u8()
 }
+fn grade(c: Color) -> [u8; 3] { grade_exposed(c, 0.82) }
 
 impl Renderer for SoftwareRenderer {
     fn render(&mut self, scene: &Scene, width: u32, height: u32) -> Frame {
@@ -358,6 +388,8 @@ impl Renderer for SoftwareRenderer {
                 p.depth = p.depth.downscale(ss);
                 p.normal = p.normal.downscale(ss);
                 p.emission = p.emission.downscale(ss);
+                p.albedo = p.albedo.downscale(ss);
+                p.shadow = p.shadow.downscale(ss);
                 p.width = width; p.height = height;
             }
         }
@@ -413,6 +445,8 @@ impl SoftwareRenderer {
         self.zbuffer = vec![f32::INFINITY; (width * height) as usize];
         self.normal_buffer = vec![128u8; (width * height * 3) as usize];
         self.emission_buffer = vec![0u8; (width * height * 3) as usize];
+        self.albedo_buffer = vec![0u8; (width * height * 3) as usize];
+        self.shadow_buffer = vec![255u8; (width * height * 3) as usize];
 
         let cam = &scene.camera;
         let forward = (cam.target - cam.position).normalize();
@@ -521,8 +555,11 @@ impl SoftwareRenderer {
             let z_bands: Vec<&mut [f32]> = self.zbuffer.chunks_mut(width as usize * band_h).collect();
             let n_bands: Vec<&mut [u8]> = self.normal_buffer.chunks_mut(width as usize * 3 * band_h).collect();
             let e_bands: Vec<&mut [u8]> = self.emission_buffer.chunks_mut(width as usize * 3 * band_h).collect();
-            for (band_idx, (((pixels, zbuf), nbuf), ebuf)) in pixel_bands.into_iter()
-                .zip(z_bands).zip(n_bands).zip(e_bands).enumerate() {
+            let a_bands: Vec<&mut [u8]> = self.albedo_buffer.chunks_mut(width as usize * 3 * band_h).collect();
+            let s_bands: Vec<&mut [u8]> = self.shadow_buffer.chunks_mut(width as usize * 3 * band_h).collect();
+            let exposure = self.exposure;
+            for (band_idx, (((((pixels, zbuf), nbuf), ebuf), abuf), sbuf)) in pixel_bands.into_iter()
+                .zip(z_bands).zip(n_bands).zip(e_bands).zip(a_bands).zip(s_bands).enumerate() {
                 let projected = &projected;
                 let indices = &band_tris[band_idx];
                 scope.spawn(move || {
@@ -530,6 +567,7 @@ impl SoftwareRenderer {
                     for &idx in indices {
                         let (tri, screen) = &projected[idx];
                         rasterize(pixels, width, height, y_offset, zbuf, nbuf, ebuf,
+                                  abuf, sbuf, exposure,
                                   scene, tri, *screen, cam_pos, shadow_ref);
                     }
                 });
@@ -543,15 +581,16 @@ impl SoftwareRenderer {
                 for x in 0..width as i32 {
                     let p = src.pixel(x as u32, y as u32);
                     let lum = (p[0] as f32 + p[1] as f32 + p[2] as f32) / 765.0;
-                    if lum < 0.72 { continue; }
-                    let strength = (lum - 0.72) * self.composite.bloom;
+                    let thr = self.composite.bloom_threshold;
+                    if lum < thr { continue; }
+                    let strength = (lum - thr) / (1.0 - thr).max(0.05) * self.composite.bloom;
                     for dy in -r..=r { for dx in -r..=r {
                         let (nx, ny) = (x + dx, y + dy);
                         if nx < 0 || ny < 0 || nx >= width as i32 || ny >= height as i32 { continue; }
                         let fall = 1.0 - ((dx*dx + dy*dy) as f32).sqrt() / (r as f32 + 1.0);
                         if fall <= 0.0 { continue; }
                         let q = frame.pixel(nx as u32, ny as u32);
-                        let add = |v: u8, c: u8| (v as f32 + c as f32 * strength * fall * 0.35).min(255.0) as u8;
+                        let add = |v: u8, c: u8| (v as f32 + c as f32 * strength * fall * 0.20).min(255.0) as u8;
                         frame.set(nx as u32, ny as u32, [add(q[0],p[0]), add(q[1],p[1]), add(q[2],p[2])]);
                     }}
                 }
@@ -610,7 +649,7 @@ impl SoftwareRenderer {
                 for x in 0..width as i32 {
                     let p = src.pixel(x as u32, y as u32);
                     let lum = (p[0] as f32 + p[1] as f32 + p[2] as f32) / 765.0;
-                    if lum < 0.80 { continue; }
+                    if lum < 0.88 { continue; }
                     for dx in -streak..=streak {
                         let nx = x + dx;
                         if nx < 0 || nx >= width as i32 { continue; }
@@ -683,6 +722,8 @@ impl SoftwareRenderer {
                 depth,
                 normal: Frame { width, height, pixels: self.normal_buffer.clone() },
                 emission: Frame { width, height, pixels: self.emission_buffer.clone() },
+                albedo: Frame { width, height, pixels: self.albedo_buffer.clone() },
+                shadow: Frame { width, height, pixels: self.shadow_buffer.clone() },
             });
         }
         frame
@@ -753,6 +794,9 @@ fn rasterize(
     zbuffer: &mut [f32],
     normal_buffer: &mut [u8],
     emission_buffer: &mut [u8],
+    albedo_buffer: &mut [u8],
+    shadow_buffer: &mut [u8],
+    exposure: f32,
     scene: &Scene,
     tri: &Tri,
     screen: [(f32, f32, f32); 3],
@@ -830,7 +874,10 @@ fn rasterize(
             let gy = sample_uv_texture([uv[0], uv[1] + e], mat.noise_scale * 2.2, mat.seed) - n1;
             let perturb = (tangent * gx + bitangent * gy) * mat.normal_strength * (0.9 + mat.height * 2.7);
             let normal = (base_normal + perturb - base_normal * perturb.dot(base_normal)).normalize();
-            let roughness = (mat.roughness + (n2 - 0.5) * 0.28 * mat.variation * 2.0).clamp(0.04, 1.0);
+            // Roughness variation (micro surface detail): without
+            // it fruit skin reads as uniform glossy plastic.
+            let roughness = (mat.roughness + (n2 - 0.5) * 0.22
+                + (n1 - 0.5) * 0.12 * mat.variation * 2.0).clamp(0.08, 1.0);
 
             // Hemisphere ambient + AO approximation (down-facing and
             // near-ground surfaces receive less ambient).
@@ -864,7 +911,7 @@ fn rasterize(
                 };
                 let ndl = normal.dot(l);
                 // Wrap diffuse: soft terminator, subsurface fruit feel.
-                let wrap = mat.subsurface * 0.55;
+                let wrap = mat.subsurface * 0.85;
                 let diffuse = ((ndl + wrap) / (1.0 + wrap)).clamp(0.0, 1.0).powf(1.25);
                 // Subsurface transmission: light shining through the
                 // fruit toward camera (backlit glow), thickness approx
@@ -900,14 +947,19 @@ fn rasterize(
                         Color::rgb(f.r * brdf, f.g * brdf, f.b * brdf)
                     };
                     (ggx(alpha_area, f0),
-                     if i == 0 { ggx(0.06, Color::rgb(0.04, 0.04, 0.04)).r
-                                 * mat.clearcoat * 2.2 } else { 0.0 })
+                     if i == 0 { ggx(0.14, Color::rgb(0.04, 0.04, 0.04)).r
+                                 * mat.clearcoat * 0.9 } else { 0.0 })
                 };
                 let shadowed = if i == 0 { shadow_factor } else { 1.0 };
                 let amount = diffuse * light.intensity * shadowed * falloff;
                 let diff = amount * (1.0 - mat.metallic * 0.85);
                 let trans = transmission * light.intensity * shadowed * falloff;
                 let spec_scale = ndl.max(0.0) * light.intensity * shadowed * falloff;
+                // Energy clamp: unbounded GGX peaks at grazing
+                // angles blew castle roofs / character highlights
+                // into featureless white patches.
+                let spec = Color::rgb(spec.r.min(1.1), spec.g.min(1.1), spec.b.min(1.1));
+                let coat = coat.min(0.8);
                 lit.r += base_color.r * light.color.r * (diff + trans)
                     + (spec.r + coat) * light.color.r * spec_scale;
                 lit.g += base_color.g * light.color.g * (diff + trans)
@@ -933,21 +985,32 @@ fn rasterize(
                 lit.b += env.b * strength * tint.b;
             }
             // Fresnel rim light: separates hero from backdrop.
-            let rim = fresnel * (0.10 + 0.24 * mat.clearcoat);
+            let rim = fresnel * (0.035 + 0.09 * mat.clearcoat);
             lit.r += rim * 0.95;
             lit.g += rim * 0.98;
             lit.b += rim * 1.05;
-            let em = srgb_to_linear(mat.emissive);
+            // Emissive intensity separated from surface brightness
+            // (0.55x): magic glows without washing out the surface.
+            let em = srgb_to_linear(mat.emissive).scaled(0.55);
             lit.r += em.r; lit.g += em.g; lit.b += em.b;
 
             zbuffer[idx] = z;
-            let c = grade(lit);
+            let c = grade_exposed(lit, exposure);
             pixels[idx * 3..idx * 3 + 3].copy_from_slice(&c);
             normal_buffer[idx * 3] = ((normal.x * 0.5 + 0.5) * 255.0) as u8;
             normal_buffer[idx * 3 + 1] = ((normal.y * 0.5 + 0.5) * 255.0) as u8;
             normal_buffer[idx * 3 + 2] = ((normal.z * 0.5 + 0.5) * 255.0) as u8;
             let ec = grade(em.scaled(1.6));
             emission_buffer[idx * 3..idx * 3 + 3].copy_from_slice(&ec);
+            // Diagnostic passes: unlit albedo + shadow factor.
+            let ac = Color::rgb(linear_to_srgb(base_color.r.clamp(0.0, 1.0)),
+                                linear_to_srgb(base_color.g.clamp(0.0, 1.0)),
+                                linear_to_srgb(base_color.b.clamp(0.0, 1.0))).to_u8();
+            albedo_buffer[idx * 3..idx * 3 + 3].copy_from_slice(&ac);
+            let sv = (shadow_factor.clamp(0.0, 1.0) * 255.0) as u8;
+            shadow_buffer[idx * 3] = sv;
+            shadow_buffer[idx * 3 + 1] = sv;
+            shadow_buffer[idx * 3 + 2] = sv;
         }
     }
 }
@@ -998,6 +1061,29 @@ pub fn ssim_approx(a: &Frame, b: &Frame) -> f64 {
     let (va, vb, cov) = (va / n, vb / n, cov / n);
     let (c1, c2) = ((0.01 * 255.0f64).powi(2), (0.03 * 255.0f64).powi(2));
     ((2.0 * ma * mb + c1) * (2.0 * cov + c2)) / ((ma*ma + mb*mb + c1) * (va + vb + c2))
+}
+
+
+/// Visual-quality metrics for before/after regression reports.
+/// These measure clipping/luminance, NOT artistic quality.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FrameMetrics {
+    pub mean_luma: f64,        // 0..1
+    pub clipped_white_pct: f64, // % pixels with all channels >= 250
+    pub near_black_pct: f64,    // % pixels with luma <= 8/255
+}
+pub fn frame_metrics(f: &Frame) -> FrameMetrics {
+    let n = (f.width * f.height).max(1) as f64;
+    let (mut luma, mut clip, mut dark) = (0.0f64, 0u64, 0u64);
+    for px in f.pixels.chunks_exact(3) {
+        let l = 0.2126 * px[0] as f64 + 0.7152 * px[1] as f64 + 0.0722 * px[2] as f64;
+        luma += l / 255.0;
+        if px[0] >= 250 && px[1] >= 250 && px[2] >= 250 { clip += 1; }
+        if l <= 8.0 { dark += 1; }
+    }
+    FrameMetrics { mean_luma: luma / n,
+                   clipped_white_pct: clip as f64 / n * 100.0,
+                   near_black_pct: dark as f64 / n * 100.0 }
 }
 
 #[cfg(test)]
@@ -1122,5 +1208,79 @@ mod tests {
         let frame = renderer.render(&scene, 120, 150);
         assert_eq!((frame.width, frame.height), (120, 150));
         assert_eq!(frame.pixels.len(), 120 * 150 * 3);
+    }
+
+    #[test]
+    fn aces_highlight_rolloff_no_hard_clip() {
+        // HDR magic highlight: brighter input still changes output
+        // (roll-off) and moderate HDR does not clip to pure white.
+        let mid = grade_exposed(Color::rgb(1.2, 0.9, 1.4), 0.82);
+        let hot = grade_exposed(Color::rgb(4.0, 3.0, 5.0), 0.82);
+        assert!(mid.iter().any(|&v| v < 245), "mid HDR clipped: {mid:?}");
+        assert!(hot[0] >= mid[0] && hot[2] >= mid[2], "{mid:?} {hot:?}");
+        // Exposure control actually darkens.
+        let dark = grade_exposed(Color::rgb(0.8, 0.6, 0.4), 0.4);
+        let bright = grade_exposed(Color::rgb(0.8, 0.6, 0.4), 1.2);
+        assert!(dark[0] < bright[0], "{dark:?} {bright:?}");
+    }
+
+    #[test]
+    fn emissive_geometry_casts_no_shadow() {
+        // Glowing sphere above ground: shadow pass under it stays
+        // lit (VFX/rain must not fragment the ground), while an
+        // opaque sphere casts a real shadow.
+        let scene_with = |mat: killer_core::scene::Material| {
+            let mut scene = Scene::new();
+            scene.root.children.push(killer_core::scene::Node::new("Ground")
+                .with_mesh(killer_core::scene::Mesh::disc(14.0, 48),
+                           killer_core::scene::Material::matte(C::rgb(0.6, 0.6, 0.6))));
+            scene.root.children.push(killer_core::scene::Node::new("Ball")
+                .with_mesh(killer_core::scene::Mesh::sphere(1.0, 32, 24), mat)
+                .at(killer_core::math::Vec3::new(0.0, 2.2, 0.0)));
+            scene.camera.position = killer_core::math::Vec3::new(0.0, 4.5, 9.0);
+            scene.camera.target = killer_core::math::Vec3::new(0.0, 0.6, 0.0);
+            scene
+        };
+        let shadow_dark_pct = |mat: killer_core::scene::Material| {
+            let mut r = SoftwareRenderer::with_quality(1);
+            r.capture_passes = true;
+            r.render(&scene_with(mat), 320, 240);
+            let s = &r.passes.as_ref().unwrap().shadow;
+            // Lower-center region = ground under the ball.
+            let (mut dark, mut n) = (0u32, 0u32);
+            for y in 140..225 { for x in 70..200 {
+                if s.pixel(x, y)[0] < 200 { dark += 1; }
+                n += 1;
+            }}
+            dark as f32 / n as f32
+        };
+        let glow = shadow_dark_pct(killer_core::scene::Material::glowing(
+            C::rgb(0.8, 0.4, 1.0), C::rgb(0.7, 0.35, 0.95)));
+        let solid = shadow_dark_pct(killer_core::scene::Material::matte(C::rgb(0.5, 0.5, 0.5)));
+        assert!(glow < 0.001 && solid > glow + 0.002, "solid shadow {solid} vs glow {glow}");
+    }
+
+    #[test]
+    fn diagnostic_passes_albedo_shadow() {
+        let mut scene = Scene::dark_castle();
+        scene.root.children.push(watermelon_superhero());
+        let mut r = SoftwareRenderer::with_quality(1);
+        r.capture_passes = true;
+        r.render(&scene, 320, 240);
+        let p = r.passes.as_ref().unwrap();
+        for f in [&p.beauty, &p.albedo, &p.normal, &p.depth, &p.shadow, &p.emission] {
+            assert_eq!((f.width, f.height), (320, 240));
+        }
+        // Albedo has real color variation; shadow is not all-white
+        // (castle/hero cast) and not all-black.
+        let alb: std::collections::HashSet<u8> =
+            p.albedo.pixels.iter().step_by(29).copied().collect();
+        assert!(alb.len() > 16, "albedo variation {}", alb.len());
+        let dark = p.shadow.pixels.iter().step_by(3).filter(|&&v| v < 200).count();
+        let total = (p.shadow.width * p.shadow.height) as usize;
+        assert!(dark > total / 200 && dark < total * 2 / 3, "shadow dark {dark}/{total}");
+        let m = frame_metrics(&p.beauty);
+        assert!(m.mean_luma > 0.02 && m.mean_luma < 0.9, "{m:?}");
+        assert!(m.clipped_white_pct < 5.0, "clipping {m:?}");
     }
 }

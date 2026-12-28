@@ -57,7 +57,9 @@ impl Material {
         Self { color, shininess: 0.18, clearcoat: 0.08, subsurface: 0.25, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.72, metallic: 0.0, specular: 0.28, normal_strength: 0.15, height: 0.10, ao: 0.35, variation: 0.10, noise_scale: 6.0, seed: 0.0 }
     }
     pub fn shiny(color: Color) -> Self {
-        Self { color, shininess: 0.85, clearcoat: 0.9, subsurface: 0.45, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.30, metallic: 0.0, specular: 0.55, normal_strength: 0.22, height: 0.14, ao: 0.30, variation: 0.16, noise_scale: 7.0, seed: 0.0 }
+        // Visual Quality 2.0: was roughness 0.30 / clearcoat 0.9
+        // (glossy plastic toy look, blown highlights).
+        Self { color, shininess: 0.6, clearcoat: 0.45, subsurface: 0.45, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.42, metallic: 0.0, specular: 0.42, normal_strength: 0.22, height: 0.14, ao: 0.30, variation: 0.16, noise_scale: 7.0, seed: 0.0 }
     }
     pub fn glowing(color: Color, glow: Color) -> Self {
         Self { color, shininess: 0.4, clearcoat: 0.35, subsurface: 0.3, emissive: glow, roughness: 0.45, metallic: 0.0, specular: 0.4, normal_strength: 0.1, height: 0.05, ao: 0.2, variation: 0.08, noise_scale: 5.0, seed: 0.0 }
@@ -72,10 +74,12 @@ impl Material {
     /// Named physical presets (fruit skins differ per fruit).
     pub fn preset(name: &str, color: Color) -> Self {
         let mut m = match name {
-            "grape_skin" => Self::pbr(color, 0.38, 0.0, 0.42, 0.55, 0.35),
-            "apple_skin" => Self::pbr(color, 0.38, 0.0, 0.35, 0.12, 0.15),
-            "dragon_skin" => Self::pbr(color, 0.55, 0.0, 0.30, 0.25, 0.20),
-            "melon_rind" => Self::pbr(color, 0.62, 0.0, 0.25, 0.18, 0.10),
+            // Fruit skin: higher roughness + real subsurface so
+            // heroes read as fruit, not glossy plastic.
+            "grape_skin" => Self::pbr(color, 0.44, 0.0, 0.38, 0.60, 0.28),
+            "apple_skin" => Self::pbr(color, 0.46, 0.0, 0.32, 0.38, 0.12),
+            "dragon_skin" => Self::pbr(color, 0.58, 0.0, 0.28, 0.38, 0.16),
+            "melon_rind" => Self::pbr(color, 0.64, 0.0, 0.24, 0.32, 0.08),
             "leaf" => Self::pbr(color, 0.58, 0.0, 0.28, 0.35, 0.12),
             "cloth" => Self::pbr(color, 0.88, 0.0, 0.12, 0.05, 0.0),
             "leather" => Self::pbr(color, 0.66, 0.0, 0.30, 0.05, 0.18),
