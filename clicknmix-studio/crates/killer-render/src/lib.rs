@@ -518,7 +518,7 @@ impl SoftwareRenderer {
                     );
                     // Seamless cyclorama: lower backdrop melts into
                     // the floor tone so no horizon line cuts the hero.
-                    let f = ((v - 0.20) * 3.2).clamp(0.0, 1.0);
+                    let f = ((v - 0.18) * 3.4).clamp(0.0, 1.0);
                     let f = f * f * (3.0 - 2.0 * f);
                     let floor_tone = scene.backdrop_center.scaled(0.72);
                     Color::rgb(base.r + (floor_tone.r - base.r) * f,
@@ -1430,6 +1430,14 @@ fn rasterize(
             let em = srgb_to_linear(mat.emissive).scaled(0.55 * depth_fade);
             lit.r += em.r; lit.g += em.g; lit.b += em.b;
 
+            // Heroes push: soft radial contact blob on the studio
+            // floor so heroes ground instead of floating (the
+            // shadow map barely darkens the emissive cyclorama).
+            if scene.studio_backdrop && normal.y > 0.9 && world.y < 0.05 {
+                let d = (world.x * world.x + (world.z * 1.35) * (world.z * 1.35)).sqrt();
+                let blob = (1.0 - (d / 1.85).clamp(0.0, 1.0)).powf(1.6);
+                lit = lit.scaled(1.0 - blob * 0.34);
+            }
             let c = grade_tone(lit, exposure, tone);
             let alpha = mat.alpha.clamp(0.0, 1.0);
             if alpha < 0.99 {

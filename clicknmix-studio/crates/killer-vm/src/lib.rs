@@ -758,6 +758,8 @@ pub fn color_named(name: &str) -> Color {
         "cream" => Color::rgb(1.0, 0.96, 0.86),
         "ninja" => Color::rgb(0.10, 0.10, 0.13),
         "glove" => Color::rgb(1.0, 1.0, 1.0),
+        // Heroes push: glove/toe cream below bloom threshold.
+        "glove_cream" => Color::rgb(0.62, 0.60, 0.57),
         "tongue" => Color::rgb(0.94, 0.30, 0.32),
         "iris_brown" => Color::rgb(0.42, 0.20, 0.07),
         // FRUIT WARS palette: Apple King solar gold vs Dark King void.
@@ -1167,7 +1169,8 @@ impl StudioApi for PlanBuilder {
                         // Fruit-skin pattern finishes: procedural
                         // surface pattern in the material (stripes/
                         // seeds/ridges follow UVs), color preserved.
-                        "melon_rind" | "strawberry_skin" | "banana_skin" | "apple_skin" => {
+                        "melon_rind" | "strawberry_skin" | "banana_skin" | "apple_skin"
+                        | "grape_skin" | "orange_skin" | "dragon_skin" | "leaf" => {
                             let preset = Material::preset(finish.as_str(), m.color);
                             m.pattern = preset.pattern; m.detail = preset.detail;
                             m.pore = preset.pore; m.normal_strength = preset.normal_strength;
@@ -2407,6 +2410,18 @@ mod tests {
         assert!(plan.character("BananaNinja").unwrap().node.find("BandTail0").is_some());
         assert!(plan.character("StrawberryHero").unwrap().node.find("Cape").is_some());
         assert!(plan.character("StrawberryHero").unwrap().node.find("Seed0_0").is_some());
+        // Heroes push (all 4): sculpted anatomy parts on the other
+        // three heroes + fruit-skin pattern finishes + glove cream
+        // below bloom (white gloves blew out in posters).
+        for (hero, part) in [("StrawberryHero","CapeFold0"),("StrawberryHero","LeftForearm"),
+                             ("BananaNinja","LeftPalm"),("BananaNinja","WrapPanelL"),
+                             ("GrapesHero","StemCurl"),("GrapesHero","RightThumbTip")] {
+            assert!(plan.character(hero).unwrap().node.find(part).is_some(), "{hero} missing {part}");
+        }
+        let grape_mat = plan.character("GrapesHero").unwrap().node
+            .find("Grape0_0").unwrap().material.unwrap();
+        assert_ne!(grape_mat.pattern, 0, "grape_skin pattern");
+        assert!(color_named("glove_cream").r < 0.7, "glove cream below bloom");
         // Hero clips + team finale with simultaneous poses.
         for (hero, clip) in [
             ("GrapesHero", "thumbs_up"),

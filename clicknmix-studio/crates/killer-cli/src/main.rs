@@ -1383,8 +1383,8 @@ fn main() -> ExitCode {
             }
             // Dynamic flex poses are wider than the body: frame the
             // whole silhouette (fists + shoes) like the reference.
-            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.45, 0.0);
-            scene.camera.orbit(-0.06, 9.3, 0.20);
+            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.52, 0.0);
+            scene.camera.orbit(-0.06, 8.6, 0.16);
             scene.camera.fov_degrees = 38.0;
             }
         } else {

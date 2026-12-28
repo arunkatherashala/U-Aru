@@ -751,12 +751,11 @@ impl Scene {
         // Seamless cyclorama: floor carries backdrop color so no horizon line.
         // Floor tinted from backdrop center so the horizon melts
         // into the radial gradient (seamless cyclorama).
-        let mut floor_mat = Material::matte(center.scaled(0.06));
-        let avg = (center.r + center.g + center.b) / 3.0;
-        floor_mat.emissive = Color::rgb(
-            (avg + (center.r - avg) * 1.7) * 0.78,
-            (avg + (center.g - avg) * 1.7) * 0.78,
-            (avg + (center.b - avg) * 1.7) * 0.78);
+        // Heroes push: floor emissive solved so the shaded floor
+        // lands on the backdrop's floor_tone (center*0.72 through
+        // the same grade) — horizon melts instead of cutting.
+        let mut floor_mat = Material::matte(center.scaled(0.02));
+        floor_mat.emissive = center.scaled(0.88);
         floor_mat.ao = 0.0; floor_mat.specular = 0.0;
         let _ = floor;
         floor_mat.shininess = 0.0;
@@ -764,7 +763,7 @@ impl Scene {
         floor_mat.subsurface = 0.0;
         floor_mat.variation = 0.0; floor_mat.normal_strength = 0.0; floor_mat.height = 0.0;
         let ground = Node::new("StudioFloor")
-            .with_mesh(Mesh::disc(17.0, 64), floor_mat);
+            .with_mesh(Mesh::disc(42.0, 64), floor_mat);
         scene.root.children.push(ground);
         scene
     }
