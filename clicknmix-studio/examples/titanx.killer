@@ -10,5 +10,10 @@ studio.focus(titan)
 studio.play(titan, "transformation", 3.0, "TitanX awakens!")
 studio.play(titan, "hero_entrance", 5.0, "TitanX!")
 studio.play(titan, "power_punch", 1.2, "Power punch!")
+// Step 6 poster camera: slight low angle, authored distance so
+// TitanX fills the frame heroically (frame_all fits the aura
+// bounds and shrinks the hero, so distance wins here).
+studio.poster_camera(-4, -6, 8.6, 34)
+studio.poster_target(0, 1.95, 0)
 studio.hero_poster("poster_titanx.png", titan, "transformation", "titan")
 studio.render_movie("output", 120)
