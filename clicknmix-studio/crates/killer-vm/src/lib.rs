@@ -152,6 +152,9 @@ pub struct MoviePlan {
     pub profile: Option<killer_core::QualityProfile>,
     /// Visual Engine 4.0: studio.lighting("cinematic") 3-point rig.
     pub cinematic_rig: bool,
+    /// SDF ray-marching + Cook-Torrance PBR renderer:
+    /// studio.renderer("sdf_pbr") (native, smooth-union heroes).
+    pub sdf_pbr: bool,
 }
 
 /// A vehicle after its Killer-scripted drive (studio.vehicle).
@@ -263,6 +266,7 @@ impl Default for MoviePlan {
             usd_export: None,
             profile: None,
             cinematic_rig: false,
+            sdf_pbr: false,
         }
     }
 }
@@ -1636,6 +1640,25 @@ impl StudioApi for PlanBuilder {
                 self.plan.cinematic_rig = true;
                 Ok(Value::None)
             }
+            ("studio", "renderer") => {
+                // studio.renderer("sdf_pbr" | "mesh") — native SDF
+                // ray-marching + Cook-Torrance PBR (smooth-union
+                // sculpted heroes, soft shadows, AO, ACES) or the
+                // default mesh software renderer. Own code only.
+                let name = args.first()
+                    .ok_or_else(|| ScriptError("renderer(name)".into()))?.as_str()?;
+                match name.to_ascii_lowercase().as_str() {
+                    "sdf_pbr" | "sdf" => {
+                        killer_core::fruit_heroes_sdf_scene().validate()
+                            .map_err(ScriptError)?;
+                        self.plan.sdf_pbr = true;
+                    }
+                    "mesh" => self.plan.sdf_pbr = false,
+                    other => return Err(ScriptError(format!(
+                        "unknown renderer '{other}' (sdf_pbr/mesh)"))),
+                }
+                Ok(Value::None)
+            }
             ("studio", "model") => {
                 // studio.model(name, op, color, x, y, z, size [, detail])
                 // op: beveled_box (detail=bevel) | box | sphere |
@@ -2663,6 +2686,11 @@ mod tests {
         assert_eq!(scene.lights.len(), 3, "3-point rig applied");
         assert!(!scene.profile.spec().bloom);
         assert!(run_killer_script("studio.lighting(\"nope\")").is_err());
+        // SDF ray-marching + PBR renderer through Killer.
+        let plan = run_killer_script(
+            "studio.renderer(\"sdf_pbr\")\nstudio.quality(\"ultra\")\nlet h = studio.character(\"H\")\nstudio.play(h, \"idle\", 1.0)").unwrap();
+        assert!(plan.sdf_pbr);
+        assert!(run_killer_script("studio.renderer(\"blender\")").is_err());
     }
 
     #[test]

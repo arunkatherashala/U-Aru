@@ -414,6 +414,59 @@ fn quality4() -> ExitCode {
     if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
+/// K Studios SDF ray-marching + Cook-Torrance PBR (native, own
+/// code — no external shader/repo): smooth-union sculpted fruit
+/// heroes, GGX/Smith/Schlick, cone-traced soft shadows, AO,
+/// one-bounce reflections, subsurface wrap, ACES. Killer:
+/// studio.renderer("sdf_pbr"). Usage: --sdf-pbr [width height samples]
+fn sdf_pbr(args: &[String]) -> ExitCode {
+    let width: u32 = args.first().and_then(|v| v.parse().ok()).unwrap_or(960);
+    let height: u32 = args.get(1).and_then(|v| v.parse().ok()).unwrap_or(540);
+    let samples: u32 = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(1);
+    let scene = killer_core::fruit_heroes_sdf_scene();
+    if let Err(e) = scene.validate() {
+        eprintln!("SDF scene invalid: {e}");
+        return ExitCode::FAILURE;
+    }
+    let settings = killer_render::sdf::SdfRenderSettings {
+        samples: samples.clamp(1, 3), ..Default::default() };
+    let _ = std::fs::create_dir_all("output");
+    let t0 = std::time::Instant::now();
+    let frame = killer_render::sdf::render_fruit_heroes_sdf(width, height, &settings);
+    let ms = t0.elapsed().as_millis();
+    if frame.write_png(Path::new("output/sdf_pbr_heroes.png")).is_err() {
+        eprintln!("Cannot write output/sdf_pbr_heroes.png");
+        return ExitCode::FAILURE;
+    }
+    let m = killer_render::frame_metrics(&frame);
+    let ok = m.clipped_white_pct < 2.0 && (0.12..0.72).contains(&m.mean_luma)
+        && scene.primitives.len() > 220;
+    let md = format!("# K Studios SDF Ray-Marching + Cook-Torrance PBR\n\n\
+        Native implementation (own code; concepts only from the \
+        reference shader — no external code copied, no Blender). \
+        Smooth-union SDF heroes ({} primitives) ray-marched on CPU \
+        with GGX distribution, Smith geometry, Schlick Fresnel, \
+        cone-traced penumbra soft shadows, 5-tap AO, one-bounce \
+        reflections, subsurface wrap, procedural fruit-skin \
+        patterns (melon rind / strawberry seeds / banana ridges / \
+        grape bloom), ACES filmic + sRGB. Killer: \
+        `studio.renderer(\"sdf_pbr\")`.\n\n\
+        Render: {}x{}, {}x{} samples, {} ms. Clipped white {:.2}%, \
+        mean luma {:.3}, near-black {:.2}%.\n\nGate: **{}**\n\n\
+        Honest limits: CPU sphere-tracing (no GPU in this VM), \
+        heroes are authored SDF masses — smoother/sculpted seams \
+        than mesh spheres but still stylized, not Pixar/reference \
+        range; one reflection bounce; patterns procedural, not \
+        painted textures.\n",
+        scene.primitives.len(), width, height, samples, samples, ms,
+        m.clipped_white_pct, m.mean_luma, m.near_black_pct,
+        if ok { "PASS" } else { "FAIL" });
+    let _ = std::fs::write("output/sdf_pbr_report.md", &md);
+    println!("{md}");
+    println!("Render: output/sdf_pbr_heroes.png ({width}x{height}, {ms} ms)");
+    if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
 /// K Studios VQ3.9 motion validation: 12-frame animated sequence
 /// (camera dolly/orbit + character bob/yaw + VFX particle drift +
 /// rain fall) on the fixed Benchmark02 CINEMATIC scene. Still
@@ -1099,6 +1152,7 @@ fn main() -> ExitCode {
             "--benchmark02" => return benchmark02(),
             "--native-quality" => return native_quality(),
             "--quality4" => return quality4(),
+            "--sdf-pbr" => return sdf_pbr(&args[i + 1..]),
             "--mansion-motion" => {
                 let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))
                     .cloned().unwrap_or_else(|| "output/mansion_motion".into());
@@ -1291,7 +1345,15 @@ fn main() -> ExitCode {
             renderer.composite.grain = 0.0;
         }
         renderer.capture_passes = comp_graph.is_some();
-        let mut frame = renderer.render(&scene, width, height);
+        // studio.renderer("sdf_pbr"): native SDF ray-marching +
+        // Cook-Torrance PBR heroes (static pose this phase;
+        // animated SDF posing is next, mesh path keeps animation).
+        let mut frame = if plan.sdf_pbr {
+            let settings = killer_render::sdf::SdfRenderSettings::default();
+            killer_render::sdf::render_fruit_heroes_sdf(width, height, &settings)
+        } else {
+            renderer.render(&scene, width, height)
+        };
         if let (Some(graph), Some(passes)) = (&comp_graph, &renderer.passes) {
             match killer_render::gpu::execute_comp_graph(passes, graph) {
                 Ok(comped) => frame = comped,
