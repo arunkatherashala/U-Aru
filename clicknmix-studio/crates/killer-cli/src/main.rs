@@ -1383,9 +1383,11 @@ fn main() -> ExitCode {
             }
             // Dynamic flex poses are wider than the body: frame the
             // whole silhouette (fists + shoes) like the reference.
-            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.52, 0.0);
-            scene.camera.orbit(-0.06, 8.6, 0.16);
-            scene.camera.fov_degrees = 38.0;
+            // Heroes jump: reference framing — landscape poster,
+            // hero fills ~80% of frame height, eye-level camera.
+            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.40, 0.0);
+            scene.camera.orbit(-0.04, 6.9, 0.40);
+            scene.camera.fov_degrees = 36.0;
             }
         } else {
             // Team poster: signature poses, everyone in frame.
@@ -1402,9 +1404,9 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.72, 0.0);
-            scene.camera.orbit(-0.06, 12.2, 0.40);
-            scene.camera.fov_degrees = 40.0;
+            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.55, 0.0);
+            scene.camera.orbit(-0.04, 9.4, 0.45);
+            scene.camera.fov_degrees = 38.0;
         }
         apply_facial(&plan, &mut scene, &rest_by_hero);
         let frame = poster_renderer.render(&scene, poster.width, poster.height);

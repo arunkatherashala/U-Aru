@@ -442,6 +442,130 @@ impl Mesh {
         }
     }
 
+    /// Sculpted smooth-union mesh (heroes quality jump): ellipsoid
+    /// blobs fused with polynomial smooth-min SDF, polygonized by
+    /// marching tetrahedra. Overlapping muscle masses become ONE
+    /// continuous sculpted surface — no sphere-intersection creases,
+    /// no balloon segments. Normals from the SDF gradient (true
+    /// smooth shading), UVs spherical around Y so fruit patterns
+    /// (rind stripes) wrap like on a sphere.
+    /// blobs: (center, radii). smooth: smin blend radius.
+    pub fn sdf_blobs(blobs: &[(Vec3, Vec3)], smooth: f32, resolution: u32) -> Mesh {
+        if blobs.is_empty() { return Mesh::default(); }
+        let sdf = |p: Vec3| -> f32 {
+            let mut d = f32::INFINITY;
+            for &(c, r) in blobs {
+                let q = p - c;
+                let k0 = Vec3::new(q.x / r.x, q.y / r.y, q.z / r.z).length();
+                let k1 = Vec3::new(q.x / (r.x * r.x), q.y / (r.y * r.y),
+                                   q.z / (r.z * r.z)).length();
+                let e = if k1 > 1e-6 { k0 * (k0 - 1.0) / k1 } else { -r.x.min(r.y).min(r.z) };
+                // Polynomial smooth-min: fillet where masses merge.
+                let k = smooth.max(0.001);
+                let h = (0.5 + 0.5 * (d - e) / k).clamp(0.0, 1.0);
+                d = if d.is_infinite() { e }
+                    else { e * h + d * (1.0 - h) - k * h * (1.0 - h) };
+            }
+            d
+        };
+        let pad = smooth + 0.06;
+        let (mut lo, mut hi) = (Vec3::new(1e9, 1e9, 1e9), Vec3::new(-1e9, -1e9, -1e9));
+        for &(c, r) in blobs {
+            lo = Vec3::new(lo.x.min(c.x - r.x), lo.y.min(c.y - r.y), lo.z.min(c.z - r.z));
+            hi = Vec3::new(hi.x.max(c.x + r.x), hi.y.max(c.y + r.y), hi.z.max(c.z + r.z));
+        }
+        lo = lo - Vec3::new(pad, pad, pad);
+        hi = hi + Vec3::new(pad, pad, pad);
+        let n = resolution.clamp(12, 64) as usize;
+        let step = Vec3::new((hi.x - lo.x) / n as f32, (hi.y - lo.y) / n as f32,
+                             (hi.z - lo.z) / n as f32);
+        let gp = |i: usize, j: usize, k: usize| Vec3::new(
+            lo.x + step.x * i as f32, lo.y + step.y * j as f32, lo.z + step.z * k as f32);
+        // Cache SDF on the grid once.
+        let mut vals = vec![0f32; (n + 1) * (n + 1) * (n + 1)];
+        for k in 0..=n { for j in 0..=n { for i in 0..=n {
+            vals[(k * (n + 1) + j) * (n + 1) + i] = sdf(gp(i, j, k));
+        }}}
+        let val = |i: usize, j: usize, k: usize| vals[(k * (n + 1) + j) * (n + 1) + i];
+        let mut mesh = Mesh::default();
+        // Vertex dedup by grid-edge key so the surface is watertight
+        // and smooth normals shade continuously.
+        let mut cache: std::collections::HashMap<(u32, u32), u32> = Default::default();
+        let gid = |i: usize, j: usize, k: usize| ((k * (n + 1) + j) * (n + 1) + i) as u32;
+        let mut vert = |mesh: &mut Mesh, a: (usize, usize, usize), b: (usize, usize, usize)| -> u32 {
+            let (ga, gb) = (gid(a.0, a.1, a.2), gid(b.0, b.1, b.2));
+            let key = if ga < gb { (ga, gb) } else { (gb, ga) };
+            if let Some(&idx) = cache.get(&key) { return idx; }
+            let (va, vb) = (val(a.0, a.1, a.2), val(b.0, b.1, b.2));
+            let t = if (va - vb).abs() > 1e-9 { va / (va - vb) } else { 0.5 };
+            let p = gp(a.0, a.1, a.2) + (gp(b.0, b.1, b.2) - gp(a.0, a.1, a.2)) * t.clamp(0.0, 1.0);
+            // Gradient normal (central differences on the SDF).
+            let e = 0.012;
+            let nrm = Vec3::new(
+                sdf(p + Vec3::new(e, 0.0, 0.0)) - sdf(p - Vec3::new(e, 0.0, 0.0)),
+                sdf(p + Vec3::new(0.0, e, 0.0)) - sdf(p - Vec3::new(0.0, e, 0.0)),
+                sdf(p + Vec3::new(0.0, 0.0, e)) - sdf(p - Vec3::new(0.0, 0.0, e)),
+            ).normalize();
+            let u = 0.5 + p.z.atan2(p.x) / std::f32::consts::TAU;
+            let v = ((p.y - lo.y) / (hi.y - lo.y).max(1e-6)).clamp(0.0, 1.0);
+            let idx = mesh.push(p, nrm, [u, 1.0 - v]);
+            cache.insert(key, idx);
+            idx
+        };
+        // Marching tetrahedra: 6 tets per cell around main diagonal.
+        const CORNERS: [(usize, usize, usize); 8] = [
+            (0,0,0),(1,0,0),(1,1,0),(0,1,0),(0,0,1),(1,0,1),(1,1,1),(0,1,1)];
+        const TETS: [[usize; 4]; 6] = [
+            [0,1,2,6],[0,2,3,6],[0,3,7,6],[0,7,4,6],[0,4,5,6],[0,5,1,6]];
+        for k in 0..n { for j in 0..n { for i in 0..n {
+            let corner = |c: usize| (i + CORNERS[c].0, j + CORNERS[c].1, k + CORNERS[c].2);
+            for tet in &TETS {
+                let pts: Vec<(usize, usize, usize)> = tet.iter().map(|&c| corner(c)).collect();
+                let inside: Vec<usize> = (0..4)
+                    .filter(|&m| val(pts[m].0, pts[m].1, pts[m].2) < 0.0).collect();
+                let outside: Vec<usize> = (0..4)
+                    .filter(|&m| val(pts[m].0, pts[m].1, pts[m].2) >= 0.0).collect();
+                let mut tri = |mesh: &mut Mesh, a: u32, b: u32, c: u32| {
+                    // Orient outward using stored gradient normals.
+                    let (pa, pb, pc) = (mesh.positions[a as usize],
+                                        mesh.positions[b as usize],
+                                        mesh.positions[c as usize]);
+                    let face = (pb - pa).cross(pc - pa);
+                    if face.length() < 1e-7 { return; }
+                    if face.dot(mesh.normals[a as usize]) < 0.0 {
+                        mesh.indices.push([a, c, b]);
+                    } else { mesh.indices.push([a, b, c]); }
+                };
+                match inside.len() {
+                    1 => {
+                        let a = inside[0];
+                        let v: Vec<u32> = outside.iter()
+                            .map(|&o| vert(&mut mesh, pts[a], pts[o])).collect();
+                        tri(&mut mesh, v[0], v[1], v[2]);
+                    }
+                    3 => {
+                        let a = outside[0];
+                        let v: Vec<u32> = inside.iter()
+                            .map(|&o| vert(&mut mesh, pts[a], pts[o])).collect();
+                        tri(&mut mesh, v[0], v[1], v[2]);
+                    }
+                    2 => {
+                        let (a, b) = (inside[0], inside[1]);
+                        let (c, d) = (outside[0], outside[1]);
+                        let ac = vert(&mut mesh, pts[a], pts[c]);
+                        let ad = vert(&mut mesh, pts[a], pts[d]);
+                        let bc = vert(&mut mesh, pts[b], pts[c]);
+                        let bd = vert(&mut mesh, pts[b], pts[d]);
+                        tri(&mut mesh, ac, bc, bd);
+                        tri(&mut mesh, ac, bd, ad);
+                    }
+                    _ => {}
+                }
+            }
+        }}}
+        mesh
+    }
+
     /// Flat disc in XZ plane (ground / shadow catcher look).
     pub fn disc(radius: f32, segments: u32) -> Mesh {
         let mut mesh = Mesh::default();
@@ -739,10 +863,10 @@ impl Scene {
         // Soft studio (reference range): big softbox key + gentle
         // fill + weak rim, higher ambient so shadows stay soft and
         // materials read satin, not hard plastic.
-        scene.ambient = 0.44;
+        scene.ambient = 0.34;
         scene.lights = vec![
             Light { direction: Vec3::new(-0.45, -0.85, -0.55).normalize(),
-                    color: Color::rgb(1.0, 0.98, 0.94), intensity: 1.02, area_radius: 0.38, position: None },
+                    color: Color::rgb(1.0, 0.98, 0.94), intensity: 1.18, area_radius: 0.38, position: None },
             Light { direction: Vec3::new(0.65, -0.35, -0.75).normalize(),
                     color: Color::rgb(0.88, 0.94, 1.0), intensity: 0.52, area_radius: 0.32, position: None },
             Light { direction: Vec3::new(0.25, -0.55, 0.85).normalize(),
@@ -1293,6 +1417,32 @@ mod tests {
             assert!(mesh.uvs.iter().all(|uv| uv.iter().all(|v| (0.0..=1.0).contains(v))));
             assert!(mesh.indices.iter().all(|t| t.iter().all(|&i| (i as usize) < mesh.positions.len())));
         }
+    }
+
+    #[test]
+    fn sdf_blobs_smooth_union_is_one_sculpted_surface() {
+        // Two overlapping muscle masses fuse into one watertight-ish
+        // surface wider than either blob, normals outward, UVs valid.
+        let mesh = Mesh::sdf_blobs(&[
+            (Vec3::new(-0.4, 0.0, 0.0), Vec3::new(0.5, 0.6, 0.5)),
+            (Vec3::new(0.4, 0.2, 0.0), Vec3::new(0.45, 0.5, 0.45)),
+        ], 0.22, 36);
+        assert!(mesh.positions.len() > 400, "verts {}", mesh.positions.len());
+        assert!(mesh.indices.len() > 800);
+        assert_eq!(mesh.positions.len(), mesh.normals.len());
+        assert!(mesh.uvs.iter().all(|uv| uv.iter().all(|v| (0.0..=1.0).contains(v))));
+        let (lo, hi) = mesh.bounds();
+        assert!(hi.x - lo.x > 1.6 && hi.y - lo.y > 1.1, "bounds {lo:?} {hi:?}");
+        // No degenerate triangles, faces wound outward.
+        for t in &mesh.indices {
+            let (a, b, c) = (mesh.positions[t[0] as usize],
+                             mesh.positions[t[1] as usize],
+                             mesh.positions[t[2] as usize]);
+            let face = (b - a).cross(c - a);
+            assert!(face.length() > 1e-9);
+            assert!(face.dot(mesh.normals[t[0] as usize]) > 0.0);
+        }
+        assert!(Mesh::sdf_blobs(&[], 0.2, 24).positions.is_empty());
     }
 
     #[test]

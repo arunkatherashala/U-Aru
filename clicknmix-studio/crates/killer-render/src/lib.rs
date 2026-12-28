@@ -10,6 +10,7 @@
 //! scripts.
 
 pub mod gpu;
+pub mod sdf;
 
 use std::path::Path;
 
@@ -129,7 +130,7 @@ pub struct CompositeSettings {
 
 impl Default for CompositeSettings {
     fn default() -> Self {
-        Self { bloom: 0.35, bloom_threshold: 0.78, glare: 0.08, exposure: 1.0, temperature: 0.05,
+        Self { bloom: 0.22, bloom_threshold: 0.88, glare: 0.08, exposure: 1.0, temperature: 0.05,
                saturation: 1.0, fog_density: 0.0, fog_color: [90, 70, 130],
                grain: 0.0, vignette: 0.55, seed: 0 }
     }
@@ -516,14 +517,12 @@ impl SoftwareRenderer {
                         scene.backdrop_center.g + (scene.backdrop_edge.g - scene.backdrop_center.g) * t,
                         scene.backdrop_center.b + (scene.backdrop_edge.b - scene.backdrop_center.b) * t,
                     );
-                    // Seamless cyclorama: lower backdrop melts into
-                    // the floor tone so no horizon line cuts the hero.
-                    let f = ((v - 0.18) * 3.4).clamp(0.0, 1.0);
+                    // Seamless cyclorama: one radial gradient for
+                    // backdrop AND floor (floor fragment uses this
+                    // exact function), gentle darkening low in frame.
+                    let f = ((v - 0.55) / 0.45).clamp(0.0, 1.0);
                     let f = f * f * (3.0 - 2.0 * f);
-                    let floor_tone = scene.backdrop_center.scaled(0.72);
-                    Color::rgb(base.r + (floor_tone.r - base.r) * f,
-                               base.g + (floor_tone.g - base.g) * f,
-                               base.b + (floor_tone.b - base.b) * f)
+                    base.scaled(1.0 - f * 0.16)
                 } else {
                     Color::rgb(
                         scene.sky_top.r + (scene.sky_bottom.r - scene.sky_top.r) * v,
@@ -744,7 +743,9 @@ impl SoftwareRenderer {
         }
         // Depth-of-field approximation: soften far background using
         // the depth buffer (focus at camera target distance).
-        {
+        // Studio cyclorama: DOF blurred backdrop but not floor,
+        // re-creating the horizon edge — skip DOF there.
+        if !scene.studio_backdrop {
             let focus = scene.camera.focus_distance();
             let src = frame.clone();
             for y in 1..height.saturating_sub(1) {
@@ -797,6 +798,9 @@ impl SoftwareRenderer {
             comp.fog_density = scene.volumetric_density;
             comp.fog_color = scene.volumetric_color.to_u8();
         }
+        // Studio cyclorama: depth fog fogged the floor but not the
+        // backdrop, drawing the horizon line back in. No fog here.
+        if scene.studio_backdrop { comp.fog_density = 0.0; }
         if comp.glare > 0.01 {
             // Anamorphic horizontal streak from bright pixels.
             let src = frame.clone();
@@ -1169,6 +1173,35 @@ fn rasterize(
             let (pw0, pw1, pw2) = (w0 / a.2 * z, w1 / b.2 * z, w2 / c.2 * z);
             let base_normal = (tri.normals[0] * pw0 + tri.normals[1] * pw1 + tri.normals[2] * pw2).normalize();
             let world = tri.pts[0] * pw0 + tri.pts[1] * pw1 + tri.pts[2] * pw2;
+            // Seamless cyclorama (heroes jump): the studio floor is
+            // shaded with the EXACT backdrop gradient function at
+            // this screen pixel, so floor and backdrop are one
+            // continuous surface — no horizon line at any camera.
+            // Only the soft contact blob darkens it under the hero.
+            if scene.studio_backdrop && base_normal.y > 0.9 && world.y < 0.05 {
+                let u = x as f32 / width.max(1) as f32;
+                let v = y as f32 / frame_h.max(1) as f32;
+                let dx = (u - 0.5) * 1.25;
+                let dy = (v - 0.46) * 0.82;
+                let d = (dx * dx + dy * dy).sqrt();
+                let t = (d * 1.55).clamp(0.0, 1.0);
+                let t = t * t * (3.0 - 2.0 * t);
+                let base = Color::rgb(
+                    scene.backdrop_center.r + (scene.backdrop_edge.r - scene.backdrop_center.r) * t,
+                    scene.backdrop_center.g + (scene.backdrop_edge.g - scene.backdrop_center.g) * t,
+                    scene.backdrop_center.b + (scene.backdrop_edge.b - scene.backdrop_center.b) * t,
+                );
+                let f = ((v - 0.55) / 0.45).clamp(0.0, 1.0);
+                let f = f * f * (3.0 - 2.0 * f);
+                let mut c = base.scaled(1.0 - f * 0.16);
+                let bd = (world.x * world.x + (world.z * 1.35) * (world.z * 1.35)).sqrt();
+                let blob = (1.0 - (bd / 1.85).clamp(0.0, 1.0)).powf(1.6);
+                c = c.scaled(1.0 - blob * 0.30);
+                let px = grade_tone(srgb_to_linear(c).scaled(0.85), 0.82, tone);
+                zbuffer[idx] = z;
+                pixels[idx * 3..idx * 3 + 3].copy_from_slice(&px);
+                continue;
+            }
             let view = (cam_pos - world).normalize();
             let mat = &tri.material;
             // Procedural PBR texture detail sampled via UV:
@@ -1639,6 +1672,17 @@ mod tests {
         // Center brighter than corner, both purple-dominant.
         assert!(center[0] > corner[0] && center[2] > corner[2], "{center:?} vs {corner:?}");
         assert!(center[2] > center[1] && corner[2] > corner[1]);
+        // Seamless cyclorama: no horizon step where floor meets
+        // backdrop (edge column, adjacent-row difference small).
+        let mut max_step = 0i32;
+        for y in 1..250u32 {
+            let a = frame.pixel(10, y - 1);
+            let b = frame.pixel(10, y);
+            for ch in 0..3 {
+                max_step = max_step.max((a[ch] as i32 - b[ch] as i32).abs());
+            }
+        }
+        assert!(max_step < 14, "horizon step {max_step}");
     }
 
     #[test]

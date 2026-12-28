@@ -747,7 +747,7 @@ pub fn color_named(name: &str) -> Color {
         "grape_dark" => Color::rgb(0.34, 0.08, 0.65),
         "grape_light" => Color::rgb(0.62, 0.30, 0.98),
         "leaf" => Color::rgb(0.35, 0.85, 0.20),
-        "melon" => Color::rgb(0.26, 0.68, 0.20),
+        "melon" => Color::rgb(0.40, 0.72, 0.24),
         "melon_dark" => Color::rgb(0.03, 0.40, 0.11),
         "eye_white" => Color::rgb(0.72, 0.70, 0.66),
         "mouth_dark" => Color::rgb(0.30, 0.04, 0.07),
@@ -919,7 +919,7 @@ impl StudioApi for PlanBuilder {
                 self.plan.posters.push(PosterDef {
                     file, hero: Some(hero),
                     clip: clip.to_lowercase().replace([' ', '-'], "_"),
-                    background, hidden, width: 1080, height: 1350, also: Vec::new(),
+                    background, hidden, width: 1440, height: 1080, also: Vec::new(),
                 });
                 Ok(Value::None)
             }
@@ -929,7 +929,7 @@ impl StudioApi for PlanBuilder {
                 let background = args.get(1).map(|v| v.as_str()).transpose()?.unwrap_or_else(|| "team".into());
                 self.plan.posters.push(PosterDef {
                     file, hero: None, clip: "idle".into(), background, hidden: Vec::new(),
-                    width: 1080, height: 1350, also: Vec::new(),
+                    width: 1440, height: 1080, also: Vec::new(),
                 });
                 Ok(Value::None)
             }
@@ -948,7 +948,7 @@ impl StudioApi for PlanBuilder {
                 let background = args.get(5).map(|v| v.as_str()).transpose()?.unwrap_or_else(|| "dark_castle".into());
                 self.plan.posters.push(PosterDef {
                     file, hero: Some(hero), clip, background, hidden: Vec::new(),
-                    width: 1080, height: 1350, also: vec![(rival, rival_clip)],
+                    width: 1440, height: 1080, also: vec![(rival, rival_clip)],
                 });
                 Ok(Value::None)
             }
@@ -1129,6 +1129,38 @@ impl StudioApi for PlanBuilder {
                 }
                 Ok(Value::None)
             }
+            (obj, "sculpt") if obj.starts_with("hero:") => {
+                // hero.sculpt(parent, name, color, smooth,
+                //   x,y,z,rx,ry,rz,  x,y,z,rx,ry,rz, ...)
+                // Ellipsoid blobs fused by SDF smooth-union into ONE
+                // sculpted mesh (muscle masses without creases).
+                let get_s = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError("sculpt(parent,name,color,smooth,blobs...)".into()))?.as_str();
+                let (parent, name, color) = (get_s(0)?, get_s(1)?, get_s(2)?);
+                let smooth = args.get(3)
+                    .ok_or_else(|| ScriptError("sculpt smooth".into()))?.as_f32()?;
+                let nums: Result<Vec<f32>> = args[4..].iter().map(|v| v.as_f32()).collect();
+                let nums = nums?;
+                if nums.is_empty() || nums.len() % 6 != 0 {
+                    return Err(ScriptError("sculpt blobs need x,y,z,rx,ry,rz per blob".into()));
+                }
+                let blobs: Vec<(Vec3, Vec3)> = nums.chunks(6).map(|c| (
+                    Vec3::new(c[0], c[1], c[2]), Vec3::new(c[3], c[4], c[5]))).collect();
+                let material = Material::shiny(color_named(&color));
+                let node = Node::new(&name)
+                    .with_mesh(Mesh::sdf_blobs(&blobs, smooth, 40), material);
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError("call studio.character(name) before hero.sculpt(...)".into()))?.node;
+                if parent == hero.name {
+                    hero.children.push(node);
+                } else {
+                    let p = hero.find_mut(&parent)
+                        .ok_or_else(|| ScriptError(format!("unknown parent part '{parent}'")))?;
+                    p.children.push(node);
+                }
+                Ok(Value::None)
+            }
             (obj, "part_scale") if obj.starts_with("hero:") => {
                 let name = args.first().ok_or_else(|| ScriptError("part_scale(name,sx,sy,sz)".into()))?.as_str()?;
                 let scale = Vec3::new(args[1].as_f32()?, args[2].as_f32()?, args[3].as_f32()?);
@@ -1137,6 +1169,17 @@ impl StudioApi for PlanBuilder {
                     .ok_or_else(|| ScriptError("no character defined".into()))?.node;
                 let node = hero.find_mut(&name).ok_or_else(|| ScriptError(format!("unknown part '{name}'")))?;
                 node.transform.scale = scale;
+                Ok(Value::None)
+            }
+            (obj, "part_pos") if obj.starts_with("hero:") => {
+                // part_pos(name,x,y,z) — move a part/sculpt node.
+                let name = args.first().ok_or_else(|| ScriptError("part_pos(name,x,y,z)".into()))?.as_str()?;
+                let pos = Vec3::new(args[1].as_f32()?, args[2].as_f32()?, args[3].as_f32()?);
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError("no character defined".into()))?.node;
+                let node = hero.find_mut(&name).ok_or_else(|| ScriptError(format!("unknown part '{name}'")))?;
+                node.transform.position = pos;
                 Ok(Value::None)
             }
             (obj, "part_rot") if obj.starts_with("hero:") => {
@@ -2441,7 +2484,14 @@ mod tests {
         assert_eq!(plan.posters.len(), 5);
         assert_eq!(plan.posters[0].file, "poster_grapes.png");
         assert_eq!(plan.posters[0].background, "purple");
-        assert_eq!((plan.posters[0].width, plan.posters[0].height), (1080, 1350));
+        // Heroes jump: landscape reference framing.
+        assert_eq!((plan.posters[0].width, plan.posters[0].height), (1440, 1080));
+        // Watermelon body/arms are SDF sculpt meshes (many verts).
+        let melon = &plan.character("WatermelonFighter").unwrap().node;
+        for part in ["Body", "LeftBicep", "LeftForearm", "LeftThigh", "Belt"] {
+            let mesh = melon.find(part).unwrap().mesh.as_ref().unwrap();
+            assert!(mesh.positions.len() > 300, "{part} sculpt verts {}", mesh.positions.len());
+        }
         assert!(plan.posters[4].hero.is_none());
         assert!(backdrop_scene("purple").studio_backdrop);
         let scene = plan.build_scene();
