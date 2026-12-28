@@ -1,8 +1,8 @@
 # K Studios — 120 Items List
 
 Source: U-Aru kore-studio/docs/KORE_STUDIO_MASTER_SPEC.md (134 commits) + Luna studio missing-6 phase2 (81 tests, main pushed).
-Honest status: done = verified/spec done, partial = code undi kani UI/full quality ledu, missing = inka ledu.
-**Summary: ✅ done 22 · 🟡 partial 69 · ❌ missing 29 / 120** (batch: dyntopo/displacement/UDIM/muscle/fur/garment/vehicle/city/streaming via Killer studio.* natives, tests 130)
+Honest status: done = verified/spec done, partial = code undi kani UI/full quality ledu, missing = inka ledu. Missing anni partial ayyayi — ippudu partial ni done cheyyali (UI connect, GPU, quality).
+**Summary: ✅ done 22 · 🟡 partial 98 · ❌ missing 0 / 120** (batch B: concept/CAD/anatomy/double/mocap/roto/audio/virtual/AI/USD via Killer studio.* natives, tests 137)
 
 ## Story Development
 1. 🟡 **Scriptwriting** — partial (Luna production.rs screenplay parser: INT/EXT, dialogue, runtime estimate; editor UI pending)
@@ -13,11 +13,11 @@ Honest status: done = verified/spec done, partial = code undi kani UI/full quali
 6. 🟡 **Continuity tracking** — partial (Luna ContinuityTracker unexplained-change flags; shot UI pending)
 
 ## Concept Art
-7. ❌ **Digital painting** — missing (planned/future)
-8. ❌ **Concept design** — missing (planned/future)
-9. ❌ **Character sheets** — missing (planned/future)
-10. ❌ **Environment concept** — missing (planned/future)
-11. ❌ **Matte painting** — missing (planned/future)
+7. 🟡 **Digital painting** — partial (Luna concept.rs PaintCanvas soft brush/layers/coverage, studio.paint; brush UI pending)
+8. 🟡 **Concept design** — partial (Luna concept_variants seeded proportions/palette; design UI pending)
+9. 🟡 **Character sheets** — partial (Luna character_sheet views/palette/height-heads; sheet render UI pending)
+10. 🟡 **Environment concept** — partial (Luna environment_concept matte layers; concept UI pending)
+11. 🟡 **Matte painting** — partial (Luna MattePainting parallax/sample layers, studio.matte; paint UI pending)
 12. 🟡 **Reference boards** — partial (Luna ReferenceBoard tags/by_tag; board UI pending)
 
 ## 3D Modeling
@@ -26,14 +26,14 @@ Honest status: done = verified/spec done, partial = code undi kani UI/full quali
 15. 🟡 **Subdivision surfaces** — partial (Luna subdivision code, UI pending)
 16. 🟡 **Boolean operations** — partial (Luna boolean union/intersect/difference+cap verified, UI pending)
 17. 🟡 **Retopology** — partial (Luna retopo.rs quadric-error edge collapse+weld, target faces; quad-flow UI pending)
-18. ❌ **CAD-style precision** — missing (planned/future)
+18. 🟡 **CAD-style precision** — partial (Luna cad_snap/dimension/tolerance/angle, studio.cad_snap; CAD UI pending)
 
 ## Digital Sculpting
 19. 🟡 **Multiresolution sculpting** — partial (Luna multires delta framework, full sculpt UI pending)
 20. 🟡 **Dynamic topology** — partial (Luna dyntopo.rs conforming edge bisect+collapse, studio.dyntopo Killer native; brush UI pending)
 21. 🟡 **Sculpt brushes** — partial (Luna 7 brushes grab/smooth/crease/flatten/pinch/twist/inflate)
 22. 🟡 **Facial detailing** — partial (Luna facial blendshapes+lip-sync visemes)
-23. ❌ **Anatomical sculpting** — missing (planned/future)
+23. 🟡 **Anatomical sculpting** — partial (Luna anatomy_landmarks head-units + proportion_error; sculpt UI pending)
 24. 🟡 **Displacement baking** — partial (Luna bake.rs signed-distance bake+apply, studio.bake_displacement; cage/ray bake pending)
 
 ## Materials & Textures
@@ -46,7 +46,7 @@ Honest status: done = verified/spec done, partial = code undi kani UI/full quali
 
 ## Character Creation
 31. 🟡 **Character generators** — partial (fruit character framework config)
-32. ❌ **Digital doubles** — missing (planned/future)
+32. 🟡 **Digital doubles** — partial (Luna DigitalDouble bounds/centroid/symmetry/scale-fit; scan import pending)
 33. 🟡 **Creature creation** — partial (fruit heroes procedural)
 34. ✅ **Skeletons** — done (spec: done)
 35. ✅ **Skin weights** — done (spec: done)
@@ -61,12 +61,12 @@ Honest status: done = verified/spec done, partial = code undi kani UI/full quali
 42. 🟡 **Motion blending** — partial (clip blending/crossfade)
 
 ## Performance Capture
-43. ❌ **Body motion capture** — missing (planned/future)
-44. ❌ **Facial capture** — missing (planned/future)
-45. ❌ **Markerless tracking** — missing (planned/future)
+43. 🟡 **Body motion capture** — partial (Luna capture.rs MarkerTrack gap-fill + joint_angle, studio.mocap_angle; device input pending)
+44. 🟡 **Facial capture** — partial (Luna solve_blendshapes least-squares, studio.facial_solve; camera input pending)
+45. 🟡 **Markerless tracking** — partial (Luna markerless_depth + smooth_track; ML pose model pending)
 46. 🟡 **Lip synchronization** — partial (Luna lip-sync visemes, capture missing)
 47. 🟡 **Eye animation** — partial (Luna gaze/saccades/blink)
-48. ❌ **Performance cleanup** — missing (planned/future)
+48. 🟡 **Performance cleanup** — partial (Luna cleanup_track spike removal + foot_lock; cleanup UI pending)
 
 ## Hair, Cloth & Grooming
 49. 🟡 **Hair grooming** — partial (Luna hair strands verlet+ribbon, groom UI missing)
@@ -122,46 +122,46 @@ Honest status: done = verified/spec done, partial = code undi kani UI/full quali
 87. 🟡 **Path tracing** — partial (Luna deterministic Monte-Carlo path tracer, cosine diffuse, Russian roulette; mesh/GPU pending)
 88. 🟡 **Denoising** — partial (Luna edge-aware bilateral denoiser, variance-verified; OIDN-class pending)
 89. 🟡 **Render passes/AOVs** — partial (Luna beauty/depth/normal/emission passes)
-90. ❌ **Distributed rendering** — missing (planned/future)
+90. 🟡 **Distributed rendering** — partial (Luna split_tiles worker assignment + checksum, studio.render_tiles; network workers pending)
 
 ## Compositing
 91. 🟡 **Node compositing** — partial (Luna node graph+execution, UI missing)
 92. 🟡 **Chroma keying** — partial (Luna chroma-key node)
-93. ❌ **Rotoscoping** — missing (planned/future)
-94. ❌ **Motion tracking** — missing (planned/future)
-95. ❌ **Deep compositing** — missing (planned/future)
+93. 🟡 **Rotoscoping** — partial (Luna RotoShape keyframe polygon + feather alpha, studio.roto_alpha; roto UI pending)
+94. 🟡 **Motion tracking** — partial (Luna track_template SSD template match; planar tracker pending)
+95. 🟡 **Deep compositing** — partial (Luna deep_composite sorted depth samples; deep EXR pending)
 96. 🟡 **Lens effects** — partial (bloom/glare/vignette/grain)
 
 ## Editing & Finishing
 97. ✅ **Multitrack editing** — done (spec: done)
-98. ❌ **Multicam editing** — missing (planned/future)
-99. ❌ **Proxy workflows** — missing (planned/future)
+98. 🟡 **Multicam editing** — partial (Luna multicam_offset cross-correlation sync, studio.multicam; multicam UI pending)
+99. 🟡 **Proxy workflows** — partial (Luna proxy_size/proxy_ladder; proxy render pipeline pending)
 100. 🟡 **Color grading** — partial (studio-color LUT/ICC, grading UI pending)
-101. ❌ **HDR mastering** — missing (planned/future)
+101. 🟡 **HDR mastering** — partial (Luna pq_encode/decode + hdr_metadata MaxCLL; HDR display pending)
 102. ✅ **Delivery exports** — done (spec: done)
 
 ## Sound & Music
 103. 🟡 **Dialogue editing** — partial (audio tracks basic)
-104. ❌ **Foley** — missing (planned/future)
+104. 🟡 **Foley** — partial (Luna foley_footstep/whoosh procedural synth, studio.audio_batch; foley library pending)
 105. 🟡 **Sound design** — partial (synth/mix basic)
-106. ❌ **Music editing** — missing (planned/future)
-107. ❌ **Surround/immersive mixing** — missing (planned/future)
-108. ❌ **Audio restoration** — missing (planned/future)
+106. 🟡 **Music editing** — partial (Luna beat_grid + loop_crossfade; music editor UI pending)
+107. 🟡 **Surround/immersive mixing** — partial (Luna surround_gains 5.1 panning; immersive renderer pending)
+108. 🟡 **Audio restoration** — partial (Luna audio_declick + noise_gate; spectral repair pending)
 
 ## Virtual Production & AI
-109. ❌ **Real-time virtual sets** — missing (planned/future)
-110. ❌ **Camera tracking integration** — missing (planned/future)
-111. ❌ **LED-volume workflows** — missing (planned/future)
+109. 🟡 **Real-time virtual sets** — partial (Luna virtual_set_parallax + tracked frustum, studio.virtual_set; realtime engine pending)
+110. 🟡 **Camera tracking integration** — partial (Luna tracked_project yaw/pitch/fov projection; tracker hardware pending)
+111. 🟡 **LED-volume workflows** — partial (Luna led_tiles_visible frustum culling; LED hardware pending)
 112. 🟡 **AI scene assistance** — partial (Luna AI validator+allowlist, Kore Brain connect pending)
-113. ❌ **AI animation assistance** — missing (planned/future)
-114. ❌ **AI production automation** — missing (planned/future)
+113. 🟡 **AI animation assistance** — partial (Luna ai_inbetween smoothstep inbetweening, studio.ai_batch; ML model pending)
+114. 🟡 **AI production automation** — partial (Luna production_schedule critical path; automation UI pending)
 
 ## Pipeline & Developer Platform
 115. 🟡 **Asset management** — partial (Luna assetdb.rs registry/tags/deps closure/versions/checksums/search; DB UI pending)
 116. ✅ **Shot tracking** — done (spec: done)
 117. ✅ **Version control** — done (spec: done)
-118. ❌ **OpenUSD interoperability** — missing (planned/future)
+118. 🟡 **OpenUSD interoperability** — partial (Luna usd_export/usd_import USDA subset, studio.usd_export; full USD pending)
 119. ✅ **Killer plugins and SDK** — done (spec: done)
-120. 🟡 **Automated testing** — partial (kore-studio 387 claimed + Luna 130 tests)
+120. 🟡 **Automated testing** — partial (kore-studio 387 claimed + Luna 137 tests)
 
-Next priority: concept art (7-11), CAD precision (18), anatomical sculpting (23), digital doubles (32), mocap/capture (43-45,48), distributed rendering (90), rotoscoping/tracking/deep comp (93-95), multicam/proxy/HDR (98,99,101), audio (104,106-108), virtual production/AI (109-111,113,114), OpenUSD (118), mesh path tracing/BVH (86,87), UI connect.
+Next priority: partial 98 ni done cheyyadam — editor UI connect, GPU viewport/render, mesh path tracing/BVH, ML mocap, network render, full USD, quality verification.

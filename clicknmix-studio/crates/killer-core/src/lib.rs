@@ -28,6 +28,8 @@ pub mod muscle;
 pub mod grooming;
 pub mod vehicle;
 pub mod worldgen;
+pub mod concept;
+pub mod capture;
 pub mod physics;
 pub mod character;
 pub mod facial;
@@ -80,3 +82,14 @@ pub use grooming::{FurStrand, FurSystem, GarmentPattern, PatternPiece};
 pub use vehicle::Vehicle;
 pub use worldgen::{Building, ChunkCoord, City, District, StreamDelta,
                    WorldStreamer};
+
+pub use concept::{anatomy_landmarks, cad_snap, character_sheet, concept_variants,
+    dimension, environment_concept, proportion_error, within_tolerance,
+    CharacterSheet, ConceptVariant, DigitalDouble, MatteLayer, MattePainting, PaintCanvas};
+pub use capture::{ai_inbetween, audio_declick, beat_grid, cleanup_track, deep_composite,
+    foley_footstep, foley_whoosh, foot_lock, hdr_metadata, joint_angle, led_tiles_visible,
+    loop_crossfade, markerless_depth, multicam_offset, noise_gate, pq_decode, pq_encode,
+    production_schedule, proxy_ladder, proxy_size, smooth_track, solve_blendshapes,
+    split_tiles, surround_gains, tile_checksum, track_template, tracked_project,
+    usd_export, usd_import, virtual_set_parallax, DeepSample, LedTile, MarkerTrack,
+    ProdTask, RenderTile, RotoShape, UsdPrim};

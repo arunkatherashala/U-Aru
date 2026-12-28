@@ -1,0 +1,23 @@
+// K Studios 120 batch B — Killer natives (2026-12-28)
+// Concept 7-11, CAD 18, anatomy 23, double 32, mocap 43-45/48,
+// tiles 90, roto/deep 93-95, multicam/proxy/HDR 98/99/101,
+// audio 104/106-108, virtual 109-111, AI 113/114, USD 118.
+let studio = ClickNMixStudio()
+studio.title("K STUDIOS: Concept to USD")
+studio.environment("magic_forest")
+let hero = studio.watermelon_hero()
+let coverage = studio.paint("AppleKingConcept", 42)
+studio.matte("FruitMatte", 7, 0, -12)
+let snapped = studio.cad_snap(1.26, 0.25)
+let angle = studio.mocap_angle(1, 0, 0, 0, 0, 0, 0, 1, 0)
+let weights = studio.facial_solve(0.7, 0.2)
+let tiles = studio.render_tiles(1920, 1080, 256, 4)
+let alpha = studio.roto_alpha(5, 5)
+let offset = studio.multicam(5)
+let beats = studio.audio_batch(120)
+let depth = studio.virtual_set(0, 0)
+let frames = studio.ai_batch(12)
+let prims = studio.usd_export("AppleKing", 1, 2, 3)
+studio.viewport(15, 10, 13.0, 1.8, 35)
+studio.play(hero, "idle", 2.0, "K Studios concept batch!")
+studio.render_movie("output", 60)

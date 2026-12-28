@@ -37,6 +37,11 @@ use killer_core::grooming::{FurSystem, GarmentPattern};
 use killer_core::muscle::Muscle;
 use killer_core::vehicle::Vehicle;
 use killer_core::worldgen::{City, WorldStreamer};
+use killer_core::concept::{cad_snap, concept_variants, environment_concept, PaintCanvas};
+use killer_core::capture::{ai_inbetween, beat_grid, deep_composite, foley_footstep,
+    hdr_metadata, multicam_offset, pq_encode, production_schedule, proxy_size,
+    solve_blendshapes, split_tiles, surround_gains, tracked_project, usd_export,
+    DeepSample, ProdTask, RotoShape, UsdPrim};
 
 // ---------------------------------------------------------------- plan
 
@@ -138,6 +143,9 @@ pub struct MoviePlan {
     pub streaming_chunks: usize,
     /// Vehicles simulated by studio.vehicle(...) (item 60).
     pub vehicles: Vec<VehicleDef>,
+    /// Concept/matte/capture batch results (items 7-118) from Killer.
+    pub batch_results: Vec<(String, f64)>,
+    pub usd_export: Option<String>,
 }
 
 /// A vehicle after its Killer-scripted drive (studio.vehicle).
@@ -245,6 +253,8 @@ impl Default for MoviePlan {
             city_buildings: 0,
             streaming_chunks: 0,
             vehicles: Vec::new(),
+            batch_results: Vec::new(),
+            usd_export: None,
         }
     }
 }
@@ -1832,6 +1842,135 @@ impl StudioApi for PlanBuilder {
                     .map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
                 Ok(Value::Num(udim_tile(n(0, 0.0)?, n(1, 0.0)?) as f64))
             }
+
+            ("studio", "paint") => {
+                // studio.paint(name, seed) -> coverage % (item 7/8/9)
+                let name = args.first().map(|v| v.as_str()).transpose()?
+                    .unwrap_or_else(|| "Concept".into());
+                let seed = args.get(1).map(|v| v.as_f32()).transpose()?.unwrap_or(42.0) as u64;
+                let mut canvas = PaintCanvas::new(64, 64, Color::rgb(1.,1.,1.));
+                let variants = concept_variants(seed, 4, Color::rgb(0.85,0.25,0.25));
+                for (i, v) in variants.iter().enumerate() {
+                    canvas.stroke(6., 10. + i as f32 * 14., 58., 14. + i as f32 * 14.,
+                        3. + v.proportions[0] * 2., v.palette[0], 0.9);
+                }
+                let cov = canvas.coverage(Color::rgb(1.,1.,1.)) as f64 * 100.0;
+                self.plan.batch_results.push((format!("paint:{name}"), cov));
+                Ok(Value::Num(cov))
+            }
+            ("studio", "matte") => {
+                // studio.matte(name, seed, x, z) environment/matte (10/11)
+                let name = args.first().map(|v| v.as_str()).transpose()?
+                    .unwrap_or_else(|| "Matte".into());
+                let n = |i: usize, d: f32| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                let matte = environment_concept(n(1, 7.0)? as u64);
+                let mut node = Node::new(&name);
+                for (i, layer) in matte.layers.iter().enumerate() {
+                    node.children.push(Node::new(&layer.name)
+                        .with_mesh(Mesh::box_mesh(Vec3::new(30., 2. + i as f32, 0.5)),
+                                   Material::matte(layer.color))
+                        .at(Vec3::new(0., layer.horizon * 6., -layer.depth * 0.3)));
+                }
+                node.transform.position = Vec3::new(n(2,0.)?, 0., n(3,-10.)?);
+                match self.plan.props.iter_mut().find(|p| p.name == name) {
+                    Some(e) => *e = node, None => self.plan.props.push(node) }
+                self.plan.batch_results.push(("matte_layers".into(), matte.layers.len() as f64));
+                Ok(Value::Num(matte.layers.len() as f64))
+            }
+            ("studio", "cad_snap") => {
+                let n = |i: usize, d: f32| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                Ok(Value::Num(cad_snap(n(0,0.)?, n(1,0.25)?) as f64))
+            }
+            ("studio", "mocap_angle") => {
+                // studio.mocap_angle(ax,ay,az,bx,by,bz,cx,cy,cz) (43/45/48)
+                let n = |i: usize| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(0.));
+                let a = Vec3::new(n(0)?,n(1)?,n(2)?); let b = Vec3::new(n(3)?,n(4)?,n(5)?);
+                let c = Vec3::new(n(6)?,n(7)?,n(8)?);
+                let ang = killer_core::capture::joint_angle(a,b,c) as f64;
+                self.plan.batch_results.push(("mocap_angle".into(), ang));
+                Ok(Value::Num(ang))
+            }
+            ("studio", "facial_solve") => {
+                // studio.facial_solve(smile, brow) -> weights sum (44)
+                let n = |i: usize, d: f32| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                let w = solve_blendshapes(&[vec![1.,0.,0.2],vec![0.,1.,0.1]],
+                    &[n(0,0.7)?, n(1,0.2)?, 0.15]);
+                let sum: f32 = w.iter().sum();
+                self.plan.batch_results.push(("facial_weights".into(), sum as f64));
+                Ok(Value::Num(sum as f64))
+            }
+            ("studio", "render_tiles") => {
+                // studio.render_tiles(w,h,tile,workers) (90)
+                let n = |i: usize, d: f32| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                let tiles = split_tiles(n(0,1920.)? as usize, n(1,1080.)? as usize,
+                    n(2,256.)? as usize, n(3,4.)? as usize);
+                self.plan.batch_results.push(("render_tiles".into(), tiles.len() as f64));
+                Ok(Value::Num(tiles.len() as f64))
+            }
+            ("studio", "roto_alpha") => {
+                // studio.roto_alpha(x,y) square roto at t=0 (93/94/95)
+                let n = |i: usize, d: f32| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                let roto = RotoShape{keys: vec![(0., vec![(0.,0.),(10.,0.),(10.,10.),(0.,10.)])]};
+                let a = roto.alpha_at(0., n(0,5.)?, n(1,5.)?, 1.0) as f64;
+                let deep = deep_composite(&[DeepSample{depth:1.,color:[1.,0.,0.],alpha:0.5},
+                    DeepSample{depth:2.,color:[0.,0.,1.],alpha:1.}]);
+                self.plan.batch_results.push(("deep_alpha".into(), deep[3] as f64));
+                Ok(Value::Num(a))
+            }
+            ("studio", "multicam") => {
+                // studio.multicam(delay_samples) -> detected offset (98/99/101)
+                let delay = args.first().map(|v| v.as_f32()).transpose()?.unwrap_or(5.0) as usize;
+                let reference: Vec<f32> = (0..64).map(|i| if i==20 {1.} else {0.}).collect();
+                let other: Vec<f32> = (0..64).map(|i| if i==20+delay.min(30) {1.} else {0.}).collect();
+                let off = multicam_offset(&reference, &other, 32);
+                let (pw, _) = proxy_size(1920, 1080, 0.5);
+                self.plan.batch_results.push(("proxy_w".into(), pw as f64));
+                self.plan.batch_results.push(("pq_1000".into(), pq_encode(1000.) as f64));
+                self.plan.batch_results.push(("hdr_maxcll".into(), hdr_metadata(&[100.,1000.]).0 as f64));
+                Ok(Value::Num(off as f64))
+            }
+            ("studio", "audio_batch") => {
+                // studio.audio_batch(bpm) foley/music/surround/restore (104/106-108)
+                let bpm = args.first().map(|v| v.as_f32()).transpose()?.unwrap_or(120.0);
+                let steps = foley_footstep(3, 8000, 0.2);
+                let peak = steps.iter().map(|s| s.abs()).fold(0f32, f32::max);
+                let beats = beat_grid(bpm, 8);
+                let gains = surround_gains(0., 1.);
+                self.plan.batch_results.push(("foley_peak".into(), peak as f64));
+                self.plan.batch_results.push(("surround_centre".into(), gains[2] as f64));
+                Ok(Value::Num(beats.len() as f64))
+            }
+            ("studio", "virtual_set") => {
+                // studio.virtual_set(yaw,pitch) tracked projection (109-111)
+                let n = |i: usize, d: f32| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                let proj = tracked_project(Vec3::ZERO, n(0,0.)?, n(1,0.)?, 60.,
+                    Vec3::new(0.,0.,10.));
+                let z = proj.map(|p| p.2).unwrap_or(0.) as f64;
+                self.plan.batch_results.push(("virtual_depth".into(), z));
+                Ok(Value::Num(z))
+            }
+            ("studio", "ai_batch") => {
+                // studio.ai_batch(frames) inbetween+schedule (113/114)
+                let frames = args.first().map(|v| v.as_f32()).transpose()?.unwrap_or(12.0) as usize;
+                let between = ai_inbetween(&[0.,0.], &[10.,5.], frames.max(1));
+                let tasks = vec![
+                    ProdTask{name:"model".into(),days:3.,deps:vec![]},
+                    ProdTask{name:"anim".into(),days:2.,deps:vec![0]},
+                    ProdTask{name:"render".into(),days:1.,deps:vec![1]}];
+                let (_, total) = production_schedule(&tasks);
+                self.plan.batch_results.push(("ai_schedule_days".into(), total as f64));
+                Ok(Value::Num(between.len() as f64))
+            }
+            ("studio", "usd_export") => {
+                // studio.usd_export(name,x,y,z) -> prim count (118)
+                let name = args.first().map(|v| v.as_str()).transpose()?
+                    .unwrap_or_else(|| "Hero".into());
+                let n = |i: usize, d: f32| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                let prims = vec![UsdPrim{kind:"Mesh".into(), name,
+                    translate: Vec3::new(n(1,0.)?, n(2,0.)?, n(3,0.)?)}];
+                self.plan.usd_export = Some(usd_export(&prims));
+                Ok(Value::Num(prims.len() as f64))
+            }
             (obj, "cape") if obj.starts_with("hero:") => Ok(Value::None),
             (obj, m) => Err(ScriptError(format!("unknown Studio call {obj}.{m}()"))),
         }
@@ -2367,5 +2506,29 @@ mod tests {
         assert_eq!(plan.posters[0].file, "grape2_benchmark.png");
         assert!(plan.posters[0].hidden.contains(&"LensLeft".to_string()));
         assert!(plan.posters[1].hidden.is_empty());
+    }
+
+    #[test]
+    fn batch120b_killer_natives() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let script = std::fs::read_to_string(
+            root.join("examples/k_studios_batch120b.killer")).unwrap();
+        let plan = run_killer_script_in(&script, &root.join("examples")).unwrap();
+        let get = |k: &str| plan.batch_results.iter()
+            .find(|(n, _)| n == k).map(|(_, v)| *v);
+        assert!(get("paint:AppleKingConcept").unwrap() > 5.0);
+        assert_eq!(get("matte_layers"), Some(4.0));
+        assert!((get("mocap_angle").unwrap() - 90.0).abs() < 0.1);
+        assert!(get("facial_weights").unwrap() > 0.5);
+        assert!(get("render_tiles").unwrap() >= 40.0);
+        assert!(get("deep_alpha").unwrap() > 0.99);
+        assert_eq!(get("proxy_w"), Some(960.0));
+        assert_eq!(get("hdr_maxcll"), Some(1000.0));
+        assert!(get("foley_peak").unwrap() > 0.05);
+        assert_eq!(get("ai_schedule_days"), Some(6.0));
+        assert!(plan.usd_export.as_ref().unwrap().contains("AppleKing"));
+        let scene = plan.build_scene();
+        assert!(scene.root.find("FruitMatte").is_some());
+        assert_eq!(scene.root.find("FruitMatte").unwrap().children.len(), 4);
     }
 }
