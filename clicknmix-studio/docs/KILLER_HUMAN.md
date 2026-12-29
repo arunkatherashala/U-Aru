@@ -323,3 +323,14 @@ dark #14141A, foot_y_offset -0.010 ground contact. Arms:
 gauntlet top forearm*1.04 class, rim_height 0.006 thin
 gold lines. Girl head 1.10, hair side/top volume up,
 neck 0.045 class. Demo: examples/feet_fix_demo.killer.
+
+## Cinematic VFX human pass
+
+`examples/cinematic_human_demo.killer` (100% Killer, existing
+CPU renderer, no new crates/wgpu): Sai + Girl + thatha solo
+cinematic posters (`studio.cinematic(1.3)` hard key/cyan rim,
+`studio.post` bloom/AO) plus a letterboxed blockbuster-grade
+DOF/motion-blur movie with emblem energy emitters + burst.
+Honest: staged cinematic look over stylized humans, not
+photoreal/MetaHuman; GPU renderer, facial topology, hair/cloth
+sim remain future engine stages.
