@@ -179,6 +179,27 @@ pub struct Clip {
     pub tracks: Vec<Track>,
 }
 
+/// Resolve a track/layer node name: exact part name first, then the
+/// bone namespace (`bone:<name>`, roadmap A4) so `hero.key` can pose
+/// a bone by its authored name while `hero.bone_key` tracks (stored
+/// as `bone:<name>`) always hit the bone, never a same-named part.
+fn find_track_node<'a>(root: &'a mut Node, name: &str) -> Option<&'a mut Node> {
+    if root.find(name).is_some() {
+        return root.find_mut(name);
+    }
+    root.find_mut(&crate::rig::bone_node_name(name))
+}
+
+fn rest_of(rest: &[(String, Vec3, Quat, Vec3)], name: &str) -> (Vec3, Quat, Vec3) {
+    rest.iter()
+        .find(|(n, _, _, _)| n == name)
+        .or_else(|| rest.iter().find(|(n, _, _, _)| {
+            *n == crate::rig::bone_node_name(name)
+        }))
+        .map(|(_, p, r, s)| (*p, *r, *s))
+        .unwrap_or((Vec3::ZERO, Quat::IDENTITY, Vec3::ONE))
+}
+
 impl Clip {
     /// Applies the pose at time `t` (seconds, clamped) onto a character
     /// whose rest transforms were captured in `rest` (name -> (pos, rot)).
@@ -186,12 +207,8 @@ impl Clip {
         let t = t.clamp(0.0, self.duration);
         for track in &self.tracks {
             let (offset, rot, scale) = track.sample(t);
-            if let Some(node) = root.find_mut(&track.node) {
-                let (rest_pos, rest_rot, rest_scale) = rest
-                    .iter()
-                    .find(|(n, _, _, _)| n == &track.node)
-                    .map(|(_, p, r, s)| (*p, *r, *s))
-                    .unwrap_or((Vec3::ZERO, Quat::IDENTITY, Vec3::ONE));
+            if let Some(node) = find_track_node(root, &track.node) {
+                let (rest_pos, rest_rot, rest_scale) = rest_of(rest, &track.node);
                 node.transform.position = rest_pos + offset;
                 node.transform.rotation = rot * rest_rot;
                 node.transform.scale = Vec3::new(
@@ -385,11 +402,8 @@ pub fn blend_apply(a: &Clip, b: &Clip, root: &mut Node,
     }
     for track in &b.tracks {
         let (offset, rot, scale) = track.sample(tb);
-        if let Some(node) = root.find_mut(&track.node) {
-            let (rest_pos, rest_rot, rest_scale) = rest.iter()
-                .find(|(n, _, _, _)| n == &track.node)
-                .map(|(_, p, r, s)| (*p, *r, *s))
-                .unwrap_or((Vec3::ZERO, Quat::IDENTITY, Vec3::ONE));
+        if let Some(node) = find_track_node(root, &track.node) {
+            let (rest_pos, rest_rot, rest_scale) = rest_of(rest, &track.node);
             let target_pos = rest_pos + offset;
             node.transform.position = node.transform.position.lerp(target_pos, w);
             node.transform.rotation = node.transform.rotation.slerp(rot * rest_rot, w);
@@ -431,7 +445,7 @@ fn add_delta(root: &mut Node, node_name: &str, offset: Vec3, rot: Quat,
     if weight == 0.0 {
         return;
     }
-    if let Some(node) = root.find_mut(node_name) {
+    if let Some(node) = find_track_node(root, node_name) {
         node.transform.position = node.transform.position + offset * weight;
         let delta = Quat::IDENTITY.slerp(rot, weight);
         node.transform.rotation = delta * node.transform.rotation;

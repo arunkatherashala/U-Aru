@@ -20,7 +20,8 @@ use killer_core::animation::{find_clip, Clip, Ease, Key, Track};
 use killer_core::math::{Quat, Vec3};
 use killer_core::animation::{AnimState, StateMachine};
 use killer_core::facial::{expression_controller, FacialController};
-use killer_core::rig::{ik_pose, Rig};
+use killer_core::rig::{bind_part_to_bone, bone_node_name, ik_pose,
+    Rig, HUMANOID_BINDS, HUMANOID_BONES};
 use killer_core::framework::{build_character, standard_clips, CharacterConfig};
 use killer_core::scene::{Carve, CarveShape, Color, Material, Mesh, Node, PosterCamera,
     PostSettings, Scene, TRIM_CHECKER, TRIM_MEANDER, TRIM_STRIPE};
@@ -1059,6 +1060,87 @@ fn push_face_key(plan: &mut MoviePlan, cname: &str, clip_name: &str,
     Ok(Value::None)
 }
 
+
+/// Add one bone (roadmap A4): rig record + empty `bone:<name>`
+/// scene node under the parent bone (or the hero root). Parent must
+/// be the hero name or an already-declared bone.
+fn add_bone_node(c: &mut CharacterDef, name: &str, parent: &str,
+                 offset: Vec3) -> Result<()> {
+    let parent_opt = if parent == c.name { None } else { Some(parent) };
+    c.rig.add_bone(name, parent_opt, offset).map_err(ScriptError)?;
+    let node = Node::new(&bone_node_name(name)).at(offset);
+    if parent == c.name {
+        c.node.children.push(node);
+    } else {
+        let p = c.node.find_mut(&bone_node_name(parent))
+            .ok_or_else(|| ScriptError(format!(
+                "unknown bone parent '{parent}'")))?;
+        p.children.push(node);
+    }
+    Ok(())
+}
+
+/// Hero-space world position of a part (root placement removed).
+fn part_world(c: &CharacterDef, part: &str) -> Option<Vec3> {
+    killer_core::animation::world_position(&c.node, part)
+        .map(|p| p - c.node.transform.position)
+}
+
+/// `hero.rig_humanoid()` (roadmap A4): standard skeleton with bone
+/// pivots derived from conventional part pivots when present
+/// (Hips/Chest/Neck/Head/arms/legs), then rigid-bind the
+/// conventional parts. Rest pose is preserved exactly, so posters
+/// and existing clips render unchanged until bone keys pose it.
+fn rig_humanoid(c: &mut CharacterDef) -> Result<()> {
+    if !c.rig.bones.is_empty() {
+        return Err(ScriptError(format!(
+            "rig_humanoid: {} already has a rig ({} bones)",
+            c.name, c.rig.bones.len())));
+    }
+    // Bone -> conventional part whose pivot the bone adopts.
+    let pivot_part = |bone: &str| -> Option<&str> {
+        Some(match bone {
+            "pelvis" => "Hips",
+            "chest" => "Chest",
+            "neck" => "Neck",
+            "head" => "Head",
+            "left_arm" => "LeftArm",
+            "left_forearm" => "LeftElbow",
+            "left_hand" => "LeftFist",
+            "right_arm" => "RightArm",
+            "right_forearm" => "RightElbow",
+            "right_hand" => "RightFist",
+            "left_leg" => "LeftLeg",
+            "left_shin" => "LeftKnee",
+            "left_foot" => "LeftBoot",
+            "right_leg" => "RightLeg",
+            "right_shin" => "RightKnee",
+            "right_foot" => "RightBoot",
+            _ => return None,
+        })
+    };
+    let mut world: HashMap<String, Vec3> = HashMap::new();
+    for (bone, parent, default_offset) in HUMANOID_BONES {
+        let parent_world = parent
+            .and_then(|p| world.get(p).copied())
+            .unwrap_or(Vec3::ZERO);
+        let bone_world = pivot_part(bone)
+            .and_then(|part| part_world(c, part))
+            .unwrap_or(parent_world + *default_offset);
+        world.insert(bone.to_string(), bone_world);
+        add_bone_node(c, bone, parent.unwrap_or(&c.name.clone()),
+                      bone_world - parent_world)?;
+    }
+    for (part, bone) in HUMANOID_BINDS {
+        if c.node.find(part).is_some() {
+            bind_part_to_bone(&mut c.node, part, bone)
+                .map_err(ScriptError)?;
+            c.rig.bind(part, bone, 1.0).map_err(ScriptError)?;
+        }
+    }
+    Ok(())
+}
+
 impl StudioApi for PlanBuilder {
     fn call(&mut self, object: &str, method: &str, args: &[Value]) -> Result<Value> {
         match (object, method) {
@@ -1410,7 +1492,13 @@ impl StudioApi for PlanBuilder {
                 if parent == hero.name {
                     hero.children.push(node);
                 } else {
-                    let p = hero.find_mut(&parent).ok_or_else(|| ScriptError(format!("unknown parent part '{parent}'")))?;
+                    let parent_node = if hero.find(&parent).is_some() {
+                        parent.clone()
+                    } else {
+                        bone_node_name(&parent)
+                    };
+                    let p = hero.find_mut(&parent_node)
+                        .ok_or_else(|| ScriptError(format!("unknown parent part '{parent}'")))?;
                     p.children.push(node);
                 }
                 Ok(Value::None)
@@ -1441,7 +1529,12 @@ impl StudioApi for PlanBuilder {
                 if parent == hero.name {
                     hero.children.push(node);
                 } else {
-                    let p = hero.find_mut(&parent)
+                    let parent_node = if hero.find(&parent).is_some() {
+                        parent.clone()
+                    } else {
+                        bone_node_name(&parent)
+                    };
+                    let p = hero.find_mut(&parent_node)
                         .ok_or_else(|| ScriptError(format!("unknown parent part '{parent}'")))?;
                     p.children.push(node);
                 }
@@ -1624,7 +1717,12 @@ impl StudioApi for PlanBuilder {
                 if parent == hero.name {
                     hero.children.push(node);
                 } else {
-                    let p = hero.find_mut(&parent)
+                    let parent_node = if hero.find(&parent).is_some() {
+                        parent.clone()
+                    } else {
+                        bone_node_name(&parent)
+                    };
+                    let p = hero.find_mut(&parent_node)
                         .ok_or_else(|| ScriptError(format!("unknown parent part '{parent}'")))?;
                     p.children.push(node);
                 }
@@ -2093,32 +2191,117 @@ impl StudioApi for PlanBuilder {
                 Ok(Value::None)
             }
             (obj, "bone") if obj.starts_with("hero:") => {
-                // hero.bone(name, parent, x, y, z) — skeletal rig bone
-                // (a scene node; parts parented to it follow FK posing).
-                let name = args.first().ok_or_else(|| ScriptError("bone(name,parent,x,y,z)".into()))?.as_str()?;
-                let parent = args.get(1).ok_or_else(|| ScriptError("bone(name,parent,x,y,z)".into()))?.as_str()?;
-                let pos = Vec3::new(args[2].as_f32()?, args[3].as_f32()?, args[4].as_f32()?);
+                // hero.bone(name, parent, x, y, z) — skeletal rig
+                // bone (roadmap A4). Parent is the hero name (root
+                // bone) or an already-declared bone; offset is from
+                // the parent bone. Parts parented to the bone name
+                // or rigid-bound with hero.bind follow FK posing.
+                let usage = "bone(name,parent,x,y,z)";
+                let name = args.first().ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                let parent = args.get(1).ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                let n = |i: usize| args.get(i).map(|v| v.as_f32()).transpose()
+                    .and_then(|o| o.ok_or_else(|| ScriptError(usage.into())));
+                let pos = Vec3::new(n(2)?, n(3)?, n(4)?);
                 let cname = hero_name(obj);
-                let c = self.plan.character_mut(&cname).ok_or_else(|| ScriptError("no character".into()))?;
-                let parent_opt = if parent == cname { None } else { Some(parent.as_str()) };
-                c.rig.add_bone(&name, parent_opt, pos).map_err(ScriptError)?;
-                let node = Node::new(&name).at(pos);
-                if parent == cname {
-                    c.node.children.push(node);
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!("unknown character '{cname}'")))?;
+                add_bone_node(c, &name, &parent, pos)?;
+                Ok(Value::None)
+            }
+            (obj, "rig_humanoid") if obj.starts_with("hero:") => {
+                // hero.rig_humanoid() — standard skeleton (root,
+                // pelvis, spine, chest, neck, head, arms, legs)
+                // with pivots from conventional parts, rigid-bound.
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!("unknown character '{cname}'")))?;
+                rig_humanoid(c)?;
+                Ok(Value::None)
+            }
+            (obj, "bone_key") if obj.starts_with("hero:") => {
+                // hero.bone_key(clip, bone, time, rx, ry, rz
+                //   [, "ease_out"]) — key a bone's rotation inside
+                // a clip (roadmap A4). Stored as a clip track on
+                // the bone node, so crossfades, additive layers
+                // and posters sample it like any part key, and it
+                // composes with part keys/breathing/face/blink.
+                let usage = "bone_key(clip,bone,time,rx,ry,rz[,ease])";
+                let clip_name = args.first().ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                let bone = args.get(1).ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                let n = |i: usize| args.get(i).map(|v| v.as_f32()).transpose()
+                    .and_then(|o| o.ok_or_else(|| ScriptError(usage.into())));
+                let (time, rx, ry, rz) = (n(2)?, n(3)?, n(4)?, n(5)?);
+                if !(rx.is_finite() && ry.is_finite() && rz.is_finite()) {
+                    return Err(ScriptError("bone_key rotation must be finite".into()));
+                }
+                let ease = match args.get(6) {
+                    Some(v) => {
+                        let name = v.as_str()?;
+                        Ease::from_name(&name).ok_or_else(|| ScriptError(format!(
+                            "unknown ease '{name}' (smooth/linear/ease_in/ease_out/ease_in_out/back_in/back_out/bounce)")))?
+                    }
+                    None => Ease::Smooth,
+                };
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!("unknown character '{cname}'")))?;
+                if !c.rig.has(&bone) {
+                    return Err(ScriptError(format!(
+                        "bone_key unknown bone '{bone}' on {cname}")));
+                }
+                let clip_key = clip_name.to_lowercase().replace([' ', '-'], "_");
+                let clip = c.clips.get_mut(&clip_key)
+                    .ok_or_else(|| ScriptError(format!(
+                        "define hero.clip(\"{clip_name}\", seconds) before hero.bone_key(...)")))?;
+                if !(0.0..=clip.duration).contains(&time) {
+                    return Err(ScriptError(format!(
+                        "bone_key time {time} outside 0..={} for clip '{clip_name}'",
+                        clip.duration)));
+                }
+                let key = Key::rot(time, rx, ry, rz).with_ease(ease);
+                let node_name = bone_node_name(&bone);
+                if let Some(track) = clip.tracks.iter_mut().find(|t| t.node == node_name) {
+                    if let Some(existing) = track.keys.iter_mut()
+                        .find(|k| (k.time - time).abs() < 1e-4) {
+                        existing.rotation = key.rotation;
+                        existing.ease = key.ease;
+                    } else {
+                        track.keys.push(key);
+                        track.keys.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap());
+                    }
                 } else {
-                    let p = c.node.find_mut(&parent).ok_or_else(|| ScriptError(format!("unknown bone parent '{parent}'")))?;
-                    p.children.push(node);
+                    clip.tracks.push(Track { node: node_name, keys: vec![key] });
                 }
                 Ok(Value::None)
             }
             (obj, "bind") if obj.starts_with("hero:") => {
-                // hero.bind(part, bone, weight) — skinning weight record.
-                let part = args.first().ok_or_else(|| ScriptError("bind(part,bone,weight)".into()))?.as_str()?;
-                let bone = args.get(1).ok_or_else(|| ScriptError("bind(part,bone,weight)".into()))?.as_str()?;
+                // hero.bind(part, bone [, weight]) — bind a part to
+                // a bone (roadmap A4). Weight 1 (default) rigidly
+                // reparents the part under the bone, preserving
+                // its rest world transform, so bone keys drive it
+                // hierarchically. Fractional weights are
+                // skinning-weight records for A10 and do not move
+                // the part yet.
+                let usage = "bind(part,bone[,weight])";
+                let part = args.first().ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                let bone = args.get(1).ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
                 let weight = args.get(2).map(|v| v.as_f32()).transpose()?.unwrap_or(1.0);
                 let cname = hero_name(obj);
-                let c = self.plan.character_mut(&cname).ok_or_else(|| ScriptError("no character".into()))?;
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!("unknown character '{cname}'")))?;
+                if c.node.find(&part).is_none() {
+                    return Err(ScriptError(format!(
+                        "bind unknown part '{part}' on {cname}")));
+                }
+                // Record first (validates bone/weight/duplicates),
+                // then move the node for a rigid bind.
                 c.rig.bind(&part, &bone, weight).map_err(ScriptError)?;
+                if weight >= 0.999 {
+                    if let Err(e) = bind_part_to_bone(&mut c.node, &part, &bone) {
+                        c.rig.bindings.retain(|b| !(b.part == part && b.bone == bone));
+                        return Err(ScriptError(e));
+                    }
+                }
                 Ok(Value::None)
             }
             (obj, "expression") if obj.starts_with("hero:") => {
@@ -3498,6 +3681,79 @@ mod tests {
         // Invalid transition + unknown channel are Killer errors.
         assert!(run_killer_script(&script.replace("hero.state(\"fall\")", "hero.state(\"walk\")")).is_err());
         assert!(run_killer_script(&script.replace("\"blink\"", "\"nope\"")).is_err());
+    }
+
+
+    #[test]
+    fn killer_bone_rig_authoring_api() {
+        // A4: bones + rigid bind + bone keys + rig_humanoid, all
+        // authored in Killer; bone rotation drives the bound part.
+        let script = r#"
+            let studio = ClickNMixStudio()
+            studio.title("Rig")
+            let hero = studio.character("Hero")
+            hero.part("Hero", "Hips", "sphere", 0.01, "red", 0, 1.62, 0)
+            hero.part("Hips", "Chest", "sphere", 0.5, "red", 0, 1.02, 0)
+            hero.part("Hips", "Head", "sphere", 0.01, "red", 0, 1.78, 0)
+            hero.part("Hips", "LeftArm", "sphere", 0.01, "red", -0.74, 1.22, 0)
+            hero.part("LeftArm", "LeftFist", "sphere", 0.2, "red", -0.39, -1.48, 0.05)
+            hero.part("Hero", "LeftLeg", "sphere", 0.01, "red", -0.34, 1.58, 0)
+            hero.rig_humanoid()
+            hero.clip("wave", 2.0)
+            hero.bone_key("wave", "left_arm", 0, 0, 0, 0)
+            hero.bone_key("wave", "left_arm", 1.0, 0, 0, 2.2, "back_out")
+            hero.bone_key("wave", "spine", 1.0, 0, 0.3, 0)
+            hero.key("wave", "LeftArm", 1.0, 0, 0, 0, 0, 0, 0.2)
+            studio.play(hero, "wave", 2.0)
+            studio.render_movie("output", 12)
+        "#;
+        let plan = run_killer_script(script).unwrap();
+        let hero = plan.character("Hero").unwrap();
+        assert!(hero.rig.is_humanoid(), "bones: {:?}",
+                hero.rig.bones.iter().map(|b| &b.name).collect::<Vec<_>>());
+        assert_eq!(hero.rig.bindings.len(), 5);
+        // Bound part now lives under its bone node.
+        let bone = hero.node.find("bone:left_arm").unwrap();
+        assert!(bone.children.iter().any(|c| c.name == "LeftArm"));
+        // Bone key at t=1 raises the fist vs rest.
+        let rest = killer_core::animation::capture_rest(&hero.node);
+        let mut posed = hero.node.clone();
+        let clip = plan.clip_for("Hero", "wave").unwrap();
+        let rest_fist = killer_core::animation::world_position(&posed, "LeftFist").unwrap();
+        clip.apply(&mut posed, &rest, 1.0);
+        let posed_fist = killer_core::animation::world_position(&posed, "LeftFist").unwrap();
+        assert!(posed_fist.y > rest_fist.y + 0.5,
+                "bone_key raises fist {rest_fist:?} -> {posed_fist:?}");
+        // Validation errors are script errors.
+        for bad in [
+            "hero.bone_key(\"wave\", \"nope\", 0, 0, 0, 0)",
+            "hero.bone_key(\"wave\", \"left_arm\", 99, 0, 0, 0)",
+            "hero.bone_key(\"nope\", \"left_arm\", 0, 0, 0, 0)",
+            "hero.bind(\"LeftArm\", \"left_arm\", 1.0)",
+            "hero.bind(\"Nope\", \"left_arm\", 1.0)",
+            "hero.bind(\"Chest\", \"left_arm\", 2.0)",
+            "hero.bone(\"left_arm\", \"root\", 0, 0, 0)",
+            "hero.bone(\"tail\", \"nope\", 0, 0, 0)",
+            "hero.rig_humanoid()",
+        ] {
+            assert!(run_killer_script(&format!("{script}\n{bad}")).is_err(),
+                    "should reject: {bad}");
+        }
+        // Manual bone + bind without the helper also works.
+        let manual = r#"
+            let studio = ClickNMixStudio()
+            let hero = studio.character("Hero")
+            hero.part("Hero", "Body", "sphere", 0.5, "red", 0, 1.5, 0)
+            hero.part("Body", "Arm", "sphere", 0.2, "red", -0.6, 0.4, 0)
+            hero.bone("root", "Hero", 0, 0, 0)
+            hero.bone("arm", "root", -0.6, 1.9, 0)
+            hero.bind("Arm", "arm")
+            hero.clip("raise", 1.0)
+            hero.bone_key("raise", "arm", 1.0, 0, 0, 1.5)
+            studio.play(hero, "raise", 1.0)
+            studio.render_movie("output", 12)
+        "#;
+        assert!(run_killer_script(manual).is_ok());
     }
 
     #[test]

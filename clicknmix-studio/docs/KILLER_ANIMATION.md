@@ -131,3 +131,55 @@ posters byte-identical.
 
 Demo: `examples/facial_demo.killer` (blink + determined → laugh →
 angry punch).
+
+## Bone rig authoring (A4)
+
+Bones are authored in Killer and drive bound parts hierarchically
+(FK through the scene graph). Bone names live in their own
+namespace, so a bone called `chest` never collides with a part
+called `Chest`: `hero.key` resolves part names first and falls
+back to bones, `hero.bone_key` always targets the bone.
+
+```killer
+titan.bone("root", "TitanX", 0, 0, 0)
+titan.bone("spine", "root", 0, 2.12, 0)
+titan.bone("left_arm", "spine", -0.74, 0.72, 0)
+titan.bind("LeftArm", "left_arm")        // rigid bind (weight 1)
+titan.clip("wave", 2.0)
+titan.bone_key("wave", "left_arm", 0, 0, 0, 0)
+titan.bone_key("wave", "left_arm", 1.0, 0, 0, 2.2, "back_out")
+```
+
+- `hero.bone(name, parent, x, y, z)` — parent is the hero name
+  (root bone) or an already-declared bone; offset is from the
+  parent bone. Duplicate names, unknown parents and non-finite
+  offsets are script errors. Parts may also be parented directly
+  to a bone name with `hero.part("left_arm", ...)`.
+- `hero.bind(part, bone [, weight])` — weight `1` (default)
+  rigidly reparents the part under the bone, preserving its rest
+  world transform, so the character looks identical until a bone
+  key poses it; the part's whole subtree follows. Fractional
+  weights are skinning-weight records for the skinning step (A10)
+  and do not move the part yet. Unknown part/bone, weight outside
+  `0..=1`, duplicate binds and cycles are script errors.
+- `hero.bone_key(clip, bone, time, rx, ry, rz [, ease])` — keys a
+  bone's rotation inside a clip. It is stored as a clip track, so
+  segment crossfades, additive layers and posters sample it like
+  any part key, and it composes with part keys, breathing, facial
+  keys and blink. Unknown clip/bone and time outside the clip are
+  script errors; re-keying the same time replaces the rotation.
+- `hero.rig_humanoid()` — the standard skeleton in one call:
+  `root, pelvis, spine, chest, neck, head, left/right_arm,
+  left/right_forearm, left/right_hand, left/right_leg,
+  left/right_shin, left/right_foot`. Bone pivots are derived from
+  conventional part pivots (`Hips/Chest/Neck/Head/LeftArm/…`) when
+  present, and `Hips/Chest/Head/LeftArm/RightArm/LeftLeg/RightLeg`
+  are rigid-bound, rest pose preserved. Forearm/shin/hand/foot
+  parts stay under their arm/leg pivots (they are flat children in
+  the part hierarchy); their bones exist for IK (A5) and muscle
+  (A9). Calling it on an already-rigged hero is a script error.
+
+No bones authored = existing movies and posters byte-identical.
+
+Demo: `examples/rig_demo.killer` (TitanX rig pose — spine twist,
+arm raise, leg step — between breathe and power_punch).
