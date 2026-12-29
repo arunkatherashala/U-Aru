@@ -45,14 +45,8 @@ banana.part("Body", "BandTail1", "rounded", 0.80, "#26262E", 1.28, 0.66, -0.28)
 banana.part_scale("BandTail1", 1.1, 0.20, 0.12)
 banana.part_rot("BandTail1", 0, -0.25, -0.62)
 banana.part_finish("BandTail1", "cloth")
-banana.eyes("Body", 0.30, 0.38, 0.64, 0.24, "#7A3B12", 0.44)
-banana.carve("Body", "d_smile", 0, -0.16, 0.58, 0.36, 0.30, 0.32, "#5E0F1B", 0.22)
-banana.part("Body", "Teeth", "rounded", 0.24, "#FFFFFF", 0, -0.09, 0.80)
-banana.part_scale("Teeth", 1.30, 0.38, 0.16)
-banana.part_finish("Teeth", "vinyl", 0.5)
-banana.part("Body", "Tongue", "sphere", 0.17, "#F0443C", 0, -0.33, 0.78)
-banana.part_scale("Tongue", 1.25, 0.55, 0.26)
-banana.part_finish("Tongue", "vinyl", 0.8)
+// FACE SYSTEM angry preset (ninja glare, carved D-smile).
+banana.face("Body", "angry", 0.29, 0.38, 0.66, 0.205, "#7A3B12", "#FFB300", 0.92, "#17121E", 2.65)
 // FORM SYSTEM limbs: smooth arm tubes, open palm + fist
 // helpers, gi legs + sneaker helper. No segments.
 banana.part("BananaNinja", "LeftArm", "sphere", 0.01, "#FFB300", -0.72, 2.1, 0)

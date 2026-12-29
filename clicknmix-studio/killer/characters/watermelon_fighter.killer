@@ -18,9 +18,7 @@ melon.part_finish("Body", "vinyl", 0.75)
 // subtracted from the Body sculpt; coords in Body local space
 // (same space the face parts below use), so they follow the
 // Body animation keys. Interior walls shade dark with depth AO.
-melon.carve("Body", "d_smile", 0, -0.34, 0.70, 0.46, 0.36, 0.38, "#5E0F1B", 0.22)
-melon.carve("Body", "ellipsoid", -0.33, 0.34, 0.76, 0.28, 0.36, 0.26, "#1C4A22", 0.35)
-melon.carve("Body", "ellipsoid", 0.33, 0.34, 0.76, 0.28, 0.36, 0.26, "#1C4A22", 0.35)
+// FACE SYSTEM preset below carves sockets + D-smile itself.
 // No stem: the reference hero is a clean striped melon.
 // Chest definition: two pec masses high on the body, under the face.
 
@@ -51,19 +49,9 @@ melon.part_finish("SashTail1", "cloth")
 // Upper lids pressing down (determination, not googly eyes);
 // named LeftLid/RightLid so the facial controller can blink them.
 // Brows: steep thick inner segment + flatter tapered tail segment.
-melon.eyes("Body", 0.34, 0.34, 0.84, 0.255, "#7A3B12", 0.46)
-// Tiny nose bump between/below the eyes (reference).
-melon.part("Body", "Nose", "sphere", 0.075, "#5FBF2A", 0, 0.02, 0.94)
-melon.part_scale("Nose", 0.85, 0.70, 0.55)
-melon.part_finish("Nose", "vinyl", 0.8)
-// D-smile: carved cavity (above), lips frame it, teeth/tongue
-// inside. No fake mouth part anymore.
-melon.part("Body", "Teeth", "rounded", 0.30, "#FFFFFF", 0, -0.26, 0.88)
-melon.part_scale("Teeth", 1.38, 0.40, 0.16)
-melon.part_finish("Teeth", "vinyl", 0.5)
-melon.part("Body", "Tongue", "sphere", 0.19, "#F0443C", 0, -0.54, 0.86)
-melon.part_scale("Tongue", 1.45, 0.60, 0.24)
-melon.part_finish("Tongue", "vinyl", 0.8)
+// FACE SYSTEM: inset eyes under pressing lids, tapered brows,
+// nose, carved D-smile + teeth/tongue in one rich preset.
+melon.face("Body", "determined", 0.33, 0.34, 0.86, 0.215, "#7A3B12", "#5FBF2A", 1.08)
 
 
 // FORM SYSTEM limbs: one smooth tapered muscle tube per arm

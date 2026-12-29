@@ -1214,6 +1214,92 @@ impl Mesh {
         mesh
     }
 
+    /// FACE SYSTEM tapered brow: one smooth tube along a
+    /// gently arched spine, thick at the inner (nose) end and
+    /// tapering to a soft point at the outer tail — the
+    /// reference heroes' sculpted brow, not a uniform capsule
+    /// bar. `side` +1 = right brow (inner end at -X), -1 =
+    /// left (mirrored); `arch` lifts the middle of the spine.
+    /// Flattened in Z so it hugs the face. Origin at center.
+    pub fn brow(length: f32, thickness: f32, side: f32,
+                arch: f32) -> Mesh {
+        let side = if side < 0.0 { -1.0 } else { 1.0 };
+        // Radius profile inner->outer: cap, thick inner third,
+        // long taper to the tail point.
+        let pts: [(f32, f32); 7] = [
+            (0.0, 0.30), (0.08, 0.92), (0.28, 1.0),
+            (0.52, 0.86), (0.76, 0.62), (0.92, 0.38), (1.0, 0.10),
+        ];
+        let factor = |t: f32| -> f32 {
+            for w in pts.windows(2) {
+                if t <= w[1].0 {
+                    let u = ((t - w[0].0) / (w[1].0 - w[0].0))
+                        .clamp(0.0, 1.0);
+                    let sm = u * u * (3.0 - 2.0 * u);
+                    return w[0].1 + (w[1].1 - w[0].1) * sm;
+                }
+            }
+            pts[pts.len() - 1].1
+        };
+        let spine = |t: f32| -> Vec3 {
+            Vec3::new(side * (t - 0.5) * length,
+                      arch * (std::f32::consts::PI * t).sin(), 0.0)
+        };
+        let rows = 24u32; let segs = 18u32;
+        let mut mesh = Mesh::default();
+        let inner = spine(0.0);
+        mesh.push(inner + Vec3::new(-side * thickness * 0.5, 0.0, 0.0),
+                  Vec3::new(-side, 0.0, 0.0), [0.0, 0.5]);
+        for row in 0..=rows {
+            let t = row as f32 / rows as f32;
+            let c = spine(t);
+            let r = thickness * factor(t);
+            for seg in 0..=segs {
+                let a = if seg == segs { 0.0 }
+                    else { seg as f32 / segs as f32 * std::f32::consts::TAU };
+                let dir = Vec3::new(0.0, a.cos(), a.sin());
+                let pos = c + Vec3::new(0.0, dir.y * r, dir.z * r * 0.62);
+                mesh.push(pos, dir, [t, seg as f32 / segs as f32]);
+            }
+        }
+        let outer = spine(1.0);
+        let end_pole = mesh.push(
+            outer + Vec3::new(side * thickness * 0.5, 0.0, 0.0),
+            Vec3::new(side, 0.0, 0.0), [1.0, 0.5]);
+        let stride = segs + 1;
+        for seg in 0..segs {
+            // Winding flips with the mirror so faces stay outward.
+            if side < 0.0 {
+                mesh.indices.push([0, 1 + seg, 1 + seg + 1]);
+            } else {
+                mesh.indices.push([0, 1 + seg + 1, 1 + seg]);
+            }
+        }
+        for row in 0..rows {
+            let base = 1 + row * stride;
+            for seg in 0..segs {
+                let (a, b) = (base + seg, base + seg + 1);
+                let (c, d) = (a + stride, b + stride);
+                if side < 0.0 {
+                    mesh.indices.push([a, c, b]);
+                    mesh.indices.push([b, c, d]);
+                } else {
+                    mesh.indices.push([a, b, c]);
+                    mesh.indices.push([b, d, c]);
+                }
+            }
+        }
+        let last = 1 + rows * stride;
+        for seg in 0..segs {
+            if side < 0.0 {
+                mesh.indices.push([last + seg, end_pole, last + seg + 1]);
+            } else {
+                mesh.indices.push([last + seg, last + seg + 1, end_pole]);
+            }
+        }
+        mesh
+    }
+
     /// FORM SYSTEM fist: palm mass + four curled finger capsules
     /// with knuckle bumps and groove valleys + thumb wrapped
     /// across the front, merged into ONE part (finish/carve
@@ -2838,6 +2924,27 @@ mod tests {
         assert!(hi.y > 0.6, "collar {}", hi.y);
         assert!(shoe.positions.iter().all(|p| p.x.is_finite()
             && p.y.is_finite() && p.z.is_finite()));
+        // FACE SYSTEM brow: thick inner end, tapered outer
+        // tail, mirrored by side, outward winding both ways.
+        for side in [1.0f32, -1.0] {
+            let brow = Mesh::brow(0.46, 0.055, side, 0.03);
+            assert!(volume(&brow) > 0.0005,
+                "brow side {side} volume {}", volume(&brow));
+            let thick_at = |x0: f32, x1: f32| {
+                let ys: Vec<f32> = brow.positions.iter()
+                    .filter(|p| p.x >= x0.min(x1) && p.x <= x0.max(x1))
+                    .map(|p| p.y).collect();
+                ys.iter().fold(f32::MIN, |a, &b| a.max(b))
+                    - ys.iter().fold(f32::MAX, |a, &b| a.min(b))
+            };
+            // Inner third (nose side) vs outer tail third.
+            let inner = thick_at(-side * 0.23, -side * 0.08);
+            let outer = thick_at(side * 0.12, side * 0.23);
+            assert!(inner > outer * 1.5,
+                "brow taper side {side}: inner {inner} outer {outer}");
+            assert!(brow.positions.iter().all(|p| p.x.is_finite()
+                && p.y.is_finite() && p.z.is_finite()));
+        }
     }
 
     #[test]

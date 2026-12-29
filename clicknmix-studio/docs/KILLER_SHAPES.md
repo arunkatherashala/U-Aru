@@ -116,3 +116,46 @@ banana.hand("LeftArm", "LeftHand", "#FFB300",
 All ranges are validated; bad values are script errors.
 Existing characters that do not call these helpers render
 unchanged. See `examples/form_demo.killer`.
+
+## Face system: rich preset faces
+
+One call builds the whole sculpted face — inset eyes under
+pressing lids, thick tapered brows, nose, and a carved
+D-smile with teeth + tongue — sized from the eye radius so
+faces stop reading googly-big:
+
+```killer
+melon.face("Body", "determined", 0.33, 0.34, 0.86, 0.215,
+           "#7A3B12", "#5FBF2A", 1.08)
+banana.face("Body", "angry", 0.29, 0.38, 0.66, 0.205,
+            "#7A3B12", "#FFB300", 0.92, "#17121E", 2.65)
+grapes.face("Cluster", "shades", 0.37, 0.42, 0.85, 0.20,
+            "#17121E", "#7B1FE0", 1.18, "#17121E", 3.9)
+cat.face("CatHead", "cat", 0.21, 0.03, 0.47, 0.135,
+         "#F5C518", "#E88CA0", 1.0, "#17121E", 2.5)
+phil.face("Head", "philosopher", 0.20, 0.14, 0.50, 0.055,
+          "#1E1E22", "#E8A26E", 1.15, "#8E979F", 8.0)
+```
+
+- `hero.face(parent, expression, spacing, y, z, size,
+  iris_color, skin_color [, mouth_scale [, brow_color
+  [, mouth_drop]]])` — `parent` is the head/body part the
+  eye sockets and D-smile carve into; `(spacing, y, z)` is
+  the eye center line in parent-local space, `size` the eye
+  radius (0.03..=0.6). `mouth_scale` 0.1..=2.5 sizes the
+  mouth, `mouth_drop` 1..=10 is the eye-to-mouth distance
+  in eye radii (default 3.05; philosopher dot eyes need ~8).
+- Expressions: `"angry"` (steep thick brows, pressing lids),
+  `"determined"`/`"hero"`, `"happy"` (raised arched brows),
+  `"cute"` (tall eyes, small mouth), `"philosopher"` (dot
+  eyes, grey tapered brows, long nose), `"cat"` (yellow
+  almond slit eyes, pink nose, no brows/teeth), `"shades"`
+  (mouth only, for sunglasses heroes).
+- Parts use the standard names blink and facial keys drive:
+  `LeftEyeRim/LeftEye/LeftIris/LeftPupil/LeftEyeShine/
+  LeftLid/LeftBrow` (mirrored Right), `Nose`, `Mouth`,
+  `Teeth`, `Tongue`. Brows are a tapered tube mesh (thick
+  inner end, soft outer tail), not a uniform capsule.
+- All ranges are validated; bad values are script errors.
+  Characters that do not call `hero.face` render unchanged.
+  See `examples/face_demo.killer`.

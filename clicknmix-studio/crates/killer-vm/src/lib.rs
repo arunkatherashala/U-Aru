@@ -2063,6 +2063,318 @@ impl StudioApi for PlanBuilder {
                 }
                 Ok(Value::None)
             }
+            (obj, "face") if obj.starts_with("hero:") => {
+                // FACE SYSTEM rich preset (one lever, every
+                // character): inset eyes (rim/white/iris/pupil/
+                // shines) under pressing skin lids, thick
+                // TAPERED angled brows, nose, and a carved
+                // D-smile with teeth + tongue — all sized and
+                // placed from `size` (eye radius) so faces stop
+                // reading googly-big. Expression variants:
+                // angry | determined | happy | cute |
+                // philosopher (dot eyes, grey brows, long nose)
+                // | cat (almond slit eyes, pink nose, no brows)
+                // | shades (mouth only, eyes hidden).
+                // hero.face(parent, expression, spacing, y, z,
+                //   size, iris_color, skin_color
+                //   [, mouth_scale [, brow_color [, mouth_drop]]])
+                // Parent is the head/body part the mouth and
+                // sockets carve into; parts use the standard
+                // LeftEye/LeftLid/LeftBrow/Teeth/Tongue names
+                // blink + facial keys already drive.
+                let usage = "face(parent,expression,spacing,y,z,size,iris_color,skin_color[,mouth_scale[,brow_color[,mouth_drop]]])";
+                let get_s = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_str();
+                let get_n = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_f32();
+                let parent = get_s(0)?;
+                let expr = get_s(1)?;
+                let (spacing, y, z, size) =
+                    (get_n(2)?, get_n(3)?, get_n(4)?, get_n(5)?);
+                if !(0.0..=2.0).contains(&spacing) {
+                    return Err(ScriptError(format!(
+                        "face spacing {spacing} outside 0..=2")));
+                }
+                if !(0.03..=0.6).contains(&size) {
+                    return Err(ScriptError(format!(
+                        "face size {size} outside 0.03..=0.6")));
+                }
+                let iris = parse_color(&get_s(6)?)?;
+                let skin = parse_color(&get_s(7)?)?;
+                let mouth_scale = match args.get(8) {
+                    Some(v) => {
+                        let m = v.as_f32()?;
+                        if !(0.1..=2.5).contains(&m) {
+                            return Err(ScriptError(format!(
+                                "face mouth_scale {m} outside 0.1..=2.5")));
+                        }
+                        m
+                    }
+                    None => 1.0,
+                };
+                let brow_color = match args.get(9) {
+                    Some(v) => Some(parse_color(&v.as_str()?)?),
+                    None => None,
+                };
+                let mouth_drop = match args.get(10) {
+                    Some(v) => {
+                        let d = v.as_f32()?;
+                        if !(1.0..=10.0).contains(&d) {
+                            return Err(ScriptError(format!(
+                                "face mouth_drop {d} outside 1..=10")));
+                        }
+                        d
+                    }
+                    None => 3.05,
+                };
+                if args.len() > 11 {
+                    return Err(ScriptError(usage.into()));
+                }
+                // (eye_h, lid_press, brow_angle, brow_thick,
+                //  brow_len, brow_y, arch, nose_r, nose_y,
+                //  socket) in size units.
+                let (eye_h, lid_press, brow_angle, brow_thick,
+                     brow_len, brow_y, arch, nose_r, nose_y,
+                     socket) = match expr.as_str() {
+                    "angry" => (1.02, 0.55, 0.50, 0.44, 2.65, 0.98,
+                                0.02, 0.34, 1.55, true),
+                    "determined" | "hero" => (1.10, 0.38, 0.42, 0.42,
+                                2.65, 1.05, 0.06, 0.34, 1.55, true),
+                    "happy" => (1.08, 0.12, 0.04, 0.34, 2.4, 1.38,
+                                0.22, 0.32, 1.55, true),
+                    "cute" => (1.20, 0.05, 0.02, 0.28, 2.1, 1.48,
+                               0.20, 0.30, 1.50, true),
+                    "philosopher" => (1.25, 0.0, 0.10, 1.05, 6.0, 2.6,
+                                0.35, 2.1, 1.6, false),
+                    "cat" => (0.98, 0.42, 0.0, 0.0, 0.0, 0.0,
+                              0.0, 0.44, 1.22, false),
+                    "shades" => (1.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                                 0.0, 0.0, 0.0, false),
+                    other => return Err(ScriptError(format!(
+                        "face expression '{other}' unknown (angry|determined|happy|cute|philosopher|cat|shades)"))),
+                };
+                let dot_eyes = expr == "philosopher";
+                let cat_eyes = expr == "cat";
+                let no_eyes = expr == "shades";
+                let brow_c = brow_color.unwrap_or_else(|| {
+                    if dot_eyes { Color::rgb(0.56, 0.59, 0.62) }
+                    else { Color::rgb(0.05, 0.04, 0.04) }
+                });
+                let black = Color::rgb(0.04, 0.03, 0.03);
+                let white = Color::rgb(1.0, 1.0, 1.0);
+                let cream = Color::rgb(1.0, 0.98, 0.92);
+                let mut parts: Vec<Node> = Vec::new();
+                let mut add = |name: String, mesh: Mesh, color: Color,
+                               pos: Vec3, scale: Vec3, rot_z: f32| {
+                    let mut n = Node::new(&name)
+                        .with_mesh(mesh, Material::preset("vinyl", color))
+                        .at(pos);
+                    n.transform.scale = scale;
+                    n.transform.rotation = Quat::from_euler(0.0, 0.0, rot_z);
+                    parts.push(n);
+                };
+                if !no_eyes {
+                    for (side_name, side) in
+                        [("Left", -1.0f32), ("Right", 1.0f32)] {
+                        let cx = side * spacing;
+                        if dot_eyes {
+                            // Philosopher: small dark oval dot
+                            // eyes, no white/iris (target look).
+                            add(format!("{side_name}Eye"),
+                                Mesh::sphere(size, 24, 18), black,
+                                Vec3::new(cx, y, z),
+                                Vec3::new(0.92, eye_h, 0.55), 0.0);
+                            add(format!("{side_name}EyeShine"),
+                                Mesh::sphere(size * 0.22, 12, 9), cream,
+                                Vec3::new(cx - size * 0.3,
+                                          y + size * 0.4,
+                                          z + size * 0.5),
+                                Vec3::ONE, 0.0);
+                        } else if cat_eyes {
+                            // Cat: yellow almond, vertical slit
+                            // pupil, black pressing lid, no brow.
+                            add(format!("{side_name}EyeRim"),
+                                Mesh::sphere(size * 1.05, 32, 24), black,
+                                Vec3::new(cx, y, z - size * 0.10),
+                                Vec3::new(1.22, eye_h, 0.48), 0.0);
+                            add(format!("{side_name}Eye"),
+                                Mesh::sphere(size, 32, 24), iris,
+                                Vec3::new(cx, y, z),
+                                Vec3::new(1.18, eye_h, 0.48), 0.0);
+                            add(format!("{side_name}Pupil"),
+                                Mesh::sphere(size * 0.42, 20, 16), black,
+                                Vec3::new(cx, y, z + size * 0.38),
+                                Vec3::new(0.42, 1.55, 0.42), 0.0);
+                            add(format!("{side_name}EyeShine"),
+                                Mesh::sphere(size * 0.10, 12, 9), cream,
+                                Vec3::new(cx - size * 0.42,
+                                          y + size * 0.38,
+                                          z + size * 0.52),
+                                Vec3::ONE, 0.0);
+                        } else {
+                            // Rich inset eye: dark rim outline,
+                            // white narrower than tall, iris
+                            // tucked toward the nose and slightly
+                            // down (determined gaze, not googly),
+                            // small shines.
+                            add(format!("{side_name}EyeRim"),
+                                Mesh::sphere(size * 1.045, 36, 26), black,
+                                Vec3::new(cx, y, z - size * 0.10),
+                                Vec3::new(0.96, eye_h, 0.48), 0.0);
+                            add(format!("{side_name}Eye"),
+                                Mesh::sphere(size, 36, 26), white,
+                                Vec3::new(cx, y, z),
+                                Vec3::new(0.92, eye_h, 0.48), 0.0);
+                            add(format!("{side_name}Iris"),
+                                Mesh::sphere(size * 0.56, 30, 22), iris,
+                                Vec3::new(cx - side * size * 0.10,
+                                          y - size * 0.06,
+                                          z + size * 0.34),
+                                Vec3::new(1.0, 1.08, 0.45), 0.0);
+                            add(format!("{side_name}Pupil"),
+                                Mesh::sphere(size * 0.27, 24, 18), black,
+                                Vec3::new(cx - side * size * 0.10,
+                                          y - size * 0.06,
+                                          z + size * 0.52),
+                                Vec3::new(1.0, 1.08, 0.45), 0.0);
+                            add(format!("{side_name}EyeShine"),
+                                Mesh::sphere(size * 0.10, 14, 10), cream,
+                                Vec3::new(cx - size * 0.30,
+                                          y + size * 0.34,
+                                          z + size * 0.60),
+                                Vec3::ONE, 0.0);
+                            add(format!("{side_name}EyeShine2"),
+                                Mesh::sphere(size * 0.055, 10, 8), cream,
+                                Vec3::new(cx + size * 0.20,
+                                          y - size * 0.34,
+                                          z + size * 0.62),
+                                Vec3::ONE, 0.0);
+                        }
+                        // Pressing upper lid in skin color:
+                        // covers the top of the white so the eye
+                        // reads inset/sculpted. Named LeftLid so
+                        // blink slides it. Philosopher dot eyes
+                        // get no lid (target has none visible).
+                        if lid_press > 0.0 {
+                            let lid_c = if cat_eyes { black } else { skin };
+                            add(format!("{side_name}Lid"),
+                                Mesh::sphere(size * 1.02, 32, 22), lid_c,
+                                Vec3::new(cx,
+                                    y + size * (eye_h + 0.18
+                                                - lid_press * 0.85),
+                                    z + size * 0.02),
+                                Vec3::new(1.0, 0.44, 0.40), 0.0);
+                        }
+                        if brow_len > 0.0 {
+                            add(format!("{side_name}Brow"),
+                                Mesh::brow(size * brow_len,
+                                           size * brow_thick,
+                                           side, size * arch),
+                                brow_c,
+                                Vec3::new(cx + side * size * 0.06,
+                                          y + size * brow_y,
+                                          z + size * 0.44),
+                                Vec3::ONE, side * brow_angle);
+                        }
+                    }
+                    // Nose: tiny fruit bump / long philosopher
+                    // nose / pink cat nose, from the variant.
+                    if nose_r > 0.0 {
+                        let (nsx, nsy) = if dot_eyes { (0.72, 1.55) }
+                            else if cat_eyes { (1.35, 0.78) }
+                            else { (0.85, 0.72) };
+                        add("Nose".to_string(),
+                            Mesh::sphere(size * nose_r, 24, 18), skin,
+                            Vec3::new(0.0, y - size * nose_y,
+                                      z + size * 0.28),
+                            Vec3::new(nsx, nsy, 0.62), 0.0);
+                    }
+                }
+                // Mouth: carved D-smile cavity in the parent +
+                // dark inner mass + teeth band + tongue, all
+                // placed from the eye line by mouth_drop.
+                let mouth_y = y - size * mouth_drop;
+                // Philosopher smile must clear the mustache.
+                let mouth_z = if dot_eyes { size * 0.8 }
+                    else if no_eyes { size * 0.30 } else { 0.0 };
+                let rx = size * 1.95 * mouth_scale;
+                let ry = size * 1.52 * mouth_scale;
+                if cat_eyes {
+                    // Tiny dark mouth line under the nose.
+                    add("Mouth".to_string(),
+                        Mesh::sphere(size * 0.30, 18, 12),
+                        Color::rgb(0.16, 0.08, 0.10),
+                        Vec3::new(0.0, mouth_y, z + size * 0.30),
+                        Vec3::new(0.55, 0.85, 0.40), 0.0);
+                } else {
+                    add("Mouth".to_string(),
+                        Mesh::sphere(rx, 30, 22),
+                        Color::rgb(0.30, 0.05, 0.09),
+                        Vec3::new(0.0, mouth_y, z - size * 0.58 + mouth_z),
+                        Vec3::new(0.90, ry / rx * 0.82, size * 0.55 / rx),
+                        0.0);
+                    add("Teeth".to_string(),
+                        Mesh::rounded_box(
+                            Vec3::new(rx * 1.42, ry * 0.46,
+                                      size * 0.34), 0.55),
+                        white,
+                        Vec3::new(0.0, mouth_y + ry * 0.35,
+                                  z + size * 0.02 + mouth_z),
+                        Vec3::ONE, 0.0);
+                    add("Tongue".to_string(),
+                        Mesh::sphere(rx * 0.58, 26, 18),
+                        Color::rgb(0.94, 0.24, 0.22),
+                        Vec3::new(0.0, mouth_y - ry * 0.58,
+                                  z - size * 0.02 + mouth_z),
+                        Vec3::new(1.0, ry * 0.34 / (rx * 0.58), size * 0.42 / (rx * 0.58)),
+                        0.0);
+                }
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(
+                        "call studio.character(name) before hero.face(...)".into()))?.node;
+                // Carves go on the parent part itself.
+                {
+                    let parent_node = if parent == hero.name {
+                        hero.name.clone()
+                    } else if hero.find(&parent).is_some() {
+                        parent.clone()
+                    } else {
+                        bone_node_name(&parent)
+                    };
+                    let p = hero.find_mut(&parent_node)
+                        .ok_or_else(|| ScriptError(format!(
+                            "unknown parent part '{parent}'")))?;
+                    if socket && !no_eyes {
+                        for side in [-1.0f32, 1.0] {
+                            p.carves.push(Carve {
+                                shape: CarveShape::Ellipsoid,
+                                center: Vec3::new(side * spacing, y,
+                                                  z - size * 0.30),
+                                radii: Vec3::new(size * 1.12,
+                                                 size * eye_h * 1.12,
+                                                 size * 1.05),
+                                softness: 0.35,
+                                interior: Some(skin.scaled(0.42)),
+                            });
+                        }
+                    }
+                    if !cat_eyes {
+                        p.carves.push(Carve {
+                            shape: CarveShape::DSmile,
+                            center: Vec3::new(0.0, mouth_y,
+                                              z - size * 0.62),
+                            radii: Vec3::new(rx, ry, size * 1.7),
+                            softness: 0.22,
+                            interior: Some(Color::rgb(0.30, 0.05, 0.09)),
+                        });
+                    }
+                }
+                for node in parts {
+                    attach_form_node(hero, &parent, node)?;
+                }
+                Ok(Value::None)
+            }
             (obj, "limb") if obj.starts_with("hero:") => {
                 // FORM SYSTEM smooth tapered limb, one mesh:
                 // hero.limb(parent, name, color, x, y, z,
@@ -5369,6 +5681,71 @@ studio.play(hero, "idle", 1.0)
                 let studio = ClickNMixStudio()
                 let hero = studio.character("BadForm")
                 hero.part("BadForm", "Body", "sphere", 0.5, "red", 0, 1, 0)
+                {bad}
+                hero.clip("idle", 1.0)
+                studio.play(hero, "idle", 1.0)
+                studio.render_movie("output", 12)
+            "#);
+            assert!(run_killer_script(&src).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn face_system_api_expressions_and_validation() {
+        // Every expression variant builds its standard parts;
+        // determined carves sockets + D-smile into the parent.
+        for expr in ["angry", "determined", "happy", "cute",
+                     "philosopher", "cat", "shades"] {
+            let src = format!(r##"
+                let studio = ClickNMixStudio()
+                let hero = studio.character("FaceHero")
+                hero.part("FaceHero", "Body", "sphere", 0.9, "#5FBF2A", 0, 1.8, 0)
+                hero.face("Body", "{expr}", 0.32, 0.34, 0.84, 0.21, "#7A3B12", "#5FBF2A")
+                hero.clip("idle", 1.0)
+                studio.play(hero, "idle", 1.0)
+                studio.render_movie("output", 12)
+            "##);
+            let plan = run_killer_script(&src)
+                .unwrap_or_else(|e| panic!("{expr}: {e:?}"));
+            let hero = &plan.characters[0].node;
+            assert!(hero.find("Mouth").is_some(), "{expr} mouth");
+            if expr == "shades" {
+                assert!(hero.find("LeftEye").is_none());
+                assert!(hero.find("Teeth").is_some());
+            } else {
+                assert!(hero.find("LeftEye").is_some(), "{expr} eye");
+                assert!(hero.find("Nose").is_some(), "{expr} nose");
+            }
+            if expr == "determined" {
+                for part in ["LeftEyeRim", "LeftIris", "LeftPupil",
+                             "LeftEyeShine", "LeftLid", "LeftBrow",
+                             "RightBrow", "Teeth", "Tongue"] {
+                    assert!(hero.find(part).is_some(), "missing {part}");
+                }
+                let carves = &hero.find("Body").unwrap().carves;
+                assert_eq!(carves.len(), 3, "2 sockets + D-smile");
+                assert_eq!(carves[2].shape, CarveShape::DSmile);
+                // Mouth placed from the eye line by mouth_drop.
+                let teeth = hero.find("Teeth").unwrap();
+                assert!(teeth.transform.position.y < 0.0);
+            }
+            if expr == "cat" {
+                assert!(hero.find("LeftBrow").is_none());
+                assert!(hero.find("Teeth").is_none());
+                assert!(hero.find("LeftPupil").is_some());
+            }
+        }
+        for bad in [
+            "hero.face(\"Body\", \"sleepy\", 0.3, 0.3, 0.8, 0.21, \"#7A3B12\", \"#5FBF2A\")",
+            "hero.face(\"Body\", \"angry\", 0.3, 0.3, 0.8, 0.9, \"#7A3B12\", \"#5FBF2A\")",
+            "hero.face(\"Body\", \"angry\", 0.3, 0.3, 0.8, 0.21, \"#7A3B12\", \"#5FBF2A\", 3)",
+            "hero.face(\"Nope\", \"angry\", 0.3, 0.3, 0.8, 0.21, \"#7A3B12\", \"#5FBF2A\")",
+            "hero.face(\"Body\", \"angry\", 0.3, 0.3, 0.8, 0.21, \"#7A3B12\", \"#5FBF2A\", 1, \"#000\", 99)",
+        ] {
+            let src = format!(r#"
+                let studio = ClickNMixStudio()
+                let hero = studio.character("BadFace")
+                hero.part("BadFace", "Body", "sphere", 0.5, "red", 0, 1, 0)
                 {bad}
                 hero.clip("idle", 1.0)
                 studio.play(hero, "idle", 1.0)
