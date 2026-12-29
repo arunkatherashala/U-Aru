@@ -236,3 +236,15 @@ boy tee equal width to panel edges + small dark-red buttons
 + fingers 0.65 class + beanie dome y 0.58, hero gauntlet
 shorter + finger gaps visible.
 Demo: `examples/neck_fix_demo.killer`.
+
+## Body shape — waist/thighs half correction
+
+Heroes only (Sai + Girl; red boy untouched): waist widened
+toward the 0.165m class (silhouette factor 0.68 -> 0.77 via
+waist/abs/oblique/lat blobs in `Mesh::human_trunk`), thighs
+slimmed halfway 0.95 -> 0.865 toward 0.78 with gradual taper
+to ~0.55 at the knee (`Mesh::human_leg` per-point scales,
+thigh armor shell follows, girl leg radius 1.08 -> 1.02).
+V shape, not hourglass; no balloon thighs. Queued next:
+eyes/shoulders/boy tee+red cap/girl hair.
+Demo: `examples/body_shape_demo.killer`.

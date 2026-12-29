@@ -2932,7 +2932,7 @@ impl StudioApi for PlanBuilder {
                     + head_r * 0.92;
                 let arm_len = t * if kid { 0.34 } else if premium { 0.365 } else { 0.425 };
                 let arm_r = t * (0.025 + muscle * 0.016) * if premium { 1.40 } else if female { 0.76 } else { 1.0 }; // premium arm_thickness 1.4; girl arms slimmer
-                let leg_r = t * (0.035 + muscle * 0.015) * if female { 1.08 } else { 1.0 };
+                let leg_r = t * (0.035 + muscle * 0.015) * if female { 1.02 } else { 1.0 }; // BODY SHAPE girl thigh half-correction (was 1.08)
                 let dark_c = suit_c.scaled(0.42);
                 let pants_c = parse_color("#26262E")?;
                 let white = Color::rgb(1.0, 1.0, 1.0);
@@ -3003,8 +3003,13 @@ impl StudioApi for PlanBuilder {
                     else { suit_c };
                 add("Hips", "Torso",
                     if cont {
+                        // BODY SHAPE: heroes waist 0.77 silhouette
+                        // (halfway 0.149m -> 0.165m class);
+                        // boy/kid/jacket legacy 0.68.
                         Mesh::human_trunk(torso_len, width, muscle,
-                                          width * 1.10)
+                                          width * 1.10,
+                                          if style == "hero" { 0.77 }
+                                          else { 0.68 })
                     } else {
                         Mesh::human_torso(torso_len, width, muscle)
                     },
@@ -3023,7 +3028,7 @@ impl StudioApi for PlanBuilder {
                     } else { Vec3::new(1.0, 0.60, 0.72) }, zero);
                 if !kid && !premium {
                     add("Hips", "Belt",
-                        Mesh::torus(width * 0.70, t * 0.016, 44, 12),
+                        Mesh::torus(width * if style == "hero" { 0.72 } else { 0.70 }, t * if style == "hero" { 0.012 } else { 0.016 }, 44, 12), // belt sits on widened waist
                         Material::preset("gold_metal", accent_c),
                         Vec3::new(0.0, torso_len * 0.16, 0.0),
                         Vec3::new(1.0, 0.80, if cont { 0.74 } else { 1.0 }),
@@ -3033,7 +3038,7 @@ impl StudioApi for PlanBuilder {
                     add("Hips", "BeltCore",
                         Mesh::sphere(t * 0.013, 24, 18),
                         glow_mat(accent_c, 0.6),
-                        Vec3::new(0.0, torso_len * 0.16, width * 0.56),
+                        Vec3::new(0.0, torso_len * 0.16, width * if style == "hero" { 0.57 } else { 0.56 }),
                         Vec3::new(1.0, 1.0, 0.5), zero);
                 }
                 // Chest identity per style.
@@ -3627,8 +3632,13 @@ impl StudioApi for PlanBuilder {
                     add(&format!("{sname}Leg"),
                         &format!("{sname}LegMesh"),
                         if cont {
+                            // BODY SHAPE: heroes thigh 0.865
+                            // (halfway 0.95 -> 0.78) + taper
+                            // 0.55; others legacy 0.95.
                             Mesh::human_leg(leg_len * 0.98, leg_r,
-                                            muscle, side)
+                                            muscle, side,
+                                            if style == "hero" { 0.865 }
+                                            else { 0.95 })
                         } else {
                             Mesh::limb(leg_len * 0.96, leg_r, muscle,
                                        side * 0.07, 0.0)
@@ -3658,8 +3668,17 @@ impl StudioApi for PlanBuilder {
                         add(&format!("{sname}Leg"),
                             &format!("{sname}ThighArmor"),
                             if cont {
-                                Mesh::armor_shell(leg_len * 0.36,
-                                    leg_r * 1.30, leg_r * 1.22, leg_r * 1.02)
+                                // Thigh armor follows the
+                                // slimmer tapered thigh.
+                                if style == "hero" {
+                                    Mesh::armor_shell(leg_len * 0.36,
+                                        leg_r * 1.17, leg_r * 1.05,
+                                        leg_r * 0.80)
+                                } else {
+                                    Mesh::armor_shell(leg_len * 0.36,
+                                        leg_r * 1.30, leg_r * 1.22,
+                                        leg_r * 1.02)
+                                }
                             } else {
                                 Mesh::beveled_box(
                                     Vec3::new(leg_r * 1.60, leg_len * 0.28,
