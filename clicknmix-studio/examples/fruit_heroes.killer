@@ -70,7 +70,7 @@ studio.also(strawberry, "cape_landing")
 // Material+light rich preset: ONE call — key/fill/rim,
 // cyclorama glow, floor pool, gloss, saturation, SSS rim,
 // shadow/AO/bloom for solos + team + movie.
-studio.rich("vinyl")
+studio.rich("vinyl", 1.15)
 studio.poster_camera(0, 2, 7.6, 34)
 studio.poster_target(0, 1.72, 0)
 studio.hero_poster("poster_grapes.png", grapes, "poster", "#9B30FF")
@@ -79,7 +79,7 @@ studio.poster_target(0, 1.72, 0)
 studio.hero_poster("poster_watermelon.png", melon, "poster", "#6FE01F")
 studio.poster_camera(0, 2, 8.0, 34)
 studio.poster_target(0, 1.72, 0)
-studio.hero_poster("poster_banana.png", banana, "poster", "#FFE45C")
+studio.hero_poster("poster_banana.png", banana, "poster", "#FFC400")
 studio.poster_camera(0, 2, 7.6, 34)
 studio.poster_target(0, 1.72, 0)
 studio.hero_poster("poster_strawberry.png", strawberry, "poster", "#FF3B30")

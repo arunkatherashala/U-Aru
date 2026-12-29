@@ -14,17 +14,17 @@ include("../killer/characters/premium_boy.killer")
 // Expression variants of the same Sai identity, authored in
 // Killer with the new face_pose controls.
 let sai_blink = studio.character("SaiBlink")
-sai_blink.human(1.75, 0.78, "#9A6642", "#142B55", "#D6A52A", "#2A1D16", "hero", "calm", "beard", "SAI")
+sai_blink.human(1.75, 0.78, "#9A6642", "#142B55", "#D6A52A", "#2A1D16", "hero", "calm", "beard", "lightning")
 sai_blink.clip("idle", 2.0)
 sai_blink.face_pose(0.45, 1.0, 0.0, 0.1)
 
 let sai_surprise = studio.character("SaiSurprise")
-sai_surprise.human(1.75, 0.78, "#9A6642", "#142B55", "#D6A52A", "#2A1D16", "hero", "calm", "beard", "SAI")
+sai_surprise.human(1.75, 0.78, "#9A6642", "#142B55", "#D6A52A", "#2A1D16", "hero", "calm", "beard", "lightning")
 sai_surprise.clip("idle", 2.0)
 sai_surprise.face_pose(0.15, 0.0, 0.75, 0.9)
 
 let sai_angry = studio.character("SaiAngry")
-sai_angry.human(1.75, 0.78, "#9A6642", "#142B55", "#D6A52A", "#2A1D16", "hero", "determined", "beard", "SAI")
+sai_angry.human(1.75, 0.78, "#9A6642", "#142B55", "#D6A52A", "#2A1D16", "hero", "determined", "beard", "lightning")
 sai_angry.clip("idle", 2.0)
 sai_angry.face_pose(0.0, 0.25, 0.15, -1.0)
 

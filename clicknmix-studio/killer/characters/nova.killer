@@ -5,8 +5,8 @@
 // Spec translated from the user's design (height 1.9, muscle
 // 0.85, suit #102B65, accent #D9A72E) into Killer API.
 // Requires: let studio = ClickNMixStudio()
-let nova = studio.character("NOVA")
-nova.human(1.9, 0.85, "#B87A59", "#102B65", "#D9A72E", "#1A1210", "hero", "determined", "none", "NOVA")
+let nova = studio.character("star")
+nova.human(1.9, 0.85, "#B87A59", "#102B65", "#D9A72E", "#1A1210", "hero", "determined", "none", "star")
 
 // Idle life + flight pose clips on the standard part names.
 nova.clip("idle", 3.0)

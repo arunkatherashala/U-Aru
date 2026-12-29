@@ -13,7 +13,7 @@ banana.part_scale("TipCap", 1.0, 0.7, 1.0)
 // COSTUME SYSTEM gi (V-wrap shell + collar strips + belt +
 // knot + tails) and headband (band + streaming ribbon tails).
 banana.costume("Body", "Ninja", "gi", "#26262E", 0, -0.92, 0, 0.92, "#3D3D4A")
-banana.costume("Body", "Headband", "headband", "#26262E", 0.16, 0.93, 0, 0.80, "#26262E", 1.0)
+banana.costume("Body", "Headband", "headband", "#1A1A22", 0.16, 0.93, 0, 0.80, "#1A1A22", 0.65)
 // FACE SYSTEM angry preset (ninja glare, carved D-smile).
 banana.face("Body", "angry", 0.29, 0.38, 0.66, 0.205, "#7A3B12", "#FFB300", 0.92, "#17121E", 2.65)
 // FORM SYSTEM limbs: smooth arm tubes, open palm + fist

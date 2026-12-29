@@ -2354,16 +2354,16 @@ impl Mesh {
         for i in 0..7 {
             let fx = -0.54 + i as f32 * 0.18;
             let lift = 0.05 * ((i * 29 % 5) as f32 - 2.0);
-            mesh.merge(&Mesh::sphere(r * 0.20, 20, 14),
+            mesh.merge(&Mesh::sphere(r * 0.13, 20, 14),
                 Vec3::new(fx * r, r * (0.86 + lift), r * 0.48),
                 Vec3::new(0.85, 0.55, 0.62));
         }
         // PHASE 4 hair strands: fine tapered locks over crown/
         // fringe so hair reads as strands, not a clay cap.
-        for i in 0..36 {
-            let a = i as f32 / 36.0 * std::f32::consts::TAU;
+        for i in 0..120 { // hair cards
+            let a = i as f32 / 120.0 * std::f32::consts::TAU;
             let front = (a.sin()*0.5+0.5);
-            mesh.merge_rot(&Mesh::cone(r*0.075, r*(0.42+front*0.30), 8),
+            mesh.merge_rot(&Mesh::cone(r*0.045, r*(0.42+front*0.30), 6),
                 Vec3::new(a.cos()*r*0.66, r*(0.92-front*0.18), a.sin()*r*0.55-r*0.08),
                 Vec3::new(0.8,1.0,0.55),
                 Vec3::new(2.7-front*0.5, 0.0, -a.cos()*0.55));
@@ -2418,8 +2418,17 @@ impl Mesh {
             // Clavicle bridge chest -> shoulder root.
             blobs.push((Vec3::new(side * w * 0.86, l * 0.86, w * 0.16),
                 Vec3::new(w * 0.42, l * 0.11, w * 0.34)));
+            // Six-pack blocks (small blend keeps gaps readable).
+            for row in 0..3 {
+                blobs.push((Vec3::new(side * w * 0.24,
+                    l * (0.36 + row as f32 * 0.11), w * 0.50),
+                    Vec3::new(w * 0.20, l * 0.045, w * 0.16)));
+            }
+            // Oblique ridge.
+            blobs.push((Vec3::new(side * w * 0.58, l * 0.42, w * 0.30),
+                Vec3::new(w * 0.16, l * 0.16, w * 0.28)));
         }
-        Self::sdf_blobs_cell(&blobs, w * 0.30, w * 0.058)
+        Self::sdf_blobs_cell(&blobs, w * 0.18, w * 0.058) // REAL muscle groups: small blend, groups stay separate
     }
 
     /// Continuous arm: deltoid -> bicep -> elbow dip -> forearm
@@ -2446,7 +2455,7 @@ impl Mesh {
             Vec3::new(s * x * len, y * len, 0.0),
             Vec3::new(radius * rf, len * ry, radius * rf * 0.94),
         )).collect();
-        Self::sdf_blobs_cell(&blobs, radius * 0.90, radius * 0.16)
+        Self::sdf_blobs_cell(&blobs, radius * 0.70, radius * 0.16) // small blend: bicep/forearm, thigh/calf separate
     }
 
     /// Continuous leg: hip ball -> thigh -> knee dip -> calf ->
@@ -2471,7 +2480,7 @@ impl Mesh {
             Vec3::new(s * x * len, y * len, 0.0),
             Vec3::new(radius * rf, len * ry, radius * rf * 0.96),
         )).collect();
-        Self::sdf_blobs_cell(&blobs, radius * 0.90, radius * 0.16)
+        Self::sdf_blobs_cell(&blobs, radius * 0.70, radius * 0.16) // small blend: bicep/forearm, thigh/calf separate
     }
 
     /// Curved armor shell: lofted tapered tube segment hugging

@@ -2869,11 +2869,17 @@ impl StudioApi for PlanBuilder {
                     Some(v) => v.as_str()?,
                     None => String::new(),
                 };
-                if emblem_text.len() > 4 || !emblem_text.chars()
-                    .all(|c| "SAINOVTX".contains(c)) {
-                    return Err(ScriptError(
-                        "human emblem letters: up to 4 of S A I N O V T X".into()));
-                }
+                // REAL HUMAN: symbol emblem only, no name text
+                // on the suit (text reads toy). Legacy letter
+                // emblems map to a symbol so old .killer files
+                // render text-free too.
+                let emblem_symbol = match emblem_text.as_str() {
+                    "" | "none" => "",
+                    "lightning" | "SAI" | "TX" => "lightning",
+                    "star" | "NOVA" => "star",
+                    _ => return Err(ScriptError(
+                        "human emblem symbol: lightning|star|none".into())),
+                };
                 // PHASE 1: mesh mode — "continuous" (default)
                 // fuses trunk/arms/legs into SDF smooth-union
                 // surfaces; "classic" keeps the segmented
@@ -2911,7 +2917,7 @@ impl StudioApi for PlanBuilder {
                 // head, broad shoulders, heavy stance.
                 let leg_len = t * if kid { 0.42 } else if premium { 0.435 } else { 0.495 };
                 let torso_len = t * if kid { 0.30 } else if premium { 0.305 } else { 0.315 };
-                let head_r = t / if kid { 9.0 } else if premium { 7.55 } else { 13.9 }; // premium head_scale 1.35 full-body transform (user review)
+                let head_r = t / if kid { 9.0 } else if premium { 7.55 } else { 15.0 }; // REAL: diameter = t/7.5 (7.5-head ratio); premium cartoon separate
                 let width = t * if female { 0.082 + muscle * 0.026 } else if kid { 0.125 }
                     else if premium { 0.118 }
                     else { 0.094 + muscle * 0.040 };
@@ -3026,7 +3032,7 @@ impl StudioApi for PlanBuilder {
                 match style.as_str() {
                     "hero" => {
                         add("Hips", "Emblem",
-                            Mesh::sphere(t * 0.052, 32, 22),
+                            Mesh::sphere(t * 0.036, 32, 22),
                             Material::preset("gold_metal", accent_c),
                             Vec3::new(0.0, torso_len * 0.74, width * 0.70),
                             Vec3::new(1.0, 1.15, 0.42), zero);
@@ -3034,7 +3040,7 @@ impl StudioApi for PlanBuilder {
                             Mesh::sphere(t * 0.026, 24, 18),
                             glow_mat(white, 2.2),
                             Vec3::new(0.0, torso_len * 0.74, width * 0.78),
-                            if emblem_text.is_empty() {
+                            if emblem_symbol.is_empty() {
                                 Vec3::new(1.0, 1.0, 0.5)
                             } else { Vec3::new(0.001, 0.001, 0.001) }, zero);
                         for side in [-1.0f32, 1.0] {
@@ -3163,52 +3169,27 @@ impl StudioApi for PlanBuilder {
                         Mesh::sphere(t * 0.062, 36, 24), halo,
                         Vec3::new(0.0, torso_len * 0.74, width * 0.62),
                         Vec3::new(1.25, 1.05, 0.30), zero);
-                    // Stroke letters on the emblem disc.
-                    let strokes: Vec<(f32,f32,f32,f32)> = emblem_text.chars()
-                        .enumerate().flat_map(|(i, c)| {
-                            let ox = (i as f32
-                                - (emblem_text.len() as f32 - 1.0) / 2.0)
-                                * 0.62;
-                            let seg: &[(f32,f32,f32,f32)] = match c {
-                                'S' => &[(-0.22,0.30,0.22,0.30),(-0.22,0.30,-0.22,0.02),
-                                         (-0.22,0.02,0.22,0.02),(0.22,0.02,0.22,-0.28),
-                                         (0.22,-0.28,-0.22,-0.28)],
-                                'A' => &[(-0.24,-0.30,0.0,0.32),(0.0,0.32,0.24,-0.30),
-                                         (-0.14,-0.02,0.14,-0.02)],
-                                'I' => &[(0.0,0.32,0.0,-0.32),(-0.16,0.32,0.16,0.32),
-                                         (-0.16,-0.32,0.16,-0.32)],
-                                'N' => &[(-0.22,-0.30,-0.22,0.30),(-0.22,0.30,0.22,-0.30),
-                                         (0.22,-0.30,0.22,0.30)],
-                                'O' => &[(-0.20,0.30,0.20,0.30),(0.20,0.30,0.20,-0.30),
-                                         (0.20,-0.30,-0.20,-0.30),(-0.20,-0.30,-0.20,0.30)],
-                                'V' => &[(-0.24,0.30,0.0,-0.32),(0.0,-0.32,0.24,0.30)],
-                                'T' => &[(-0.24,0.32,0.24,0.32),(0.0,0.32,0.0,-0.32)],
-                                _ => &[(-0.22,0.30,0.22,-0.30),(0.22,0.30,-0.22,-0.30)],
-                            };
-                            seg.iter().map(move |(x1,y1,x2,y2)|
-                                (ox + x1, *y1, ox + x2, *y2))
-                                .collect::<Vec<_>>()
-                        }).collect();
-                    // Logo decal plane (flat, z-offset in front
-                    // of chest) so letters read, not sink (EAI fix).
-                    if !emblem_text.is_empty() {
-                        add("Hips", "EmblemDecal",
-                            Mesh::box_mesh(Vec3::new(t * 0.145, t * 0.075, t * 0.008)),
-                            Material::preset("gold_metal", accent_c),
-                            Vec3::new(0.0, torso_len * 0.74, width * 0.94),
-                            one, zero);
-                    }
+                    // Symbol emblem (lightning/star), small,
+                    // z-offset in front of chest. No text.
+                    let strokes: Vec<(f32,f32,f32,f32)> = match emblem_symbol {
+                        "lightning" => vec![(0.14,0.42,-0.16,0.02),(-0.16,0.02,0.02,0.02),(0.02,0.02,-0.14,-0.42)],
+                        "star" => (0..5).map(|i| {
+                            let a1 = std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::TAU / 5.0;
+                            let a2 = a1 + std::f32::consts::TAU * 2.0 / 5.0;
+                            (a1.cos()*0.36, a1.sin()*0.36, a2.cos()*0.36, a2.sin()*0.36)
+                        }).collect(),
+                        _ => Vec::new(),
+                    };
                     for (i, (x1, y1, x2, y2)) in strokes.iter().enumerate() {
                         let (dx, dy) = (x2 - x1, y2 - y1);
-                        let len = (dx * dx + dy * dy).sqrt() * t * 0.080;
-                        add("Hips", &format!("EmblemLetter{i}"),
-                            Mesh::capsule(t * 0.0115, len.max(t * 0.016), 10),
-                            suit_mat(parse_color("#0A1E42")?),
-                            Vec3::new((x1 + x2) / 2.0 * t * 0.080,
-                                torso_len * 0.74 + (y1 + y2) / 2.0 * t * 0.080,
-                                width * 1.02),
-                            one, Vec3::new(0.0, 0.0,
-                                (-dx).atan2(dy)));
+                        let len = (dx * dx + dy * dy).sqrt() * t * 0.085;
+                        add("Hips", &format!("EmblemSymbol{i}"),
+                            Mesh::capsule(t * 0.008, len.max(t * 0.014), 10),
+                            glow_mat(accent_c, 1.2),
+                            Vec3::new((x1 + x2) / 2.0 * t * 0.085,
+                                torso_len * 0.74 + (y1 + y2) / 2.0 * t * 0.085,
+                                width * 0.86),
+                            one, Vec3::new(0.0, 0.0, (-dx).atan2(dy)));
                     }
                     // Stitch dashes down both chest seams.
                     for side in [-1.0f32, 1.0] {
@@ -3266,28 +3247,28 @@ impl StudioApi for PlanBuilder {
                         Vec3::new(0.35, 0.85, 0.60), zero);
                     // Cheek plane (blendshape cheek_raise target).
                     add("Head", &format!("{sname}Cheek"),
-                        Mesh::sphere(head_r * 0.16, 28, 20),
+                        Mesh::sphere(head_r * if premium { 0.16 } else { 0.11 }, 28, 20),
                         skin_mat(skin_c),
                         Vec3::new(side * head_r * 0.50, -head_r * 0.10, head_r * 0.42),
                         Vec3::new(1.0, 0.65, 0.35), zero);
                     // Almond eye: white/iris/pupil/shines/lids/lash.
-                    let ex = side * head_r * if premium { 0.38 } else { 0.34 };
+                    let ex = side * head_r * if premium { 0.38 } else { 0.27 }; // REAL eye spacing = one eye width
                     let ey = head_r * 0.10;
                     let ez = head_r * 0.70;
-                    let eye_r = head_r * if premium { 0.213 } else { 0.185 }; // premium eye 1.15x, equal both sides
+                    let eye_r = head_r * if premium { 0.213 } else { 0.14 }; // REAL eye width ~3cm; premium cartoon separate
                     add("Head", &format!("{sname}Eye"),
                         Mesh::almond_eye(eye_r),
                         Material::preset("eye_white", white),
                         Vec3::new(ex, ey, ez),
                         Vec3::new(1.0, 1.0, 1.0), Vec3::new(0.0, 0.0, side * 0.07));
                     add("Head", &format!("{sname}Iris"),
-                        Mesh::sphere(head_r * if premium { 0.113 } else { 0.098 }, 28, 20),
+                        Mesh::sphere(head_r * if premium { 0.113 } else { 0.062 }, 28, 20),
                         Material::preset("iris",
                             parse_color(if identity == "beard" { "#3A2113" } else if premium { "#5A3418" } else { "#2E7FC4" })?),
                         Vec3::new(ex, ey, ez + eye_r * 0.40),
                         Vec3::new(1.0, 1.0, 0.45), zero);
                     add("Head", &format!("{sname}Pupil"),
-                        Mesh::sphere(head_r * if premium { 0.056 } else { 0.044 }, 20, 14),
+                        Mesh::sphere(head_r * if premium { 0.056 } else { 0.030 }, 20, 14),
                         suit_mat(black),
                         Vec3::new(ex, ey, ez + eye_r * 0.60),
                         Vec3::new(1.0, 1.0, 0.45), zero);
@@ -3354,10 +3335,10 @@ impl StudioApi for PlanBuilder {
                         _ => side * 0.04,
                     };
                     add("Head", &format!("{sname}Brow"),
-                        Mesh::brow(head_r * 0.46, head_r * if premium { 0.075 } else if identity == "beard" { 0.068 } else { 0.058 },
+                        Mesh::brow(head_r * if premium { 0.46 } else { 0.34 }, head_r * if premium { 0.075 } else if identity == "beard" { 0.055 } else { 0.045 },
                                    side, head_r * 0.05),
                         Material::preset("hair", hair_c),
-                        Vec3::new(ex, head_r * 0.36, head_r * 0.72),
+                        Vec3::new(ex, head_r * if premium { 0.36 } else { 0.30 }, head_r * 0.72), // face thirds: brow line
                         one, Vec3::new(0.0, 0.0, brow_angle));
                 }
                 // Sculpted nose (bridge/tip/nostril wings) +
@@ -3595,7 +3576,7 @@ impl StudioApi for PlanBuilder {
                     } else { dark_c };
                     add(&format!("{sname}Forearm"),
                         &format!("{sname}Fist"),
-                        Mesh::fist(arm_r * if premium { 0.75 } else { 1.45 }, -side),
+                        Mesh::fist(arm_r * if premium { 0.75 } else { 1.12 }, -side), // REAL hand, not balloon fist
                         if kid || premium || style == "jacket" {
                             skin_mat(hand_c)
                         } else { suit_mat(hand_c) },
@@ -7004,14 +6985,14 @@ studio.play(hero, "idle", 1.0)
             let sai = studio.character(\"SaiArunHero\")\n\
             sai.human(1.75, 0.78, \"#9A6642\", \"#142B55\", \
                       \"#D6A52A\", \"#2A1D16\", \"hero\", \
-                      \"calm\", \"beard\", \"SAI\")\n\
+                      \"calm\", \"beard\", \"lightning\")\n\
             studio.cinematic()\n\
             sai.clip(\"idle\", 1.0)\n\
             studio.play(sai, \"idle\", 1.0)\n";
         let plan = run_killer_script(script).unwrap();
         let hero = &plan.characters[0].node;
         for name in ["Beard", "MustacheL", "EmblemHalo",
-                     "EmblemLetter0", "StitchL0", "Cape"] {
+                     "EmblemSymbol0", "StitchL0", "Cape"] {
             assert!(hero.find(name).is_some(), "missing {name}");
         }
         assert!(plan.rich.unwrap().cinematic);

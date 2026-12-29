@@ -10,7 +10,7 @@
 let melon = studio.character("WatermelonFighter")
 
 // Body: slightly taller melon (natural watermelon shape), hero mass.
-melon.sculpt("WatermelonFighter", "Body", "#5FBF2A", 0.30, 0, 0.04, 0, 1.13, 0.99, 0.94, 0, -0.48, 0.03, 0.97, 0.64, 0.86)
+melon.sculpt("WatermelonFighter", "Body", "#4FB81E", 0.30, 0, 0.04, 0, 1.13, 0.99, 0.94, 0, -0.48, 0.03, 0.97, 0.64, 0.86)
 melon.part_pos("Body", 0, 1.72, 0)
 melon.part_finish("Body", "melon_rind")
 melon.part_finish("Body", "vinyl", 0.75)

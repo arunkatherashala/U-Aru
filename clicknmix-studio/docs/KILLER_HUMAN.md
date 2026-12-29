@@ -52,13 +52,12 @@ heavy stance. `studio.cinematic([strength])` = hard
 
 ```killer
 sai.human(1.75, 0.78, "#9A6642", "#142B55", "#D6A52A",
-          "#2A1D16", "hero", "calm", "beard", "SAI")
+          "#2A1D16", "hero", "calm", "beard", "lightning")
 studio.cinematic()
 ```
 
 Optional human params: identity `none|beard` (beard +
-mustache + sideburns + brown iris), emblem letters (up to 4
-of S A I N O V T X, stroke geometry on the gold disc).
+mustache + sideburns + brown iris), symbol emblem (`lightning`|`star`|`none`, no name text)
 Finishes `hero_armor` / `cape_fabric` / `suit_fabric` work
 via `part_finish` on any part. Examples:
 `killer/characters/sai_arun_hero.killer` (idle/fly clips),
@@ -106,7 +105,7 @@ along the body (v) for the procedural finishes.
 // continuous is the default; classic keeps the old
 // segmented loft+limb construction for comparison
 sai.human(1.75, 0.78, "#9A6642", "#142B55", "#D6A52A",
-          "#2A1D16", "hero", "calm", "beard", "SAI",
+          "#2A1D16", "hero", "calm", "beard", "lightning",
           "continuous")
 ```
 

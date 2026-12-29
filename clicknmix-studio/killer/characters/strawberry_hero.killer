@@ -7,7 +7,7 @@ let strawberry = studio.character("StrawberryHero")
 // COSTUME SYSTEM cape: folded sculpt drape sweeping left
 // (flow -1.15) + darker inner lining + clasps. Name Cape
 // keeps the idle/cape_landing/poster clip keys working.
-strawberry.costume("StrawberryHero", "Cape", "cape", "#C40F1E", 0, 2.58, -0.45, 1.68, "#8F0A16", -1.45)
+strawberry.costume("StrawberryHero", "Cape", "cape", "#D8112A", 0, 2.58, -0.45, 1.95, "#8F0A16", -1.75)
 strawberry.part("StrawberryHero", "Body", "teardrop", 2.45, "#E80F1E", 0, 1.95, 0)
 strawberry.part_scale("Body", 1.0, 1.0, 0.94)
 strawberry.part_finish("Body", "strawberry_skin")
