@@ -16,7 +16,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use killer_core::animation::{find_clip, Clip, Key, Track};
+use killer_core::animation::{find_clip, Clip, Ease, Key, Track};
 use killer_core::math::{Quat, Vec3};
 use killer_core::animation::{AnimState, StateMachine};
 use killer_core::facial::FacialController;
@@ -67,6 +67,9 @@ pub struct Segment {
     /// Studio backdrop for this shot ("purple"/"green"/"yellow"/"red"/
     /// "team"/"magic_forest").
     pub background: String,
+    /// Crossfade seconds into this segment from the previous
+    /// segment's end pose (roadmap A1). 0 = hard cut (default).
+    pub fade: f32,
 }
 
 /// A hero poster rendered after the movie: one hero (or the whole team
@@ -1183,7 +1186,9 @@ impl StudioApi for PlanBuilder {
                 Ok(Value::None)
             }
             ("studio", "play") => {
-                // play(hero, "flying_kick", seconds [, "caption"])
+                // play(hero, "flying_kick", seconds [, "caption" [, fade]])
+                // fade = crossfade seconds from the previous segment's
+                // end pose into this clip (A1); 0/absent = hard cut.
                 let hero = match args.first() {
                     Some(Value::Object(o)) => hero_name(o),
                     _ => self.plan.hero.clone(),
@@ -1196,6 +1201,15 @@ impl StudioApi for PlanBuilder {
                 }
                 let seconds = args.get(2).map(|v| v.as_f32()).transpose()?.unwrap_or(1.0);
                 let caption = args.get(3).map(|v| v.as_str()).transpose()?;
+                let fade = args.get(4).map(|v| v.as_f32()).transpose()?.unwrap_or(0.0);
+                if !(0.0..=2.0).contains(&fade) || fade > seconds {
+                    return Err(ScriptError(format!(
+                        "play fade {fade} outside 0..=min(2, seconds={seconds})")));
+                }
+                if fade > 0.0 && self.plan.segments.is_empty() {
+                    return Err(ScriptError(
+                        "play fade needs a previous studio.play(...) segment to fade from".into()));
+                }
                 let from = self.plan.segments.last().map(|s: &Segment| s.camera_to).unwrap_or(0.0);
                 self.plan.segments.push(Segment {
                     hero,
@@ -1208,6 +1222,7 @@ impl StudioApi for PlanBuilder {
                     camera_radius: self.camera_radius,
                     caption,
                     background: self.background.clone(),
+                    fade,
                 });
                 Ok(Value::None)
             }
@@ -1704,11 +1719,22 @@ impl StudioApi for PlanBuilder {
                 Ok(Value::None)
             }
             (obj, "key") if obj.starts_with("hero:") => {
-                // hero.key(clip, node, time, x,y,z, rx,ry,rz)
+                // hero.key(clip, node, time, x,y,z, rx,ry,rz [, "ease_out"])
+                // Optional ease names the curve of the segment arriving
+                // at this key (A1); absent = "smooth" (original).
                 let clip_name = args.first().ok_or_else(|| ScriptError("key(clip,node,time,x,y,z,rx,ry,rz)".into()))?.as_str()?;
                 let node_name = args[1].as_str()?;
                 let n = |i: usize| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(0.0));
-                let key = Key::new(n(2)?, Vec3::new(n(3)?, n(4)?, n(5)?), Vec3::new(n(6)?, n(7)?, n(8)?));
+                let ease = match args.get(9) {
+                    Some(v) => {
+                        let name = v.as_str()?;
+                        Ease::from_name(&name).ok_or_else(|| ScriptError(format!(
+                            "unknown ease '{name}' (smooth/linear/ease_in/ease_out/ease_in_out/back_in/back_out/bounce)")))?
+                    }
+                    None => Ease::Smooth,
+                };
+                let key = Key::new(n(2)?, Vec3::new(n(3)?, n(4)?, n(5)?), Vec3::new(n(6)?, n(7)?, n(8)?))
+                    .with_ease(ease);
                 let clip_key = clip_name.to_lowercase().replace([' ', '-'], "_");
                 let cname = hero_name(obj);
                 let c = self.plan.character_mut(&cname)
@@ -1724,12 +1750,20 @@ impl StudioApi for PlanBuilder {
                 Ok(Value::None)
             }
             (obj, "key_scale") if obj.starts_with("hero:") => {
-                // hero.key_scale(clip, node, time, sx, sy, sz) — energy
-                // effects grow/shrink: auras, portals, shockwaves.
+                // hero.key_scale(clip, node, time, sx, sy, sz [, "back_out"])
+                // — energy effects grow/shrink: auras, portals, shockwaves.
                 let clip_name = args.first().ok_or_else(|| ScriptError("key_scale(clip,node,time,sx,sy,sz)".into()))?.as_str()?;
                 let node_name = args[1].as_str()?;
                 let n = |i: usize| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(1.0));
-                let key = Key::scale_key(n(2)?, n(3)?, n(4)?, n(5)?);
+                let ease = match args.get(6) {
+                    Some(v) => {
+                        let name = v.as_str()?;
+                        Ease::from_name(&name).ok_or_else(|| ScriptError(format!(
+                            "unknown ease '{name}' (smooth/linear/ease_in/ease_out/ease_in_out/back_in/back_out/bounce)")))?
+                    }
+                    None => Ease::Smooth,
+                };
+                let key = Key::scale_key(n(2)?, n(3)?, n(4)?, n(5)?).with_ease(ease);
                 let clip_key = clip_name.to_lowercase().replace([' ', '-'], "_");
                 let cname = hero_name(obj);
                 let c = self.plan.character_mut(&cname)
@@ -1741,6 +1775,9 @@ impl StudioApi for PlanBuilder {
                 if let Some(track) = clip.tracks.iter_mut().find(|t| t.node == node_name) {
                     if let Some(existing) = track.keys.iter_mut().find(|k| (k.time - key.time).abs() < 1e-4) {
                         existing.scale = key.scale;
+                        if key.ease != Ease::Smooth {
+                            existing.ease = key.ease;
+                        }
                     } else {
                         track.keys.push(key);
                         track.keys.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap());
@@ -1748,6 +1785,32 @@ impl StudioApi for PlanBuilder {
                 } else {
                     clip.tracks.push(Track { node: node_name, keys: vec![key] });
                 }
+                Ok(Value::None)
+            }
+            (obj, "key_ease") if obj.starts_with("hero:") => {
+                // hero.key_ease(clip, node, time, "ease_out") — set the
+                // easing of an already-authored key (A1), so existing
+                // key lists gain curves without rewriting every key.
+                let clip_name = args.first().ok_or_else(|| ScriptError("key_ease(clip,node,time,ease)".into()))?.as_str()?;
+                let node_name = args.get(1).ok_or_else(|| ScriptError("key_ease(clip,node,time,ease)".into()))?.as_str()?;
+                let time = args.get(2).map(|v| v.as_f32()).transpose()?
+                    .ok_or_else(|| ScriptError("key_ease(clip,node,time,ease)".into()))?;
+                let ease_name = args.get(3).ok_or_else(|| ScriptError("key_ease(clip,node,time,ease)".into()))?.as_str()?;
+                let ease = Ease::from_name(&ease_name).ok_or_else(|| ScriptError(format!(
+                    "unknown ease '{ease_name}' (smooth/linear/ease_in/ease_out/ease_in_out/back_in/back_out/bounce)")))?;
+                let clip_key = clip_name.to_lowercase().replace([' ', '-'], "_");
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!("unknown character '{cname}'")))?;
+                let clip = c.clips.get_mut(&clip_key)
+                    .ok_or_else(|| ScriptError(format!("unknown clip '{clip_name}' for {cname}")))?;
+                let track = clip.tracks.iter_mut().find(|t| t.node == node_name)
+                    .ok_or_else(|| ScriptError(format!(
+                        "key_ease: no track '{node_name}' in clip '{clip_name}'")))?;
+                let key = track.keys.iter_mut().find(|k| (k.time - time).abs() < 1e-4)
+                    .ok_or_else(|| ScriptError(format!(
+                        "key_ease: no key at {time}s on '{node_name}' in clip '{clip_name}'")))?;
+                key.ease = ease;
                 Ok(Value::None)
             }
             (obj, "material") if obj.starts_with("hero:") => {
@@ -3608,5 +3671,69 @@ mod tests {
                 "let studio = ClickNMixStudio()\n{bad}");
             assert!(run_killer_script(&bad_script).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn easing_and_segment_fade_authoring() {
+        let plan = run_killer_script(r#"
+            let studio = ClickNMixStudio()
+            let hero = studio.character("EaseHero")
+            hero.part("EaseHero", "Body", "sphere", 0.5, "red", 0, 1, 0)
+            hero.clip("punch", 1.2)
+            hero.key("punch", "Body", 0, 0, 0, 0, 0, 0, 0)
+            hero.key("punch", "Body", 0.3, 0, 0, -0.2, 0, 0, 0, "back_in")
+            hero.key("punch", "Body", 0.6, 0, 0, 0.6, 0, 0, 0)
+            hero.key_ease("punch", "Body", 0.6, "overshoot")
+            hero.key_scale("punch", "Body", 0.6, 1.2, 1.2, 1.2, "bounce")
+            studio.play(hero, "punch", 1.2, "Punch!")
+            studio.play(hero, "punch", 1.2, "Again!", 0.35)
+            studio.render_movie("output", 24)
+        "#).unwrap();
+        assert_eq!(plan.segments[0].fade, 0.0);
+        assert!((plan.segments[1].fade - 0.35).abs() < 1e-6);
+        let clip = plan.clip_for("EaseHero", "punch").unwrap();
+        let body = clip.tracks.iter().find(|t| t.node == "Body").unwrap();
+        assert_eq!(body.keys[1].ease, Ease::BackIn);
+        // key_scale merged into the 0.6 key and its bounce ease wins.
+        assert_eq!(body.keys[2].ease, Ease::Bounce);
+        // Validation: unknown ease, missing key, bad fades.
+        for bad in [
+            "hero.key(\"punch\", \"Body\", 0.9, 0,0,0, 0,0,0, \"wobbly\")",
+            "hero.key_ease(\"punch\", \"Body\", 0.9, \"ease_out\")",
+            "hero.key_ease(\"punch\", \"Nope\", 0.6, \"ease_out\")",
+            "hero.key_ease(\"nope\", \"Body\", 0.6, \"ease_out\")",
+        ] {
+            let src = format!(r#"
+                let studio = ClickNMixStudio()
+                let hero = studio.character("EaseHero")
+                hero.part("EaseHero", "Body", "sphere", 0.5, "red", 0, 1, 0)
+                hero.clip("punch", 1.2)
+                hero.key("punch", "Body", 0.6, 0, 0, 0, 0, 0, 0)
+                {bad}
+                studio.play(hero, "punch", 1.2)
+            "#);
+            assert!(run_killer_script(&src).is_err(), "{bad}");
+        }
+        for bad_play in [
+            "studio.play(hero, \"punch\", 1.2, \"x\", 0.3)",   // fade, no previous
+        ] {
+            let src = format!(r#"
+                let studio = ClickNMixStudio()
+                let hero = studio.character("EaseHero")
+                hero.part("EaseHero", "Body", "sphere", 0.5, "red", 0, 1, 0)
+                hero.clip("punch", 1.2)
+                {bad_play}
+            "#);
+            assert!(run_killer_script(&src).is_err(), "{bad_play}");
+        }
+        let src = r#"
+            let studio = ClickNMixStudio()
+            let hero = studio.character("EaseHero")
+            hero.part("EaseHero", "Body", "sphere", 0.5, "red", 0, 1, 0)
+            hero.clip("punch", 1.2)
+            studio.play(hero, "punch", 1.2)
+            studio.play(hero, "punch", 0.5, "x", 0.8)
+        "#;
+        assert!(run_killer_script(src).is_err(), "fade longer than segment");
     }
 }

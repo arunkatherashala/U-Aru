@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use killer_core::animation::capture_rest;
+use killer_core::animation::{blend_apply, capture_rest, crossfade_weight};
 use killer_render::{Renderer, SoftwareRenderer};
 use killer_vm::run_killer_script_in;
 
@@ -1323,6 +1323,21 @@ fn main() -> ExitCode {
             } else {
                 plan.characters.iter().map(|c| c.name.clone()).collect()
             };
+            // A1 segment crossfade: during the first `fade` seconds
+            // of a segment, blend from the previous segment's end
+            // pose (frozen) into this segment's pose. fade = 0 keeps
+            // the original hard cut, frame for frame.
+            let seg_start_t: f32 = plan.segments[..seg_idx].iter().map(|s| s.seconds).sum();
+            let elapsed = t - seg_start_t;
+            let fading = seg.fade > 0.0 && seg_idx > 0 && elapsed < seg.fade;
+            let prev_performing: Vec<(String, String)> = if fading {
+                let prev = &plan.segments[seg_idx - 1];
+                let mut v = vec![(prev.hero.clone(), prev.clip.clone())];
+                v.extend(prev.also.iter().cloned());
+                v
+            } else {
+                Vec::new()
+            };
             for name in &cast_names {
                 let clip_name = performing.iter().find(|(h, _)| h == name)
                     .map(|(_, c)| c.clone())
@@ -1336,7 +1351,33 @@ fn main() -> ExitCode {
                     if let (Some(node), Some(rest)) =
                         (scene.root.find_mut(name), rest_by_hero.get(name))
                     {
-                        clip.apply(node, rest, local);
+                        if fading {
+                            let prev_clip_name = prev_performing.iter()
+                                .find(|(h, _)| h == name)
+                                .map(|(_, c)| c.clone())
+                                .unwrap_or_else(|| "idle".to_string());
+                            match plan.clip_for(name, &prev_clip_name) {
+                                Some(prev_clip) => {
+                                    // Previous end pose, frozen: clip
+                                    // time at the segment boundary
+                                    // (loop-aware, exact end not wrap).
+                                    let prev_seg = &plan.segments[seg_idx - 1];
+                                    let prev_local = if prev_performing.iter().any(|(h, _)| h == name) {
+                                        let dur = prev_clip.duration.max(0.01);
+                                        let m = prev_seg.seconds % dur;
+                                        if m < 1e-4 { dur } else { m }
+                                    } else {
+                                        seg_start_t % prev_clip.duration.max(0.01)
+                                    };
+                                    let w = crossfade_weight(elapsed, seg.fade);
+                                    blend_apply(&prev_clip, &clip, node, rest,
+                                                prev_local, local, w);
+                                }
+                                None => clip.apply(node, rest, local),
+                            }
+                        } else {
+                            clip.apply(node, rest, local);
+                        }
                     }
                 }
             }
