@@ -71,3 +71,53 @@ Demo: `examples/cloth_demo.killer` (drape panels with meander/
 stripe trim, checker cuff, beard + hair curl rows). The
 philosopher in `examples/reference_scene.killer` uses all of
 it: tunic/toga drapes with Greek-key trim, curl beard/hair.
+
+## Costume system
+
+```killer
+melon.costume("Body", "Sash", "sash", "#E8112D", 0, -0.84, -0.02, 0.98)
+banana.costume("Body", "Ninja", "gi", "#26262E", 0, -0.95, 0, 0.84, "#3D3D4A")
+banana.costume("Body", "Headband", "headband", "#26262E", 0.16, 0.93, 0, 0.80, "#26262E", 1.0)
+strawberry.costume("StrawberryHero", "Cape", "cape", "#C40F1E", 0, 2.58, -0.55, 1.55, "#8F0A16", -1.15)
+grapes.costume("Body", "Leaf", "leaf", "#58C916", 0, 1.24, 0, 0.98, "#7A4A21")
+grapes.costume("Body", "Shades", "sunglasses", "#17121E", 0, 0.46, 0.82, 0.74, "#FFFFFF")
+```
+
+`hero.costume(parent, name, kind, color, x, y, z, size
+[, accent [, flow]])` builds a sculpted garment from thick
+cloth sheets and fabric bands — one reusable system instead
+of per-character sphere/rounded-box workarounds. `size`
+0.05..=3 is the garment scale (waist radius for sash, torso
+scale for gi, shoulder-to-hem scale for cape, lens scale
+for sunglasses); `accent` colors collar/inner-cape/veins/
+shine (default = main color); `flow` -2..=2 is sweep/curve
+direction and strength (cape sweep side, headband tail
+direction). Unknown kinds and out-of-range values are
+script errors.
+
+Kinds and the parts they create (standard names, so clips
+can key tails and capes):
+
+- `"sash"` — elliptical fabric band + `nameKnot` +
+  `nameTail0`/`nameTail1` flowing ribbon tails with fold
+  waves and notched hems.
+- `"headband"` — band + two streaming ribbon tails.
+- `"gi"` — wrap torso shell with a front V opening +
+  `nameCollarL`/`nameCollarR` diagonal collar strips +
+  `nameBelt` + `nameKnot` + belt tails.
+- `"cape"` — folded sculpt drape widening to a scalloped
+  hem, sweeping by `flow`, + `nameInner` accent lining +
+  `nameClaspL`/`nameClaspR`.
+- `"wristband"` — fold-ridged fabric band (rotate after
+  with `part_rot` to match the forearm).
+- `"leaf_crown"` — seven pointed leaf blades fanned in an
+  arc + `nameVeins` (strawberry crown, laurel wreath).
+- `"leaf"` — three broad lobed grape leaves + veins and a
+  curled stem tendril in the accent color.
+- `"sunglasses"` — bulged lenses, frame bar, bridge and
+  temple arms + `nameShine` diagonal gloss streaks.
+
+Demo: `examples/costume_demo.killer`. The fruit heroes,
+TitanX cape and the reference philosopher's laurel all wear
+this system; characters that do not call `hero.costume`
+render unchanged.

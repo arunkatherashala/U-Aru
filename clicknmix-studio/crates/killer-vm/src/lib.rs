@@ -1036,7 +1036,11 @@ pub fn parse_backdrop(spec: &str) -> Result<Scene> {
         // Near-white stays near-white at the edges (seamless product
         // backdrop); saturated colors get a deeper radial edge.
         let luma = 0.2126 * center.r + 0.7152 * center.g + 0.0722 * center.b;
-        let edge = center.scaled(if luma > 0.85 { 0.94 } else { 0.72 });
+        // COSTUME pass: bright saturated cycloramas (banana
+        // yellow, melon green) keep bright edges; the old 0.72
+        // edge turned yellow mustard-brown at the corners.
+        let edge = center.scaled(if luma > 0.85 { 0.94 }
+            else if luma > 0.52 { 0.86 } else { 0.72 });
         let floor = center.scaled(0.97);
         return Ok(Scene::studio_display_exact(center, edge, floor));
     }
@@ -2588,6 +2592,171 @@ impl StudioApi for PlanBuilder {
                 let cname = hero_name(obj);
                 let hero = &mut self.plan.character_mut(&cname)
                     .ok_or_else(|| ScriptError("call studio.character(name) before hero.shoe(...)".into()))?.node;
+                for node in parts {
+                    attach_form_node(hero, &parent, node)?;
+                }
+                Ok(Value::None)
+            }
+            (obj, "costume") if obj.starts_with("hero:") => {
+                // COSTUME SYSTEM (one lever, every character):
+                // hero.costume(parent, name, kind, color, x, y, z,
+                //   size [, accent [, flow]])
+                // kind: sash | headband | gi | cape | wristband |
+                // leaf_crown | leaf | sunglasses. Sculpted cloth
+                // geometry (bands, knots, flowing ribbon tails,
+                // folded cape, gi V-wrap + collar + belt, leaf
+                // blades + veins, bulged lenses + shine) instead
+                // of per-character sphere/rounded-box workarounds.
+                // Sub-parts: name, nameKnot, nameTail0/1,
+                // nameCollarL/R, nameBelt, nameInner, nameVeins,
+                // nameShine (as the kind needs), so clips can key
+                // tails/cape by their standard names. flow -2..2
+                // = sweep/curve direction+strength.
+                let usage = "costume(parent,name,kind,color,x,y,z,size[,accent[,flow]])";
+                let get_s = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_str();
+                let get_n = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_f32();
+                let (parent, name, kind, color) =
+                    (get_s(0)?, get_s(1)?, get_s(2)?, get_s(3)?);
+                let pos = Vec3::new(get_n(4)?, get_n(5)?, get_n(6)?);
+                let size = get_n(7)?;
+                if !(0.05..=3.0).contains(&size) {
+                    return Err(ScriptError(format!(
+                        "costume size {size} outside 0.05..=3")));
+                }
+                let main_c = parse_color(&color)?;
+                let accent_c = match args.get(8) {
+                    Some(v) => parse_color(&v.as_str()?)?,
+                    None => main_c,
+                };
+                let flow = match args.get(9) {
+                    Some(v) => {
+                        let f = v.as_f32()?;
+                        if !(-2.0..=2.0).contains(&f) {
+                            return Err(ScriptError(format!(
+                                "costume flow {f} outside -2..=2")));
+                        }
+                        f
+                    }
+                    None => 1.0,
+                };
+                if args.len() > 10 {
+                    return Err(ScriptError(usage.into()));
+                }
+                let s = size;
+                let mut parts: Vec<Node> = Vec::new();
+                let mut add = |suffix: &str, mesh: Mesh,
+                               preset: &str, c: Color, off: Vec3| {
+                    let n = Node::new(&format!("{name}{suffix}"))
+                        .with_mesh(mesh, Material::preset(preset, c))
+                        .at(pos + off);
+                    parts.push(n);
+                };
+                match kind.as_str() {
+                    "sash" => {
+                        add("", Mesh::costume_band(
+                            s * 0.96, s * 0.82, s * 0.34,
+                            s * 0.10, s * 0.014),
+                            "drape", main_c, Vec3::ZERO);
+                        add("Knot", Mesh::costume_knot(s * 0.17),
+                            "drape", main_c,
+                            Vec3::new(s * 0.18, -s * 0.02, s * 0.86));
+                        add("Tail0", Mesh::costume_ribbon(
+                            s * 0.74, s * 0.25, 0.30, 0.0),
+                            "drape", main_c,
+                            Vec3::new(s * 0.30, -s * 0.10, s * 0.88));
+                        add("Tail1", Mesh::costume_ribbon(
+                            s * 0.62, s * 0.23, -0.25, 0.0),
+                            "drape", main_c,
+                            Vec3::new(s * 0.02, -s * 0.08, s * 0.90));
+                    }
+                    "headband" => {
+                        add("", Mesh::costume_band(
+                            s * 0.88, s * 0.76, s * 0.38,
+                            s * 0.09, s * 0.006),
+                            "drape", main_c, Vec3::ZERO);
+                        let dir = if flow < 0.0 { -1.0 } else { 1.0 };
+                        add("Tail0", Mesh::costume_ribbon(
+                            s * 1.65, s * 0.44, flow, 1.0),
+                            "drape", main_c,
+                            Vec3::new(dir * s * 0.78, s * 0.10,
+                                      -s * 0.22));
+                        add("Tail1", Mesh::costume_ribbon(
+                            s * 1.42, s * 0.40, flow * 0.82, 1.0),
+                            "drape", main_c,
+                            Vec3::new(dir * s * 0.76, -s * 0.30,
+                                      -s * 0.26));
+                    }
+                    "gi" => {
+                        add("", Mesh::costume_gi(s),
+                            "cloth", main_c, Vec3::ZERO);
+                        add("CollarL", Mesh::costume_collar(s, -1.0),
+                            "drape", accent_c, Vec3::ZERO);
+                        add("CollarR", Mesh::costume_collar(s, 1.0),
+                            "drape", accent_c, Vec3::ZERO);
+                        add("Belt", Mesh::costume_band(
+                            s * 0.82, s * 0.68, s * 0.20,
+                            s * 0.07, s * 0.010),
+                            "drape", main_c,
+                            Vec3::new(0.0, -s * 0.34, 0.0));
+                        add("Knot", Mesh::costume_knot(s * 0.15),
+                            "drape", main_c,
+                            Vec3::new(0.0, -s * 0.36, s * 0.74));
+                        add("Tail0", Mesh::costume_ribbon(
+                            s * 0.58, s * 0.20, -0.35, 0.0),
+                            "drape", main_c,
+                            Vec3::new(-s * 0.13, -s * 0.42, s * 0.76));
+                        add("Tail1", Mesh::costume_ribbon(
+                            s * 0.52, s * 0.19, 0.40, 0.0),
+                            "drape", main_c,
+                            Vec3::new(s * 0.15, -s * 0.42, s * 0.76));
+                    }
+                    "cape" => {
+                        add("", Mesh::costume_cape(s, flow, 0.0),
+                            "drape", main_c, Vec3::ZERO);
+                        add("Inner", Mesh::costume_cape(s, flow, 1.0),
+                            "drape", accent_c, Vec3::ZERO);
+                        for (suffix, side) in
+                            [("ClaspL", -1.0f32), ("ClaspR", 1.0)] {
+                            add(suffix, Mesh::sphere(s * 0.075, 20, 14),
+                                "vinyl", accent_c,
+                                Vec3::new(side * s * 0.34, -s * 0.02,
+                                          s * 0.10));
+                        }
+                    }
+                    "wristband" => {
+                        add("", Mesh::costume_band(
+                            s, s * 0.92, s * 0.78,
+                            s * 0.20, s * 0.035),
+                            "drape", main_c, Vec3::ZERO);
+                    }
+                    "leaf_crown" => {
+                        add("", Mesh::costume_leaf_crown(s),
+                            "leaf", main_c, Vec3::ZERO);
+                        add("Veins", Mesh::costume_leaf_veins(s, 1.0),
+                            "cloth", accent_c, Vec3::ZERO);
+                    }
+                    "leaf" => {
+                        add("", Mesh::costume_leaf(s),
+                            "leaf", main_c, Vec3::ZERO);
+                        add("Veins", Mesh::costume_leaf_veins(s, 0.0),
+                            "cloth", accent_c, Vec3::ZERO);
+                    }
+                    "sunglasses" => {
+                        add("", Mesh::costume_sunglasses(s),
+                            "sunglass", main_c, Vec3::ZERO);
+                        add("Shine", Mesh::costume_shine(s),
+                            "vinyl", accent_c, Vec3::ZERO);
+                    }
+                    other => return Err(ScriptError(format!(
+                        "costume kind '{other}' unknown (sash|headband|gi|cape|wristband|leaf_crown|leaf|sunglasses)"))),
+                }
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(
+                        "call studio.character(name) before hero.costume(...)"
+                            .into()))?.node;
                 for node in parts {
                     attach_form_node(hero, &parent, node)?;
                 }
@@ -4503,7 +4672,7 @@ mod tests {
             assert!(parts(hero), "{hero} rig");
             assert!(plan.character(hero).unwrap().node.count_nodes() > 35, "{hero} detail");
         }
-        assert!(plan.character("GrapesHero").unwrap().node.find("LensLeft").is_some());
+        assert!(plan.character("GrapesHero").unwrap().node.find("Shades").is_some());
         assert!(plan.character("GrapesHero").unwrap().node.find("LeftHand").is_some());
         assert!(plan.character("WatermelonFighter").unwrap().node.find("LeftWristband").is_some());
         assert!(plan.character("WatermelonFighter").unwrap().node.find("SashTail0").is_some());
@@ -4513,23 +4682,23 @@ mod tests {
         // FORM SYSTEM: smooth limb tubes + fist/shoe helpers.
         for part in ["LeftArmMesh", "RightArmMesh", "LeftLegMesh", "RightLegMesh",
                      "LeftFist", "RightFist", "LeftShoe", "LeftShoeLace0",
-                     "BeltKnot", "Teeth", "Tongue"] {
+                     "SashKnot", "Teeth", "Tongue"] {
             assert!(melon.find(part).is_some(), "melon missing {part}");
         }
         let body_mat = melon.find("Body").unwrap().material.unwrap();
         assert_ne!(body_mat.pattern, 0, "melon_rind pattern on body");
-        let belt_mat = melon.find("Belt").unwrap().material.unwrap();
+        let belt_mat = melon.find("Sash").unwrap().material.unwrap();
         assert!(belt_mat.roughness > 0.7, "cloth sash roughness");
         assert!(plan.character("BananaNinja").unwrap().node.find("Headband").is_some());
-        assert!(plan.character("BananaNinja").unwrap().node.find("BandTail0").is_some());
+        assert!(plan.character("BananaNinja").unwrap().node.find("HeadbandTail0").is_some());
         assert!(plan.character("StrawberryHero").unwrap().node.find("Cape").is_some());
         assert!(plan.character("StrawberryHero").unwrap().node.find("Seed0_0").is_some());
         // Heroes push (all 4): sculpted anatomy parts on the other
         // three heroes + fruit-skin pattern finishes + glove cream
         // below bloom (white gloves blew out in posters).
         for (hero, part) in [("StrawberryHero","Cape"),("StrawberryHero","LeftArmMesh"),
-                             ("BananaNinja","LeftHand"),("BananaNinja","WrapPanelL"),
-                             ("GrapesHero","StemCurl"),("GrapesHero","RightHand")] {
+                             ("BananaNinja","LeftHand"),("BananaNinja","NinjaCollarL"),
+                             ("GrapesHero","LeafVeins"),("GrapesHero","RightHand")] {
             assert!(plan.character(hero).unwrap().node.find(part).is_some(), "{hero} missing {part}");
         }
         let grape_mat = plan.character("GrapesHero").unwrap().node
@@ -4560,8 +4729,8 @@ mod tests {
         // Watermelon body is an SDF sculpt; limbs are form-system
         // tubes (many verts, one smooth mesh each).
         let melon = &plan.character("WatermelonFighter").unwrap().node;
-        for part in ["Body", "LeftArmMesh", "RightArmMesh", "LeftLegMesh", "Belt"] {
-            let mesh = melon.find(part).unwrap().mesh.as_ref().unwrap();
+        for part in ["Body", "LeftArmMesh", "RightArmMesh", "LeftLegMesh", "Sash"] {
+            let mesh = melon.find(part).expect(part).mesh.as_ref().expect(part);
             assert!(mesh.positions.len() > 300, "{part} sculpt verts {}", mesh.positions.len());
         }
         assert!(plan.posters[4].hero.is_none());
@@ -5304,6 +5473,46 @@ studio.play(hero, "idle", 1.0)
             let bad_script = format!(
                 "let studio = ClickNMixStudio()\n{bad}");
             assert!(run_killer_script(&bad_script).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn costume_api_kinds_validate_and_name_parts() {
+        let base = "let studio = ClickNMixStudio()\n\
+            let h = studio.character(\"Hero\")\n\
+            h.part(\"Hero\", \"Body\", \"sphere\", 1.0, \"#3E9B4F\", 0, 1.5, 0)\n";
+        let script = format!("{base}\
+            h.costume(\"Body\", \"Sash\", \"sash\", \"#E8112D\", 0, -0.8, 0, 0.98)\n\
+            h.costume(\"Body\", \"Headband\", \"headband\", \"#26262E\", 0, 0.9, 0, 0.8, \"#26262E\", 1.0)\n\
+            h.costume(\"Body\", \"Ninja\", \"gi\", \"#26262E\", 0, -0.9, 0, 0.84, \"#3D3D4A\")\n\
+            h.costume(\"Hero\", \"Cape\", \"cape\", \"#C40F1E\", 0, 2.5, -0.5, 1.5, \"#8F0A16\", -1.15)\n\
+            h.costume(\"Body\", \"LeftWristband\", \"wristband\", \"#E8112D\", -0.6, 0, 0, 0.4)\n\
+            h.costume(\"Body\", \"Crown\", \"leaf_crown\", \"#2FA84F\", 0, 0.9, 0, 0.8, \"#1E7A38\")\n\
+            h.costume(\"Body\", \"Leaf\", \"leaf\", \"#58C916\", 0, 1.2, 0, 0.98, \"#7A4A21\")\n\
+            h.costume(\"Body\", \"Shades\", \"sunglasses\", \"#17121E\", 0, 0.46, 0.82, 0.74, \"#FFFFFF\")\n\
+            h.clip(\"idle\", 1.0)\n\
+            h.key(\"idle\", \"SashTail0\", 0, 0, 0, 0, 0, 0, 0)\n\
+            h.key(\"idle\", \"Cape\", 0, 0, 0, 0, 0, 0, 0)\n\
+            studio.play(h, \"idle\", 1.0)\n");
+        let plan = run_killer_script(&script).unwrap();
+        let hero = &plan.characters[0].node;
+        for name in ["Sash", "SashKnot", "SashTail0", "SashTail1",
+                     "Headband", "HeadbandTail0", "Ninja",
+                     "NinjaCollarL", "NinjaCollarR", "NinjaBelt",
+                     "NinjaKnot", "Cape", "CapeInner", "CapeClaspL",
+                     "LeftWristband", "Crown", "CrownVeins",
+                     "Leaf", "LeafVeins", "Shades", "ShadesShine"] {
+            assert!(hero.find(name).is_some(), "missing {name}");
+        }
+        for bad in [
+            "h.costume(\"Body\", \"X\", \"hat\", \"#E8112D\", 0, 0, 0, 0.8)",
+            "h.costume(\"Body\", \"X\", \"sash\", \"#E8112D\", 0, 0, 0, 4)",
+            "h.costume(\"Body\", \"X\", \"cape\", \"#E8112D\", 0, 0, 0, 1.5, \"#8F0A16\", 3)",
+            "h.costume(\"Nope\", \"X\", \"sash\", \"#E8112D\", 0, 0, 0, 0.8)",
+            "h.costume(\"Body\", \"X\", \"sash\", \"neon\", 0, 0, 0, 0.8)",
+        ] {
+            assert!(run_killer_script(&format!("{base}{bad}")).is_err(),
+                "{bad}");
         }
     }
 

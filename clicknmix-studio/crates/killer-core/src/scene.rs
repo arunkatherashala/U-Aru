@@ -1434,6 +1434,485 @@ impl Mesh {
         mesh
     }
 
+
+    /// COSTUME SYSTEM thick cloth sheet from a point grid
+    /// (rows x cols): front + back grids offset along the
+    /// analytic normal plus hem edge strips, so sashes, cape
+    /// panels, gi collars and leaf blades read as sculpted
+    /// cloth with a real silhouette, never paper planes or
+    /// rounded-box slabs. UV u across, v along the rows.
+    fn cloth_sheet(grid: &[Vec<Vec3>], thick: f32) -> Mesh {
+        let rows = grid.len();
+        let cols = grid[0].len();
+        let normal_at = |r: usize, c: usize| -> Vec3 {
+            let r0 = r.saturating_sub(1);
+            let r1 = (r + 1).min(rows - 1);
+            let c0 = c.saturating_sub(1);
+            let c1 = (c + 1).min(cols - 1);
+            let dr = grid[r1][c] - grid[r0][c];
+            let dc = grid[r][c1] - grid[r][c0];
+            let n = dr.cross(dc).normalize();
+            if n.length() < 0.5 { Vec3::new(0.0, 0.0, 1.0) } else { n }
+        };
+        let mut mesh = Mesh::default();
+        let mut grids: Vec<Vec<u32>> = Vec::new();
+        for side in 0..2 {
+            let mut ids = Vec::new();
+            for r in 0..rows {
+                for c in 0..cols {
+                    let n = normal_at(r, c);
+                    let (p, n) = if side == 0 {
+                        (grid[r][c], n)
+                    } else {
+                        (grid[r][c] - n * thick, n * -1.0)
+                    };
+                    ids.push(mesh.push(p, n, [
+                        c as f32 / (cols - 1) as f32,
+                        r as f32 / (rows - 1) as f32,
+                    ]));
+                }
+            }
+            grids.push(ids);
+        }
+        let at = |g: &Vec<u32>, r: usize, c: usize| g[r * cols + c];
+        for side in 0..2 {
+            let g = &grids[side];
+            for r in 0..rows - 1 {
+                for c in 0..cols - 1 {
+                    let (a, b) = (at(g, r, c), at(g, r, c + 1));
+                    let (d, e) = (at(g, r + 1, c), at(g, r + 1, c + 1));
+                    if side == 0 {
+                        mesh.indices.push([a, d, b]);
+                        mesh.indices.push([b, d, e]);
+                    } else {
+                        mesh.indices.push([a, b, d]);
+                        mesh.indices.push([b, e, d]);
+                    }
+                }
+            }
+        }
+        let (f, b) = (&grids[0], &grids[1]);
+        let strip = |mesh: &mut Mesh, fa: u32, fb: u32,
+                         ba: u32, bb: u32| {
+            mesh.indices.push([fa, fb, ba]);
+            mesh.indices.push([fb, bb, ba]);
+        };
+        for c in 0..cols - 1 {
+            strip(&mut mesh, at(f, 0, c), at(f, 0, c + 1),
+                  at(b, 0, c), at(b, 0, c + 1));
+            strip(&mut mesh, at(f, rows - 1, c + 1),
+                  at(f, rows - 1, c), at(b, rows - 1, c + 1),
+                  at(b, rows - 1, c));
+        }
+        for r in 0..rows - 1 {
+            strip(&mut mesh, at(f, r + 1, 0), at(f, r, 0),
+                  at(b, r + 1, 0), at(b, r, 0));
+            strip(&mut mesh, at(f, r, cols - 1),
+                  at(f, r + 1, cols - 1), at(b, r, cols - 1),
+                  at(b, r + 1, cols - 1));
+        }
+        mesh
+    }
+
+    /// COSTUME SYSTEM elliptical fabric band (sash, headband,
+    /// belt, wristband): rounded-rectangle cross-section swept
+    /// around an ellipse in XZ, optional fold ripple on the
+    /// outer face. Flat-ish top/bottom edges like real cloth
+    /// bands, not a torus rope. Origin at band centre.
+    pub fn costume_band(rx: f32, rz: f32, width: f32,
+                        thick: f32, ripple: f32) -> Mesh {
+        let segs = 72u32;
+        let sides = 18u32;
+        let mut mesh = Mesh::default();
+        for i in 0..=segs {
+            let a = if i == segs { 0.0 } else {
+                i as f32 / segs as f32 * std::f32::consts::TAU
+            };
+            let radial = Vec3::new(a.cos(), 0.0, a.sin());
+            let centre = Vec3::new(a.cos() * rx, 0.0, a.sin() * rz);
+            let fold = (a * 18.0).sin() * ripple;
+            for j in 0..=sides {
+                let b = if j == sides { 0.0 } else {
+                    j as f32 / sides as f32 * std::f32::consts::TAU
+                };
+                // Superellipse cross-section: flat faces,
+                // soft corners.
+                let sup = |v: f32| v.signum() * v.abs().powf(0.62);
+                let ro = sup(b.cos()) * thick
+                    + fold * b.cos().max(0.0);
+                let yo = sup(b.sin()) * width * 0.5;
+                let n = (radial * b.cos() + Vec3::Y * b.sin())
+                    .normalize();
+                mesh.push(centre + radial * ro + Vec3::Y * yo, n,
+                          [i as f32 / segs as f32,
+                           j as f32 / sides as f32]);
+            }
+        }
+        let stride = sides + 1;
+        for i in 0..segs {
+            for j in 0..sides {
+                let a = i * stride + j;
+                let (a1, b, b1) = (a + 1, a + stride, a + stride + 1);
+                mesh.indices.push([a, a1, b]);
+                mesh.indices.push([b, a1, b1]);
+            }
+        }
+        mesh
+    }
+
+    /// COSTUME SYSTEM fabric knot: centre mass + two loop
+    /// wings, the tied-bow read of sash/belt knots.
+    pub fn costume_knot(size: f32) -> Mesh {
+        let s = size;
+        let mut mesh = Mesh::default();
+        mesh.merge(&Mesh::sphere(s, 24, 18), Vec3::ZERO,
+                   Vec3::new(1.25, 0.92, 0.78));
+        for side in [-1.0f32, 1.0] {
+            let loop_ = Mesh::capsule(s * 0.42, s * 0.95, 16);
+            mesh.merge_rot(&loop_,
+                Vec3::new(side * s * 0.95, s * 0.18, -s * 0.05),
+                Vec3::new(1.0, 1.0, 0.62),
+                Vec3::new(0.0, 0.0, side * 1.15));
+        }
+        mesh
+    }
+
+    /// COSTUME SYSTEM flowing ribbon tail. `fly` 0 = hangs
+    /// down -Y (sash/belt tails, width across X, gentle S
+    /// curve + fold wave, notched pointed hem); 1 = streams
+    /// sideways +X * sign(flow) (headband tails, width across
+    /// Y, wave rising then falling, pointed tip). `flow`
+    /// -2..2 scales curve/sweep. Origin at the tied end.
+    pub fn costume_ribbon(length: f32, width: f32, flow: f32,
+                          fly: f32) -> Mesh {
+        let rows = 26usize;
+        let cols = 9usize;
+        let mut grid: Vec<Vec<Vec3>> = Vec::new();
+        for r in 0..rows {
+            let t = r as f32 / (rows - 1) as f32;
+            let taper = 1.0 - 0.38 * t * t;
+            let mut row = Vec::new();
+            for c in 0..cols {
+                let u = c as f32 / (cols - 1) as f32;
+                let across = (u - 0.5) * width * taper;
+                let fold = ((u * 3.0 + t * 1.6) * std::f32::consts::PI)
+                    .sin() * width * 0.10 * (0.3 + 0.7 * t);
+                let p = if fly > 0.5 {
+                    let dir = if flow < 0.0 { -1.0 } else { 1.0 };
+                    let lift = (t * std::f32::consts::PI * 0.85).sin()
+                        * length * 0.16 * flow.abs().min(1.5)
+                        - t * t * length * 0.22;
+                    Vec3::new(dir * t * length,
+                              across + lift,
+                              fold - t * length * 0.10)
+                } else {
+                    // Notched hem: centre of the last rows
+                    // lifts, edges point down.
+                    let notch = if t > 0.82 {
+                        (1.0 - (u - 0.5).abs() * 2.0)
+                            * length * 0.10 * (t - 0.82) / 0.18
+                    } else { 0.0 };
+                    Vec3::new(
+                        across + flow * (t * std::f32::consts::PI)
+                            .sin() * length * 0.14,
+                        -t * length + notch,
+                        fold + t * t * length * 0.10)
+                };
+                row.push(p);
+            }
+            grid.push(row);
+        }
+        Self::cloth_sheet(&grid, width * 0.10)
+    }
+
+    /// COSTUME SYSTEM sculpted cape: folded sheet widening
+    /// from the shoulders, sweeping sideways by `flow`
+    /// (-2..2, negative = hero's left like the strawberry
+    /// reference), fold waves deepening to a scalloped hem
+    /// with pointed corners. Origin at top centre (neck),
+    /// hangs -Y and drifts -Z. `inner` shrinks + offsets the
+    /// accent lining panel.
+    pub fn costume_cape(size: f32, flow: f32, inner: f32) -> Mesh {
+        let rows = 30usize;
+        let cols = 25usize;
+        let length = size * 1.58;
+        let mut grid: Vec<Vec<Vec3>> = Vec::new();
+        for r in 0..rows {
+            let t = r as f32 / (rows - 1) as f32;
+            let half_w = size * (0.34 + 0.34 * t.powf(0.8))
+                * (1.0 - inner * 0.07);
+            let sweep = flow * size * 0.42 * t.powf(1.5);
+            let mut row = Vec::new();
+            for c in 0..cols {
+                let u = c as f32 / (cols - 1) as f32;
+                let phase = u * 5.0 * std::f32::consts::TAU
+                    + t * 1.4;
+                let fold = phase.sin() * size * 0.055
+                    * (0.25 + 0.75 * t);
+                // Hem: scallops + longer pointed corners.
+                let corner = ((u - 0.5).abs() * 2.0).powf(3.0)
+                    * size * 0.16;
+                let scallop = (phase.cos() * 0.5 + 0.5)
+                    * size * 0.045;
+                let y = -t * length
+                    + (corner - scallop) * t * t;
+                row.push(Vec3::new(
+                    sweep + (u - 0.5) * 2.0 * half_w,
+                    y,
+                    -size * (0.10 + 0.30 * t) + fold
+                        + inner * size * 0.045));
+            }
+            grid.push(row);
+        }
+        Self::cloth_sheet(&grid, size * 0.028)
+    }
+
+    /// COSTUME SYSTEM gi wrap torso: elliptical cloth shell
+    /// with a front V opening (wide at the chest, closing at
+    /// the belt) so the wrap reads over the body instead of
+    /// a black sphere blob. Origin at wrap centre, +Z front.
+    pub fn costume_gi(size: f32) -> Mesh {
+        let rows = 24usize;
+        let cols = 41usize;
+        let mut grid: Vec<Vec<Vec3>> = Vec::new();
+        for r in 0..rows {
+            let t = r as f32 / (rows - 1) as f32;
+            let y = size * (0.66 - 1.32 * t);
+            let rx = size * (0.88 - 0.12 * t
+                + 0.05 * (t * std::f32::consts::PI).sin());
+            let rz = size * (0.72 - 0.09 * t);
+            // Front V half-angle: open at top, shut at belt.
+            let wedge = 0.66 * (1.0 - t).powf(1.3) + 0.03;
+            let front = std::f32::consts::FRAC_PI_2;
+            let mut row = Vec::new();
+            for c in 0..cols {
+                let u = c as f32 / (cols - 1) as f32;
+                // Walk the long way around the back.
+                let a = front + wedge
+                    + u * (std::f32::consts::TAU - 2.0 * wedge);
+                let fold = (a * 7.0 + t * 2.0).sin()
+                    * size * 0.012;
+                row.push(Vec3::new(
+                    a.cos() * (rx + fold), y,
+                    a.sin() * (rz + fold)));
+            }
+            grid.push(row);
+        }
+        Self::cloth_sheet(&grid, size * 0.045)
+    }
+
+    /// COSTUME SYSTEM gi collar strip: diagonal folded band
+    /// from neck-side down to the belt centre (the wrap V
+    /// edge). `side` -1/+1 mirrors. Origin at wrap centre.
+    pub fn costume_collar(size: f32, side: f32) -> Mesh {
+        let rows = 18usize;
+        let cols = 7usize;
+        let mut grid: Vec<Vec<Vec3>> = Vec::new();
+        for r in 0..rows {
+            let t = r as f32 / (rows - 1) as f32;
+            let cx = side * size * (0.46 * (1.0 - t) + 0.03);
+            let cy = size * (0.62 - 1.18 * t);
+            let cz = size * (0.64 + 0.08 * (t * std::f32::consts::PI).sin());
+            let mut row = Vec::new();
+            for c in 0..cols {
+                let u = c as f32 / (cols - 1) as f32;
+                let across = (u - 0.5) * size * 0.20;
+                row.push(Vec3::new(
+                    cx + across * 0.82,
+                    cy + across * side * 0.55,
+                    cz + (u * std::f32::consts::PI).sin()
+                        * size * 0.035));
+            }
+            grid.push(row);
+        }
+        Self::cloth_sheet(&grid, size * 0.04)
+    }
+
+    /// COSTUME SYSTEM leaf blade: pointed oval sheet, cupped
+    /// centre ridge, lobed edge ripple, tip curling back.
+    /// Origin at leaf base, grows +Y. `lobes` 0 = smooth
+    /// crown leaf, 1 = broad grape leaf.
+    fn leaf_blade(length: f32, width: f32, lobes: f32) -> Mesh {
+        let rows = 24usize;
+        let cols = 13usize;
+        let mut grid: Vec<Vec<Vec3>> = Vec::new();
+        for r in 0..rows {
+            let t = r as f32 / (rows - 1) as f32;
+            let profile = (t * std::f32::consts::PI).sin()
+                .max(0.0).powf(0.92)
+                * (1.0 - 0.18 * t);
+            let lobe = 1.0 + lobes * 0.26
+                * (t * 5.0 * std::f32::consts::PI).sin().abs();
+            let half_w = width * 0.5 * profile * lobe;
+            let mut row = Vec::new();
+            for c in 0..cols {
+                let u = c as f32 / (cols - 1) as f32;
+                let across = (u - 0.5) * 2.0;
+                let ridge = (1.0 - across * across)
+                    * length * 0.055;
+                row.push(Vec3::new(
+                    across * half_w,
+                    t * length,
+                    ridge - t * t * length * 0.16
+                        - across.abs() * length * 0.03));
+            }
+            grid.push(row);
+        }
+        Self::cloth_sheet(&grid, length * 0.022)
+    }
+
+    /// COSTUME SYSTEM leaf crown (strawberry / laurel):
+    /// seven pointed blades fanned in an arc, centre tallest.
+    /// Origin at crown base centre.
+    pub fn costume_leaf_crown(size: f32) -> Mesh {
+        let mut mesh = Mesh::default();
+        for i in 0..7 {
+            let f = i as f32 / 6.0 - 0.5;
+            let len = size * (1.05 - 0.42 * f.abs() * 2.0);
+            let blade = Self::leaf_blade(len, size * 0.42, 0.0);
+            mesh.merge_rot(&blade,
+                Vec3::new(f * size * 1.15,
+                          -f.abs() * size * 0.30,
+                          -f.abs() * size * 0.10),
+                Vec3::ONE,
+                Vec3::new(-0.42, 0.0, -f * 1.85));
+        }
+        mesh
+    }
+
+    /// COSTUME SYSTEM grape leaf cluster: three broad lobed
+    /// blades overlapping like the reference bunch topper.
+    /// Origin at cluster base centre.
+    pub fn costume_leaf(size: f32) -> Mesh {
+        let mut mesh = Mesh::default();
+        let blades = [
+            (-0.52f32, 0.10f32, 1.02f32, 1.02f32),
+            (0.30, 0.28, 1.12, -0.72),
+            (0.78, -0.08, 0.82, -1.35),
+        ];
+        for (x, y, len, rot) in blades {
+            let blade = Self::leaf_blade(
+                size * len, size * 0.78, 1.0);
+            mesh.merge_rot(&blade,
+                Vec3::new(x * size, y * size, 0.0),
+                Vec3::ONE,
+                Vec3::new(-0.30, 0.0, rot));
+        }
+        mesh
+    }
+
+    /// COSTUME SYSTEM leaf veins (accent): centre vein
+    /// capsule per blade, transformed with its blade.
+    pub fn costume_leaf_veins(size: f32, crown: f32) -> Mesh {
+        let mut mesh = Mesh::default();
+        if crown > 0.5 {
+            for i in 0..7 {
+                let f = i as f32 / 6.0 - 0.5;
+                let len = size * (1.05 - 0.42 * f.abs() * 2.0);
+                let vein = Mesh::capsule(size * 0.020, len * 0.82, 8);
+                mesh.merge_rot(&vein,
+                    Vec3::new(f * size * 1.15,
+                              -f.abs() * size * 0.30, 0.0),
+                    Vec3::ONE,
+                    Vec3::new(-0.42, 0.0, -f * 1.85));
+                // Shift vein up its blade: merge_rot rotates
+                // about the offset, so bake the lift by a
+                // second small capsule is overkill — the
+                // capsule is centred on the base and reads
+                // as the vein root; length covers the blade.
+            }
+        } else {
+            let blades = [
+                (-0.52f32, 0.10f32, 1.02f32, 1.02f32),
+                (0.30, 0.28, 1.12, -0.72),
+                (0.78, -0.08, 0.82, -1.35),
+            ];
+            for (x, y, len, rot) in blades {
+                let vein = Mesh::capsule(
+                    size * 0.024, size * len * 0.85, 8);
+                mesh.merge_rot(&vein,
+                    Vec3::new(x * size, y * size, size * 0.03),
+                    Vec3::ONE,
+                    Vec3::new(-0.30, 0.0, rot));
+            }
+            // Curled stem tendril rising from the cluster.
+            let stem = Mesh::curl(size * 0.30, 1.6);
+            mesh.merge_rot(&stem,
+                Vec3::new(size * 0.42, size * 0.95, -size * 0.05),
+                Vec3::new(1.0, 1.35, 1.0),
+                Vec3::new(0.0, 0.0, -0.5));
+        }
+        mesh
+    }
+
+    /// COSTUME SYSTEM sunglasses: two bulged superellipse
+    /// lenses in a frame rim, bridge + temple arms sweeping
+    /// back. Origin between the lenses, front +Z.
+    pub fn costume_sunglasses(size: f32) -> Mesh {
+        let mut mesh = Mesh::default();
+        for side in [-1.0f32, 1.0] {
+            // Lens: ring loft from rim to bulged centre.
+            let cx = side * size * 0.52;
+            let rings = 5usize;
+            let segs = 36usize;
+            let mut grid: Vec<Vec<Vec3>> = Vec::new();
+            for r in 0..rings {
+                let t = r as f32 / (rings - 1) as f32;
+                let scale = 1.0 - t * 0.96;
+                let mut row = Vec::new();
+                for c in 0..=segs {
+                    let a = c as f32 / segs as f32
+                        * std::f32::consts::TAU;
+                    let sup = |v: f32| v.signum()
+                        * v.abs().powf(0.72);
+                    row.push(Vec3::new(
+                        cx + sup(a.cos()) * size * 0.46 * scale,
+                        sup(a.sin()) * size * 0.36 * scale
+                            - size * 0.03 * scale,
+                        size * (0.05 + 0.11 * t)));
+                }
+                grid.push(row);
+            }
+            let lens = Self::cloth_sheet(&grid, size * 0.05);
+            mesh.merge(&lens, Vec3::ZERO, Vec3::ONE);
+            // Temple arm sweeping back from the outer rim.
+            let temple = Mesh::capsule(size * 0.055, size * 0.95, 10);
+            mesh.merge_rot(&temple,
+                Vec3::new(side * size * 1.00, size * 0.16,
+                          -size * 0.42),
+                Vec3::ONE,
+                Vec3::new(1.35, 0.0, side * 0.10));
+        }
+        // Bridge + top bar joining the lenses.
+        let bridge = Mesh::capsule(size * 0.07, size * 0.34, 10);
+        mesh.merge_rot(&bridge, Vec3::new(0.0, size * 0.14, size * 0.04),
+                       Vec3::ONE,
+                       Vec3::new(0.0, 0.0, std::f32::consts::FRAC_PI_2));
+        let bar = Mesh::capsule(size * 0.06, size * 1.72, 10);
+        mesh.merge_rot(&bar, Vec3::new(0.0, size * 0.36, size * 0.02),
+                       Vec3::ONE,
+                       Vec3::new(0.0, 0.0, std::f32::consts::FRAC_PI_2));
+        mesh
+    }
+
+    /// COSTUME SYSTEM sunglasses shine (accent): two diagonal
+    /// gloss streaks floating on the lens fronts.
+    pub fn costume_shine(size: f32) -> Mesh {
+        let mut mesh = Mesh::default();
+        for side in [-1.0f32, 1.0] {
+            for (off, len) in [(-0.16f32, 0.52f32), (0.10, 0.34)] {
+                let streak = Mesh::capsule(
+                    size * 0.045, size * len, 8);
+                mesh.merge_rot(&streak,
+                    Vec3::new(side * size * 0.52 + off * size,
+                              size * 0.06, size * 0.19),
+                    Vec3::new(1.0, 1.0, 0.35),
+                    Vec3::new(0.0, 0.0, 0.72));
+            }
+        }
+        mesh
+    }
+
     /// Append another mesh transformed by offset + per-axis
     /// scale (curl cores, curl-row instancing in one part).
     pub fn merge(&mut self, other: &Mesh, offset: Vec3, scale: Vec3) {
@@ -3034,6 +3513,61 @@ mod tests {
             assert!(brow.positions.iter().all(|p| p.x.is_finite()
                 && p.y.is_finite() && p.z.is_finite()));
         }
+    }
+
+    #[test]
+    fn costume_system_meshes() {
+        let volume = |m: &Mesh| -> f32 { m.indices.iter().map(|t| {
+            let (a, b, c) = (m.positions[t[0] as usize],
+                m.positions[t[1] as usize], m.positions[t[2] as usize]);
+            a.dot(b.cross(c)) / 6.0 }).sum() };
+        let finite = |m: &Mesh| m.positions.iter().all(|p|
+            p.x.is_finite() && p.y.is_finite() && p.z.is_finite())
+            && m.uvs.len() == m.positions.len()
+            && m.indices.iter().all(|t| t.iter().all(
+                |&i| (i as usize) < m.positions.len()));
+        // Band: elliptical ring, flat-ish width, outward volume.
+        let band = Mesh::costume_band(0.9, 0.75, 0.27, 0.09, 0.01);
+        let (lo, hi) = band.bounds();
+        assert!(hi.x > 0.95 && hi.z > 0.8 && hi.y < 0.16,
+            "band {lo:?} {hi:?}");
+        assert!(volume(&band) > 0.05 && finite(&band), "band volume {}", volume(&band));
+        // Knot + ribbons: hang down / stream sideways.
+        assert!(volume(&Mesh::costume_knot(0.17)) > 0.001);
+        let tail = Mesh::costume_ribbon(0.8, 0.25, 0.3, 0.0);
+        let (lo, _) = tail.bounds();
+        assert!(lo.y < -0.75 && finite(&tail), "tail {lo:?}");
+        let fly = Mesh::costume_ribbon(1.3, 0.27, 1.0, 1.0);
+        let (_, hi) = fly.bounds();
+        assert!(hi.x > 1.25 && finite(&fly), "fly {hi:?}");
+        // Cape: widens + sweeps by flow sign, hem below origin.
+        let cape = Mesh::costume_cape(1.5, -1.15, 0.0);
+        let (lo, hi) = cape.bounds();
+        assert!(lo.y < -2.2 && lo.x < -1.4 && finite(&cape),
+            "cape {lo:?} {hi:?}");
+        let cape_r = Mesh::costume_cape(1.5, 1.15, 1.0);
+        assert!(cape_r.bounds().1.x > 1.4);
+        // Gi shell + collar: front V opening leaves +Z centre
+        // open at chest height, shell wraps the back.
+        let gi = Mesh::costume_gi(0.84);
+        assert!(finite(&gi));
+        assert!(gi.positions.iter().any(|p| p.z < -0.4));
+        assert!(!gi.positions.iter().any(|p|
+            p.y > 0.35 && p.x.abs() < 0.15 && p.z > 0.3),
+            "gi V opening");
+        assert!(finite(&Mesh::costume_collar(0.84, -1.0)));
+        // Leaves + sunglasses + shine.
+        let crown = Mesh::costume_leaf_crown(0.8);
+        let (lo, hi) = crown.bounds();
+        assert!(hi.y > 0.6 && hi.x - lo.x > 1.0 && finite(&crown));
+        assert!(finite(&Mesh::costume_leaf(0.98)));
+        assert!(finite(&Mesh::costume_leaf_veins(0.98, 0.0)));
+        assert!(finite(&Mesh::costume_leaf_veins(0.8, 1.0)));
+        let shades = Mesh::costume_sunglasses(0.74);
+        let (lo, hi) = shades.bounds();
+        assert!(hi.x - lo.x > 1.3 && lo.z < -0.6 && finite(&shades),
+            "shades {lo:?} {hi:?}");
+        assert!(finite(&Mesh::costume_shine(0.74)));
     }
 
     #[test]

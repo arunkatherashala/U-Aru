@@ -22,24 +22,9 @@ melon.part_finish("Body", "vinyl", 0.75)
 // No stem: the reference hero is a clean striped melon.
 // Chest definition: two pec masses high on the body, under the face.
 
-// Sash: wide fabric band wrapped on the body + fold ridges + knot
-// + two wide tails with fold stripes (not a thin line / ovals).
-melon.sculpt("Body", "Belt", "#E8112D", 0.28, 0.88, -0.64, 0.00, 0.25, 0.19, 0.25, 0.76, -0.64, 0.38, 0.25, 0.19, 0.25, 0.44, -0.64, 0.66, 0.25, 0.19, 0.25, 0.00, -0.64, 0.76, 0.25, 0.19, 0.25, -0.44, -0.64, 0.66, 0.25, 0.19, 0.25, -0.76, -0.64, 0.38, 0.25, 0.19, 0.25, -0.88, -0.64, 0.00, 0.25, 0.19, 0.25, -0.76, -0.64, -0.38, 0.25, 0.19, 0.25, -0.44, -0.64, -0.66, 0.25, 0.19, 0.25, -0.00, -0.64, -0.76, 0.25, 0.19, 0.25, 0.44, -0.64, -0.66, 0.25, 0.19, 0.25, 0.76, -0.64, -0.38, 0.25, 0.19, 0.25)
-melon.part_scale("Belt", 1.0, 0.85, 0.84)
-melon.part_pos("Belt", 0, -0.20, -0.04)
-melon.part_finish("Belt", "cloth")
-
-melon.part("Body", "BeltKnot", "sphere", 0.15, "#E8112D", 0.16, -0.76, 0.90)
-melon.part_scale("BeltKnot", 1.25, 0.90, 0.75)
-melon.part_finish("BeltKnot", "cloth")
-melon.part("Body", "SashTail0", "rounded", 0.52, "#E8112D", 0.30, -1.16, 0.84)
-melon.part_scale("SashTail0", 0.42, 1.15, 0.20)
-melon.part_rot("SashTail0", 0, 0, -0.14)
-melon.part_finish("SashTail0", "cloth")
-melon.part("Body", "SashTail1", "rounded", 0.46, "#E8112D", 0.02, -1.08, 0.86)
-melon.part_scale("SashTail1", 0.40, 1.05, 0.20)
-melon.part_rot("SashTail1", 0, 0, 0.16)
-melon.part_finish("SashTail1", "cloth")
+// COSTUME SYSTEM sash: fabric band + knot + flowing ribbon
+// tails in one call (Sash/SashKnot/SashTail0/1, clip keys kept).
+melon.costume("Body", "Sash", "sash", "#E8112D", 0, -0.84, -0.02, 0.98)
 
 // Face: big brown eyes inset in carved sockets under pressing
 // lids, two-segment curved brows (steep inner segment + flatter
@@ -59,18 +44,14 @@ melon.face("Body", "determined", 0.33, 0.34, 0.86, 0.215, "#7A3B12", "#5FBF2A", 
 melon.part("WatermelonFighter", "LeftArm", "sphere", 0.01, "#79D93B", -0.90, 2.06, 0)
 melon.limb("LeftArm", "LeftArmMesh", "#79D93B", 0, 0, 0, 1.55, 0.46, 1.0, -0.85, 0.92)
 melon.part_finish("LeftArmMesh", "vinyl", 0.85)
-melon.part("LeftArm", "LeftWristband", "band", 0.40, "#E8112D", -0.67, -0.16, 0.10)
-melon.part_scale("LeftWristband", 1.0, 1.6, 1.0)
-melon.part_finish("LeftWristband", "cloth")
+melon.costume("LeftArm", "LeftWristband", "wristband", "#E8112D", -0.67, -0.16, 0.10, 0.42)
 melon.fist("LeftArm", "LeftFist", "#79D93B", -0.66, 0.08, 0.14, 0.40, 1)
 melon.part_finish("LeftFist", "vinyl", 0.85)
 
 melon.part("WatermelonFighter", "RightArm", "sphere", 0.01, "#79D93B", 0.90, 2.06, 0)
 melon.limb("RightArm", "RightArmMesh", "#79D93B", 0, 0, 0, 1.55, 0.46, 1.0, 0.85, 0.92)
 melon.part_finish("RightArmMesh", "vinyl", 0.85)
-melon.part("RightArm", "RightWristband", "band", 0.40, "#E8112D", 0.67, -0.16, 0.10)
-melon.part_scale("RightWristband", 1.0, 1.6, 1.0)
-melon.part_finish("RightWristband", "cloth")
+melon.costume("RightArm", "RightWristband", "wristband", "#E8112D", 0.67, -0.16, 0.10, 0.42)
 melon.fist("RightArm", "RightFist", "#79D93B", 0.66, 0.08, 0.14, 0.40, -1)
 melon.part_finish("RightFist", "vinyl", 0.85)
 

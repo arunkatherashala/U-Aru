@@ -2482,10 +2482,20 @@ fn rasterize(
                 let strength = env_fres * (1.0 - roughness * 0.82)
                     * scene.env_intensity * rich_gloss
                     * (0.22 + 0.78 * mat.clearcoat.max(metallic));
+                // COSTUME pass shoe-tint fix: saturated vinyl
+                // clearcoat reflects the cyclorama color (green
+                // backdrop turned red shoes salmon, yellow turned
+                // black shoes grey). Tint the env term toward
+                // the albedo by clearcoat so shoes keep their
+                // authored color; whites stay white.
+                let coat_tint = mat.clearcoat * 0.85;
                 let tint = Color::rgb(
-                    1.0 - metallic + metallic * base_color.r * 1.8,
-                    1.0 - metallic + metallic * base_color.g * 1.8,
-                    1.0 - metallic + metallic * base_color.b * 1.8);
+                    1.0 - metallic + metallic * base_color.r * 1.8
+                        - coat_tint * (1.0 - base_color.r),
+                    1.0 - metallic + metallic * base_color.g * 1.8
+                        - coat_tint * (1.0 - base_color.g),
+                    1.0 - metallic + metallic * base_color.b * 1.8
+                        - coat_tint * (1.0 - base_color.b));
                 lit.r += env.r * strength * tint.r;
                 lit.g += env.g * strength * tint.g;
                 lit.b += env.b * strength * tint.b;
@@ -2561,7 +2571,7 @@ fn rasterize(
                         let irid = iridescence_color(phase);
                         let irid_ch = [irid.r, irid.g, irid.b];
                         let irid_strength = mat.iridescence
-                            * (0.13 + 0.62 * fres) * mat.transmission;
+                            * (0.20 + 0.62 * fres) * mat.transmission;
                         let surface_w = ((1.0 - mat.transmission)
                             + mat.transmission * fres * 0.85).clamp(0.22, 1.0);
                         // Pass 3 facet-edge rainbow line: large
@@ -2594,7 +2604,7 @@ fn rasterize(
                             out[ch] = (refr * (1.0 - surface_w)
                                 + c[ch] as f32 * surface_w
                                 + irid_ch[ch] * 255.0 * irid_strength
-                                + irid_ch[ch] * 255.0 * edge * 0.26
+                                + irid_ch[ch] * 255.0 * edge * 0.36
                                     * mat.iridescence
                                 + edge * edge * 34.0)
                                 .clamp(0.0, 255.0) as u8;
