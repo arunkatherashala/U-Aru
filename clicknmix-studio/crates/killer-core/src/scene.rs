@@ -2540,22 +2540,22 @@ impl Mesh {
     /// UVs wrap around Y (u) and run pelvis->neck (v).
     pub fn human_trunk(len: f32, width: f32, muscle: f32,
                        shoulder_dx: f32, waist: f32) -> Mesh {
-        // BODY SHAPE half correction: waist half-width factor
-        // 0.68 (corset, ~0.149m) -> 0.77 silhouette (halfway to the
-        // 0.165m target class), heroes only; 0.68 = legacy.
-        let wb = ((waist - 0.68) / 0.09).clamp(0.0, 1.0);
+        // BODY V2 FULL: waist 0.165m target applied in full
+        // (factor 0.88 silhouette; abs/oblique/lat move too,
+        // else they pinch the waist back to corset). 0.68 legacy.
+        let wb = ((waist - 0.68) / 0.26).clamp(0.0, 1.0);
         let m = muscle.clamp(0.0, 1.0);
         let w = width.max(0.05);
         let l = len.max(0.1);
         let mut blobs: Vec<(Vec3, Vec3)> = vec![
             // Pelvis + hip masses.
             (Vec3::new(0.0, l * 0.05, 0.0),
-             Vec3::new(w * (0.76 - wb * 0.015), l * 0.14, w * 0.54)),
+             Vec3::new(w * (0.76 + wb * 0.06), l * 0.14, w * 0.56)),
             // Waist -> abs -> chest (V-taper by blob radii).
             (Vec3::new(0.0, l * 0.30, 0.0),
-             Vec3::new(w * waist, l * 0.20, w * 0.54)),
+             Vec3::new(w * waist, l * 0.22, w * (0.54 + wb * 0.06))),
             (Vec3::new(0.0, l * 0.50, w * 0.06),
-             Vec3::new(w * (0.70 + m * 0.08 + wb * 0.04), l * 0.20, w * 0.56)),
+             Vec3::new(w * (0.70 + m * 0.08 + wb * 0.12), l * 0.20, w * 0.56)),
             (Vec3::new(0.0, l * 0.72, 0.0),
              Vec3::new(w * (0.88 + m * 0.08), l * 0.25, w * 0.64)),
             // Traps sweeping into the neck.
@@ -2568,11 +2568,11 @@ impl Mesh {
         ];
         for side in [-1.0f32, 1.0] {
             blobs.push((Vec3::new(side * w * 0.44, l * 0.03, 0.0),
-                Vec3::new(w * (0.40 - wb * 0.025), l * 0.13, w * 0.48))); // hip
+                Vec3::new(w * (0.40 + wb * 0.02), l * 0.13, w * 0.50))); // hip
             blobs.push((Vec3::new(side * w * 0.44, l * 0.76, w * 0.40),
                 Vec3::new(w * (0.44 + m * 0.10), l * 0.16,
                           w * 0.36))); // pec
-            blobs.push((Vec3::new(side * w * (0.80 + wb * 0.02), l * (0.56 + wb * 0.02), -w * 0.10),
+            blobs.push((Vec3::new(side * w * (0.80 + wb * 0.06), l * (0.54 + wb * 0.01), -w * 0.10),
                 Vec3::new(w * 0.36, l * 0.26, w * 0.46))); // lat
             // Shoulder root ball centred on the arm pivot.
             // FIX V3 shoulders size 0.72 (was balloon): smaller
@@ -2586,13 +2586,13 @@ impl Mesh {
             for row in 0..3 {
                 // FIX V3 abs flat + shallow lines, not rolls:
                 // flatter blocks sitting closer to the trunk.
-                blobs.push((Vec3::new(side * w * 0.24,
+                blobs.push((Vec3::new(side * w * (0.24 + wb * 0.08),
                     l * (0.36 + row as f32 * 0.11), w * 0.46),
-                    Vec3::new(w * 0.21, l * 0.038, w * 0.09)));
+                    Vec3::new(w * (0.21 + wb * 0.07), l * 0.038, w * 0.10)));
             }
             // Oblique ridge.
-            blobs.push((Vec3::new(side * w * (0.58 + wb * 0.07), l * 0.42, w * 0.30),
-                Vec3::new(w * (0.16 + wb * 0.01), l * 0.16, w * 0.28)));
+            blobs.push((Vec3::new(side * w * (0.58 + wb * 0.16), l * 0.42, w * 0.30),
+                Vec3::new(w * (0.16 + wb * 0.05), l * 0.18, w * 0.30)));
         }
         Self::sdf_blobs_cell(&blobs, w * 0.18, w * 0.058) // REAL muscle groups: small blend, groups stay separate
     }
@@ -2630,10 +2630,9 @@ impl Mesh {
     /// in the pelvis socket).
     pub fn human_leg(len: f32, radius: f32, muscle: f32,
                      side: f32, thigh: f32) -> Mesh {
-        // BODY SHAPE half correction: thigh size 0.95 (balloon)
-        // -> 0.865 (halfway to 0.78), gradual taper to knee
-        // ~0.55 of upper thigh; 0.95 = legacy profile.
-        let tb = ((0.95 - thigh) / 0.085).clamp(0.0, 1.0);
+        // BODY V2 FULL: thigh size 0.95 -> 0.78 in full,
+        // gradual taper to knee ~0.55; 0.95 = legacy.
+        let tb = ((0.95 - thigh) / 0.17).clamp(0.0, 1.0);
         let m = muscle.clamp(0.0, 1.0);
         let s = if side < 0.0 { -1.0 } else { 1.0 };
         let pts: [(f32, f32, f32, f32); 8] = [
@@ -2649,8 +2648,8 @@ impl Mesh {
         // Per-point radius scale, hip -> ankle: thigh slims
         // most, knee lands ~0.55x upper thigh (taper 0.55),
         // calf/ankle nearly untouched. Gradual, no step.
-        let scale: [f32; 8] = [0.90, 0.875, 0.84, 0.85,
-                               0.82, 0.92, 0.96, 1.0];
+        let scale: [f32; 8] = [0.80, 0.78, 0.74, 0.72,
+                               0.70, 0.88, 0.94, 1.0];
         let blobs: Vec<(Vec3, Vec3)> = pts.iter().enumerate()
             .map(|(i, &(y, x, rf, ry))| {
             let k = 1.0 + (scale[i] - 1.0) * tb;
@@ -4861,8 +4860,8 @@ mod tests {
             .filter(|p| p.y >= y0 && p.y <= y1 && p.z.abs() < 0.06)
             .map(|p| p.x.abs()).fold(0.0f32, f32::max);
         let old = Mesh::human_trunk(0.97, 0.38, 0.78, 0.42, 0.68);
-        let new = Mesh::human_trunk(0.97, 0.38, 0.78, 0.42, 0.77);
-        assert!(band(&new, 0.20, 0.28) > band(&old, 0.20, 0.28) * 1.03,
+        let new = Mesh::human_trunk(0.97, 0.38, 0.78, 0.42, 0.94);
+        assert!(band(&new, 0.20, 0.28) > band(&old, 0.20, 0.28) * 1.12,
             "waist not wider {} vs {}", band(&new, 0.20, 0.28),
             band(&old, 0.20, 0.28));
         // Thigh slimmer + gradual taper: knee band ~0.55-0.7x
@@ -4875,11 +4874,11 @@ mod tests {
                 - xs.iter().fold(f32::MAX, |a, &b| a.min(b))
         };
         let leg_old = Mesh::human_leg(1.50, 0.14, 0.78, 1.0, 0.95);
-        let leg = Mesh::human_leg(1.50, 0.14, 0.78, 1.0, 0.865);
+        let leg = Mesh::human_leg(1.50, 0.14, 0.78, 1.0, 0.78);
         let upper = width(&leg, -0.32, -0.16);
         let mid = width(&leg, -0.58, -0.44);
         let knee = width(&leg, -0.90, -0.78);
-        assert!(upper < width(&leg_old, -0.32, -0.16) * 0.95,
+        assert!(upper < width(&leg_old, -0.32, -0.16) * 0.88,
             "thigh not slimmer {upper}");
         assert!(upper > mid && mid > knee,
             "taper not gradual {upper} {mid} {knee}");

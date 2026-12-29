@@ -5,7 +5,7 @@
 // smile). Stylized premium Marvel animation direction.
 // Requires: let studio = ClickNMixStudio()
 let sai = studio.character("SaiArunHero")
-sai.human(1.75, 0.78, "#9A6642", "#142B55", "#D6A52A", "#2A1D16", "hero", "calm", "beard", "lightning")
+sai.human(1.75, 0.78, "#9A6642", "#1D3E82", "#D6A52A", "#2A1D16", "hero", "calm", "beard", "lightning")
 
 sai.clip("idle", 3.0)
 sai.key("idle", "Hips", 0, 0, 0, 0, 0, 0, 0)

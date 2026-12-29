@@ -2932,8 +2932,8 @@ impl StudioApi for PlanBuilder {
                     + head_r * 0.92;
                 let arm_len = t * if kid { 0.34 } else if premium { 0.365 } else { 0.425 };
                 let arm_r = t * (0.025 + muscle * 0.016) * if premium { 1.40 } else if female { 0.76 } else { 1.0 }; // premium arm_thickness 1.4; girl arms slimmer
-                let leg_r = t * (0.035 + muscle * 0.015) * if female { 1.02 } else { 1.0 }; // BODY SHAPE girl thigh half-correction (was 1.08)
-                let dark_c = suit_c.scaled(0.42);
+                let leg_r = t * (0.035 + muscle * 0.015) * if female { 0.92 } else { 1.0 }; // BODY V2 girl thighs full slim
+                let dark_c = suit_c.scaled(if style == "hero" { 0.58 } else { 0.42 }); // BODY V2 navy not black
                 let pants_c = parse_color("#26262E")?;
                 let white = Color::rgb(1.0, 1.0, 1.0);
                 let black = Color::rgb(0.04, 0.03, 0.03);
@@ -2985,15 +2985,19 @@ impl StudioApi for PlanBuilder {
                 let zero = Vec3::ZERO;
                 // Cape behind hero style (costume-system mesh).
                 if style == "hero" {
+                    // BODY V2 girl cape width 0.34/0.46 class
+                    // (x-scale 0.60, was tent), back -0.06m.
+                    let cape_s = if female { Vec3::new(0.60, 1.0, 1.0) } else { one };
+                    let cape_z = -width * 0.55 - if female { t * 0.035 } else { 0.0 };
                     add("", "Cape", Mesh::costume_cape(t * 0.50, 0.25, 0.0),
                         Material::preset("cape_fabric", dark_c),
-                        Vec3::new(0.0, shoulder_y + t * 0.01, -width * 0.55),
-                        one, zero);
+                        Vec3::new(0.0, shoulder_y + t * 0.01, cape_z),
+                        cape_s, zero);
                     add("", "CapeInner",
                         Mesh::costume_cape(t * 0.50, 0.25, 1.0),
                         Material::preset("cape_fabric", suit_c.scaled(0.85)),
-                        Vec3::new(0.0, shoulder_y + t * 0.01, -width * 0.55),
-                        one, zero);
+                        Vec3::new(0.0, shoulder_y + t * 0.01, cape_z),
+                        cape_s, zero);
                 }
                 // Hips pivot + torso trunk.
                 add("", "Hips", Mesh::sphere(0.01, 8, 6),
@@ -3003,18 +3007,18 @@ impl StudioApi for PlanBuilder {
                     else { suit_c };
                 add("Hips", "Torso",
                     if cont {
-                        // BODY SHAPE: heroes waist 0.77 silhouette
-                        // (halfway 0.149m -> 0.165m class);
+                        // BODY V2 FULL waist 0.165 class
+                        // (0.88 silhouette, mesh rebuilt);
                         // boy/kid/jacket legacy 0.68.
                         Mesh::human_trunk(torso_len, width, muscle,
                                           width * 1.10,
-                                          if style == "hero" { 0.77 }
+                                          if style == "hero" { 0.94 }
                                           else { 0.68 })
                     } else {
                         Mesh::human_torso(torso_len, width, muscle)
                     },
                     smooth_mat(if premium { Material::preset("vinyl", suit_c) } // FIX V4 plaid only on panels, no suit stripe
-                    else { suit_mat(torso_c.scaled(0.72)) }), zero, one, zero);
+                    else { suit_mat(torso_c.scaled(if style == "hero" { 0.90 } else { 0.72 })) }), zero, one, zero);
                 // Phase 3: Chest joint (spine bend + breathing
                 // expansion drive trunk skinning).
                 add("Hips", "Chest", Mesh::sphere(0.01, 8, 6),
@@ -3028,7 +3032,7 @@ impl StudioApi for PlanBuilder {
                     } else { Vec3::new(1.0, 0.60, 0.72) }, zero);
                 if !kid && !premium {
                     add("Hips", "Belt",
-                        Mesh::torus(width * if style == "hero" { 0.72 } else { 0.70 }, t * if style == "hero" { 0.012 } else { 0.016 }, 44, 12), // belt sits on widened waist
+                        Mesh::torus(width * if style == "hero" { 0.76 } else { 0.70 }, t * if style == "hero" { 0.012 } else { 0.016 }, 44, 12), // belt sits on widened waist
                         Material::preset("gold_metal", accent_c),
                         Vec3::new(0.0, torso_len * 0.16, 0.0),
                         Vec3::new(1.0, 0.80, if cont { 0.74 } else { 1.0 }),
@@ -3038,7 +3042,7 @@ impl StudioApi for PlanBuilder {
                     add("Hips", "BeltCore",
                         Mesh::sphere(t * 0.013, 24, 18),
                         glow_mat(accent_c, 0.6),
-                        Vec3::new(0.0, torso_len * 0.16, width * if style == "hero" { 0.57 } else { 0.56 }),
+                        Vec3::new(0.0, torso_len * 0.16, width * if style == "hero" { 0.66 } else { 0.56 }),
                         Vec3::new(1.0, 1.0, 0.5), zero);
                 }
                 // Chest identity per style.
@@ -3098,8 +3102,8 @@ impl StudioApi for PlanBuilder {
                         // FIX V3 tee = curved plane (0.22 class),
                         // white pill/dot mesh deleted for good.
                         add("Hips", "InnerTee",
-                            Mesh::curved_plane(width * 1.05, // QUEUED tee equal width to panel edges, no tie/bowtie
-                                torso_len * 0.96, width * 0.06),
+                            Mesh::curved_plane(width * 0.97, // BODY V2 tee width 0.17m class
+                                torso_len * 0.96, width * 0.28), // curve 0.035m, not board
                             Material::preset("cape_fabric", white),
                             Vec3::new(0.0, torso_len * 0.52, width * 0.70), // in front of pecs, behind panel fronts
                             one, zero);
@@ -3110,7 +3114,7 @@ impl StudioApi for PlanBuilder {
                                 // not capsule/drape slab).
                                 Mesh::box_mesh(
                                     Vec3::new(width * 0.70, torso_len * 0.92,
-                                              width * 0.07)),
+                                              width * 0.045)),
                                 Material::preset("plaid", suit_c),
                                 Vec3::new(side * width * 0.94,
                                           torso_len * 0.52, width * 0.70),
@@ -3118,7 +3122,7 @@ impl StudioApi for PlanBuilder {
                             for i in 0..4 {
                                 add("Hips", &format!("Button{}{i}",
                                         if side < 0.0 { "L" } else { "R" }),
-                                    Mesh::sphere(t * 0.006, 14, 10), // QUEUED button 0.006
+                                    Mesh::sphere(t * 0.005, 14, 10), // BODY V2 button 0.005
                                     suit_mat(parse_color("#5E1414")?), // dark red, not black
                                     Vec3::new(side * width * 0.54,
                                         torso_len * (0.82 - i as f32 * 0.19),
@@ -3415,7 +3419,7 @@ impl StudioApi for PlanBuilder {
                         Vec3::new(0.0, head_r * 0.10, head_r * 0.04),
                         Vec3::new(0.94, 0.68, 0.94), zero);
                     // Grey knit beanie: loose dome + ribbed brim.
-                    let mut knit = Material::preset("knit", accent_c);
+                    let mut knit = Material::preset("knit", suit_c); // BODY V2 red cap for red boy
                     knit.noise_scale *= 3.0; knit.detail = 1.0;
                     add("Head", "Beanie",
                         Mesh::sphere(head_r * 1.02, 40, 28),
@@ -3424,7 +3428,7 @@ impl StudioApi for PlanBuilder {
                         Vec3::new(0.92, 0.58, 0.92), zero); // QUEUED beanie dome y 0.58, not flat plate
                     add("Head", "BeanieBrim",
                         Mesh::torus(head_r * 0.90, head_r * 0.16, 44, 14),
-                        Material::preset("knit", accent_c.scaled(0.82)),
+                        Material::preset("knit", suit_c.scaled(0.82)),
                         Vec3::new(0.0, head_r * 0.62, -head_r * 0.08),
                         Vec3::new(1.02, 0.75, 1.02), zero);
                 } else if identity == "beard" {
@@ -3632,12 +3636,11 @@ impl StudioApi for PlanBuilder {
                     add(&format!("{sname}Leg"),
                         &format!("{sname}LegMesh"),
                         if cont {
-                            // BODY SHAPE: heroes thigh 0.865
-                            // (halfway 0.95 -> 0.78) + taper
+                            // BODY V2 FULL thigh 0.78 + taper
                             // 0.55; others legacy 0.95.
                             Mesh::human_leg(leg_len * 0.98, leg_r,
                                             muscle, side,
-                                            if style == "hero" { 0.865 }
+                                            if style == "hero" { 0.78 }
                                             else { 0.95 })
                         } else {
                             Mesh::limb(leg_len * 0.96, leg_r, muscle,
@@ -3672,8 +3675,8 @@ impl StudioApi for PlanBuilder {
                                 // slimmer tapered thigh.
                                 if style == "hero" {
                                     Mesh::armor_shell(leg_len * 0.36,
-                                        leg_r * 1.17, leg_r * 1.05,
-                                        leg_r * 0.80)
+                                        leg_r * 1.02, leg_r * 0.92,
+                                        leg_r * 0.70)
                                 } else {
                                     Mesh::armor_shell(leg_len * 0.36,
                                         leg_r * 1.30, leg_r * 1.22,

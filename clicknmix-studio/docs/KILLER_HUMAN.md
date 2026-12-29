@@ -237,14 +237,13 @@ boy tee equal width to panel edges + small dark-red buttons
 shorter + finger gaps visible.
 Demo: `examples/neck_fix_demo.killer`.
 
-## Body shape — waist/thighs half correction
+## Body shape V2 — full values, visible silhouette
 
-Heroes only (Sai + Girl; red boy untouched): waist widened
-toward the 0.165m class (silhouette factor 0.68 -> 0.77 via
-waist/abs/oblique/lat blobs in `Mesh::human_trunk`), thighs
-slimmed halfway 0.95 -> 0.865 toward 0.78 with gradual taper
-to ~0.55 at the knee (`Mesh::human_leg` per-point scales,
-thigh armor shell follows, girl leg radius 1.08 -> 1.02).
-V shape, not hourglass; no balloon thighs. Queued next:
-eyes/shoulders/boy tee+red cap/girl hair.
-Demo: `examples/body_shape_demo.killer`.
+User: half correction invisible. Full waist 0.165 class
+(factor 0.94, abs/oblique/lat/pelvis move with it — measured
+waist band +12% vs legacy in test), thighs 0.78 full with
+taper 0.55, thigh armor slimmer, girl leg radius 0.92.
+Girl cape narrowed (0.34/0.46 class, back -0.06), Sai navy
+lighter + `studio.cinematic(1.25)`, red boy tee curve
+0.035/width 0.17, red cap, buttons 0.005.
+Demo: `examples/body_v2_demo.killer`.
