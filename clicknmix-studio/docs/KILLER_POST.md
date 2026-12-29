@@ -78,3 +78,33 @@ values); unknown presets and out-of-range strengths are
 script errors. No `studio.rich` call = legacy look exactly.
 An authored `studio.post(...)` after `studio.rich` still
 overrides the preset's post values.
+
+## Cute switch + carousel posts
+
+```killer
+melon.mode("cute")     // same fighter character, cute proportions
+melon.mode("fighter")  // back to authored proportions
+
+studio.rich("vinyl")
+studio.carousel([melon, banana, strawberry, grapes],
+    ["#6FE01F", "#FFE45C", "#FF3B30", "#9B30FF"], "poster")
+```
+
+`hero.mode("cute"|"fighter")` is a render-time presentation
+switch — the character file never changes. Cute re-proportions
+the posed hero: scale_y 0.86, width 1.10, eyes 1.22x, brows
+thinner and levelled, lids lifted, costume pieces 0.9x. It
+applies to posters authored after the call (each poster
+snapshots the mode) and to movie frames; fighter is an exact
+no-op, so existing renders stay byte-identical.
+
+`studio.carousel([heroes], [backgrounds]|"bg" [, clip
+[, "fighter,cute"]])` plans one post-ready 1080x1350 portrait
+per hero per mode (both modes by default) with portrait
+framing, written to `carousel/post_{hero}_{mode}.png` under
+the output dir. Backgrounds are one per hero or one for all;
+clip defaults to `"poster"` and falls back to `"idle"`.
+List literals (`[melon, banana]`) are Killer syntax.
+Unknown modes/heroes/backgrounds and mismatched background
+counts are script errors. See `examples/carousel_demo.killer`
+(8 posts: 4 fighter + 4 cute).

@@ -23,7 +23,8 @@ use killer_core::facial::{expression_controller, FacialController};
 use killer_core::rig::{bind_part_to_bone, bone_node_name, ik_pose,
     Rig, HUMANOID_BINDS, HUMANOID_BONES};
 use killer_core::framework::{build_character, standard_clips, CharacterConfig};
-use killer_core::scene::{Carve, CarveShape, Color, Material, Mesh, Node, PosterCamera,
+use killer_core::scene::{validate_hero_mode, Carve, CarveShape,
+    Color, Material, Mesh, Node, PosterCamera,
     PostSettings, RichSettings, Scene, TRIM_CHECKER, TRIM_MEANDER, TRIM_STRIPE};
 use killer_core::vfx::{build_vfx_node_tinted, fx_duration, FxSpec};
 use killer_core::camera::{CameraKey, CameraPath, CinematicSettings,
@@ -97,6 +98,10 @@ pub struct PosterDef {
     /// Framing authored in Killer for this poster (roadmap
     /// step 6); None = built-in framing, byte-identical.
     pub camera: Option<PosterCamera>,
+    /// Hero presentation mode snapshot for this poster
+    /// (hero.mode / carousel): "fighter" | "cute". None =
+    /// each character's current mode (team/face-off).
+    pub mode: Option<String>,
 }
 
 /// One additive animation layer authored in Killer (roadmap A2):
@@ -172,6 +177,9 @@ pub struct CharacterDef {
     pub events: Vec<EventDef>,
     /// Continuous energy emitters (hero.emitter(...), A8).
     pub emitters: Vec<EmitterDef>,
+    /// Presentation mode (hero.mode("cute"|"fighter")):
+    /// render-time re-proportioning, character file unchanged.
+    pub mode: String,
     /// Animation state machine (hero.state(...) validated transitions).
     pub state_machine: StateMachine,
     /// Shared-framework configuration (hero.config(...) in Killer).
@@ -504,6 +512,8 @@ enum Token {
     RParen,
     LBrace,
     RBrace,
+    LBracket,
+    RBracket,
     Comma,
     Dot,
     Equals,
@@ -537,6 +547,8 @@ fn lex(src: &str) -> Result<Vec<Token>> {
             ')' => { tokens.push(Token::RParen); i += 1; }
             '{' => { tokens.push(Token::LBrace); i += 1; }
             '}' => { tokens.push(Token::RBrace); i += 1; }
+            '[' => { tokens.push(Token::LBracket); i += 1; }
+            ']' => { tokens.push(Token::RBracket); i += 1; }
             ',' => { tokens.push(Token::Comma); i += 1; }
             '.' => { tokens.push(Token::Dot); i += 1; }
             '=' => { tokens.push(Token::Equals); i += 1; }
@@ -592,6 +604,9 @@ fn lex(src: &str) -> Result<Vec<Token>> {
 #[derive(Clone, Debug, PartialEq)]
 enum Expr {
     Str(String),
+    /// List literal: [melon, banana] / ["#6FE01F", "#FFE45C"]
+    /// (carousel hero/background lists).
+    List(Vec<Expr>),
     Num(f64),
     Var(String),
     Call { callee: Box<Expr>, args: Vec<Expr> },
@@ -788,6 +803,24 @@ impl Parser {
                 let e = self.parse_expr()?;
                 self.expect(&Token::RParen)?;
                 Ok(e)
+            }
+            Some(Token::LBracket) => {
+                let mut items = Vec::new();
+                if self.peek() != Some(&Token::RBracket) {
+                    loop {
+                        items.push(self.parse_expr()?);
+                        if self.peek() == Some(&Token::Comma) {
+                            self.next();
+                            if self.peek() == Some(&Token::RBracket) {
+                                break;
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                self.expect(&Token::RBracket)?;
+                Ok(Expr::List(items))
             }
             other => Err(ScriptError(format!("expected expression, found {other:?}"))),
         }
@@ -1125,6 +1158,18 @@ fn hero_name(object: &str) -> String {
     object.strip_prefix("hero:").unwrap_or(object).to_string()
 }
 
+/// Carousel file slug: "WatermelonFighter" -> "watermelon_fighter".
+fn hero_slug(name: &str) -> String {
+    let mut out = String::new();
+    for (i, ch) in name.chars().enumerate() {
+        if ch.is_ascii_uppercase() && i > 0 {
+            out.push('_');
+        }
+        out.push(ch.to_ascii_lowercase());
+    }
+    out.replace([' ', '-'], "_")
+}
+
 /// Shared validation/storage for hero.face_key / blendshape_key /
 /// gaze_key (A3): clip must exist, time inside the clip, keys kept
 /// sorted per clip; re-keying the same clip+time replaces the pose.
@@ -1266,8 +1311,10 @@ impl StudioApi for PlanBuilder {
                     vec!["LensLeft".into(), "LensRight".into(), "Bridge".into(),
                          "TempleLeft".into(), "TempleRight".into(), "LensShineL".into(), "LensShineR".into()]
                 } else { Vec::new() };
+                let mode = self.plan.character(&hero)
+                    .map(|c| c.mode.clone());
                 self.plan.posters.push(PosterDef {
-                    file, hero: Some(hero),
+                    file, hero: Some(hero), mode,
                     clip: clip.to_lowercase().replace([' ', '-'], "_"),
                     background, hidden, width: self.poster_size.map(|s| s.0).unwrap_or(1440), height: self.poster_size.take().map(|s| s.1).unwrap_or(1080), also: Vec::new(),
                     camera: self.poster_camera.take(),
@@ -1280,7 +1327,7 @@ impl StudioApi for PlanBuilder {
                 let background = args.get(1).map(|v| v.as_str()).transpose()?.unwrap_or_else(|| "team".into());
                 parse_backdrop(&background)?;
                 self.plan.posters.push(PosterDef {
-                    file, hero: None, clip: "idle".into(), background, hidden: Vec::new(),
+                    file, hero: None, mode: None, clip: "idle".into(), background, hidden: Vec::new(),
                     width: self.poster_size.map(|s| s.0).unwrap_or(1440), height: self.poster_size.take().map(|s| s.1).unwrap_or(1080), also: Vec::new(),
                     camera: self.poster_camera.take(),
                 });
@@ -1300,11 +1347,114 @@ impl StudioApi for PlanBuilder {
                 let rival_clip = norm(args.get(4).map(|v| v.as_str()).transpose()?.unwrap_or_else(|| "idle".into()));
                 let background = args.get(5).map(|v| v.as_str()).transpose()?.unwrap_or_else(|| "dark_castle".into());
                 parse_backdrop(&background)?;
+                let mode = self.plan.character(&hero)
+                    .map(|c| c.mode.clone());
                 self.plan.posters.push(PosterDef {
-                    file, hero: Some(hero), clip, background, hidden: Vec::new(),
+                    file, hero: Some(hero), mode, clip, background, hidden: Vec::new(),
                     width: self.poster_size.map(|s| s.0).unwrap_or(1440), height: self.poster_size.take().map(|s| s.1).unwrap_or(1080), also: vec![(rival, rival_clip)],
                     camera: self.poster_camera.take(),
                 });
+                Ok(Value::None)
+            }
+            ("studio", "carousel") => {
+                // carousel([heroes], [backgrounds] | "bg"
+                //   [, clip [, "fighter,cute"]])
+                // Post-ready portrait set: one 1080x1350 solo
+                // poster per hero per mode, studio.rich look
+                // (author it before the call), files
+                // carousel/post_{hero}_{mode}.png under the
+                // output dir. Clip defaults to "poster"
+                // (falls back to "idle"); modes default to
+                // both, so one call = fighter + cute posts.
+                let usage = "carousel([heroes], [backgrounds]|\"bg\"[, clip[, modes]])";
+                let heroes: Vec<String> = match args.first() {
+                    Some(Value::List(items)) if !items.is_empty() => {
+                        let mut v = Vec::new();
+                        for it in items {
+                            match it {
+                                Value::Object(o) => v.push(hero_name(o)),
+                                _ => return Err(ScriptError(usage.into())),
+                            }
+                        }
+                        v
+                    }
+                    _ => return Err(ScriptError(usage.into())),
+                };
+                let backgrounds: Vec<String> = match args.get(1) {
+                    Some(Value::List(items)) => {
+                        let mut v = Vec::new();
+                        for it in items { v.push(it.as_str()?); }
+                        v
+                    }
+                    Some(v) => vec![v.as_str()?],
+                    None => vec!["team".into()],
+                };
+                if backgrounds.len() != 1
+                    && backgrounds.len() != heroes.len() {
+                    return Err(ScriptError(format!(
+                        "carousel: {} backgrounds for {} heroes (one each, or one for all)",
+                        backgrounds.len(), heroes.len())));
+                }
+                for bg in &backgrounds { parse_backdrop(bg)?; }
+                let clip = args.get(2).map(|v| v.as_str())
+                    .transpose()?.unwrap_or_else(|| "poster".into())
+                    .to_lowercase().replace([' ', '-'], "_");
+                let modes: Vec<String> = match args.get(3) {
+                    Some(v) => {
+                        let mut out = Vec::new();
+                        for m in v.as_str()?.split(',') {
+                            out.push(validate_hero_mode(m)
+                                .map_err(ScriptError)?);
+                        }
+                        out
+                    }
+                    None => vec!["fighter".into(), "cute".into()],
+                };
+                if modes.is_empty() {
+                    return Err(ScriptError(
+                        "carousel: modes must name fighter and/or cute".into()));
+                }
+                for (i, hero) in heroes.iter().enumerate() {
+                    if self.plan.character(hero).is_none() {
+                        return Err(ScriptError(format!(
+                            "carousel: unknown character '{hero}'")));
+                    }
+                    let use_clip = if self.plan.clip_for(hero, &clip).is_some() {
+                        clip.clone()
+                    } else if self.plan.clip_for(hero, "idle").is_some() {
+                        "idle".into()
+                    } else {
+                        return Err(ScriptError(format!(
+                            "carousel: {hero} has no '{clip}' or 'idle' clip")));
+                    };
+                    let background = if backgrounds.len() == 1 {
+                        backgrounds[0].clone()
+                    } else {
+                        backgrounds[i].clone()
+                    };
+                    for mode in &modes {
+                        // Portrait framing: hero fills the
+                        // 4:5 frame, slight low angle.
+                        let mut pc = PosterCamera::default();
+                        pc.yaw_degrees = Some(0.0);
+                        pc.pitch_degrees = Some(2.0);
+                        pc.distance = Some(8.1);
+                        pc.fov_degrees = Some(36.0);
+                        pc.target = Some(Vec3::new(0.0, if mode == "cute" { 1.22 } else { 1.38 }, 0.0));
+                        self.plan.posters.push(PosterDef {
+                            file: format!("carousel/post_{}_{}.png",
+                                          hero_slug(hero), mode),
+                            hero: Some(hero.clone()),
+                            mode: Some(mode.clone()),
+                            clip: use_clip.clone(),
+                            background: background.clone(),
+                            hidden: Vec::new(),
+                            width: 1080, height: 1350,
+                            also: Vec::new(),
+                            camera: Some(pc),
+                        });
+                    }
+                }
                 Ok(Value::None)
             }
             ("studio", "lod") => {
@@ -1631,6 +1781,7 @@ impl StudioApi for PlanBuilder {
                     existing.facial = FacialController::default();
                     existing.face_keys.clear();
                     existing.blink = None;
+                    existing.mode = "fighter".into();
                     existing.state_machine = StateMachine::default();
                     existing.expression = "neutral".into();
                     existing.config = CharacterConfig { name: name.clone(), ..Default::default() };
@@ -1648,6 +1799,7 @@ impl StudioApi for PlanBuilder {
                         blink: None,
                         events: Vec::new(),
                         emitters: Vec::new(),
+                        mode: "fighter".into(),
                         state_machine: StateMachine::default(),
                         config: CharacterConfig { name: name.clone(), ..Default::default() },
                     });
@@ -1673,6 +1825,26 @@ impl StudioApi for PlanBuilder {
                 let c = self.plan.character_mut(&name)
                     .ok_or_else(|| ScriptError(format!("unknown character '{name}'")))?;
                 c.node.transform.scale = Vec3::new(s, s, s);
+                Ok(Value::None)
+            }
+            (obj, "mode") if obj.starts_with("hero:") => {
+                // hero.mode("cute" | "fighter") — presentation
+                // switch: same authored character, cute
+                // re-proportions at render (squash 0.86,
+                // width 1.10, eyes 1.22, soft brows, smaller
+                // costume). Applies to posters authored after
+                // the call and to the movie; switch back any
+                // time, the fighter file never changes.
+                let name = hero_name(obj);
+                let mode = args.first()
+                    .ok_or_else(|| ScriptError(
+                        "mode(\"cute\"|\"fighter\")".into()))?.as_str()?;
+                let mode = validate_hero_mode(&mode)
+                    .map_err(ScriptError)?;
+                let c = self.plan.character_mut(&name)
+                    .ok_or_else(|| ScriptError(format!(
+                        "unknown character '{name}'")))?;
+                c.mode = mode;
                 Ok(Value::None)
             }
             (obj, "part") if obj.starts_with("hero:") => {
@@ -4967,6 +5139,9 @@ impl Interpreter {
     fn expr(&mut self, expr: &Expr) -> Result<Value> {
         match expr {
             Expr::Str(s) => Ok(Value::Str(s.clone())),
+            Expr::List(items) => Ok(Value::List(
+                items.iter().map(|e| self.expr(e))
+                    .collect::<Result<Vec<_>>>()?)),
             Expr::Num(n) => Ok(Value::Num(*n)),
             Expr::Var(name) => {
                 if name == "studio" {
@@ -6033,6 +6208,62 @@ studio.play(hero, "idle", 1.0)
         ] {
             assert!(run_killer_script(&format!("{base}{bad}")).is_err(),
                 "{bad}");
+        }
+    }
+
+    #[test]
+    fn mode_and_carousel_api_validate_and_plan() {
+        // List literals + hero.mode + studio.carousel: one
+        // call plans fighter+cute 1080x1350 posts per hero;
+        // hero_poster snapshots the current mode.
+        let script = "let studio = ClickNMixStudio()\n\
+            let a = studio.character(\"MelonHero\")\n\
+            a.part(\"MelonHero\", \"Body\", \"sphere\", 1.0, \"#6FE01F\", 0, 1.8, 0)\n\
+            a.clip(\"poster\", 1.0)\n\
+            a.key(\"poster\", \"Body\", 0, 0, 0, 0, 0, 0, 0)\n\
+            let b = studio.character(\"BananaHero\")\n\
+            b.part(\"BananaHero\", \"Body\", \"sphere\", 1.0, \"#FFE45C\", 0, 1.8, 0)\n\
+            b.clip(\"idle\", 1.0)\n\
+            b.key(\"idle\", \"Body\", 0, 0, 0, 0, 0, 0, 0)\n\
+            studio.rich(\"vinyl\")\n\
+            studio.carousel([a, b], [\"#6FE01F\", \"#FFE45C\"], \"poster\")\n\
+            a.mode(\"cute\")\n\
+            studio.hero_poster(\"solo_cute.png\", a, \"poster\", \"#6FE01F\")\n\
+            studio.play(a, \"poster\", 1.0)\n";
+        let plan = run_killer_script(script).unwrap();
+        assert_eq!(plan.posters.len(), 5);
+        let files: Vec<&str> = plan.posters.iter()
+            .map(|p| p.file.as_str()).collect();
+        assert_eq!(files, [
+            "carousel/post_melon_hero_fighter.png",
+            "carousel/post_melon_hero_cute.png",
+            "carousel/post_banana_hero_fighter.png",
+            "carousel/post_banana_hero_cute.png",
+            "solo_cute.png"]);
+        for p in &plan.posters[..4] {
+            assert_eq!((p.width, p.height), (1080, 1350));
+            assert!(p.camera.is_some());
+        }
+        assert_eq!(plan.posters[1].mode.as_deref(), Some("cute"));
+        // Banana has no poster clip: carousel falls back to idle.
+        assert_eq!(plan.posters[2].clip, "idle");
+        assert_eq!(plan.posters[4].mode.as_deref(), Some("cute"));
+        assert_eq!(plan.characters[0].mode, "cute");
+        let base = "let studio = ClickNMixStudio()\n\
+            let a = studio.character(\"MelonHero\")\n\
+            a.clip(\"idle\", 1.0)\n\
+            a.key(\"idle\", \"Body\", 0, 0, 0, 0, 0, 0, 0)\n";
+        for bad in [
+            "a.mode(\"sleepy\")",
+            "studio.carousel([], \"#6FE01F\")",
+            "studio.carousel([a], [\"#6FE01F\", \"#FFE45C\"])",
+            "studio.carousel([a], \"neon\")",
+            "studio.carousel([a], \"#6FE01F\", \"poster\", \"sleepy\")",
+            "studio.carousel(a, \"#6FE01F\")",
+        ] {
+            assert!(run_killer_script(&format!(
+                "{base}{bad}\nstudio.play(a, \"idle\", 1.0)\n"))
+                .is_err(), "{bad}");
         }
     }
 

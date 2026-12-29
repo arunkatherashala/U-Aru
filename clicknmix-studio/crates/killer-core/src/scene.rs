@@ -2446,6 +2446,89 @@ impl Node {
     }
 }
 
+/// Hero presentation modes (cute switch): the same authored
+/// fighter character, re-proportioned at render time. The
+/// character file never changes — `hero.mode("cute")` in Killer
+/// selects this transform for posters/movie, and the carousel
+/// renders both modes from one definition.
+pub const HERO_MODES: [&str; 2] = ["fighter", "cute"];
+
+pub fn validate_hero_mode(mode: &str) -> Result<String, String> {
+    let m = mode.trim().to_lowercase();
+    if HERO_MODES.contains(&m.as_str()) {
+        Ok(m)
+    } else {
+        Err(format!("hero mode '{mode}' unknown (fighter|cute)"))
+    }
+}
+
+/// Apply a hero mode to a posed character root, in place.
+/// "fighter" is the authored proportions (exact no-op, legacy
+/// renders byte-identical). "cute" squashes the whole hero
+/// (scale_y 0.86, width 1.10 — applied to top-level parts so
+/// descendants inherit once, and so poster code overwriting the
+/// root scale cannot lose it), grows the eyes (1.22x against
+/// the squash), softens brows (thinner, angle halved toward
+/// level), lifts lids so bigger eyes stay open, and shrinks
+/// costume pieces to 0.9 so belts/capes read kid-sized.
+pub fn apply_hero_mode(root: &mut Node, mode: &str) -> Result<(), String> {
+    let mode = validate_hero_mode(mode)?;
+    if mode == "fighter" {
+        return Ok(());
+    }
+    const SQUASH_Y: f32 = 0.86;
+    const WIDTH: f32 = 1.10;
+    const EYE: f32 = 1.22;
+    for child in &mut root.children {
+        child.transform.position.x *= WIDTH;
+        child.transform.position.y *= SQUASH_Y;
+        child.transform.position.z *= 1.05;
+        child.transform.scale.x *= WIDTH;
+        child.transform.scale.y *= SQUASH_Y;
+        child.transform.scale.z *= 1.05;
+    }
+    fn is_eye_part(name: &str) -> bool {
+        ["Eye", "Iris", "Pupil"].iter().any(|p| name.contains(p))
+    }
+    fn is_costume_part(name: &str) -> bool {
+        ["Sash", "Cape", "Headband", "Gi", "Belt", "Crown",
+         "Wristband", "Cuff", "Lens", "Bridge", "Temple",
+         "Leaf", "Laurel"].iter().any(|p| name.contains(p))
+    }
+    fn walk(node: &mut Node, in_costume: bool) {
+        let name = node.name.clone();
+        if is_eye_part(&name) {
+            // Grow back against the global squash so eyes end
+            // EYE x their fighter size in both axes.
+            node.transform.scale.x *= EYE / WIDTH;
+            node.transform.scale.y *= EYE / SQUASH_Y;
+            node.transform.scale.z *= EYE / 1.05;
+        } else if name.contains("Lid") {
+            node.transform.scale.x *= EYE / WIDTH;
+            node.transform.scale.y *= 0.72 / SQUASH_Y;
+            node.transform.position.y += 0.05;
+        } else if name.contains("Brow") {
+            node.transform.scale.y *= 0.70;
+            node.transform.rotation =
+                Quat::IDENTITY.slerp(node.transform.rotation, 0.20);
+            node.transform.position.y += 0.04;
+        }
+        let costume = is_costume_part(&name);
+        if costume && !in_costume {
+            node.transform.scale.x *= 0.90;
+            node.transform.scale.y *= 0.90;
+            node.transform.scale.z *= 0.90;
+        }
+        for child in &mut node.children {
+            walk(child, in_costume || costume);
+        }
+    }
+    for child in &mut root.children {
+        walk(child, false);
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Camera {
     pub position: Vec3,
@@ -3792,6 +3875,47 @@ mod tests {
             assert!(brow.positions.iter().all(|p| p.x.is_finite()
                 && p.y.is_finite() && p.z.is_finite()));
         }
+    }
+
+    #[test]
+    fn hero_mode_cute_reproportions() {
+        // Fighter = exact no-op; cute squashes/widens the
+        // hero, grows eyes against the squash, softens brows,
+        // shrinks costume; unknown mode errors.
+        let build = || {
+            let mut root = Node::new("Hero");
+            let mut body = Node::new("Body").at(Vec3::new(0.0, 2.0, 0.0));
+            body.children.push(Node::new("LeftEye")
+                .at(Vec3::new(-0.3, 0.4, 0.8)));
+            let mut brow = Node::new("LeftBrow")
+                .at(Vec3::new(-0.3, 0.7, 0.85));
+            brow.transform.rotation = Quat::from_euler(0.0, 0.0, -0.5);
+            body.children.push(brow);
+            body.children.push(Node::new("Sash")
+                .at(Vec3::new(0.0, -0.8, 0.0)));
+            root.children.push(body);
+            root
+        };
+        let mut fighter = build();
+        apply_hero_mode(&mut fighter, "fighter").unwrap();
+        assert_eq!(fighter.children[0].transform.position.y, 2.0);
+        assert_eq!(fighter.children[0].transform.scale, Vec3::ONE);
+        let mut cute = build();
+        apply_hero_mode(&mut cute, "cute").unwrap();
+        let body = &cute.children[0];
+        assert!((body.transform.position.y - 1.72).abs() < 1e-4);
+        assert!((body.transform.scale.x - 1.10).abs() < 1e-4);
+        assert!((body.transform.scale.y - 0.86).abs() < 1e-4);
+        let eye = body.find("LeftEye").unwrap();
+        // Net eye height = squash * local = 1.22x fighter.
+        assert!((eye.transform.scale.y * 0.86 - 1.22).abs() < 1e-3);
+        let brow = body.find("LeftBrow").unwrap();
+        assert!(brow.transform.scale.y < 0.75);
+        assert!(brow.transform.rotation.z.abs() < 0.12);
+        let sash = body.find("Sash").unwrap();
+        assert!((sash.transform.scale.x - 0.90).abs() < 1e-4);
+        assert!(apply_hero_mode(&mut cute, "sleepy").is_err());
+        assert_eq!(validate_hero_mode(" Cute ").unwrap(), "cute");
     }
 
     #[test]

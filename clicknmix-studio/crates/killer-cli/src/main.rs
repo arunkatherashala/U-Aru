@@ -402,6 +402,17 @@ fn build_movie_frame_scene(
                 Some(crossfade_weight(elapsed, seg.fade))
             } else { None },
         }));
+        // Cute switch: render-time re-proportioning per hero
+        // (fighter = exact no-op). After posing/facial so clip
+        // rest transforms cannot overwrite the squash.
+        for character in &plan.characters {
+            if character.mode != "fighter" {
+                if let Some(node) = scene.root.find_mut(&character.name) {
+                    let _ = killer_core::scene::apply_hero_mode(
+                        node, &character.mode);
+                }
+            }
+        }
         // Timeline VFX: rebuild particle nodes at local effect time.
         scene.root.children.retain(|n| !n.name.starts_with("VFX_"));
         for vfx in &plan.vfx {
@@ -1894,6 +1905,33 @@ fn main() -> ExitCode {
             scene.camera.orbit(-0.04, 9.4, 0.45);
             scene.camera.fov_degrees = 38.0;
         }
+        // Cute switch for this poster: solo posters carry a
+        // mode snapshot (hero.mode / carousel); team and
+        // face-off use each character's current mode. Applied
+        // after clip posing, before camera fit so framing
+        // bounds include the squash. Fighter = no-op.
+        match &poster.hero {
+            Some(hero) if poster.also.is_empty() => {
+                let mode = poster.mode.clone().or_else(||
+                    plan.character(hero).map(|c| c.mode.clone()));
+                if let (Some(mode), Some(node)) =
+                    (mode, scene.root.find_mut(hero)) {
+                    let _ = killer_core::scene::apply_hero_mode(
+                        node, &mode);
+                }
+            }
+            _ => {
+                for character in &plan.characters {
+                    if character.mode != "fighter" {
+                        if let Some(node) =
+                            scene.root.find_mut(&character.name) {
+                            let _ = killer_core::scene::apply_hero_mode(
+                                node, &character.mode);
+                        }
+                    }
+                }
+            }
+        }
         // Roadmap step 6: Killer-authored poster framing overrides
         // the built-in default above, field by field. No camera
         // authored = framing untouched (byte-identical posters).
@@ -1905,6 +1943,9 @@ fn main() -> ExitCode {
         apply_facial(&plan, &mut scene, &rest_by_hero, None);
         let frame = poster_renderer.render(&scene, poster.width, poster.height);
         let path = out_dir.join(&poster.file);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
         match frame.write_png(&path) {
             Ok(()) => println!("   🖼  Poster {} ({}x{})", path.display(), poster.width, poster.height),
             Err(e) => eprintln!("Cannot write {}: {e}", path.display()),

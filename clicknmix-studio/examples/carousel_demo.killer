@@ -1,0 +1,27 @@
+// ClickNMix Studio — Carousel posts (100% Killer)
+// One call renders the post-ready portrait set: every hero in
+// BOTH modes (fighter + cute) at 1080x1350 (Instagram / Shorts
+// poster size), studio.rich look, files
+// output/carousel/post_{hero}_{mode}.png.
+// The cute switch (hero.mode) re-proportions the same authored
+// fighter character at render time — squash, bigger eyes, soft
+// brows, smaller costume. Character files never change.
+// Run: cargo run --release -- examples/carousel_demo.killer --posters-only
+
+let studio = ClickNMixStudio()
+studio.title("Fruit Heroes Carousel")
+
+include("../killer/characters/watermelon_fighter.killer")
+include("../killer/characters/banana_ninja.killer")
+include("../killer/characters/strawberry_hero.killer")
+include("../killer/characters/grapes_hero.killer")
+
+// Rich first-impression look for every post.
+studio.rich("vinyl")
+
+// 8 posts: 4 fighter + 4 cute, signature cyclorama each.
+studio.carousel([melon, banana, strawberry, grapes],
+    ["#6FE01F", "#FFE45C", "#FF3B30", "#9B30FF"], "poster")
+
+studio.play(melon, "poster", 1.0, "Fruit Heroes!")
+studio.render_movie("output", 1)
