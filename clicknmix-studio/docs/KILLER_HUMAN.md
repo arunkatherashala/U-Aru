@@ -192,3 +192,12 @@ shoulders/arms, wider legs/hips, softer jaw, longer hair.
 Red boy: narrower tee behind open plaid, slimmer sleeves,
 beanie band, smaller skin hands; SAI letters bolder; knee
 armor shells instead of gold balls.
+
+## Phase 5 Costume/Cloth + Phase 6 Locomotion
+
+Premium shirt fronts are folded drape cloth panels (not armor
+slabs). `hero.locomotion(clip, "walk"|"run"|"fly"|"fight" [, speed])`
+generates procedural keys on Hips/Head/Chest/arms/forearms/
+legs/shins using the skinning joints, plus lagged cloth sway
+on Cape and shirt fronts. Speed 0.25..=2.5 validated; clip
+must be defined first. Demo: `examples/phase5_demo.killer`.

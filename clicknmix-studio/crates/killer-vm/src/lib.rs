@@ -3096,23 +3096,20 @@ impl StudioApi for PlanBuilder {
                         // (white oval mesh deleted, user review):
                         // gap 0.45 of torso width between panels.
                         add("Hips", "InnerTee",
-                            Mesh::box_mesh(
-                                Vec3::new(width * 0.46, torso_len * 0.98,
-                                          width * 0.08)),
+                            Mesh::rounded_box(
+                                Vec3::new(width * 0.42, torso_len * 0.94,
+                                          width * 0.30), 0.85),
                             Material::preset("cape_fabric", white),
-                            Vec3::new(0.0, torso_len * 0.52, width * 0.70),
-                            one, zero);
+                            Vec3::new(0.0, torso_len * 0.52, width * 0.58),
+                            Vec3::new(1.0, 1.0, 0.55), zero);
                         for side in [-1.0f32, 1.0] {
                             add("Hips",
                                 if side < 0.0 { "ShirtFrontL" } else { "ShirtFrontR" },
-                                if cont {
-                                    Mesh::armor_plate(width * 0.84,
-                                        torso_len * 0.90, width * 0.30)
-                                } else {
-                                    Mesh::rounded_box(
-                                        Vec3::new(width * 0.62, torso_len * 0.88,
-                                                  width * 0.22), 0.45)
-                                },
+                                // Flat cloth panel (user review:
+                                // not capsule/drape slab).
+                                Mesh::box_mesh(
+                                    Vec3::new(width * 0.78, torso_len * 0.92,
+                                              width * 0.07)),
                                 Material::preset("plaid", suit_c),
                                 Vec3::new(side * width * 0.80,
                                           torso_len * 0.52, width * 0.72),
@@ -3128,14 +3125,6 @@ impl StudioApi for PlanBuilder {
                                     Vec3::new(1.0, 1.0, 0.5), zero);
                             }
                         }
-                        add("Hips", "BackpackStrap",
-                            Mesh::capsule(width * 0.11, torso_len * 0.62, 14),
-                            Material::preset("cape_fabric",
-                                parse_color("#7A4A26")?),
-                            Vec3::new(width * 0.55, torso_len * 0.62,
-                                      width * 0.78),
-                            Vec3::new(1.0, 1.0, 0.45),
-                            Vec3::new(0.0, 0.0, 0.42));
                     }
                     "jacket" => {
                         add("Hips", "InnerShirt",
@@ -3200,6 +3189,15 @@ impl StudioApi for PlanBuilder {
                                 (ox + x1, *y1, ox + x2, *y2))
                                 .collect::<Vec<_>>()
                         }).collect();
+                    // Logo decal plane (flat, z-offset in front
+                    // of chest) so letters read, not sink (EAI fix).
+                    if !emblem_text.is_empty() {
+                        add("Hips", "EmblemDecal",
+                            Mesh::box_mesh(Vec3::new(t * 0.145, t * 0.075, t * 0.008)),
+                            Material::preset("gold_metal", accent_c),
+                            Vec3::new(0.0, torso_len * 0.74, width * 0.94),
+                            one, zero);
+                    }
                     for (i, (x1, y1, x2, y2)) in strokes.iter().enumerate() {
                         let (dx, dy) = (x2 - x1, y2 - y1);
                         let len = (dx * dx + dy * dy).sqrt() * t * 0.080;
@@ -3208,7 +3206,7 @@ impl StudioApi for PlanBuilder {
                             suit_mat(parse_color("#0A1E42")?),
                             Vec3::new((x1 + x2) / 2.0 * t * 0.080,
                                 torso_len * 0.74 + (y1 + y2) / 2.0 * t * 0.080,
-                                width * 0.92),
+                                width * 1.02),
                             one, Vec3::new(0.0, 0.0,
                                 (-dx).atan2(dy)));
                     }
@@ -3268,22 +3266,22 @@ impl StudioApi for PlanBuilder {
                         Vec3::new(0.35, 0.85, 0.60), zero);
                     // Cheek plane (blendshape cheek_raise target).
                     add("Head", &format!("{sname}Cheek"),
-                        Mesh::sphere(head_r * 0.24, 28, 20),
+                        Mesh::sphere(head_r * 0.16, 28, 20),
                         skin_mat(skin_c),
-                        Vec3::new(side * head_r * 0.48, -head_r * 0.22, head_r * 0.40),
-                        Vec3::new(1.0, 0.72, 0.42), zero);
+                        Vec3::new(side * head_r * 0.50, -head_r * 0.10, head_r * 0.42),
+                        Vec3::new(1.0, 0.65, 0.35), zero);
                     // Almond eye: white/iris/pupil/shines/lids/lash.
                     let ex = side * head_r * if premium { 0.38 } else { 0.34 };
                     let ey = head_r * 0.10;
                     let ez = head_r * 0.70;
-                    let eye_r = head_r * if premium { 0.231 } else { 0.185 }; // premium eye_size 1.25x hero (user review)
+                    let eye_r = head_r * if premium { 0.213 } else { 0.185 }; // premium eye 1.15x, equal both sides
                     add("Head", &format!("{sname}Eye"),
                         Mesh::almond_eye(eye_r),
                         Material::preset("eye_white", white),
                         Vec3::new(ex, ey, ez),
                         Vec3::new(1.0, 1.0, 1.0), Vec3::new(0.0, 0.0, side * 0.07));
                     add("Head", &format!("{sname}Iris"),
-                        Mesh::sphere(head_r * if premium { 0.128 } else { 0.098 }, 28, 20),
+                        Mesh::sphere(head_r * if premium { 0.113 } else { 0.098 }, 28, 20),
                         Material::preset("iris",
                             parse_color(if identity == "beard" { "#3A2113" } else if premium { "#5A3418" } else { "#2E7FC4" })?),
                         Vec3::new(ex, ey, ez + eye_r * 0.40),
@@ -3410,22 +3408,13 @@ impl StudioApi for PlanBuilder {
                         skin_mat(lip_c),
                         Vec3::new(0.0, -head_r * 0.52, head_r * 0.66),
                         Vec3::new(0.88, 0.88, 0.88), zero);
-                    // Mouth line arc over the lips (gentle smile).
-                    for (i, (mx, rz)) in [(-0.20f32, -0.55f32),
-                                          (0.0, 0.0),
-                                          (0.20, 0.55)].iter().enumerate() {
-                        add("Head", &format!("Smile{i}"),
-                            Mesh::capsule(head_r * if premium { 0.009 } else { 0.016 },
-                                          head_r * 0.20, 10),
-                            suit_mat(lip_c.scaled(0.55)),
-                            Vec3::new(mx * head_r,
-                                      -head_r * (0.52
-                                          - mx.abs() * 0.20),
-                                      head_r * 0.78),
-                            one,
-                            Vec3::new(0.0, 0.0,
-                                      std::f32::consts::FRAC_PI_2 + rz));
-                    }
+                    // Mouth: single curve capsule only.
+                    add("Head", "Smile0",
+                        Mesh::capsule(head_r * 0.012, head_r * 0.30, 10),
+                        suit_mat(lip_c.scaled(0.55)),
+                        Vec3::new(0.0, -head_r * 0.54, head_r * 0.78),
+                        Vec3::new(1.0, 1.0, 0.6),
+                        Vec3::new(0.0, 0.0, std::f32::consts::FRAC_PI_2));
                 }
                 if premium {
                     add("Head", "Hair",
@@ -3442,10 +3431,10 @@ impl StudioApi for PlanBuilder {
                         Vec3::new(0.0, head_r * 0.94, -head_r * 0.18),
                         Vec3::new(1.05, 0.65, 1.05), zero);
                     add("Head", "BeanieBrim",
-                        Mesh::torus(head_r * 0.98, head_r * 0.13, 44, 14),
+                        Mesh::torus(head_r * 0.96, head_r * 0.20, 44, 14),
                         Material::preset("knit", accent_c.scaled(0.82)),
-                        Vec3::new(0.0, head_r * 0.68, -head_r * 0.08),
-                        Vec3::new(1.0, 0.55, 1.0), zero);
+                        Vec3::new(0.0, head_r * 0.62, -head_r * 0.08),
+                        Vec3::new(1.02, 0.75, 1.02), zero);
                 } else if identity == "beard" {
                     // Sai identity hair: short, defined hairline.
                     add("Head", "Hair",
@@ -3606,7 +3595,7 @@ impl StudioApi for PlanBuilder {
                     } else { dark_c };
                     add(&format!("{sname}Forearm"),
                         &format!("{sname}Fist"),
-                        Mesh::fist(arm_r * if premium { 0.92 } else { 1.45 }, -side),
+                        Mesh::fist(arm_r * if premium { 0.75 } else { 1.45 }, -side),
                         if kid || premium || style == "jacket" {
                             skin_mat(hand_c)
                         } else { suit_mat(hand_c) },
@@ -4451,6 +4440,62 @@ impl StudioApi for PlanBuilder {
                 let c = self.plan.character_mut(&cname)
                     .ok_or_else(|| ScriptError(format!("unknown character '{cname}'")))?;
                 c.breathing = if depth == 0.0 { None } else { Some((period, depth)) };
+                Ok(Value::None)
+            }
+
+            (obj, "locomotion") if obj.starts_with("hero:") => {
+                // hero.locomotion(clip, "walk"|"run"|"fly"|"fight" [, speed])
+                // Phase6: procedural locomotion keys using skinning
+                // joints (forearm/shin/chest) + cloth sway (Cape /
+                // shirt fronts). Clip must be defined first.
+                let clip_name = args.first().ok_or_else(|| ScriptError("locomotion(clip,style[,speed])".into()))?.as_str()?;
+                let style = args.get(1).ok_or_else(|| ScriptError("locomotion(clip,style[,speed])".into()))?.as_str()?;
+                let speed = args.get(2).map(|v| v.as_f32()).transpose()?.unwrap_or(1.0);
+                if !["walk","run","fly","fight"].contains(&style.as_str()) {
+                    return Err(ScriptError(format!("locomotion style '{style}' unknown (walk|run|fly|fight)")));
+                }
+                if !(0.25..=2.5).contains(&speed) {
+                    return Err(ScriptError(format!("locomotion speed {speed} outside 0.25..=2.5")));
+                }
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!("unknown character '{cname}'")))?;
+                let clip_key = clip_name.to_lowercase().replace([' ', '-'], "_");
+                let dur = c.clips.get(&clip_key).map(|cl| cl.duration)
+                    .ok_or_else(|| ScriptError(format!("define hero.clip(\"{clip_name}\", seconds) before locomotion")))?;
+                let code = match style.as_str(){"walk"=>0,"run"=>1,"fly"=>2,_=>3}; let amp = [0.55,0.95,0.35,0.8][code] * speed;
+                let mut tracks: Vec<Track> = Vec::new();
+                let mut push = |tracks: &mut Vec<Track>, node:&str, f:&dyn Fn(f32)->(Vec3,Vec3)| {
+                    let keys = (0..=8).map(|i| { let ph=i as f32/8.0; let (pos,rot)=f(ph); Key::new(ph*dur,pos,rot) }).collect();
+                    tracks.push(Track{node:node.to_string(),keys});
+                };
+                let tau = std::f32::consts::TAU;
+                // Hips bob + Head counter-bob (head follows hips)
+                let bob = [0.04,0.07,0.18,0.03][code];
+                push(&mut tracks,"Hips",&|ph|{let s=(ph*tau*2.0).sin();(Vec3::new(0.0,bob*s.abs()+(if code==2{0.35}else{0.0}),0.0),Vec3::new(if code==2{0.18}else{0.06*amp},0.12*amp*(ph*tau).sin(),0.05*amp*(ph*tau).sin()))});
+                push(&mut tracks,"Head",&|ph|{let s=(ph*tau*2.0).sin();(Vec3::new(0.0,bob*s.abs()+(if code==2{0.35}else{0.0}),0.0),Vec3::new(if code==2{-0.35}else{-0.04},-0.08*amp*(ph*tau).sin(),0.0))});
+                push(&mut tracks,"Chest",&|ph|(Vec3::ZERO,Vec3::new(0.08*amp,-0.18*amp*(ph*tau).sin(),0.0)));
+                for (side,arm,fore,leg,shin) in [(-1.0,"LeftArm","LeftForearm","LeftLeg","LeftShin"),(1.0,"RightArm","RightForearm","RightLeg","RightShin")] {
+                    let ph0 = if side<0.0{0.0}else{0.5};
+                    push(&mut tracks,arm,&move|ph|{let s=((ph+ph0)*tau).sin();
+                        let rx=match code{2=>if side>0.0{-2.85}else{0.5},3=>-0.9+0.7*s,_=>amp*s};
+                        (Vec3::ZERO,Vec3::new(rx,0.0,side*0.12))});
+                    push(&mut tracks,fore,&move|ph|{let s=((ph+ph0)*tau).sin();
+                        (Vec3::ZERO,Vec3::new(match code{1=>-1.5-0.4*s,3=>-1.9+0.9*s.max(0.0),2=>-0.2,_=>-0.45-0.35*s},0.0,0.0))});
+                    push(&mut tracks,leg,&move|ph|{let s=((ph+ph0)*tau).sin();
+                        (Vec3::ZERO,Vec3::new(match code{2=>0.15*side,3=>side*0.35-0.4*s,_=>-amp*s},0.0,side*0.06))});
+                    push(&mut tracks,shin,&move|ph|{let s=((ph+ph0)*tau).sin();
+                        (Vec3::ZERO,Vec3::new(match code{1=>0.9+0.8*s.max(0.0),2=>0.25,3=>0.7,_=>0.35+0.55*s.max(0.0)},0.0,0.0))});
+                }
+                // Cloth sway: cape + shirt fronts lag the body.
+                push(&mut tracks,"Cape",&|ph|(Vec3::ZERO,Vec3::new([0.22,0.55,0.95,0.22][code]+0.18*amp*((ph*tau)-0.7).sin(),0.0,0.10*amp*((ph*tau)-0.7).sin())));
+                for node in ["ShirtFrontL","ShirtFrontR"] {
+                    push(&mut tracks,node,&|ph|(Vec3::ZERO,Vec3::new(0.10*amp*((ph*tau*2.0)-0.6).sin(),0.0,0.06*amp*((ph*tau)-0.6).sin())));
+                }
+                let clip = c.clips.get_mut(&clip_key).unwrap();
+                for t in tracks {
+                    if let Some(old)=clip.tracks.iter_mut().find(|x|x.node==t.node){*old=t;} else {clip.tracks.push(t);}
+                }
                 Ok(Value::None)
             }
             (obj, "material") if obj.starts_with("hero:") => {
@@ -7007,7 +7052,7 @@ studio.play(hero, "idle", 1.0)
         let plan = run_killer_script(script).unwrap();
         let hero = &plan.characters[0].node;
         for name in ["Beanie", "BeanieBrim", "Hair", "InnerTee",
-                     "ShirtFrontL", "BackpackStrap", "LeftBlush",
+                     "ShirtFrontL", "LeftBlush",
                      "LeftEyeShine2", "LeftRolledCuff",
                      "LeftForearm"] {
             assert!(hero.find(name).is_some(), "missing {name}");
@@ -7017,6 +7062,29 @@ studio.play(hero, "idle", 1.0)
              let b = studio.character(\"B\")\n\
              b.human(1.6,0.3,\"#F2B98A\",\"#B91C1C\",\"#888888\",\
                      \"#6B3F1D\",\"premiumx\")").is_err());
+    }
+
+
+    #[test]
+    fn locomotion_generates_walk_run_fly_fight_and_validates() {
+        let script = r##"
+            let studio = ClickNMixStudio()
+            let sai = studio.character("SaiArunHero")
+            sai.human(1.75, 0.78, "#9A6642", "#142B55", "#D6A52A", "#2A1D16", "hero", "calm", "beard", "SAI")
+            sai.clip("walk", 2.0)
+            sai.locomotion("walk", "walk")
+            sai.clip("fight", 1.6)
+            sai.locomotion("fight", "fight", 1.2)
+            studio.play(sai, "walk", 2.0)
+        "##;
+        let plan = run_killer_script(script).unwrap();
+        let walk = plan.clip_for("SaiArunHero", "walk").unwrap();
+        for node in ["Hips","Head","Chest","LeftArm","LeftForearm","LeftLeg","LeftShin","Cape"] {
+            assert!(walk.tracks.iter().any(|t| t.node==node && t.keys.len()>=9), "missing {node}");
+        }
+        for bad in [r#"sai.locomotion("walk", "dance")"#, r#"sai.locomotion("walk", "run", 9)"#, r#"sai.locomotion("nope", "run")"#] {
+            assert!(run_killer_script(&script.replace(r#"sai.locomotion("walk", "walk")"#, bad)).is_err(), "{bad}");
+        }
     }
 
     #[test]
