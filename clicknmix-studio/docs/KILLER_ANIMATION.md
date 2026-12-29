@@ -183,3 +183,51 @@ No bones authored = existing movies and posters byte-identical.
 
 Demo: `examples/rig_demo.killer` (TitanX rig pose — spine twist,
 arm raise, leg step — between breathe and power_punch).
+
+## VFX: clip events, trails, emitters (A8)
+
+Effects are timed to animation, not absolute timeline guesses.
+An event fires at a clip-local moment every time the clip plays
+(including loops inside a longer segment), anchored to a part's
+world position at ignition:
+
+```killer
+titan.event("transformation", 2.1, "burst", "EnergyCore", "#168BFF", 1.5)
+titan.event("power_punch", 0.32, "trail", "RightFist", "#35A5FF", 1.15)
+titan.event("power_punch", 0.6, "shockwave", "RightFist", "#168BFF", 1.25)
+titan.emitter("EnergyCore", "energy", 34, 1.0, 0.42, "#35A5FF")
+studio.vfx("burst", 0, 2.2, 0, 7, 0.5, 1.2, "#FF7A1A", 1.3)
+```
+
+- `hero.event(clip, time, kind [, part [, color [, power]]])` —
+  kinds: `burst` (radial energy sparks with gravity + drag and
+  a core flash, 1.2s), `shockwave` (expanding impact ring +
+  inner ring + sparks, 0.8s), `trail` (afterimage ghosts +
+  speed streaks along the part's recent positions, 0.6s).
+  `part` defaults to the hero origin at chest height, `color`
+  to energy blue, `power` (0.1..=3) scales count/speed/radius.
+  Unknown clip/kind/part, time outside the clip and bad color
+  or power are script errors. Burst/shockwave stay where they
+  ignited while the part moves on; the trail follows the part.
+  Seeds derive from hero+clip+kind+time, so the same script
+  renders identical sparks every run.
+- `hero.emitter(part, "energy", rate, life, spread [, color])` —
+  continuous rising energy sparks anchored to a part. `rate` is
+  particles/second (1..=240), `life` seconds each (0.2..=4),
+  `spread` cone width (0..=2). Particles cycle deterministically
+  on global movie time (closed-form drag + buoyancy), so phase
+  is continuous across segment crossfades with no respawn pop.
+- `studio.vfx(preset, x, y, z, seed, start, duration [, color
+  [, power]])` — the timeline presets (`solar_sword`,
+  `void_portal`, `lightning`, `energy_shield`, `shockwave`,
+  `energy_beam`, and new `burst`) now accept an authored tint
+  and power; absent, the preset look is unchanged.
+
+Event/emitter particles are emissive and translucent, so they
+feed the Step 7 bloom pass. Events and emitters are movie-only:
+posters never show them, and no VFX authored = existing movies
+and posters byte-identical.
+
+Demo: `examples/vfx_demo.killer` (Watermelon Fighter emitter +
+flex burst + punch trail/shockwave + landing ring); TitanX
+transformation burst and punch impact in `examples/titanx.killer`.

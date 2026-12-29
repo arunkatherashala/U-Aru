@@ -9,8 +9,8 @@
 use crate::math::{Quat, Vec3};
 use crate::scene::{Color, Material, Mesh, Node};
 
-pub const PRESETS: [&str; 6] = ["solar_sword", "void_portal", "lightning",
-    "energy_shield", "shockwave", "energy_beam"];
+pub const PRESETS: [&str; 7] = ["solar_sword", "void_portal", "lightning",
+    "energy_shield", "shockwave", "energy_beam", "burst"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Particle {
@@ -28,6 +28,8 @@ pub struct Emitter {
     pub speed: f32,
     pub spread: f32,
     pub gravity: f32,
+    /// Velocity damping per second (A8: authored drag).
+    pub drag: f32,
     pub turbulence: f32,
     pub lifetime: f32,
     pub size: f32,
@@ -39,7 +41,7 @@ pub struct Emitter {
 impl Emitter {
     pub fn preset(name: &str) -> Result<Emitter, String> {
         let base = Emitter { preset: name.into(), count: 90, speed: 2.2, spread: 0.55,
-            gravity: -1.6, turbulence: 0.7, lifetime: 1.4, size: 0.055,
+            gravity: -1.6, drag: 0.55, turbulence: 0.7, lifetime: 1.4, size: 0.055,
             color: Color::rgb(1.0,0.82,0.25), core_color: Color::rgb(1.0,0.96,0.72),
             direction: Vec3::new(0.0, 1.0, 0.25) };
         Ok(match name {
@@ -61,12 +63,18 @@ impl Emitter {
                 gravity: -2.6, turbulence: 0.8, lifetime: 1.1, size: 0.07,
                 color: Color::rgb(1.0,0.62,0.25), core_color: Color::rgb(1.0,0.90,0.60),
                 direction: Vec3::new(0.0, 0.55, 0.0), ..base },
+            // A8 event burst: radial energy sparks, strong drag so
+            // they flare out then hang and fall (transformation).
+            "burst" => Emitter { count: 130, speed: 3.4, spread: 1.0,
+                gravity: -1.9, drag: 1.15, turbulence: 0.9, lifetime: 1.2,
+                size: 0.055, color: Color::rgb(0.10,0.55,1.0),
+                core_color: Color::rgb(0.85,0.95,1.0), ..base },
             "energy_beam" => Emitter { count: 120, speed: 5.0, spread: 0.12,
                 gravity: 0.0, turbulence: 0.35, lifetime: 0.9, size: 0.05,
                 color: Color::rgb(0.62,0.22,1.0), core_color: Color::rgb(0.95,0.85,1.0),
                 direction: Vec3::new(1.0, 0.12, 0.0), ..base },
             other => return Err(format!(
-                "unknown VFX preset '{other}' (solar_sword|void_portal|lightning|energy_shield|shockwave|energy_beam)")),
+                "unknown VFX preset '{other}' (solar_sword|void_portal|lightning|energy_shield|shockwave|energy_beam|burst)")),
         })
     }
 }
@@ -115,9 +123,16 @@ pub fn simulate(emitter: &Emitter, seed: u64, t: f32, origin: Vec3) -> Vec<Parti
                 let a = rng.range(0.0, std::f32::consts::TAU);
                 origin + Vec3::new(a.cos() * 0.25, 0.05, a.sin() * 0.25)
             }
+            "burst" => origin + Vec3::new(rng.range(-1.0, 1.0),
+                rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)).normalize() * 0.16,
             _ => origin + u * rng.range(-0.08, 0.08) + v * rng.range(-0.08, 0.08),
         };
-        let vel = if emitter.preset == "shockwave" {
+        let vel = if emitter.preset == "burst" {
+            // Radial shell, slightly up-biased so sparks fountain.
+            let d = Vec3::new(rng.range(-1.0, 1.0), rng.range(-0.55, 1.0),
+                              rng.range(-1.0, 1.0)).normalize();
+            d * emitter.speed * rng.range(0.45, 1.25)
+        } else if emitter.preset == "shockwave" {
             let radial = Vec3::new(start.x - origin.x, 0.0, start.z - origin.z).normalize();
             radial * emitter.speed * rng.range(0.7, 1.25) + Vec3::new(0.0, rng.range(0.6, 2.0), 0.0)
         } else if emitter.preset == "void_portal" {
@@ -146,7 +161,7 @@ pub fn simulate(emitter: &Emitter, seed: u64, t: f32, origin: Vec3) -> Vec<Parti
                 (now * 2.7 + p.phase * 0.6).sin(),
             ) * emitter.turbulence;
             p.vel = p.vel + (Vec3::new(0.0, emitter.gravity, 0.0) + turb) * dt;
-            p.vel = p.vel * (1.0 - 0.55 * dt); // drag
+            p.vel = p.vel * (1.0 - emitter.drag * dt).max(0.0); // drag
             p.pos = p.pos + p.vel * dt;
             // Floor collision: bounce with energy loss.
             if p.pos.y < 0.03 {
@@ -165,10 +180,15 @@ pub fn simulate(emitter: &Emitter, seed: u64, t: f32, origin: Vec3) -> Vec<Parti
     }).collect()
 }
 
-fn glow(color: Color) -> Material {
+fn glow(color: Color) -> Material { glow_alpha(color, 0.55, 0.55) }
+
+/// Emissive translucent material for event VFX (A8): alpha and
+/// emissive strength authored per particle/ring so effects fade
+/// out and feed the Step 7 bloom pass instead of hard-popping.
+fn glow_alpha(color: Color, alpha: f32, emissive: f32) -> Material {
     let mut m = Material::shiny(color);
-    m.emissive = color.scaled(0.55); // VQ3.5: calmer, depth-faded in renderer
-    m.alpha = 0.55; // VQ3.9: translucent magic, faces stay readable in motion
+    m.emissive = color.scaled(emissive);
+    m.alpha = alpha.clamp(0.0, 1.0);
     m
 }
 
@@ -176,7 +196,26 @@ fn glow(color: Color) -> Material {
 /// (low-poly spheres) + preset signature geometry (rings, beam
 /// core, lightning bolts, shield shell rings).
 pub fn build_vfx_node(preset: &str, seed: u64, t: f32, origin: Vec3) -> Result<Node, String> {
-    let emitter = Emitter::preset(preset)?;
+    build_vfx_node_tinted(preset, seed, t, origin, None, 1.0)
+}
+
+/// Timeline preset with authored color/power (A8 studio.vfx
+/// trailing args). `tint` replaces preset color; core is the
+/// tint lightened toward white. Power scales count/speed/size.
+pub fn build_vfx_node_tinted(preset: &str, seed: u64, t: f32, origin: Vec3,
+                             tint: Option<Color>, power: f32)
+                             -> Result<Node, String> {
+    let mut emitter = Emitter::preset(preset)?;
+    if let Some(c) = tint {
+        emitter.color = c;
+        emitter.core_color = Color::rgb(
+            c.r + (1.0 - c.r) * 0.65, c.g + (1.0 - c.g) * 0.65,
+            c.b + (1.0 - c.b) * 0.65);
+    }
+    let power = power.clamp(0.1, 3.0);
+    emitter.count = (emitter.count as f32 * power) as usize;
+    emitter.speed *= 0.7 + 0.5 * power;
+    emitter.size *= 0.8 + 0.35 * power;
     let mut root = Node::new(&format!("VFX_{preset}"));
     let particles = simulate(&emitter, seed, t, origin);
     for (i, p) in particles.iter().enumerate() {
@@ -253,6 +292,189 @@ pub fn build_vfx_node(preset: &str, seed: u64, t: f32, origin: Vec3) -> Result<N
     Ok(root)
 }
 
+// ------------------------------------------------------------ A8 events
+
+/// One clip-event effect authored in Killer (roadmap A8):
+/// `hero.event(clip, time, kind [, part [, color [, power]]])`.
+/// The CLI resolves the part anchor at the event moment and calls
+/// [`build_event_node`] per movie frame; posters never see events.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FxSpec {
+    /// "burst" | "shockwave" | "trail".
+    pub kind: String,
+    pub color: Color,
+    pub core_color: Color,
+    /// Scales count / speed / radius / size. Validated 0.1..=3.
+    pub power: f32,
+    pub seed: u64,
+}
+
+/// How long an event effect lives after its clip moment (seconds).
+pub fn fx_duration(kind: &str) -> Option<f32> {
+    Some(match kind {
+        "burst" => 1.2,
+        "shockwave" => 0.8,
+        "trail" => 0.6,
+        _ => return None,
+    })
+}
+
+fn spark_nodes(root: &mut Node, particles: &[Particle], alpha: f32) {
+    for (i, p) in particles.iter().enumerate() {
+        root.children.push(Node::new(&format!("Spark{i}"))
+            .with_mesh(Mesh::sphere(p.size * 0.62, 10, 7),
+                       glow_alpha(p.color, alpha * p.life, 1.0))
+            .at(p.pos));
+    }
+}
+
+/// Build one event effect at `age` seconds after its clip moment.
+/// `origin` is the anchored part's world position captured when
+/// the event fired (burst/shockwave stay where they ignited).
+/// `history` is the anchored part's recent world positions as
+/// (age_seconds, pos), newest first, for the trail ribbon.
+/// Age outside `0..=fx_duration` yields an empty node.
+pub fn build_event_node(spec: &FxSpec, age: f32, origin: Vec3,
+                        history: &[(f32, Vec3)]) -> Node {
+    let mut root = Node::new(&format!("VFX_event_{}", spec.kind));
+    let Some(dur) = fx_duration(&spec.kind) else { return root };
+    if !(0.0..=dur).contains(&age) { return root; }
+    let power = spec.power.clamp(0.1, 3.0);
+    let u = age / dur;
+    match spec.kind.as_str() {
+        "burst" => {
+            let mut e = Emitter::preset("burst").unwrap();
+            e.color = spec.color;
+            e.core_color = spec.core_color;
+            e.count = (130.0 * power) as usize;
+            e.speed *= 0.7 + 0.5 * power;
+            e.size *= 0.8 + 0.35 * power;
+            let particles = simulate(&e, spec.seed, age, origin);
+            spark_nodes(&mut root, &particles, 0.8);
+            // Core flash: bright sphere collapsing in the first
+            // quarter second, the ignition pop bloom catches.
+            if age < 0.28 {
+                let f = 1.0 - age / 0.28;
+                root.children.push(Node::new("BurstFlash")
+                    .with_mesh(Mesh::sphere((0.10 + 0.30 * (1.0 - f)) * power, 18, 12),
+                               glow_alpha(spec.core_color, 0.5 * f, 1.8))
+                    .at(origin));
+            }
+        }
+        "shockwave" => {
+            // Impact ring facing the camera (torus rotated out of
+            // its flat XZ plane), expanding ease-out and fading,
+            // plus a delayed inner ring and radial sparks.
+            for (i, delay) in [0.0f32, 0.14].iter().enumerate() {
+                let local = ((age - delay) / (dur - delay)).clamp(0.0, 1.0);
+                if age < *delay { continue; }
+                let ease = 1.0 - (1.0 - local) * (1.0 - local);
+                let radius = (0.18 + 1.55 * ease) * power;
+                let tube = 0.05 * (1.0 - local) + 0.01;
+                let color = if i == 0 { spec.color } else { spec.core_color };
+                root.children.push(Node::new(&format!("ShockRing{i}"))
+                    .with_mesh(Mesh::torus(radius, tube, 64, 8),
+                               glow_alpha(color, (if i == 0 { 0.75 } else { 0.45 }) * (1.0 - local), 1.4))
+                    .at(origin)
+                    .rotated(Quat::from_euler(std::f32::consts::FRAC_PI_2, 0.0, 0.0)));
+            }
+            let mut e = Emitter::preset("shockwave").unwrap();
+            e.color = spec.color;
+            e.core_color = spec.core_color;
+            e.count = (70.0 * power) as usize;
+            e.speed *= power;
+            e.lifetime = dur;
+            let particles = simulate(&e, spec.seed, age, origin);
+            spark_nodes(&mut root, &particles, 0.85);
+        }
+        "trail" => {
+            // Afterimage ribbon: fading ghost spheres at the part's
+            // recent positions plus speed streaks between them.
+            // Older = smaller + more transparent, so the fist
+            // leaves a comet tail instead of a dotted line.
+            let window = 0.38;
+            let pts: Vec<(f32, Vec3)> = history.iter().copied()
+                .filter(|(a, _)| *a <= window).collect();
+            for (i, (a, pos)) in pts.iter().enumerate() {
+                let f = 1.0 - a / window;
+                if f <= 0.02 { continue; }
+                root.children.push(Node::new(&format!("TrailGhost{i}"))
+                    .with_mesh(Mesh::sphere(0.21 * power * (0.35 + 0.65 * f), 14, 10),
+                               glow_alpha(spec.core_color, 0.5 * f * (1.0 - u * 0.5), 1.4))
+                    .at(*pos));
+                if let Some((_, next)) = pts.get(i + 1) {
+                    let d = *pos - *next;
+                    let len = d.length();
+                    if len > 0.02 {
+                        let dir = d.normalize();
+                        let axis = Vec3::Y.cross(dir);
+                        let rot = if axis.length() < 1e-4 {
+                            Quat::IDENTITY
+                        } else {
+                            Quat::from_axis_angle(axis,
+                                Vec3::Y.dot(dir).clamp(-1.0, 1.0).acos())
+                        };
+                        root.children.push(Node::new(&format!("TrailStreak{i}"))
+                            .with_mesh(Mesh::cylinder(0.07 * power * f, len, 8),
+                                       glow_alpha(spec.core_color, 0.55 * f, 1.5))
+                            .at((*pos + *next) * 0.5).rotated(rot));
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    root
+}
+
+/// Continuous energy emitter anchored to a part (roadmap A8):
+/// `hero.emitter(part, "energy", rate, life, spread [, color])`.
+/// Particles cycle deterministically on global movie time — each
+/// spark's age is a fixed phase of `t`, integrated in closed form
+/// with drag + buoyancy — so there is no respawn pop at segment
+/// boundaries and the same frame always renders identically.
+pub fn build_emitter_node(origin: Vec3, t: f32, rate: f32, life: f32,
+                          spread: f32, color: Color, core: Color,
+                          seed: u64) -> Node {
+    let mut root = Node::new("VFX_emitter");
+    let life = life.clamp(0.2, 4.0);
+    let count = (rate * life).clamp(4.0, 240.0) as usize;
+    let mut rng = Rng(seed ^ 0x51ED270B);
+    // Per-particle constants drawn once from the seed.
+    let seeds: Vec<(f32, Vec3, Vec3, f32, bool)> = (0..count).map(|i| {
+        let phase = i as f32 / count as f32;
+        let vel = Vec3::new(rng.range(-spread, spread),
+                            rng.range(0.75, 1.5),
+                            rng.range(-spread, spread)) * 1.35;
+        // Spawn on a disc around the anchor so sparks rise around
+        // the body instead of a column through the face.
+        let a = rng.range(0.0, std::f32::consts::TAU);
+        let r = rng.range(0.15, 0.5);
+        let offset = Vec3::new(a.cos() * r, rng.range(-0.25, 0.1), a.sin() * r * 0.6);
+        (phase, vel, offset, rng.range(0.018, 0.042), i % 3 == 0)
+    }).collect();
+    let drag = 0.85f32;
+    let buoy = 0.9f32; // energy rises
+    for (i, (phase, v0, offset, size, is_core)) in seeds.iter().enumerate() {
+        let age = ((t / life + phase) % 1.0) * life;
+        // Closed form: v' = -drag*v + buoy (y only).
+        let e = (-drag * age).exp();
+        let drift = (1.0 - e) / drag;
+        let pos = origin + *offset + Vec3::new(
+            v0.x * drift,
+            v0.y * drift + buoy * (age - drift) / drag,
+            v0.z * drift);
+        if pos.y < 0.03 { continue; }
+        let fade = (std::f32::consts::PI * age / life).sin().max(0.0);
+        root.children.push(Node::new(&format!("EmitSpark{i}"))
+            .with_mesh(Mesh::sphere(size * (0.4 + 0.6 * fade), 10, 7),
+                       glow_alpha(if *is_core { core } else { color },
+                                  0.65 * fade, 1.1))
+            .at(pos));
+    }
+    root
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,6 +498,61 @@ mod tests {
         }
         assert!(Emitter::preset("nope").is_err());
         assert!(build_vfx_node("nope", 1, 0.5, Vec3::ZERO).is_err());
+    }
+
+    #[test]
+    fn event_fx_burst_shockwave_trail() {
+        let spec = |kind: &str| FxSpec { kind: kind.into(),
+            color: Color::rgb(0.1, 0.55, 1.0),
+            core_color: Color::rgb(0.85, 0.95, 1.0), power: 1.2, seed: 7 };
+        // Durations + unknown kind.
+        assert_eq!(fx_duration("burst"), Some(1.2));
+        assert_eq!(fx_duration("shockwave"), Some(0.8));
+        assert_eq!(fx_duration("trail"), Some(0.6));
+        assert_eq!(fx_duration("nope"), None);
+        // Burst: sparks alive mid-life, deterministic, gone after.
+        let origin = Vec3::new(0.0, 2.0, 0.0);
+        let a = build_event_node(&spec("burst"), 0.35, origin, &[]);
+        let b = build_event_node(&spec("burst"), 0.35, origin, &[]);
+        assert!(a.count_nodes() > 40, "burst sparks {}", a.count_nodes());
+        assert_eq!(a.count_nodes(), b.count_nodes());
+        let pa: Vec<Vec3> = a.children.iter().map(|n| n.transform.position).collect();
+        let pb: Vec<Vec3> = b.children.iter().map(|n| n.transform.position).collect();
+        assert_eq!(pa, pb, "burst deterministic");
+        assert!(a.children.iter().any(|n| n.transform.position.y > 2.3),
+                "burst fountains upward");
+        assert_eq!(build_event_node(&spec("burst"), 5.0, origin, &[]).count_nodes(), 1);
+        assert_eq!(build_event_node(&spec("burst"), -0.1, origin, &[]).count_nodes(), 1);
+        // Shockwave ring expands and fades with age.
+        let ring_r = |age: f32| {
+            let n = build_event_node(&spec("shockwave"), age, origin, &[]);
+            let ring = n.find("ShockRing0").expect("ring");
+            (ring.mesh.as_ref().unwrap().positions.iter()
+                .map(|v| (v.x * v.x + v.z * v.z).sqrt())
+                .fold(0.0f32, f32::max), ring.material.as_ref().unwrap().alpha)
+        };
+        let (r0, a0) = ring_r(0.1);
+        let (r1, a1) = ring_r(0.6);
+        assert!(r1 > r0 * 1.8, "ring expands {r0} -> {r1}");
+        assert!(a1 < a0, "ring fades {a0} -> {a1}");
+        // Trail needs history; ghosts fade with sample age.
+        assert_eq!(build_event_node(&spec("trail"), 0.1, origin, &[]).count_nodes(), 1);
+        let hist: Vec<(f32, Vec3)> = (0..8).map(|i| {
+            (i as f32 * 0.04, Vec3::new(i as f32 * -0.22, 2.0, 0.3))
+        }).collect();
+        let trail = build_event_node(&spec("trail"), 0.1, origin, &hist);
+        assert!(trail.find("TrailGhost0").is_some());
+        assert!(trail.find("TrailStreak0").is_some(), "speed streaks");
+        let g0 = trail.find("TrailGhost0").unwrap().material.as_ref().unwrap().alpha;
+        let g5 = trail.find("TrailGhost5").unwrap().material.as_ref().unwrap().alpha;
+        assert!(g0 > g5, "trail fades {g0} > {g5}");
+        // Emitter: continuous, deterministic, phase wraps cleanly.
+        let e1 = build_emitter_node(origin, 1.37, 60.0, 1.1, 0.5,
+            Color::rgb(0.1, 0.55, 1.0), Color::rgb(0.9, 0.97, 1.0), 3);
+        let e2 = build_emitter_node(origin, 1.37 + 1.1, 60.0, 1.1, 0.5,
+            Color::rgb(0.1, 0.55, 1.0), Color::rgb(0.9, 0.97, 1.0), 3);
+        assert!(e1.count_nodes() > 30, "emitter sparks {}", e1.count_nodes());
+        assert_eq!(e1.count_nodes(), e2.count_nodes(), "emitter period = life");
     }
 
     #[test]

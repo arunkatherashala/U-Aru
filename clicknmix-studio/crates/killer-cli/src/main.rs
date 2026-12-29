@@ -25,6 +25,111 @@ struct FaceCtx<'a> {
     fade_w: Option<f32>,
 }
 
+/// Clip-event VFX state across movie frames (roadmap A8): the
+/// ignition origin captured when each event fires (burst and
+/// shockwave stay where they ignited while the part moves on)
+/// and recent part positions for trail ribbons. Frames render
+/// in time order, so capture-on-cross is deterministic for a
+/// given frame count; particle sim itself is seeded/closed-form.
+#[derive(Default)]
+struct VfxState {
+    origins: std::collections::HashMap<(String, usize, i64), killer_core::math::Vec3>,
+    history: std::collections::HashMap<(String, String),
+        Vec<(f32, killer_core::math::Vec3)>>,
+}
+
+/// Add clip-event + emitter VFX for one movie frame (A8). Events
+/// fire at their clip-local moment in every loop of the clip
+/// while the hero performs it; emitters cycle on global time.
+/// No events/emitters authored = scene unchanged. Posters never
+/// call this (movie only).
+fn apply_event_vfx(plan: &killer_vm::MoviePlan,
+                   scene: &mut killer_core::scene::Scene,
+                   performing: &[(String, String)],
+                   seg_start_t: f32, global_t: f32,
+                   state: &mut VfxState) {
+    use killer_core::animation::world_position;
+    use killer_core::math::Vec3;
+    use killer_core::vfx::{build_emitter_node, build_event_node, fx_duration};
+    let elapsed = global_t - seg_start_t;
+    for character in &plan.characters {
+        if character.events.is_empty() && character.emitters.is_empty() {
+            continue;
+        }
+        let part_pos = |scene: &killer_core::scene::Scene, part: &Option<String>| {
+            match part {
+                Some(part) => scene.root.find(&character.name)
+                    .and_then(|hero| world_position(hero, part)),
+                None => scene.root.find(&character.name)
+                    .map(|hero| hero.transform.position + Vec3::new(0.0, 2.2, 0.3)),
+            }
+        };
+        // Trail history: sample anchored parts every frame.
+        for event in &character.events {
+            if event.spec.kind == "trail" {
+                if let (Some(part), Some(pos)) =
+                    (&event.part, part_pos(scene, &event.part))
+                {
+                    let hist = state.history
+                        .entry((character.name.clone(), part.clone()))
+                        .or_default();
+                    if hist.last().map(|(t, _)| (global_t - t).abs() > 1e-4)
+                        .unwrap_or(true)
+                    {
+                        hist.push((global_t, pos));
+                    }
+                    hist.retain(|(t, _)| global_t - t <= 0.55);
+                }
+            }
+        }
+        let clip_name = performing.iter()
+            .find(|(h, _)| h == &character.name).map(|(_, c)| c.clone());
+        if let Some(clip_name) = clip_name {
+            let clip_key = clip_name.to_lowercase().replace([' ', '-'], "_");
+            if let Some(clip) = plan.clip_for(&character.name, &clip_key) {
+                let dur = clip.duration.max(0.01);
+                let cycle = (elapsed / dur).floor() as i64;
+                for (idx, event) in character.events.iter().enumerate() {
+                    if event.clip != clip_key { continue; }
+                    let Some(fx_dur) = fx_duration(&event.spec.kind) else {
+                        continue;
+                    };
+                    // Age since the latest occurrence in this segment.
+                    let mut age = elapsed - (cycle as f32 * dur + event.time);
+                    let mut occ = cycle;
+                    if age < 0.0 && cycle > 0 {
+                        age += dur;
+                        occ -= 1;
+                    }
+                    if !(0.0..=fx_dur).contains(&age) { continue; }
+                    let key = (character.name.clone(), idx, occ);
+                    let origin = *state.origins.entry(key).or_insert_with(|| {
+                        part_pos(scene, &event.part).unwrap_or(Vec3::ZERO)
+                    });
+                    let history: Vec<(f32, Vec3)> = event.part.as_ref()
+                        .and_then(|part| state.history.get(
+                            &(character.name.clone(), part.clone())))
+                        .map(|hist| hist.iter().rev()
+                            .map(|(t, pos)| (global_t - t, *pos)).collect())
+                        .unwrap_or_default();
+                    let node = build_event_node(&event.spec, age, origin, &history);
+                    if node.count_nodes() > 1 {
+                        scene.root.children.push(node);
+                    }
+                }
+            }
+        }
+        for emitter in &character.emitters {
+            if let Some(origin) = part_pos(scene, &Some(emitter.part.clone())) {
+                scene.root.children.push(build_emitter_node(
+                    origin, global_t, emitter.rate, emitter.life,
+                    emitter.spread, emitter.color, emitter.core_color,
+                    emitter.seed));
+            }
+        }
+    }
+}
+
 /// Apply facial blendshapes/gaze after clip posing. Without a movie
 /// context (posters) this is the static expression, exactly as
 /// before A3. With one, face keys sample at clip-local time, the
@@ -1367,6 +1472,7 @@ fn main() -> ExitCode {
     let mut renderer = SoftwareRenderer::with_quality(quality);
     let mut cloth_state: std::collections::HashMap<String, killer_core::physics::Cloth> =
         std::collections::HashMap::new();
+    let mut vfx_state = VfxState::default();
     let hero_frame_index = frames / 8; // hero introduction frame for hero.png
     let mut last_segment: Option<usize> = None;
 
@@ -1492,12 +1598,16 @@ fn main() -> ExitCode {
                             .unwrap_or(killer_core::math::Vec3::ZERO) + vfx.origin,
                         None => vfx.origin,
                     };
-                    if let Ok(node) = killer_core::vfx::build_vfx_node(
-                        &vfx.preset, vfx.seed, local, origin) {
+                    if let Ok(node) = killer_core::vfx::build_vfx_node_tinted(
+                        &vfx.preset, vfx.seed, local, origin,
+                        vfx.tint, vfx.power) {
                         scene.root.children.push(node);
                     }
                 }
             }
+            // A8 clip events + emitters, anchored to posed parts.
+            apply_event_vfx(&plan, &mut scene, &performing,
+                            seg_start_t, t, &mut vfx_state);
             // Cinematic camera: smooth orbit within the segment.
             let seg_start: f32 = plan.segments[..seg_idx].iter().map(|s| s.seconds).sum();
             let u = if seg.seconds > 0.0 {
@@ -2033,8 +2143,9 @@ fn battle_benchmark() -> String {
                             .unwrap_or(killer_core::math::Vec3::ZERO) + vfx.origin,
                         None => vfx.origin,
                     };
-                    if let Ok(node) = killer_core::vfx::build_vfx_node(
-                        &vfx.preset, vfx.seed, local, origin) {
+                    if let Ok(node) = killer_core::vfx::build_vfx_node_tinted(
+                        &vfx.preset, vfx.seed, local, origin,
+                        vfx.tint, vfx.power) {
                         scene.root.children.push(node);
                     }
                 }

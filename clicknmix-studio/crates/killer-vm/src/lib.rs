@@ -25,7 +25,7 @@ use killer_core::rig::{bind_part_to_bone, bone_node_name, ik_pose,
 use killer_core::framework::{build_character, standard_clips, CharacterConfig};
 use killer_core::scene::{Carve, CarveShape, Color, Material, Mesh, Node, PosterCamera,
     PostSettings, Scene, TRIM_CHECKER, TRIM_MEANDER, TRIM_STRIPE};
-use killer_core::vfx::build_vfx_node;
+use killer_core::vfx::{build_vfx_node_tinted, fx_duration, FxSpec};
 use killer_core::camera::{CameraKey, CameraPath};
 use killer_core::watermelon_superhero;
 use killer_core::compositing::CompGraph;
@@ -112,6 +112,31 @@ pub struct FaceKeyDef {
     pub face: FacialController,
 }
 
+/// One clip-event VFX authored in Killer (roadmap A8).
+#[derive(Clone, Debug, PartialEq)]
+pub struct EventDef {
+    pub clip: String,
+    /// Clip-local fire time (seconds, inside the clip).
+    pub time: f32,
+    pub spec: FxSpec,
+    /// Anchor part whose world position ignites the effect
+    /// (None = hero origin at chest height).
+    pub part: Option<String>,
+}
+
+/// One continuous energy emitter authored in Killer (A8).
+#[derive(Clone, Debug, PartialEq)]
+pub struct EmitterDef {
+    pub part: String,
+    /// Particles per second (alive count = rate * life).
+    pub rate: f32,
+    pub life: f32,
+    pub spread: f32,
+    pub color: Color,
+    pub core_color: Color,
+    pub seed: u64,
+}
+
 /// A character defined in Killer code, with its own animation clips.
 #[derive(Clone, Debug)]
 pub struct CharacterDef {
@@ -134,6 +159,12 @@ pub struct CharacterDef {
     /// Auto-blink (hero.blink(period[, duration[, depth]])):
     /// (period, duration, depth) on global movie time. None = off.
     pub blink: Option<(f32, f32, f32)>,
+    /// Clip-event VFX (hero.event(...), roadmap A8): burst /
+    /// shockwave / trail fired at a clip-local moment, anchored
+    /// to a part. Movie only; posters never see events.
+    pub events: Vec<EventDef>,
+    /// Continuous energy emitters (hero.emitter(...), A8).
+    pub emitters: Vec<EmitterDef>,
     /// Animation state machine (hero.state(...) validated transitions).
     pub state_machine: StateMachine,
     /// Shared-framework configuration (hero.config(...) in Killer).
@@ -275,6 +306,9 @@ pub struct VfxDef {
     pub seed: u64,
     pub start: f32,
     pub duration: f32,
+    /// Authored tint (A8 trailing color arg); None = preset color.
+    pub tint: Option<Color>,
+    pub power: f32,
 }
 
 impl Default for MoviePlan {
@@ -377,8 +411,8 @@ impl MoviePlan {
                 }
                 None => vfx.origin,
             };
-            if let Ok(node) = build_vfx_node(&vfx.preset, vfx.seed,
-                                             vfx.duration * 0.62, origin) {
+            if let Ok(node) = build_vfx_node_tinted(&vfx.preset, vfx.seed,
+                    vfx.duration * 0.62, origin, vfx.tint, vfx.power) {
                 scene.root.children.push(node);
             }
         }
@@ -1446,6 +1480,8 @@ impl StudioApi for PlanBuilder {
                         facial: FacialController::default(),
                         face_keys: Vec::new(),
                         blink: None,
+                        events: Vec::new(),
+                        emitters: Vec::new(),
                         state_machine: StateMachine::default(),
                         config: CharacterConfig { name: name.clone(), ..Default::default() },
                     });
@@ -2420,6 +2456,121 @@ impl StudioApi for PlanBuilder {
                 } else { Some((period, duration, depth)) };
                 Ok(Value::None)
             }
+            (obj, "event") if obj.starts_with("hero:") => {
+                // hero.event(clip, time, "burst"|"shockwave"|"trail"
+                //   [, part [, color [, power]]]) — clip-event VFX
+                // (roadmap A8): fires at a clip-local moment every
+                // time the clip plays, anchored to a part's world
+                // position at ignition. Movie only, deterministic
+                // seed from hero+clip+time+kind.
+                let usage = "event(clip,time,kind[,part[,color[,power]]])";
+                let clip_name = args.first()
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                let time = args.get(1).map(|v| v.as_f32()).transpose()?
+                    .ok_or_else(|| ScriptError(usage.into()))?;
+                let kind = args.get(2)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                if fx_duration(&kind).is_none() {
+                    return Err(ScriptError(format!(
+                        "unknown event kind '{kind}' (burst/shockwave/trail)")));
+                }
+                let part = args.get(3).map(|v| v.as_str()).transpose()?;
+                let color = args.get(4)
+                    .map(|v| parse_color(&v.as_str()?)).transpose()?
+                    .unwrap_or(Color::rgb(0.10, 0.55, 1.0));
+                let power = args.get(5).map(|v| v.as_f32()).transpose()?
+                    .unwrap_or(1.0);
+                if !(0.1..=3.0).contains(&power) {
+                    return Err(ScriptError(format!(
+                        "event power {power} outside 0.1..=3")));
+                }
+                let cname = hero_name(obj);
+                let clip_key = clip_name.to_lowercase().replace([' ', '-'], "_");
+                let clip = self.plan.clip_for(&cname, &clip_key)
+                    .ok_or_else(|| ScriptError(format!(
+                        "unknown event clip '{clip_name}' for {cname}")))?;
+                if !(0.0..=clip.duration).contains(&time) {
+                    return Err(ScriptError(format!(
+                        "event time {time} outside 0..={} for clip '{clip_name}'",
+                        clip.duration)));
+                }
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!(
+                        "unknown character '{cname}'")))?;
+                if let Some(part) = &part {
+                    if c.node.find(part).is_none() {
+                        return Err(ScriptError(format!(
+                            "event unknown part '{part}' on {cname}")));
+                    }
+                }
+                // Deterministic seed: same script, same sparks.
+                let mut seed = 0xA8u64;
+                for b in format!("{cname}:{clip_key}:{kind}").bytes() {
+                    seed = seed.wrapping_mul(131).wrapping_add(b as u64);
+                }
+                seed ^= (time * 1000.0) as u64;
+                let core_color = Color::rgb(
+                    color.r + (1.0 - color.r) * 0.65,
+                    color.g + (1.0 - color.g) * 0.65,
+                    color.b + (1.0 - color.b) * 0.65);
+                c.events.push(EventDef { clip: clip_key, time,
+                    spec: FxSpec { kind, color, core_color, power, seed },
+                    part });
+                Ok(Value::None)
+            }
+            (obj, "emitter") if obj.starts_with("hero:") => {
+                // hero.emitter(part, "energy", rate, life, spread
+                //   [, color]) — continuous energy sparks anchored
+                // to a part, cycling on global movie time (A8).
+                // rate = particles/second, life = seconds each,
+                // spread = cone width. Movie only.
+                let usage = "emitter(part,kind,rate,life,spread[,color])";
+                let part = args.first()
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                let kind = args.get(1)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                if kind != "energy" {
+                    return Err(ScriptError(format!(
+                        "unknown emitter kind '{kind}' (energy)")));
+                }
+                let n = |i: usize, d: f32| args.get(i)
+                    .map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                let (rate, life, spread) = (n(2, 60.0)?, n(3, 1.1)?, n(4, 0.5)?);
+                if !(1.0..=240.0).contains(&rate) {
+                    return Err(ScriptError(format!(
+                        "emitter rate {rate} outside 1..=240")));
+                }
+                if !(0.2..=4.0).contains(&life) {
+                    return Err(ScriptError(format!(
+                        "emitter life {life} outside 0.2..=4")));
+                }
+                if !(0.0..=2.0).contains(&spread) {
+                    return Err(ScriptError(format!(
+                        "emitter spread {spread} outside 0..=2")));
+                }
+                let color = args.get(5)
+                    .map(|v| parse_color(&v.as_str()?)).transpose()?
+                    .unwrap_or(Color::rgb(0.10, 0.55, 1.0));
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!(
+                        "unknown character '{cname}'")))?;
+                if c.node.find(&part).is_none() {
+                    return Err(ScriptError(format!(
+                        "emitter unknown part '{part}' on {cname}")));
+                }
+                let mut seed = 0xE17u64;
+                for b in format!("{cname}:{part}").bytes() {
+                    seed = seed.wrapping_mul(131).wrapping_add(b as u64);
+                }
+                let core_color = Color::rgb(
+                    color.r + (1.0 - color.r) * 0.65,
+                    color.g + (1.0 - color.g) * 0.65,
+                    color.b + (1.0 - color.b) * 0.65);
+                c.emitters.push(EmitterDef { part, rate, life, spread,
+                    color, core_color, seed });
+                Ok(Value::None)
+            }
             (obj, "ik") if obj.starts_with("hero:") => {
                 // hero.ik(clip, upper, lower, time, l1, l2, reach, direction_deg)
                 // Two-bone IK key: limb reaches `reach` units at
@@ -2563,13 +2714,21 @@ impl StudioApi for PlanBuilder {
                 Ok(Value::None)
             }
             ("studio", "vfx") => {
-                // studio.vfx("void_portal", x, y, z, seed, start, duration)
-                let preset = args.first().ok_or_else(|| ScriptError("vfx(preset,x,y,z,seed,start,duration)".into()))?.as_str()?;
+                // studio.vfx("burst", x, y, z, seed, start, duration
+                //   [, color [, power]]) — timeline preset (A8 adds
+                // authored tint/power; absent = preset look).
+                let preset = args.first().ok_or_else(|| ScriptError("vfx(preset,x,y,z,seed,start,duration[,color[,power]])".into()))?.as_str()?;
                 killer_core::vfx::Emitter::preset(&preset).map_err(ScriptError)?;
                 let n = |i: usize, d: f32| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                let tint = args.get(7).map(|v| parse_color(&v.as_str()?)).transpose()?;
+                let power = n(8, 1.0)?;
+                if !(0.1..=3.0).contains(&power) {
+                    return Err(ScriptError(format!("vfx power {power} outside 0.1..=3")));
+                }
                 self.plan.vfx.push(VfxDef { preset, hero: None,
                     origin: Vec3::new(n(1,0.0)?, n(2,1.5)?, n(3,0.0)?),
-                    seed: n(4,42.0)? as u64, start: n(5,0.0)?, duration: n(6,1.6)? });
+                    seed: n(4,42.0)? as u64, start: n(5,0.0)?,
+                    duration: n(6,1.6)?, tint, power });
                 Ok(Value::None)
             }
             (obj, "config") if obj.starts_with("hero:") => {
@@ -2641,7 +2800,8 @@ impl StudioApi for PlanBuilder {
                 let n = |i: usize, d: f32| args.get(i).map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
                 self.plan.vfx.push(VfxDef { preset, hero: Some(hero_name(obj)),
                     origin: Vec3::new(n(4,0.9)?, n(5,2.2)?, n(6,0.45)?),
-                    seed: n(1,42.0)? as u64, start: n(2,0.0)?, duration: n(3,1.6)? });
+                    seed: n(1,42.0)? as u64, start: n(2,0.0)?,
+                    duration: n(3,1.6)?, tint: None, power: 1.0 });
                 Ok(Value::None)
             }
             ("studio", "profile") | ("studio", "quality") => {
@@ -4471,6 +4631,76 @@ mod tests {
                 {bad}
                 studio.play(hero, "transform", 1.0)
             "#);
+            assert!(run_killer_script(&src).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn event_and_emitter_authoring() {
+        let plan = run_killer_script(r##"
+            let studio = ClickNMixStudio()
+            let hero = studio.character("FxHero")
+            hero.part("FxHero", "Chest", "sphere", 0.5, "red", 0, 2.4, 0)
+            hero.part("FxHero", "RightFist", "sphere", 0.25, "red", 0.9, 2.2, 0.4)
+            hero.clip("transform", 3.0)
+            hero.clip("punch", 1.2)
+            hero.event("transform", 2.1, "burst", "Chest", "#168BFF", 1.4)
+            hero.event("punch", 0.35, "trail", "RightFist", "#168BFF")
+            hero.event("punch", 0.6, "shockwave", "RightFist")
+            hero.emitter("Chest", "energy", 55, 1.1, 0.55, "#35A5FF")
+            studio.vfx("burst", 0, 2.2, 0, 7, 0.5, 1.2, "#FF7A1A", 1.3)
+            studio.play(hero, "transform", 3.0)
+            studio.play(hero, "punch", 1.2)
+        "##).unwrap();
+        let hero = plan.character("FxHero").unwrap();
+        assert_eq!(hero.events.len(), 3);
+        assert_eq!(hero.events[0].spec.kind, "burst");
+        assert_eq!(hero.events[0].part.as_deref(), Some("Chest"));
+        assert!((hero.events[0].spec.power - 1.4).abs() < 1e-6);
+        assert_eq!(hero.events[2].spec.kind, "shockwave");
+        assert_eq!(hero.emitters.len(), 1);
+        assert_eq!(hero.emitters[0].part, "Chest");
+        assert!((hero.emitters[0].rate - 55.0).abs() < 1e-6);
+        // studio.vfx tint/power recorded; events are movie-only,
+        // so the poster scene carries no event nodes.
+        assert_eq!(plan.vfx.len(), 1);
+        assert!(plan.vfx[0].tint.is_some());
+        let scene = plan.build_scene();
+        assert!(scene.root.find("VFX_event_burst").is_none());
+        assert!(scene.root.find("VFX_emitter").is_none());
+        // Defaults: no events/emitters authored = empty.
+        let plan = run_killer_script(r##"
+            let studio = ClickNMixStudio()
+            let hero = studio.character("CalmFx")
+            hero.part("CalmFx", "Body", "sphere", 0.5, "red", 0, 1, 0)
+            studio.play(hero, "idle", 1.0)
+        "##).unwrap();
+        let hero = plan.character("CalmFx").unwrap();
+        assert!(hero.events.is_empty() && hero.emitters.is_empty());
+        // Validation: kind/clip/time/part/power, emitter ranges.
+        for bad in [
+            "hero.event(\"transform\", 1.0, \"nope\")",
+            "hero.event(\"nope\", 1.0, \"burst\")",
+            "hero.event(\"transform\", 9.0, \"burst\")",
+            "hero.event(\"transform\", -1.0, \"burst\")",
+            "hero.event(\"transform\", 1.0, \"burst\", \"Nope\")",
+            "hero.event(\"transform\", 1.0, \"burst\", \"Chest\", \"#168BFF\", 4.0)",
+            "hero.event(\"transform\", 1.0, \"burst\", \"Chest\", \"nope_color\")",
+            "hero.emitter(\"Nope\", \"energy\", 55, 1.1, 0.5)",
+            "hero.emitter(\"Chest\", \"fire\", 55, 1.1, 0.5)",
+            "hero.emitter(\"Chest\", \"energy\", 0, 1.1, 0.5)",
+            "hero.emitter(\"Chest\", \"energy\", 55, 9.0, 0.5)",
+            "hero.emitter(\"Chest\", \"energy\", 55, 1.1, 3.0)",
+            "studio.vfx(\"burst\", 0, 2, 0, 7, 0, 1.2, \"#FF7A1A\", 9.0)",
+        ] {
+            let src = format!(r##"
+                let studio = ClickNMixStudio()
+                let hero = studio.character("FxHero")
+                hero.part("FxHero", "Chest", "sphere", 0.5, "red", 0, 2.4, 0)
+                hero.clip("transform", 3.0)
+                {bad}
+                studio.play(hero, "transform", 1.0)
+            "##);
             assert!(run_killer_script(&src).is_err(), "{bad}");
         }
     }

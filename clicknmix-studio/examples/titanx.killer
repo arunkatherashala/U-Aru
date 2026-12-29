@@ -22,6 +22,15 @@ titan.face_key("hero_entrance", 5.0, "angry", 0.7)
 titan.face_key("power_punch", 0, "angry", 0.7)
 titan.face_key("power_punch", 0.5, "angry", 1.0)
 titan.face_key("power_punch", 1.2, "happy", 0.9)
+// A8 VFX: energy sparks from the core all movie, transformation
+// burst at the aura peak, landing shockwave, punch trail +
+// impact ring + spark burst timed to the strike key (0.6s).
+titan.emitter("EnergyCore", "energy", 34, 1.0, 0.42, "#35A5FF")
+titan.event("transformation", 2.1, "burst", "EnergyCore", "#168BFF", 1.5)
+titan.event("hero_entrance", 2.45, "shockwave", "Hips", "#168BFF", 1.35)
+titan.event("power_punch", 0.32, "trail", "RightFist", "#35A5FF", 1.15)
+titan.event("power_punch", 0.6, "shockwave", "RightFist", "#168BFF", 1.25)
+titan.event("power_punch", 0.6, "burst", "RightFist", "#7FD0FF", 0.75)
 studio.camera("cinematic", 9.5)
 studio.background("titan")
 studio.focus(titan)

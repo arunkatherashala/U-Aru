@@ -1,0 +1,32 @@
+// A8 demo — VFX energy particles + clip events (100% Killer).
+// Watermelon Fighter power burst: continuous energy emitter on
+// the body, flex burst, punch trail + impact shockwave timed to
+// the strike key, jump landing ring. Events fire at clip-local
+// moments every loop; posters stay clean (movie-only VFX).
+// Run: cargo run --release -- examples/vfx_demo.killer
+let studio = ClickNMixStudio()
+studio.title("VFX Demo")
+studio.environment("green")
+include("../killer/characters/watermelon_fighter.killer")
+melon.place(0, 0)
+melon.breathe(2.8, 0.6)
+melon.blink(3.6)
+// Continuous rising energy sparks around the body.
+melon.emitter("Body", "energy", 46, 1.15, 0.65, "#FFD23A")
+// Flex power-up burst at the pose peak.
+melon.event("flex", 0.9, "burst", "Body", "#FFD23A", 1.35)
+// Punch: fist trail through the strike, ring + sparks on impact.
+melon.event("punch", 0.32, "trail", "RightFist", "#FFD23A", 1.1)
+melon.event("punch", 0.55, "shockwave", "RightFist", "#FF7A1A", 1.2)
+melon.event("punch", 0.55, "burst", "RightFist", "#FFD23A", 0.7)
+// Jump landing shockwave at the feet.
+melon.event("jump", 0.95, "shockwave", "Body", "#58C916", 1.1)
+studio.camera("cinematic", 12.5)
+studio.background("green")
+studio.focus(melon)
+studio.post(0.6, 0.5, 0.7, 20, 24)
+studio.play(melon, "idle", 1.6, "Power charging...")
+studio.play(melon, "flex", 1.8, "Watermelon power!", 0.3)
+studio.play(melon, "punch", 1.0, "Power punch!", 0.2)
+studio.play(melon, "jump", 1.2, "Landing!", 0.2)
+studio.render_movie("output", 140)
