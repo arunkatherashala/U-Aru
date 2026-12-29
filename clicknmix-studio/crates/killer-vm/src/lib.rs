@@ -2918,7 +2918,9 @@ impl StudioApi for PlanBuilder {
                 let leg_len = t * if kid { 0.42 } else if premium { 0.435 } else { 0.495 };
                 let torso_len = t * if kid { 0.30 } else if premium { 0.305 } else { 0.315 };
                 let head_r = t / if kid { 9.0 } else if premium { 7.55 } else { 15.0 }; // REAL: diameter = t/7.5 (7.5-head ratio); premium cartoon separate
-                let width = t * if female { 0.082 + muscle * 0.026 } else if kid { 0.125 }
+                // FIX V3 girl: shoulder 0.165 class (narrower),
+                // hips wider via leg pivot below, neck thinner.
+                let width = t * if female { 0.074 + muscle * 0.020 } else if kid { 0.125 }
                     else if premium { 0.118 }
                     else { 0.094 + muscle * 0.040 };
                 let shoulder_y = leg_len + torso_len * 0.90;
@@ -3022,9 +3024,11 @@ impl StudioApi for PlanBuilder {
                         Vec3::new(0.0, torso_len * 0.16, 0.0),
                         Vec3::new(1.0, 0.80, if cont { 0.74 } else { 1.0 }),
                         zero);
+                    // FIX V3 belt buckle small (0.022 class),
+                    // flat disc, emissive 0.6 — not a ball.
                     add("Hips", "BeltCore",
-                        Mesh::sphere(t * 0.026, 24, 18),
-                        glow_mat(accent_c, 1.6),
+                        Mesh::sphere(t * 0.013, 24, 18),
+                        glow_mat(accent_c, 0.6),
                         Vec3::new(0.0, torso_len * 0.16, width * 0.56),
                         Vec3::new(1.0, 1.0, 0.5), zero);
                 }
@@ -3046,10 +3050,14 @@ impl StudioApi for PlanBuilder {
                         for side in [-1.0f32, 1.0] {
                             add("Hips",
                                 if side < 0.0 { "ChestTrimL" } else { "ChestTrimR" },
-                                Mesh::capsule(t * 0.008, torso_len * 0.42, 12),
-                                glow_mat(accent_c, 0.9),
+                                // FIX V3 stripe = flush texture
+                                // strip (thin, on surface), not
+                                // protruding stick geometry.
+                                Mesh::box_mesh(Vec3::new(t * 0.006,
+                                    torso_len * 0.40, t * 0.003)),
+                                glow_mat(accent_c, 0.6),
                                 Vec3::new(side * width * 0.52,
-                                          torso_len * 0.66, width * 0.62),
+                                          torso_len * 0.66, width * 0.60),
                                 one, Vec3::new(0.0, 0.0, side * 0.55));
                         }
                     }
@@ -3080,8 +3088,8 @@ impl StudioApi for PlanBuilder {
                             one, zero);
                         for i in 0..3 {
                             add("Hips", &format!("AbsGlow{i}"),
-                                Mesh::capsule(t * 0.007, width * 0.62, 10),
-                                glow_mat(accent_c, 1.4),
+                                Mesh::box_mesh(Vec3::new(width * 0.58, t * 0.006, t * 0.003)),
+                                glow_mat(accent_c, 0.6),
                                 Vec3::new(0.0,
                                     torso_len * (0.24 + i as f32 * 0.11),
                                     width * 0.65),
@@ -3101,13 +3109,14 @@ impl StudioApi for PlanBuilder {
                         // Flat tee BEHIND the open-shirt gap
                         // (white oval mesh deleted, user review):
                         // gap 0.45 of torso width between panels.
+                        // FIX V3 tee = curved plane (0.22 class),
+                        // white pill/dot mesh deleted for good.
                         add("Hips", "InnerTee",
-                            Mesh::rounded_box(
-                                Vec3::new(width * 0.42, torso_len * 0.94,
-                                          width * 0.30), 0.85),
+                            Mesh::curved_plane(width * 0.64,
+                                torso_len * 0.96, width * 0.10),
                             Material::preset("cape_fabric", white),
-                            Vec3::new(0.0, torso_len * 0.52, width * 0.58),
-                            Vec3::new(1.0, 1.0, 0.55), zero);
+                            Vec3::new(0.0, torso_len * 0.52, width * 0.60),
+                            one, zero);
                         for side in [-1.0f32, 1.0] {
                             add("Hips",
                                 if side < 0.0 { "ShirtFrontL" } else { "ShirtFrontR" },
@@ -3117,9 +3126,9 @@ impl StudioApi for PlanBuilder {
                                     Vec3::new(width * 0.78, torso_len * 0.92,
                                               width * 0.07)),
                                 Material::preset("plaid", suit_c),
-                                Vec3::new(side * width * 0.80,
-                                          torso_len * 0.52, width * 0.72),
-                                one, Vec3::new(0.0, side * 0.38, side * 0.05));
+                                Vec3::new(side * width * 0.88,
+                                          torso_len * 0.52, width * 0.70),
+                                one, Vec3::new(0.0, side * 0.30, side * 0.05));
                             for i in 0..4 {
                                 add("Hips", &format!("Button{}{i}",
                                         if side < 0.0 { "L" } else { "R" }),
@@ -3196,7 +3205,7 @@ impl StudioApi for PlanBuilder {
                         for i in 0..7 {
                             add("Hips", &format!("Stitch{}{i}",
                                     if side < 0.0 { "L" } else { "R" }),
-                                Mesh::capsule(t * 0.0045, t * 0.020, 8),
+                                Mesh::box_mesh(Vec3::new(t * 0.004, t * 0.018, t * 0.002)),
                                 suit_mat(accent_c.scaled(0.85)),
                                 Vec3::new(side * width * 0.78,
                                     torso_len * (0.30 + i as f32 * 0.085),
@@ -3207,7 +3216,7 @@ impl StudioApi for PlanBuilder {
                 }
                 // Neck + collar + head.
                 add("Hips", "Neck",
-                    Mesh::capsule(head_r * 0.38, torso_len * 0.05, 24),
+                    Mesh::capsule(head_r * if female { 0.30 } else { 0.38 }, torso_len * 0.05, 24), // girl neck 0.048 class
                     skin_mat(skin_c),
                     Vec3::new(0.0, torso_len * 0.99, -t * 0.012),
                     if cont { Vec3::new(0.001, 0.001, 0.001) } else { one },
@@ -3254,15 +3263,17 @@ impl StudioApi for PlanBuilder {
                     // Almond eye: white/iris/pupil/shines/lids/lash.
                     let ex = side * head_r * if premium { 0.38 } else { 0.27 }; // REAL eye spacing = one eye width
                     let ey = head_r * 0.10;
-                    let ez = head_r * 0.70;
-                    let eye_r = head_r * if premium { 0.213 } else { 0.14 }; // REAL eye width ~3cm; premium cartoon separate
+                    // FIX V3 socket depth: eye sits deeper,
+                    // no shock-face bulge (premium cartoon kept).
+                    let ez = head_r * if premium { 0.70 } else { 0.66 };
+                    let eye_r = head_r * if premium { 0.213 } else { 0.125 }; // eyeball 0.012 class
                     add("Head", &format!("{sname}Eye"),
                         Mesh::almond_eye(eye_r),
                         Material::preset("eye_white", white),
                         Vec3::new(ex, ey, ez),
                         Vec3::new(1.0, 1.0, 1.0), Vec3::new(0.0, 0.0, side * 0.07));
                     add("Head", &format!("{sname}Iris"),
-                        Mesh::sphere(head_r * if premium { 0.113 } else { 0.062 }, 28, 20),
+                        Mesh::sphere(head_r * if premium { 0.113 } else { 0.050 }, 28, 20), // iris 0.006 class
                         Material::preset("iris",
                             parse_color(if identity == "beard" { "#3A2113" } else if premium { "#5A3418" } else { "#2E7FC4" })?),
                         Vec3::new(ex, ey, ez + eye_r * 0.40),
@@ -3297,12 +3308,14 @@ impl StudioApi for PlanBuilder {
                     }
                     // Upper lid pressing over the almond top +
                     // lower lid line + dark lash arc segments.
+                    // FIX V3 eyelid coverage 0.38: lid presses
+                    // lower over the almond (half-closed natural).
                     add("Head", &format!("{sname}Lid"),
-                        Mesh::almond_eye(eye_r * 1.04),
+                        Mesh::almond_eye(eye_r * 1.06),
                         skin_mat(skin_c),
-                        Vec3::new(ex, ey + eye_r * 0.58,
-                                  ez - head_r * 0.015),
-                        Vec3::new(1.0, 0.62, 0.85), Vec3::new(0.0, 0.0, side * 0.07));
+                        Vec3::new(ex, ey + eye_r * if premium { 0.58 } else { 0.20 },
+                                  ez + head_r * 0.010),
+                        Vec3::new(1.0, if premium { 0.62 } else { 0.78 }, 0.85), Vec3::new(0.0, 0.0, side * 0.07));
                     add("Head", &format!("{sname}LowerLid"),
                         Mesh::almond_eye(eye_r * 0.98),
                         skin_mat(skin_c.scaled(0.94)),
@@ -3524,8 +3537,8 @@ impl StudioApi for PlanBuilder {
                                 side * if cont { 0.03 } else { 0.10 }));
                         add(&format!("{sname}Forearm"),
                             &format!("{sname}GauntletGlow"),
-                            Mesh::capsule(t * 0.007, arm_len * 0.22, 10),
-                            glow_mat(accent_c, 1.3),
+                            Mesh::box_mesh(Vec3::new(t * 0.006, arm_len * 0.20, t * 0.003)),
+                            glow_mat(accent_c, 0.6),
                             if cont {
                                 Vec3::new(0.0, -arm_len * 0.22, arm_r * 1.30)
                             } else {
@@ -3611,7 +3624,7 @@ impl StudioApi for PlanBuilder {
                     // Legs.
                     add("", &format!("{sname}Leg"),
                         Mesh::sphere(0.01, 8, 6), suit_mat(suit_c),
-                        Vec3::new(side * width * 0.50, leg_len, 0.0),
+                        Vec3::new(side * width * if female { 0.62 } else { 0.50 }, leg_len, 0.0), // FIX V3 girl hip 0.185 class
                         one, zero);
                     let leg_c = match style.as_str() {
                         "premium" => parse_color("#2F4A6B")?,
@@ -3704,8 +3717,8 @@ impl StudioApi for PlanBuilder {
                             one, zero);
                         add(&format!("{sname}Shin"),
                             &format!("{sname}ShinGlow"),
-                            Mesh::capsule(t * 0.007, leg_len * 0.20, 10),
-                            glow_mat(accent_c, 1.3),
+                            Mesh::box_mesh(Vec3::new(t * 0.006, leg_len * 0.18, t * 0.003)),
+                            glow_mat(accent_c, 0.6),
                             Vec3::new(side * leg_len * 0.008,
                                       -leg_len * 0.18,
                                       leg_r * if cont { 1.28 } else { 1.18 }),

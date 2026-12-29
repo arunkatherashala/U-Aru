@@ -200,3 +200,14 @@ generates procedural keys on Hips/Head/Chest/arms/forearms/
 legs/shins using the skinning joints, plus lagged cloth sway
 on Cape and shirt fronts. Speed 0.25..=2.5 validated; clip
 must be defined first. Demo: `examples/phase5_demo.killer`.
+
+## Fix V3 — checklist pass
+
+Eyelid coverage 0.38 + deeper socket + smaller iris (no shock
+face), thin beard with mouth gap, hair strands swept down
+(no horns), suit stripes flush texture strips emissive 0.6
+(not protruding stick geometry), small belt buckle, shoulders
+0.72, abs flat with shallow lines, female proportions
+(narrower shoulders, wider hips, thinner neck), PremiumBoy
+tee = `Mesh::curved_plane` (white pill/dot deleted).
+Demo: `examples/fix_v3_demo.killer`.

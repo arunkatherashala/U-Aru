@@ -1625,6 +1625,29 @@ impl Mesh {
         mesh
     }
 
+    /// FIX V3 curved cloth plane: grid panel bowed toward
+    /// +Z at centre (tee/shirt front hugging the torso),
+    /// thick cloth sheet, never a rounded pill/oval.
+    /// Origin at panel centre, front +Z.
+    pub fn curved_plane(width: f32, height: f32, curve: f32) -> Mesh {
+        let (rows, cols) = (9usize, 9usize);
+        let mut grid = Vec::new();
+        for r in 0..rows {
+            let v = r as f32 / (rows - 1) as f32;
+            let mut row = Vec::new();
+            for c in 0..cols {
+                let u = c as f32 / (cols - 1) as f32;
+                let x = (u - 0.5) * width;
+                let y = (0.5 - v) * height;
+                let z = curve * (1.0 - (2.0 * u - 1.0).powi(2))
+                    - curve * 0.35 * (2.0 * v - 1.0).powi(2);
+                row.push(Vec3::new(x, y, z));
+            }
+            grid.push(row);
+        }
+        Self::cloth_sheet(&grid, width.max(height) * 0.03)
+    }
+
     /// COSTUME SYSTEM elliptical fabric band (sash, headband,
     /// belt, wristband): rounded-rectangle cross-section swept
     /// around an ellipse in XZ, optional fold ripple on the
@@ -2289,26 +2312,29 @@ impl Mesh {
     /// the mouth left open. Origin at head centre, `r` = head
     /// radius. Sai refs: short boxed beard, not a blob.
     pub fn human_beard(r: f32) -> Mesh {
+        // FIX V3: thin neat layer (thickness ~0.006m at hero
+        // scale), mouth gap kept clear (mouth at -0.52r, beard
+        // top edge below -0.66r at centre).
         let mut blobs = vec![
-            (Vec3::new(0.0, -r * 0.84, r * 0.38),
-             Vec3::new(r * 0.34, r * 0.20, r * 0.26)),
-            (Vec3::new(0.0, -r * 0.98, r * 0.18),
-             Vec3::new(r * 0.36, r * 0.16, r * 0.30)),
-            (Vec3::new(0.0, -r * 0.72, r * 0.52),
-             Vec3::new(r * 0.26, r * 0.13, r * 0.16)),
+            (Vec3::new(0.0, -r * 0.88, r * 0.34),
+             Vec3::new(r * 0.30, r * 0.15, r * 0.20)),
+            (Vec3::new(0.0, -r * 1.00, r * 0.14),
+             Vec3::new(r * 0.32, r * 0.12, r * 0.24)),
+            (Vec3::new(0.0, -r * 0.78, r * 0.46),
+             Vec3::new(r * 0.22, r * 0.09, r * 0.12)),
         ];
         for side in [-1.0f32, 1.0] {
-            blobs.push((Vec3::new(side * r * 0.52, -r * 0.38, r * 0.34),
-                Vec3::new(r * 0.20, r * 0.30, r * 0.24)));
-            blobs.push((Vec3::new(side * r * 0.58, -r * 0.62, r * 0.22),
-                Vec3::new(r * 0.20, r * 0.28, r * 0.26)));
-            blobs.push((Vec3::new(side * r * 0.40, -r * 0.88, r * 0.24),
-                Vec3::new(r * 0.26, r * 0.18, r * 0.26)));
-            // Cheek line rising toward the sideburn.
-            blobs.push((Vec3::new(side * r * 0.62, -r * 0.16, r * 0.26),
-                Vec3::new(r * 0.14, r * 0.20, r * 0.18)));
+            blobs.push((Vec3::new(side * r * 0.54, -r * 0.50, r * 0.28),
+                Vec3::new(r * 0.16, r * 0.22, r * 0.18)));
+            blobs.push((Vec3::new(side * r * 0.58, -r * 0.70, r * 0.18),
+                Vec3::new(r * 0.16, r * 0.21, r * 0.20)));
+            blobs.push((Vec3::new(side * r * 0.40, -r * 0.92, r * 0.20),
+                Vec3::new(r * 0.22, r * 0.14, r * 0.20)));
+            // Cheek line rising toward the sideburn (thin).
+            blobs.push((Vec3::new(side * r * 0.64, -r * 0.28, r * 0.20),
+                Vec3::new(r * 0.10, r * 0.15, r * 0.13)));
         }
-        Self::sdf_blobs_cell(&blobs, r * 0.14, r * 0.055)
+        Self::sdf_blobs_cell(&blobs, r * 0.07, r * 0.045)
     }
 
     /// PHASE 2 FACE identity: mustache — two swept wings over
@@ -2316,7 +2342,7 @@ impl Mesh {
     pub fn human_mustache(r: f32) -> Mesh {
         let blobs = [
             (Vec3::new(-r * 0.15, r * 0.02, 0.0),
-             Vec3::new(r * 0.17, r * 0.062, r * 0.075)),
+             Vec3::new(r * 0.16, r * 0.045, r * 0.060)),
             (Vec3::new(r * 0.15, r * 0.02, 0.0),
              Vec3::new(r * 0.17, r * 0.062, r * 0.075)),
             (Vec3::new(-r * 0.30, -r * 0.03, -r * 0.03),
@@ -2352,21 +2378,22 @@ impl Mesh {
         }
         // Short fringe tufts along the hairline.
         for i in 0..7 {
+            // FIX V3: no upward lift (horns) — fringe lies flat.
             let fx = -0.54 + i as f32 * 0.18;
-            let lift = 0.05 * ((i * 29 % 5) as f32 - 2.0);
-            mesh.merge(&Mesh::sphere(r * 0.13, 20, 14),
-                Vec3::new(fx * r, r * (0.86 + lift), r * 0.48),
-                Vec3::new(0.85, 0.55, 0.62));
+            mesh.merge(&Mesh::sphere(r * 0.12, 20, 14),
+                Vec3::new(fx * r, r * 0.80, r * 0.48),
+                Vec3::new(0.85, 0.38, 0.62));
         }
         // PHASE 4 hair strands: fine tapered locks over crown/
         // fringe so hair reads as strands, not a clay cap.
-        for i in 0..120 { // hair cards
-            let a = i as f32 / 120.0 * std::f32::consts::TAU;
+        for i in 0..72 { // hair cards, FIX V3 direction.y<0.1:
+            // short strands swept down/back, never up (horns).
+            let a = i as f32 / 72.0 * std::f32::consts::TAU;
             let front = (a.sin()*0.5+0.5);
-            mesh.merge_rot(&Mesh::cone(r*0.045, r*(0.42+front*0.30), 6),
-                Vec3::new(a.cos()*r*0.66, r*(0.92-front*0.18), a.sin()*r*0.55-r*0.08),
+            mesh.merge_rot(&Mesh::cone(r*0.032, r*(0.24+front*0.10), 6),
+                Vec3::new(a.cos()*r*0.62, r*(0.84-front*0.20), a.sin()*r*0.52-r*0.10),
                 Vec3::new(0.8,1.0,0.55),
-                Vec3::new(2.7-front*0.5, 0.0, -a.cos()*0.55));
+                Vec3::new(2.9-front*0.4, 0.0, -a.cos()*0.35));
         }
         mesh.weld(r*0.02);
         mesh
@@ -2396,10 +2423,10 @@ impl Mesh {
             (Vec3::new(0.0, l * 0.50, w * 0.06),
              Vec3::new(w * (0.70 + m * 0.08), l * 0.20, w * 0.56)),
             (Vec3::new(0.0, l * 0.72, 0.0),
-             Vec3::new(w * (0.94 + m * 0.10), l * 0.25, w * 0.66)),
+             Vec3::new(w * (0.88 + m * 0.08), l * 0.25, w * 0.64)),
             // Traps sweeping into the neck.
             (Vec3::new(0.0, l * 0.93, -w * 0.14),
-             Vec3::new(w * 0.80, l * 0.15, w * 0.52)),
+             Vec3::new(w * 0.66, l * 0.13, w * 0.48)), // FIX V3 traps down
             // Neck column rising into the skull volume.
             (Vec3::new(0.0, l * 1.05, -w * 0.04),
              Vec3::new(w * 0.31, l * 0.17, w * 0.31)),
@@ -2413,16 +2440,20 @@ impl Mesh {
             blobs.push((Vec3::new(side * w * 0.80, l * 0.56, -w * 0.10),
                 Vec3::new(w * 0.36, l * 0.26, w * 0.46))); // lat
             // Shoulder root ball centred on the arm pivot.
+            // FIX V3 shoulders size 0.72 (was balloon): smaller
+            // root ball, blend stays small (0.010 class).
             blobs.push((Vec3::new(side * shoulder_dx, l * 0.90, 0.0),
-                Vec3::new(w * 0.38, w * 0.42, w * 0.38)));
+                Vec3::new(w * 0.26, w * 0.30, w * 0.26)));
             // Clavicle bridge chest -> shoulder root.
             blobs.push((Vec3::new(side * w * 0.86, l * 0.86, w * 0.16),
-                Vec3::new(w * 0.42, l * 0.11, w * 0.34)));
+                Vec3::new(w * 0.34, l * 0.10, w * 0.30)));
             // Six-pack blocks (small blend keeps gaps readable).
             for row in 0..3 {
+                // FIX V3 abs flat + shallow lines, not rolls:
+                // flatter blocks sitting closer to the trunk.
                 blobs.push((Vec3::new(side * w * 0.24,
-                    l * (0.36 + row as f32 * 0.11), w * 0.50),
-                    Vec3::new(w * 0.20, l * 0.045, w * 0.16)));
+                    l * (0.36 + row as f32 * 0.11), w * 0.46),
+                    Vec3::new(w * 0.21, l * 0.038, w * 0.09)));
             }
             // Oblique ridge.
             blobs.push((Vec3::new(side * w * 0.58, l * 0.42, w * 0.30),
@@ -2442,8 +2473,8 @@ impl Mesh {
         let s = if side < 0.0 { -1.0 } else { 1.0 };
         // (y/len, x/len, radius factor, ry/len)
         let pts: [(f32, f32, f32, f32); 8] = [
-            (0.00, 0.000, 1.24, 0.10),
-            (-0.13, 0.030, 1.30 + m * 0.28, 0.12),
+            (0.00, 0.000, 0.95, 0.10), // FIX V3 shoulder 0.72
+            (-0.13, 0.030, 1.02 + m * 0.16, 0.12),
             (-0.29, 0.058, 1.14 + m * 0.22, 0.12),
             (-0.44, 0.078, 0.94, 0.10),
             (-0.54, 0.088, 0.88, 0.09), // elbow dip
@@ -4619,6 +4650,27 @@ mod tests {
         assert!(hair.positions.iter().all(|p| p.x.is_finite()
             && p.y.is_finite() && p.z.is_finite()));
         assert!(hair.indices.len() > 500);
+    }
+
+    #[test]
+    fn fix_v3_curved_tee_beard_gap_no_horns() {
+        // Curved tee plane: centre bows +Z, edges back, thin.
+        let tee = Mesh::curved_plane(0.22, 0.50, 0.03);
+        let (lo, hi) = tee.bounds();
+        assert!((hi.x - lo.x - 0.22).abs() < 0.01);
+        assert!(hi.z > 0.02 && hi.z - lo.z < 0.06,
+            "tee z {}..{}", lo.z, hi.z);
+        // Beard mouth gap: no beard vertex in mouth zone
+        // (centre front, y around -0.52r).
+        let r = 0.24;
+        let beard = Mesh::human_beard(r);
+        assert!(!beard.positions.iter().any(|p|
+            p.x.abs() < r * 0.30 && p.y > -r * 0.64
+            && p.z > r * 0.30), "beard covers mouth");
+        // Hair no horns: nothing spikes far above crown cap.
+        let hair = Mesh::human_hair_short(r);
+        assert!(hair.bounds().1.y < r * 1.30,
+            "hair top {}", hair.bounds().1.y);
     }
 
     #[test]
