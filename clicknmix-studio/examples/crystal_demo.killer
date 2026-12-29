@@ -32,8 +32,8 @@ demo.part_finish("Stripe5", "matte")
 // Faceted crystal sphere: flat shading + iridescence.
 demo.part("CrystalDemo", "GemOrb", "sphere", 1.0, "#7FB8E8", 0, 1.55, 0)
 demo.part_finish("GemOrb", "crystal", 1.55, 0.55, 0.9)
-// Crystal block, stronger IOR.
-demo.part("CrystalDemo", "GemBlock", "box", 1.05, "#6FA8DC", -1.65, 0.95, 0.25)
+// Emerald-cut gem (equal pass 4 shape), stronger IOR.
+demo.part("CrystalDemo", "GemBlock", "gem", 1.05, "#6FA8DC", -1.65, 0.95, 0.25)
 demo.part_rot("GemBlock", 0.15, 0.45, 0.1)
 demo.part_finish("GemBlock", "crystal", 1.7, 0.7, 1.1)
 // Clear glass orb, water-like IOR, almost no iridescence.

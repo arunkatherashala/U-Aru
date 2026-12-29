@@ -436,6 +436,72 @@ impl Mesh {
         mesh
     }
 
+    /// Emerald-cut gem (Equal Pass 4): octagonal cross-section
+    /// with a flat table on top, crown facets sloping out to the
+    /// widest girdle, straight side facets and pavilion facets
+    /// sloping in to a flat base — the silhouette a beveled box
+    /// (square section) cannot give a crystal/gem character.
+    /// Flat facet normals; every facet maps UV 0..1 so the
+    /// renderer's UV-border facet-edge rainbow lands on every
+    /// real facet boundary. A flat facet faces +Z (front).
+    pub fn gem(size: Vec3) -> Mesh {
+        let h = Vec3::new(size.x.abs() * 0.5, size.y.abs() * 0.5,
+                          size.z.abs() * 0.5);
+        // (y as fraction of half-height, ring radius scale):
+        // base, pavilion girdle, crown girdle, table.
+        let rings = [(-1.0f32, 0.64f32), (-0.42, 1.0),
+                     (0.42, 1.0), (1.0, 0.70)];
+        // Octagon vertices, rotated half a step so a flat facet
+        // (not a vertex) faces +Z. Radius scaled so the flat
+        // front facet sits at z = h.z * ring scale.
+        let flat = (std::f32::consts::PI / 8.0).cos();
+        let ring_pt = |ring: usize, k: usize| -> Vec3 {
+            let (yf, rs) = rings[ring];
+            let a = (k as f32 + 0.5) * std::f32::consts::PI / 4.0;
+            Vec3::new(a.sin() * h.x * rs / flat, yf * h.y,
+                      a.cos() * h.z * rs / flat)
+        };
+        let mut mesh = Mesh::default();
+        // One convex polygon, auto-oriented outward, flat normal.
+        let mut poly = |mesh: &mut Mesh, pts: Vec<(Vec3, [f32; 2])>| {
+            let centroid = pts.iter().fold(Vec3::ZERO, |a, p| a + p.0)
+                * (1.0 / pts.len() as f32);
+            let mut n = Vec3::ZERO;
+            for i in 0..pts.len() {
+                n = n + pts[i].0.cross(pts[(i + 1) % pts.len()].0);
+            }
+            let mut pts = pts;
+            if n.dot(centroid) < 0.0 { pts.reverse(); n = n * -1.0; }
+            let normal = n.normalize();
+            let base = mesh.positions.len() as u32;
+            for (p, uv) in &pts { mesh.push(*p, normal, *uv); }
+            for i in 1..pts.len() - 1 {
+                mesh.indices.push([base, base + i as u32, base + i as u32 + 1]);
+            }
+        };
+        // Side facets between consecutive rings (8 per band).
+        for band in 0..rings.len() - 1 {
+            for k in 0..8 {
+                let k1 = (k + 1) % 8;
+                poly(&mut mesh, vec![
+                    (ring_pt(band, k), [0.0, 0.0]),
+                    (ring_pt(band, k1), [1.0, 0.0]),
+                    (ring_pt(band + 1, k1), [1.0, 1.0]),
+                    (ring_pt(band + 1, k), [0.0, 1.0]),
+                ]);
+            }
+        }
+        // Table + base caps (octagon fans via poly).
+        for ring in [0usize, rings.len() - 1] {
+            let pts = (0..8).map(|k| {
+                let p = ring_pt(ring, k);
+                (p, [p.x / (2.0 * h.x) + 0.5, p.z / (2.0 * h.z) + 0.5])
+            }).collect();
+            poly(&mut mesh, pts);
+        }
+        mesh
+    }
+
     pub fn cone(radius: f32, height: f32, segments: u32) -> Mesh {
         let mut mesh = Mesh::default();
         let apex = Vec3::new(0.0, height * 0.5, 0.0);
@@ -2246,6 +2312,42 @@ mod tests {
         assert!(Material::preset("armor", Color::rgb(0.2, 0.5, 0.2)).wear > 0.5);
         assert!(Material::preset("weathered", Color::rgb(0.2, 0.5, 0.2)).wear > 0.8);
         assert_eq!(Material::shiny(Color::rgb(1.0, 0.0, 0.0)).wear, 0.0);
+    }
+
+    #[test]
+    fn gem_is_octagonal_faceted_and_outward() {
+        // Equal Pass 4: 3 facet bands x 8 + 2 octagon caps
+        // (6 tris each) = 60 triangles, flat outward normals,
+        // flat facet facing +Z at z = half depth, table/base
+        // narrower than the girdle, per-facet UVs in 0..1.
+        let mesh = Mesh::gem(Vec3::new(2.0, 3.0, 1.6));
+        assert_eq!(mesh.indices.len(), 60);
+        assert_eq!(mesh.positions.len(), mesh.normals.len());
+        assert_eq!(mesh.positions.len(), mesh.uvs.len());
+        let (lo, hi) = mesh.bounds();
+        assert!((hi.y - lo.y - 3.0).abs() < 1e-5);
+        assert!((hi.z - 0.8).abs() < 1e-5, "front facet z {}", hi.z);
+        // Girdle wider than table: max |x| at mid height beats
+        // max |x| at the top ring.
+        let top_x = mesh.positions.iter().filter(|p| p.y > 1.49)
+            .map(|p| p.x.abs()).fold(0.0f32, f32::max);
+        let mid_x = mesh.positions.iter().map(|p| p.x.abs())
+            .fold(0.0f32, f32::max);
+        assert!(mid_x > top_x * 1.2, "mid {mid_x} top {top_x}");
+        let mut volume = 0.0;
+        for t in &mesh.indices {
+            let (a, b, c) = (mesh.positions[t[0] as usize],
+                             mesh.positions[t[1] as usize],
+                             mesh.positions[t[2] as usize]);
+            let face = (b - a).cross(c - a);
+            assert!(face.length() > 1e-9, "degenerate {t:?}");
+            assert!(face.dot(mesh.normals[t[0] as usize]) > 0.0);
+            volume += a.dot(b.cross(c)) / 6.0;
+        }
+        assert!(volume > 0.0, "volume {volume}");
+        assert!(mesh.uvs.iter().all(|uv| uv.iter().all(|v| (0.0..=1.0).contains(v))));
+        // Diagonal crown/pavilion facet normals exist.
+        assert!(mesh.normals.iter().any(|n| n.y.abs() > 0.3 && n.z.abs() > 0.3));
     }
 
     #[test]

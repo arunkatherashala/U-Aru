@@ -81,3 +81,14 @@ lamps); add a small brighter core part for a hot center.
 
 See `examples/mech_demo.killer` and the mech in
 `examples/reference_scene.killer`.
+
+## Gem shape (equal pass 4)
+
+`hero.part("Hero", "Body", "gem", 1.55, "#E8F4FA", 0, 1.3, 0)`
+builds an emerald-cut octagon: flat table, crown facets sloping
+out to the widest girdle, straight side facets, pavilion facets
+to a flat base, flat facet facing front. Every facet maps UV
+0..1, so the facet-edge rainbow lands on each real boundary.
+Scale with `part_scale` for body/arm/foot proportions; pair with
+`crystal`/`iridescent` finishes. A beveled box cannot give this
+silhouette (square cross-section).

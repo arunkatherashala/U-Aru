@@ -907,6 +907,11 @@ fn mesh_named_lod(shape: &str, size: f32, lod: u32) -> Mesh {
         // highlight line (mech/robot panels). Pair with the
         // "armor"/"weathered" finishes for edge wear on chamfers.
         "beveled" => Mesh::beveled_box(Vec3::new(size, size, size), 0.18),
+        // Equal Pass 4 gem: emerald-cut octagon (flat table,
+        // crown/pavilion facets, flat front facet) for crystal
+        // characters; pair with crystal/iridescent finishes.
+        // Scale with part_scale for body/arm/foot proportions.
+        "gem" => Mesh::gem(Vec3::new(size, size, size)),
         // Roadmap step 5 cloth: folded drape panel (width=size,
         // height=size*1.25, 6 folds) with hem thickness; pair
         // with part_finish "drape" [, folds] and trim finishes.
