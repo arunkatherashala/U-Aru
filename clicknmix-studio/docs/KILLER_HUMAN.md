@@ -211,3 +211,14 @@ face), thin beard with mouth gap, hair strands swept down
 (narrower shoulders, wider hips, thinner neck), PremiumBoy
 tee = `Mesh::curved_plane` (white pill/dot deleted).
 Demo: `examples/fix_v3_demo.killer`.
+
+## Fix V4 — pipeline rebuild pass
+
+Config values now rebuild geometry: clipped eyelid cap
+(coverage 0.38, gaze forward), visible skin neck + low
+collar, suit stripes are texture only (stripe geometry
+deleted), hero hands with 5 fingers, boy fingers 0.70x
+skin-matched, female long hair + sharp star emblem prism,
+plaid 4 lines opacity 0.35 + uniform tee, beanie dome
+0.92/0.50, curved knee shell + anatomical boot.
+Demo: `examples/fix_v4_demo.killer`.

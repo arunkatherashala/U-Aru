@@ -2924,7 +2924,7 @@ impl StudioApi for PlanBuilder {
                     else if premium { 0.118 }
                     else { 0.094 + muscle * 0.040 };
                 let shoulder_y = leg_len + torso_len * 0.90;
-                let head_cy = leg_len + torso_len + t * 0.052
+                let head_cy = leg_len + torso_len + t * if kid || premium { 0.052 } else { 0.048 } // FIX V4 neck visible 0.055 class
                     + head_r * 0.92;
                 let arm_len = t * if kid { 0.34 } else if premium { 0.365 } else { 0.425 };
                 let arm_r = t * (0.025 + muscle * 0.016) * if premium { 1.40 } else if female { 0.82 } else { 1.0 }; // premium arm_thickness 1.4
@@ -3004,7 +3004,7 @@ impl StudioApi for PlanBuilder {
                     } else {
                         Mesh::human_torso(torso_len, width, muscle)
                     },
-                    smooth_mat(if premium { Material::preset("plaid", suit_c) }
+                    smooth_mat(if premium { Material::preset("vinyl", suit_c) } // FIX V4 plaid only on panels, no suit stripe
                     else { suit_mat(torso_c.scaled(0.72)) }), zero, one, zero);
                 // Phase 3: Chest joint (spine bend + breathing
                 // expansion drive trunk skinning).
@@ -3047,19 +3047,7 @@ impl StudioApi for PlanBuilder {
                             if emblem_symbol.is_empty() {
                                 Vec3::new(1.0, 1.0, 0.5)
                             } else { Vec3::new(0.001, 0.001, 0.001) }, zero);
-                        for side in [-1.0f32, 1.0] {
-                            add("Hips",
-                                if side < 0.0 { "ChestTrimL" } else { "ChestTrimR" },
-                                // FIX V3 stripe = flush texture
-                                // strip (thin, on surface), not
-                                // protruding stick geometry.
-                                Mesh::box_mesh(Vec3::new(t * 0.006,
-                                    torso_len * 0.40, t * 0.003)),
-                                glow_mat(accent_c, 0.6),
-                                Vec3::new(side * width * 0.52,
-                                          torso_len * 0.66, width * 0.60),
-                                one, Vec3::new(0.0, 0.0, side * 0.55));
-                        }
+                        // FIX V4 stripe geometry DELETED: gold lines are suit texture only.
                     }
                     "armor" => {
                         add("Hips", "ChestArmor",
@@ -3086,17 +3074,6 @@ impl StudioApi for PlanBuilder {
                             suit_mat(dark_c),
                             Vec3::new(0.0, torso_len * 0.34, width * 0.48),
                             one, zero);
-                        for i in 0..3 {
-                            add("Hips", &format!("AbsGlow{i}"),
-                                Mesh::box_mesh(Vec3::new(width * 0.58, t * 0.006, t * 0.003)),
-                                glow_mat(accent_c, 0.6),
-                                Vec3::new(0.0,
-                                    torso_len * (0.24 + i as f32 * 0.11),
-                                    width * 0.65),
-                                one,
-                                Vec3::new(0.0, 0.0,
-                                          std::f32::consts::FRAC_PI_2));
-                        }
                         add("Hips", "Emblem",
                             Mesh::sphere(t * 0.034, 28, 20),
                             glow_mat(accent_c, 1.6),
@@ -3112,7 +3089,7 @@ impl StudioApi for PlanBuilder {
                         // FIX V3 tee = curved plane (0.22 class),
                         // white pill/dot mesh deleted for good.
                         add("Hips", "InnerTee",
-                            Mesh::curved_plane(width * 0.64,
+                            Mesh::curved_plane(width * 0.58,
                                 torso_len * 0.96, width * 0.10),
                             Material::preset("cape_fabric", white),
                             Vec3::new(0.0, torso_len * 0.52, width * 0.60),
@@ -3123,7 +3100,7 @@ impl StudioApi for PlanBuilder {
                                 // Flat cloth panel (user review:
                                 // not capsule/drape slab).
                                 Mesh::box_mesh(
-                                    Vec3::new(width * 0.78, torso_len * 0.92,
+                                    Vec3::new(width * 0.70, torso_len * 0.92,
                                               width * 0.07)),
                                 Material::preset("plaid", suit_c),
                                 Vec3::new(side * width * 0.88,
@@ -3180,13 +3157,15 @@ impl StudioApi for PlanBuilder {
                         Vec3::new(1.25, 1.05, 0.30), zero);
                     // Symbol emblem (lightning/star), small,
                     // z-offset in front of chest. No text.
+                    if emblem_symbol == "star" {
+                        add("Hips", "EmblemStar",
+                            Mesh::star_emblem(t * 0.030),
+                            glow_mat(accent_c, 0.9),
+                            Vec3::new(0.0, torso_len * 0.74, width * 0.84),
+                            one, zero);
+                    }
                     let strokes: Vec<(f32,f32,f32,f32)> = match emblem_symbol {
                         "lightning" => vec![(0.14,0.42,-0.16,0.02),(-0.16,0.02,0.02,0.02),(0.02,0.02,-0.14,-0.42)],
-                        "star" => (0..5).map(|i| {
-                            let a1 = std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::TAU / 5.0;
-                            let a2 = a1 + std::f32::consts::TAU * 2.0 / 5.0;
-                            (a1.cos()*0.36, a1.sin()*0.36, a2.cos()*0.36, a2.sin()*0.36)
-                        }).collect(),
                         _ => Vec::new(),
                     };
                     for (i, (x1, y1, x2, y2)) in strokes.iter().enumerate() {
@@ -3200,32 +3179,20 @@ impl StudioApi for PlanBuilder {
                                 width * 0.86),
                             one, Vec3::new(0.0, 0.0, (-dx).atan2(dy)));
                     }
-                    // Stitch dashes down both chest seams.
-                    for side in [-1.0f32, 1.0] {
-                        for i in 0..7 {
-                            add("Hips", &format!("Stitch{}{i}",
-                                    if side < 0.0 { "L" } else { "R" }),
-                                Mesh::box_mesh(Vec3::new(t * 0.004, t * 0.018, t * 0.002)),
-                                suit_mat(accent_c.scaled(0.85)),
-                                Vec3::new(side * width * 0.78,
-                                    torso_len * (0.30 + i as f32 * 0.085),
-                                    width * 0.60),
-                                one, Vec3::new(0.0, 0.0, side * 0.18));
-                        }
-                    }
                 }
                 // Neck + collar + head.
+                // FIX V4 visible skin neck (mesh rebuilt, not
+                // hidden): collar low 0.030 class, neck shows.
                 add("Hips", "Neck",
-                    Mesh::capsule(head_r * if female { 0.30 } else { 0.38 }, torso_len * 0.05, 24), // girl neck 0.048 class
+                    Mesh::capsule(head_r * if female { 0.34 } else { 0.50 }, torso_len * 0.07, 24),
                     skin_mat(skin_c),
-                    Vec3::new(0.0, torso_len * 0.99, -t * 0.012),
-                    if cont { Vec3::new(0.001, 0.001, 0.001) } else { one },
-                    zero);
+                    Vec3::new(0.0, torso_len * 0.99, t * 0.004),
+                    if premium { Vec3::new(0.001, 0.001, 0.001) } else { one }, zero);
                 add("Hips", "Collar",
-                    Mesh::torus(width * 0.30, t * 0.013, 40, 12),
-                    suit_mat(if kid { suit_c } else { accent_c }),
-                    Vec3::new(0.0, torso_len * 0.97, 0.0),
-                    Vec3::new(1.0, 0.85, 1.0),
+                    Mesh::torus(width * 0.26, t * 0.008, 40, 12),
+                    suit_mat(if kid { suit_c } else { suit_c.scaled(0.85) }),
+                    Vec3::new(0.0, torso_len * 0.94, 0.0),
+                    Vec3::new(1.0, 0.70, 1.0),
                     zero);
                 add("", "Head", Mesh::sphere(0.01, 8, 6),
                     skin_mat(skin_c),
@@ -3271,17 +3238,17 @@ impl StudioApi for PlanBuilder {
                         Mesh::almond_eye(eye_r),
                         Material::preset("eye_white", white),
                         Vec3::new(ex, ey, ez),
-                        Vec3::new(1.0, 1.0, 1.0), Vec3::new(0.0, 0.0, side * 0.07));
+                        Vec3::new(1.0, if premium { 1.0 } else { 0.82 }, 1.0), Vec3::new(0.0, 0.0, side * 0.07));
                     add("Head", &format!("{sname}Iris"),
                         Mesh::sphere(head_r * if premium { 0.113 } else { 0.050 }, 28, 20), // iris 0.006 class
                         Material::preset("iris",
                             parse_color(if identity == "beard" { "#3A2113" } else if premium { "#5A3418" } else { "#2E7FC4" })?),
-                        Vec3::new(ex, ey, ez + eye_r * 0.40),
+                        Vec3::new(ex, ey - eye_r * 0.10, ez + eye_r * 0.40),
                         Vec3::new(1.0, 1.0, 0.45), zero);
                     add("Head", &format!("{sname}Pupil"),
                         Mesh::sphere(head_r * if premium { 0.056 } else { 0.030 }, 20, 14),
                         suit_mat(black),
-                        Vec3::new(ex, ey, ez + eye_r * 0.60),
+                        Vec3::new(ex, ey - eye_r * 0.10, ez + eye_r * 0.60),
                         Vec3::new(1.0, 1.0, 0.45), zero);
                     add("Head", &format!("{sname}EyeShine"),
                         Mesh::sphere(head_r * 0.026, 14, 10),
@@ -3310,12 +3277,16 @@ impl StudioApi for PlanBuilder {
                     // lower lid line + dark lash arc segments.
                     // FIX V3 eyelid coverage 0.38: lid presses
                     // lower over the almond (half-closed natural).
+                    // FIX V4 eyelid geometry clipped at lid
+                    // line, coverage 0.38, gaze forward (+Z):
+                    // iris/pupil centred on ey, lid covers top.
                     add("Head", &format!("{sname}Lid"),
-                        Mesh::almond_eye(eye_r * 1.06),
+                        if premium { Mesh::almond_eye(eye_r * 1.06) }
+                        else { Mesh::eyelid(eye_r) },
                         skin_mat(skin_c),
-                        Vec3::new(ex, ey + eye_r * if premium { 0.58 } else { 0.20 },
+                        Vec3::new(ex, ey + eye_r * if premium { 0.58 } else { 0.10 },
                                   ez + head_r * 0.010),
-                        Vec3::new(1.0, if premium { 0.62 } else { 0.78 }, 0.85), Vec3::new(0.0, 0.0, side * 0.07));
+                        Vec3::new(1.0, if premium { 0.62 } else { 0.90 }, 0.85), Vec3::new(0.0, 0.0, side * 0.07));
                     add("Head", &format!("{sname}LowerLid"),
                         Mesh::almond_eye(eye_r * 0.98),
                         skin_mat(skin_c.scaled(0.94)),
@@ -3328,7 +3299,7 @@ impl StudioApi for PlanBuilder {
                             Mesh::capsule(head_r * 0.008, eye_r * 0.34, 8),
                             suit_mat(black),
                             Vec3::new(ex + side * u * eye_r * 1.55,
-                                      ey + eye_r * (0.62 - u.abs() * 0.55),
+                                      ey + eye_r * if premium { 0.62 - u.abs() * 0.55 } else { 0.16 - u.abs() * 0.30 },
                                       ez + head_r * 0.075),
                             one,
                             Vec3::new(0.0, 0.0,
@@ -3422,10 +3393,10 @@ impl StudioApi for PlanBuilder {
                     add("Head", "Beanie",
                         Mesh::sphere(head_r * 1.02, 40, 28),
                         knit,
-                        Vec3::new(0.0, head_r * 0.94, -head_r * 0.18),
-                        Vec3::new(1.05, 0.65, 1.05), zero);
+                        Vec3::new(0.0, head_r * 0.88, -head_r * 0.18),
+                        Vec3::new(0.92, 0.50, 0.92), zero); // FIX V4 beanie dome
                     add("Head", "BeanieBrim",
-                        Mesh::torus(head_r * 0.96, head_r * 0.20, 44, 14),
+                        Mesh::torus(head_r * 0.90, head_r * 0.16, 44, 14),
                         Material::preset("knit", accent_c.scaled(0.82)),
                         Vec3::new(0.0, head_r * 0.62, -head_r * 0.08),
                         Vec3::new(1.02, 0.75, 1.02), zero);
@@ -3439,9 +3410,9 @@ impl StudioApi for PlanBuilder {
                         "kid" => 1.0, "armor" => 2.0, _ => 0.0,
                     };
                     add("Head", "Hair",
-                        Mesh::hair_swept(head_r * 1.04, hair_style),
-                        Material::preset("hair", hair_c), zero,
-                        if female { Vec3::new(1.05, 1.35, 1.05) } else { one }, zero);
+                        if female { Mesh::hair_long(head_r) } // FIX V4 long hair 0.28 class
+                        else { Mesh::hair_swept(head_r * 1.04, hair_style) },
+                        Material::preset("hair", hair_c), zero, one, zero);
                 }
 
                 if identity == "beard" {
@@ -3535,17 +3506,7 @@ impl StudioApi for PlanBuilder {
                             },
                             one, Vec3::new(0.0, 0.0,
                                 side * if cont { 0.03 } else { 0.10 }));
-                        add(&format!("{sname}Forearm"),
-                            &format!("{sname}GauntletGlow"),
-                            Mesh::box_mesh(Vec3::new(t * 0.006, arm_len * 0.20, t * 0.003)),
-                            glow_mat(accent_c, 0.6),
-                            if cont {
-                                Vec3::new(0.0, -arm_len * 0.22, arm_r * 1.30)
-                            } else {
-                                Vec3::new(side * arm_len * 0.052,
-                                          -arm_len * 0.22, arm_r * 1.12)
-                            },
-                            one, Vec3::new(0.0, 0.0, side * 0.10));
+                        // FIX V4 gauntlet stripe geometry deleted (texture).
                     }
                     if premium {
                         add(&format!("{sname}Arm"),
@@ -3589,23 +3550,31 @@ impl StudioApi for PlanBuilder {
                     } else { dark_c };
                     add(&format!("{sname}Forearm"),
                         &format!("{sname}Fist"),
-                        Mesh::fist(arm_r * if premium { 0.75 } else { 1.12 }, -side), // REAL hand, not balloon fist
+                        // FIX V4 hero hands: 5 fingers (open
+                        // hand rotated fingers-down), not blocks.
+                        if premium || kid || style == "jacket" {
+                            Mesh::fist(arm_r * if premium { 0.65 } else { 1.12 }, -side)
+                        } else {
+                            Mesh::hand(arm_r * 0.95, side, 0.0)
+                        },
                         if kid || premium || style == "jacket" {
                             skin_mat(hand_c)
                         } else { suit_mat(hand_c) },
                         Vec3::new(side * arm_len * if cont { -0.013 } else { 0.072 },
                                   -arm_len * 0.50, t * 0.01),
-                        one, zero);
+                        one,
+                        if premium || kid || style == "jacket" { zero }
+                        else { Vec3::new(0.0, 0.0, std::f32::consts::PI) });
                     if premium {
                         // Real separate finger meshes (user
                         // review): 4 fingers + thumb hanging
                         // relaxed below the palm, gaps between.
                         for i in 0..4 {
                             let fx = (i as f32 - 1.5) * arm_r * 0.52;
-                            let fl = arm_r * (1.05 - (i as f32 - 1.5).abs() * 0.14);
+                            let fl = arm_r * 0.70 * (1.05 - (i as f32 - 1.5).abs() * 0.14); // FIX V4 finger_length 0.70
                             add(&format!("{sname}Forearm"),
                                 &format!("{sname}Finger{i}"),
-                                Mesh::capsule(arm_r * 0.17, fl * 0.9, 14),
+                                Mesh::capsule(arm_r * 0.21, fl * 0.9, 14),
                                 skin_mat(skin_c),
                                 Vec3::new(side * arm_len * -0.013 + fx,
                                           -arm_len * 0.50 - arm_r * 1.15,
@@ -3614,7 +3583,7 @@ impl StudioApi for PlanBuilder {
                         }
                         add(&format!("{sname}Forearm"),
                             &format!("{sname}Thumb"),
-                            Mesh::capsule(arm_r * 0.20, arm_r * 0.70, 14),
+                            Mesh::capsule(arm_r * 0.23, arm_r * 0.49, 14),
                             skin_mat(skin_c),
                             Vec3::new(side * arm_len * -0.013 - side * arm_r * 1.30,
                                       -arm_len * 0.50 - arm_r * 0.55,
@@ -3687,13 +3656,13 @@ impl StudioApi for PlanBuilder {
                             one, zero);
                         add(&format!("{sname}Shin"),
                             &format!("{sname}Knee"),
-                            Mesh::armor_shell(leg_r * 1.15, leg_r * 0.95,
-                                leg_r * 0.88, leg_r * 0.70),
+                            Mesh::armor_shell(leg_r * 0.95, leg_r * 0.82,
+                                leg_r * 0.78, leg_r * 0.62), // FIX V4 curved knee shell
                             Material::preset("hero_armor", accent_c),
                             Vec3::new(side * leg_len * -0.002,
                                       leg_len * if cont { 0.07 } else { 0.04 },
                                       leg_r * if cont { 0.72 } else { 0.55 }),
-                            Vec3::new(1.0, 0.9, 0.72), zero);
+                            Vec3::new(0.92, 0.82, 0.55), zero);
                         add(&format!("{sname}Shin"),
                             &format!("{sname}ShinArmor"),
                             if cont {
@@ -3715,14 +3684,7 @@ impl StudioApi for PlanBuilder {
                                           -leg_len * 0.18, leg_r * 0.66)
                             },
                             one, zero);
-                        add(&format!("{sname}Shin"),
-                            &format!("{sname}ShinGlow"),
-                            Mesh::box_mesh(Vec3::new(t * 0.006, leg_len * 0.18, t * 0.003)),
-                            glow_mat(accent_c, 0.6),
-                            Vec3::new(side * leg_len * 0.008,
-                                      -leg_len * 0.18,
-                                      leg_r * if cont { 1.28 } else { 1.18 }),
-                            one, zero);
+                        // FIX V4 shin stripe geometry deleted (texture).
                     }
                     // Boot / shoe at ground.
                     let shoe_c = match style.as_str() {
@@ -3734,19 +3696,25 @@ impl StudioApi for PlanBuilder {
                     };
                     add(&format!("{sname}Shin"),
                         &format!("{sname}Shoe"),
-                        Mesh::beveled_box(
-                            Vec3::new(leg_r * 1.85, t * 0.045,
-                                      t * 0.115), 0.28),
+                        // FIX V4 anatomical boot for heroes.
+                        if style == "hero" || style == "armor" {
+                            Mesh::boot(t * 0.055, leg_r * 0.92)
+                        } else {
+                            Mesh::beveled_box(
+                                Vec3::new(leg_r * 1.85, t * 0.045,
+                                          t * 0.115), 0.28)
+                        },
                         suit_mat(shoe_c),
                         Vec3::new(side * leg_len * 0.018,
-                                  -leg_len * 0.44 + t * 0.032, t * 0.022),
+                                  -leg_len * 0.44 + t * if style == "hero" || style == "armor" { 0.105 } else { 0.032 },
+                                  t * 0.022),
                         one, zero);
                     add(&format!("{sname}Shin"),
                         &format!("{sname}Sole"),
                         Mesh::rounded_box(
-                            Vec3::new(leg_r * 1.95, t * 0.018,
+                            Vec3::new(leg_r * 1.60, t * 0.018,
                                       t * 0.125), 0.5),
-                        suit_mat(if kid { white } else { accent_c }),
+                        suit_mat(if kid || premium { white } else { dark_c }),
                         Vec3::new(side * leg_len * 0.018,
                                   -leg_len * 0.44 + t * 0.009, t * 0.024),
                         one, zero);
@@ -7005,8 +6973,13 @@ studio.play(hero, "idle", 1.0)
         let plan = run_killer_script(script).unwrap();
         let hero = &plan.characters[0].node;
         for name in ["Beard", "MustacheL", "EmblemHalo",
-                     "EmblemSymbol0", "StitchL0", "Cape"] {
+                     "EmblemSymbol0", "Neck", "LeftLid", "Cape"] {
             assert!(hero.find(name).is_some(), "missing {name}");
+        }
+        // FIX V4: stripe geometry deleted, texture only.
+        for name in ["StitchL0", "ChestTrimL", "LeftGauntletGlow",
+                     "LeftShinGlow"] {
+            assert!(hero.find(name).is_none(), "stripe geometry {name}");
         }
         assert!(plan.rich.unwrap().cinematic);
         for bad in [

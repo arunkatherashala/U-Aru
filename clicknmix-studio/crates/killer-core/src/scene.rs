@@ -1639,8 +1639,9 @@ impl Mesh {
                 let u = c as f32 / (cols - 1) as f32;
                 let x = (u - 0.5) * width;
                 let y = (0.5 - v) * height;
-                let z = curve * (1.0 - (2.0 * u - 1.0).powi(2))
-                    - curve * 0.35 * (2.0 * v - 1.0).powi(2);
+                // FIX V4 uniform tee width top=bottom (no
+                // bottle pinch): curve across X only.
+                let z = curve * (1.0 - (2.0 * u - 1.0).powi(2));
                 row.push(Vec3::new(x, y, z));
             }
             grid.push(row);
@@ -2249,6 +2250,83 @@ impl Mesh {
         mesh
     }
 
+    /// FIX V4 eyelid: skin cap covering top ~38% of almond.
+    /// Geometry clipped at lid line (not a second eyeball):
+    /// vertices below line collapse to the edge, cap sits
+    /// in front of eyeball so white top is truly covered.
+    pub fn eyelid(r: f32) -> Mesh {
+        let mut mesh = Mesh::almond_eye(r * 1.08);
+        let line = -r * 0.02; // covers upper 38% of opening
+        for p in mesh.positions.iter_mut() {
+            if p.y < line { p.y = line; p.z *= 0.55; }
+            p.z += r * 0.16;
+        }
+        mesh
+    }
+
+    /// FIX V4 long hair (female): cap + back sheet + side
+    /// locks falling to shoulders (~0.28m class), face clear.
+    pub fn hair_long(r: f32) -> Mesh {
+        let mut mesh = Mesh::default();
+        mesh.merge(&Mesh::sphere(r * 0.96, 44, 30),
+            Vec3::new(0.0, r * 0.58, -r * 0.34),
+            Vec3::new(0.90, 0.72, 0.92));
+        // Back sheet down past shoulders.
+        mesh.merge(&Mesh::sphere(r * 0.92, 40, 28),
+            Vec3::new(0.0, -r * 0.95, -r * 0.62),
+            Vec3::new(0.78, 1.85, 0.48));
+        for side in [-1.0f32, 1.0] {
+            mesh.merge(&Mesh::capsule(r * 0.30, r * 2.3, 20),
+                Vec3::new(side * r * 0.84, -r * 0.95, -r * 0.06),
+                Vec3::new(0.58, 1.0, 0.72));
+            mesh.merge(&Mesh::sphere(r * 0.42, 28, 20),
+                Vec3::new(side * r * 0.62, r * 0.55, r * 0.10),
+                Vec3::new(0.55, 0.75, 0.80));
+        }
+        mesh.merge_rot(&Mesh::sphere(r * 0.55, 32, 22),
+            Vec3::new(r * 0.10, r * 0.96, r * 0.24),
+            Vec3::new(1.12, 0.38, 0.60), Vec3::new(0.25, 0.0, -0.20));
+        mesh.weld(r * 0.02);
+        mesh
+    }
+
+    /// FIX V4 sharp star emblem: extruded 5-point polygon
+    /// prism (not capsule strokes / blob), front +Z.
+    pub fn star_emblem(size: f32) -> Mesh {
+        let mut pts = Vec::new();
+        for i in 0..10 {
+            let a = std::f32::consts::FRAC_PI_2
+                + i as f32 * std::f32::consts::TAU / 10.0;
+            let rad = if i % 2 == 0 { size } else { size * 0.45 };
+            pts.push(Vec3::new(a.cos() * rad, a.sin() * rad, 0.0));
+        }
+        let depth = size * 0.28;
+        let mut mesh = Mesh::default();
+        for p in &pts { mesh.push(*p + Vec3::new(0.0,0.0,depth), Vec3::new(0.0,0.0,1.0), [0.5,0.5]); }
+        for p in &pts { mesh.push(*p, Vec3::new(0.0,0.0,-1.0), [0.5,0.5]); }
+        for i in 1..9 { mesh.indices.push([0, i, i + 1]); }
+        for i in 1..9 { mesh.indices.push([10, 10 + i + 1, 10 + i]); }
+        for i in 0..10 {
+            let j = (i + 1) % 10;
+            mesh.indices.push([i, 10 + i, j]);
+            mesh.indices.push([j, 10 + i, 10 + j]);
+        }
+        mesh
+    }
+
+    /// FIX V4 anatomical boot: tapered shaft + lofted foot
+    /// (shoe_upper toe/heel), not a rectangle block.
+    /// Origin at ankle, foot extends +Z, sole at y=-shaft.
+    pub fn boot(shaft_len: f32, radius: f32) -> Mesh {
+        let mut mesh = Mesh::default();
+        mesh.merge(&Mesh::armor_shell(shaft_len, radius * 1.08,
+            radius * 1.02, radius * 0.86), Vec3::ZERO, Vec3::ONE);
+        let foot = Mesh::shoe_upper(radius * 1.05);
+        mesh.merge(&foot, Vec3::new(0.0, -shaft_len - radius * 0.55,
+            -radius * 0.55), Vec3::ONE);
+        mesh
+    }
+
     /// PHASE 2 FACE: sculpted nose as ONE SDF surface —
     /// bridge, dorsum, rounded tip, nostril wings (alae) and
     /// columella. Origin at nose centre (between the eyes'
@@ -2425,11 +2503,11 @@ impl Mesh {
             (Vec3::new(0.0, l * 0.72, 0.0),
              Vec3::new(w * (0.88 + m * 0.08), l * 0.25, w * 0.64)),
             // Traps sweeping into the neck.
-            (Vec3::new(0.0, l * 0.93, -w * 0.14),
-             Vec3::new(w * 0.66, l * 0.13, w * 0.48)), // FIX V3 traps down
+            (Vec3::new(0.0, l * 0.89, -w * 0.16),
+             Vec3::new(w * 0.58, l * 0.10, w * 0.42)), // FIX V4 traps low, neck visible
             // Neck column rising into the skull volume.
-            (Vec3::new(0.0, l * 1.05, -w * 0.04),
-             Vec3::new(w * 0.31, l * 0.17, w * 0.31)),
+            (Vec3::new(0.0, l * 1.02, -w * 0.12),
+             Vec3::new(w * 0.21, l * 0.15, w * 0.21)), // FIX V4 neck column under skin neck
         ];
         for side in [-1.0f32, 1.0] {
             blobs.push((Vec3::new(side * w * 0.44, l * 0.03, 0.0),
@@ -4671,6 +4749,23 @@ mod tests {
         let hair = Mesh::human_hair_short(r);
         assert!(hair.bounds().1.y < r * 1.30,
             "hair top {}", hair.bounds().1.y);
+    }
+
+    #[test]
+    fn fix_v4_lid_hair_star_boot() {
+        let lid = Mesh::eyelid(0.03);
+        assert!(lid.positions.iter().all(|p| p.y >= -0.001),
+            "lid below line");
+        let hair = Mesh::hair_long(0.20);
+        assert!(hair.bounds().0.y < -0.38, "long hair {}", hair.bounds().0.y);
+        let star = Mesh::star_emblem(0.09);
+        let (lo, hi) = star.bounds();
+        assert!((hi.x - lo.x - 0.171).abs() < 0.01 && hi.z > 0.02);
+        let boot = Mesh::boot(0.35, 0.09);
+        let (lo, hi) = boot.bounds();
+        assert!(hi.z - lo.z > 0.18 && lo.y < -0.40);
+        let tee = Mesh::curved_plane(0.22, 0.50, 0.03);
+        assert!((tee.bounds().1.x - tee.bounds().0.x - 0.22).abs() < 0.01);
     }
 
     #[test]

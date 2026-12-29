@@ -1540,7 +1540,7 @@ fn sample_env(scene: &Scene, dir: Vec3, roughness: f32) -> Color {
 /// Returns (albedo multiplier, roughness add, height 0..1).
 /// Multi-scale: coarse noise (n1) + micro noise (n3) + analytic
 /// pattern (pores / seeds / scales / blocks / ridges / rays).
-fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32)
+fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32, base: Color)
     -> (Color, f32, f32) {
     let d = detail.clamp(0.0, 1.0);
     let frac = |v: f32| v - v.floor();
@@ -1722,28 +1722,38 @@ fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32)
             let seam_v = (1.0 - (sv.min(1.0 - sv) * 18.0).clamp(0.0, 1.0)) * d;
             let seam = seam_u.max(seam_v);
             let dash = if frac(uv[1] * 44.0) < 0.55 { 1.0 } else { 0.0 };
-            let stitch = ((su - 0.075).abs() < 0.018) as i32 as f32
-                * dash * d;
+            let stitch = 0.0; let _ = dash; // FIX V4 no dashed sticks in texture
             let weave = ((uv[0] * std::f32::consts::TAU * 64.0).sin()
                 * (uv[1] * std::f32::consts::TAU * 64.0).sin()) * 0.5 + 0.5;
+            // FIX V4 stripe = texture only (geometry deleted):
+            // two gold lines on front (u~0.75 = +Z on SDF UVs),
+            // flush with suit, emissive-look bright multiplier.
+            let stripe = (((uv[0] - 0.685).abs() < 0.006)
+                || ((uv[0] - 0.815).abs() < 0.006)) as i32 as f32
+                * if uv[1] > 0.08 && uv[1] < 0.92 { 1.0 } else { 0.0 };
             let m = (0.96 + weave * 0.06 * d) * (1.0 - seam * 0.26)
                 + stitch * 0.55;
-            (Color::rgb(m * (1.0 + stitch * 0.35),
-                        m * (1.0 + stitch * 0.22), m),
+            // Gold stripe: multiplier = gold / base albedo,
+            // so navy and purple suits both get gold lines.
+            (Color::rgb(m * (1.0 - stripe) + stripe * 0.52 / base.r.powf(2.2).max(0.004),
+                        m * (1.0 - stripe) + stripe * 0.32 / base.g.powf(2.2).max(0.004),
+                        m * (1.0 - stripe) + stripe * 0.04 / base.b.powf(2.2).max(0.004)),
              seam * 0.16 - stitch * 0.05,
              0.55 - seam * 0.40 + stitch * 0.25)
         }
         PATTERN_PLAID => {
             // Open-shirt checks: wide dark bands + thin white
             // pinstripes over the base color, woven under.
-            let bu = frac(uv[0] * 5.0); let bv = frac(uv[1] * 4.0);
-            let dark = ((bu < 0.34) as i32 + (bv < 0.34) as i32) as f32;
-            let pin = (((bu - 0.52).abs() < 0.025)
-                || ((bv - 0.52).abs() < 0.025)) as i32 as f32;
+            // FIX V4 plaid: 4 lines total, opacity 0.35
+            // (was 10+ black barcode dashes).
+            let bu = frac(uv[0] * 2.0); let bv = frac(uv[1] * 2.0);
+            let dark = ((bu < 0.22) as i32 + (bv < 0.22) as i32) as f32;
+            let pin = (((bu - 0.40).abs() < 0.018)
+                || ((bv - 0.40).abs() < 0.018)) as i32 as f32;
             let weave = ((uv[0] * 160.0).sin()
                 * (uv[1] * 160.0).sin()) * 0.5 + 0.5;
-            let m = (1.0 - dark * 0.62 * d.max(0.55) + weave * 0.05 * d)
-                * (1.0 - pin * 0.75) + pin * 1.15;
+            let m = (1.0 - dark * 0.35 + weave * 0.04 * d)
+                * (1.0 - pin * 0.35) + pin * 0.35;
             (Color::rgb(m, m * (0.92 + pin * 0.20),
                         m * (0.92 + pin * 0.20)),
              dark * 0.05, 0.45 + weave * 0.2)
@@ -2247,7 +2257,7 @@ fn rasterize(
                 sample_uv_texture(uv, mat.noise_scale * 6.0, mat.seed + 11.0)
             } else { 0.5 };
             let (pat_mul, pat_rough, pat_height) =
-                pattern_sample(mat.pattern, uv, n1, n3, detail);
+                pattern_sample(mat.pattern, uv, n1, n3, detail, mat.color);
             // VQ3.6 ultra-micro scale (fine grain / imperfections).
             let n4 = if detail > 0.01 {
                 sample_uv_texture(uv, mat.noise_scale * 15.0, mat.seed + 23.0)
@@ -2367,9 +2377,9 @@ fn rasterize(
             // dimples instead of turning to gravel.
             let pe = 0.004;
             let (_, _, h_u) = pattern_sample(mat.pattern,
-                [uv[0] + pe, uv[1]], n1, n3, detail);
+                [uv[0] + pe, uv[1]], n1, n3, detail, mat.color);
             let (_, _, h_v) = pattern_sample(mat.pattern,
-                [uv[0], uv[1] + pe], n1, n3, detail);
+                [uv[0], uv[1] + pe], n1, n3, detail, mat.color);
             let ph = Vec3::new((h_u - pat_height) / pe * 0.012,
                                (h_v - pat_height) / pe * 0.012, 0.0);
             let mut perturb = (tangent * (gx * 2.2 + ph.x)
@@ -2895,21 +2905,21 @@ mod tests {
         // Apple lenticel dot centre: green multiplier strongly up
         // (cream dot on red skin), height raised.
         let (lent, _, h_lent) = pattern_sample(
-            PATTERN_APPLE_SPECKLE, [0.5 / 30.0, 0.5 / 24.0], 0.5, 0.5, 0.9);
+            PATTERN_APPLE_SPECKLE, [0.5 / 30.0, 0.5 / 24.0], 0.5, 0.5, 0.9, Color::rgb(1.0,1.0,1.0));
         assert!(lent.g > 1.8, "lenticel g {}", lent.g);
         assert!(h_lent > 0.55, "lenticel height {h_lent}");
         // Dragon seam greener + rougher than scale centre.
         let (seam, rough_seam, h_seam) = pattern_sample(
-            PATTERN_DRAGON_SCALES, [0.0, 0.0], 0.5, 0.5, 0.95);
+            PATTERN_DRAGON_SCALES, [0.0, 0.0], 0.5, 0.5, 0.95, Color::rgb(1.0,1.0,1.0));
         let (centre, rough_centre, h_centre) = pattern_sample(
-            PATTERN_DRAGON_SCALES, [0.5 / 14.0, 0.5 / 10.0], 0.5, 0.5, 0.95);
+            PATTERN_DRAGON_SCALES, [0.5 / 14.0, 0.5 / 10.0], 0.5, 0.5, 0.95, Color::rgb(1.0,1.0,1.0));
         assert!(seam.g / seam.r > centre.g / centre.r, "seam green tint");
         assert!(rough_seam > rough_centre && h_centre > h_seam);
         // Melon stripe darker than pale rind between stripes.
         let (stripe, _, _) = pattern_sample(
-            PATTERN_MELON_STRIPES, [0.0066, 0.5], 0.5, 0.5, 0.9);
+            PATTERN_MELON_STRIPES, [0.0066, 0.5], 0.5, 0.5, 0.9, Color::rgb(1.0,1.0,1.0));
         let (rind, _, _) = pattern_sample(
-            PATTERN_MELON_STRIPES, [0.0621, 0.5], 0.5, 0.5, 0.9);
+            PATTERN_MELON_STRIPES, [0.0621, 0.5], 0.5, 0.5, 0.9, Color::rgb(1.0,1.0,1.0));
         assert!(stripe.g < rind.g, "stripe {} rind {}", stripe.g, rind.g);
     }
 
@@ -2917,22 +2927,22 @@ mod tests {
     fn pattern_sample_fruit_and_stone() {
         // Orange pore center darker + rougher than between pores.
         let (dark, rough_dark, _) = pattern_sample(
-            PATTERN_ORANGE_PORES, [0.5 / 18.0, 0.5 / 14.0], 0.5, 0.5, 1.0);
+            PATTERN_ORANGE_PORES, [0.5 / 18.0, 0.5 / 14.0], 0.5, 0.5, 1.0, Color::rgb(1.0,1.0,1.0));
         let (light, rough_light, _) = pattern_sample(
-            PATTERN_ORANGE_PORES, [0.0, 0.0], 0.5, 0.5, 1.0);
+            PATTERN_ORANGE_PORES, [0.0, 0.0], 0.5, 0.5, 1.0, Color::rgb(1.0,1.0,1.0));
         assert!(dark.r < light.r && rough_dark > rough_light);
         // Stone mortar seam darker than block center.
         let (seam, _, _) = pattern_sample(
-            PATTERN_STONE_BLOCKS, [0.0, 0.5 / 7.0], 0.5, 0.5, 1.0);
+            PATTERN_STONE_BLOCKS, [0.0, 0.5 / 7.0], 0.5, 0.5, 1.0, Color::rgb(1.0,1.0,1.0));
         let (block, _, _) = pattern_sample(
-            PATTERN_STONE_BLOCKS, [0.5 / 5.0, 0.5 / 7.0], 0.5, 0.5, 1.0);
+            PATTERN_STONE_BLOCKS, [0.5 / 5.0, 0.5 / 7.0], 0.5, 0.5, 1.0, Color::rgb(1.0,1.0,1.0));
         assert!(seam.r < block.r, "seam {} block {}", seam.r, block.r);
         // Strawberry seed paler than skin; detail 0 = neutral-ish.
         let (seed, _, _) = pattern_sample(
-            PATTERN_STRAWBERRY_SEEDS, [0.5 / 14.0, 0.5 / 12.0], 0.5, 0.5, 1.0);
+            PATTERN_STRAWBERRY_SEEDS, [0.5 / 14.0, 0.5 / 12.0], 0.5, 0.5, 1.0, Color::rgb(1.0,1.0,1.0));
         assert!(seed.g > 1.2, "seed {seed:?}");
         let (neutral, _, _) = pattern_sample(
-            PATTERN_ORANGE_PORES, [0.5 / 18.0, 0.5 / 14.0], 0.5, 0.5, 0.0);
+            PATTERN_ORANGE_PORES, [0.5 / 18.0, 0.5 / 14.0], 0.5, 0.5, 0.0, Color::rgb(1.0,1.0,1.0));
         assert!((neutral.r - 1.0).abs() < 0.01);
     }
 
