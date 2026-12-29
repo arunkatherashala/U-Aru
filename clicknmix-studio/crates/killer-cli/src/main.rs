@@ -208,6 +208,8 @@ fn apply_physics_and_camera(
     scene: &mut killer_core::scene::Scene,
     t: f32,
     cloth_state: &mut std::collections::HashMap<String, killer_core::physics::Cloth>,
+    lens_scale: f32,
+    aperture: f32,
 ) {
     use killer_core::math::Vec3;
     // Cloth capes replace the static cape box.
@@ -247,15 +249,17 @@ fn apply_physics_and_camera(
     // (studio.viewport) overrides both for viewport-framed shots.
     if let Some(viewport) = &plan.viewport {
         scene.camera = viewport.to_camera();
-        scene.camera.aperture = plan.aperture;
+        scene.camera.aperture = aperture;
     } else if let Some(path) = &plan.camera_path {
         if let Some(mut cam) = path.sample(t) {
-            cam.aperture = plan.aperture;
+            cam.aperture = aperture;
             scene.camera = cam;
         }
     } else {
-        scene.camera.set_lens(plan.lens_mm);
-        scene.camera.aperture = plan.aperture;
+        // A11 shot lens (close-up telephoto / low-angle wide);
+        // lens_scale 1 = authored movie lens, unchanged.
+        scene.camera.set_lens(plan.lens_mm * lens_scale);
+        scene.camera.aperture = aperture;
     }
     let mut offset = killer_core::camera::handheld_offset(t, 0.018, 5);
     for shake in &plan.shakes {
@@ -275,6 +279,241 @@ fn apply_composite(plan: &killer_vm::MoviePlan, renderer: &mut SoftwareRenderer,
     renderer.composite.temperature = plan.composite.temperature;
     renderer.composite.saturation = plan.composite.saturation;
     renderer.composite.seed = seed;
+}
+
+/// Build the posed scene for one movie instant (A11 refactor):
+/// segment pose + crossfade + layers/breathing + facial + VFX +
+/// shot camera + physics. Called once per output frame, or once
+/// per motion-blur sub-frame with ascending sample times (cloth
+/// and VFX state advance monotonically). Returns the scene and
+/// the segment index at `t`.
+fn build_movie_frame_scene(
+    plan: &killer_vm::MoviePlan,
+    base_scene: &killer_core::scene::Scene,
+    rest_by_hero: &RestMap,
+    t: f32,
+    cloth_state: &mut std::collections::HashMap<String, killer_core::physics::Cloth>,
+    vfx_state: &mut VfxState,
+) -> (killer_core::scene::Scene, Option<usize>) {
+    let mut scene = base_scene.clone();
+    let mut current_segment: Option<usize> = None;
+    if let Some((seg_idx, local_t)) = plan.locate(t) {
+        current_segment = Some(seg_idx);
+        if plan.segments[seg_idx].background != plan.environment {
+            scene = plan.build_scene_on(&plan.segments[seg_idx].background);
+        }
+        let seg = &plan.segments[seg_idx];
+        // Main performer + simultaneous team poses; everyone else idles.
+        let mut performing: Vec<(String, String)> = vec![(seg.hero.clone(), seg.clip.clone())];
+        performing.extend(seg.also.iter().cloned());
+        let cast_names: Vec<String> = if plan.characters.is_empty() {
+            vec![plan.hero.clone()]
+        } else {
+            plan.characters.iter().map(|c| c.name.clone()).collect()
+        };
+        // A1 segment crossfade: during the first `fade` seconds
+        // of a segment, blend from the previous segment's end
+        // pose (frozen) into this segment's pose. fade = 0 keeps
+        // the original hard cut, frame for frame.
+        let seg_start_t: f32 = plan.segments[..seg_idx].iter().map(|s| s.seconds).sum();
+        let elapsed = t - seg_start_t;
+        let fading = seg.fade > 0.0 && seg_idx > 0 && elapsed < seg.fade;
+        let prev_performing: Vec<(String, String)> = if fading {
+            let prev = &plan.segments[seg_idx - 1];
+            let mut v = vec![(prev.hero.clone(), prev.clip.clone())];
+            v.extend(prev.also.iter().cloned());
+            v
+        } else {
+            Vec::new()
+        };
+        for name in &cast_names {
+            let clip_name = performing.iter().find(|(h, _)| h == name)
+                .map(|(_, c)| c.clone())
+                .unwrap_or_else(|| "idle".to_string());
+            if let Some(clip) = plan.clip_for(name, &clip_name) {
+                let local = if performing.iter().any(|(h, _)| h == name) {
+                    local_t
+                } else {
+                    t % clip.duration.max(0.01)
+                };
+                if let (Some(node), Some(rest)) =
+                    (scene.root.find_mut(name), rest_by_hero.get(name))
+                {
+                    if fading {
+                        let prev_clip_name = prev_performing.iter()
+                            .find(|(h, _)| h == name)
+                            .map(|(_, c)| c.clone())
+                            .unwrap_or_else(|| "idle".to_string());
+                        match plan.clip_for(name, &prev_clip_name) {
+                            Some(prev_clip) => {
+                                // Previous end pose, frozen: clip
+                                // time at the segment boundary
+                                // (loop-aware, exact end not wrap).
+                                let prev_seg = &plan.segments[seg_idx - 1];
+                                let prev_local = if prev_performing.iter().any(|(h, _)| h == name) {
+                                    let dur = prev_clip.duration.max(0.01);
+                                    let m = prev_seg.seconds % dur;
+                                    if m < 1e-4 { dur } else { m }
+                                } else {
+                                    seg_start_t % prev_clip.duration.max(0.01)
+                                };
+                                let w = crossfade_weight(elapsed, seg.fade);
+                                blend_apply(&prev_clip, &clip, node, rest,
+                                            prev_local, local, w);
+                            }
+                            None => clip.apply(node, rest, local),
+                        }
+                    } else {
+                        clip.apply(node, rest, local);
+                    }
+                    // A2 additive layers + procedural breathing
+                    // over the base pose, sampled on global
+                    // movie time so phase stays continuous
+                    // across segment crossfades. No layers
+                    // authored = frame unchanged. Posters are
+                    // static and never get layers.
+                    if let Some(def) = plan.character(name) {
+                        for layer in &def.layers {
+                            if let Some(layer_clip) =
+                                plan.clip_for(name, &layer.clip)
+                            {
+                                additive_apply(&layer_clip, node, t,
+                                               layer.weight,
+                                               layer.mask.as_deref());
+                            }
+                        }
+                        if let Some((period, depth)) = def.breathing {
+                            breathing_apply(node, t, period, depth);
+                        }
+                    }
+                }
+            }
+        }
+        apply_facial(plan, &mut scene, rest_by_hero, Some(&FaceCtx {
+            performing: &performing,
+            prev_performing: &prev_performing,
+            local_t,
+            prev_seconds: if seg_idx > 0 {
+                plan.segments[seg_idx - 1].seconds
+            } else { 0.0 },
+            seg_start_t,
+            global_t: t,
+            fade_w: if fading {
+                Some(crossfade_weight(elapsed, seg.fade))
+            } else { None },
+        }));
+        // Timeline VFX: rebuild particle nodes at local effect time.
+        scene.root.children.retain(|n| !n.name.starts_with("VFX_"));
+        for vfx in &plan.vfx {
+            let local = t - vfx.start;
+            if local >= 0.0 && local <= vfx.duration {
+                let origin = match &vfx.hero {
+                    Some(hero) => plan.character(hero)
+                        .map(|c| c.node.transform.position)
+                        .unwrap_or(killer_core::math::Vec3::ZERO) + vfx.origin,
+                    None => vfx.origin,
+                };
+                if let Ok(node) = killer_core::vfx::build_vfx_node_tinted(
+                    &vfx.preset, vfx.seed, local, origin,
+                    vfx.tint, vfx.power) {
+                    scene.root.children.push(node);
+                }
+            }
+        }
+        // A8 clip events + emitters, anchored to posed parts.
+        apply_event_vfx(plan, &mut scene, &performing,
+                        seg_start_t, t, vfx_state);
+        // Camera: legacy smooth orbit within the segment,
+        // or the authored cinematic shot (A11) eased across
+        // it. No shot = the exact pre-A11 framing.
+        let seg_start: f32 = plan.segments[..seg_idx].iter().map(|s| s.seconds).sum();
+        let u = if seg.seconds > 0.0 {
+            ((t - seg_start) / seg.seconds).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let eased = u * u * (3.0 - 2.0 * u);
+        let angle = seg.camera_from + (seg.camera_to - seg.camera_from) * eased;
+        scene.camera.target.x = seg.camera_target.0;
+        let (mut lens_scale, mut aperture_boost) = (1.0f32, 0.0f32);
+        match &seg.shot {
+            Some(shot) => {
+                let s = shot.sample(u, angle, seg.camera_radius,
+                                    0.55, seg.camera_target.1);
+                scene.camera.target.y = s.target_y;
+                scene.camera.orbit(s.angle, s.radius, s.height);
+                lens_scale = s.lens_scale;
+                aperture_boost = s.aperture_boost;
+            }
+            None => {
+                scene.camera.target.y = seg.camera_target.1;
+                scene.camera.orbit(angle, seg.camera_radius, 0.55);
+            }
+        }
+        let aperture = (plan.cinematic.dof
+            .unwrap_or(plan.aperture) + aperture_boost).clamp(0.0, 1.0);
+        apply_physics_and_camera(plan, &mut scene, t,
+                                 cloth_state, lens_scale, aperture);
+    }
+    (scene, current_segment)
+}
+
+/// Cinematic finish for one movie frame (A11): picture
+/// transition brightness, color grade, letterbox bars. Applied
+/// once after motion-blur accumulation. Nothing authored =
+/// frame untouched, byte-identical.
+fn apply_cinematic_finish(plan: &killer_vm::MoviePlan,
+                          frame: &mut killer_render::Frame,
+                          t: f32, frame_no: u32) {
+    use killer_core::camera::{letterbox_bars, transition_brightness};
+    let cine = &plan.cinematic;
+    let brightness = match plan.locate(t) {
+        Some((seg_idx, _)) => {
+            let seg_start: f32 = plan.segments[..seg_idx]
+                .iter().map(|s| s.seconds).sum();
+            let next = plan.segments.get(seg_idx + 1)
+                .map(|s| s.transition);
+            transition_brightness(plan.segments[seg_idx].transition,
+                next, t - seg_start, plan.segments[seg_idx].seconds)
+        }
+        None => 1.0,
+    };
+    if brightness >= 1.0 && cine.grade.is_none()
+        && cine.letterbox_aspect <= 0.0 {
+        return;
+    }
+    let (w, h) = (frame.width, frame.height);
+    for y in 0..h {
+        for x in 0..w {
+            let mut p = frame.pixel(x, y);
+            if let Some(grade) = &cine.grade {
+                p = grade.apply_pixel(p,
+                    x as f32 / w.max(1) as f32,
+                    y as f32 / h.max(1) as f32, frame_no as u64);
+            }
+            if brightness < 1.0 {
+                p = [(p[0] as f32 * brightness) as u8,
+                     (p[1] as f32 * brightness) as u8,
+                     (p[2] as f32 * brightness) as u8];
+            }
+            let i = ((y * w + x) * 3) as usize;
+            frame.pixels[i] = p[0];
+            frame.pixels[i + 1] = p[1];
+            frame.pixels[i + 2] = p[2];
+        }
+    }
+    let (bar_x, bar_y) = letterbox_bars(w, h, cine.letterbox_aspect);
+    for y in 0..h {
+        for x in 0..w {
+            if x < bar_x || x >= w - bar_x
+                || y < bar_y || y >= h - bar_y {
+                let i = ((y * w + x) * 3) as usize;
+                frame.pixels[i] = 0;
+                frame.pixels[i + 1] = 0;
+                frame.pixels[i + 2] = 0;
+            }
+        }
+    }
 }
 
 /// Caption bar: dark lower-third strip when a segment has a caption
@@ -1482,152 +1721,35 @@ fn main() -> ExitCode {
         } else {
             0.0
         };
-        let mut scene = base_scene.clone();
-        if let Some((seg_idx, local_t)) = plan.locate(t) {
-            if plan.segments[seg_idx].background != plan.environment {
-                scene = plan.build_scene_on(&plan.segments[seg_idx].background);
-            }
-            let seg = &plan.segments[seg_idx];
-            // Main performer + simultaneous team poses; everyone else idles.
-            let mut performing: Vec<(String, String)> = vec![(seg.hero.clone(), seg.clip.clone())];
-            performing.extend(seg.also.iter().cloned());
-            let cast_names: Vec<String> = if plan.characters.is_empty() {
-                vec![plan.hero.clone()]
-            } else {
-                plan.characters.iter().map(|c| c.name.clone()).collect()
-            };
-            // A1 segment crossfade: during the first `fade` seconds
-            // of a segment, blend from the previous segment's end
-            // pose (frozen) into this segment's pose. fade = 0 keeps
-            // the original hard cut, frame for frame.
-            let seg_start_t: f32 = plan.segments[..seg_idx].iter().map(|s| s.seconds).sum();
-            let elapsed = t - seg_start_t;
-            let fading = seg.fade > 0.0 && seg_idx > 0 && elapsed < seg.fade;
-            let prev_performing: Vec<(String, String)> = if fading {
-                let prev = &plan.segments[seg_idx - 1];
-                let mut v = vec![(prev.hero.clone(), prev.clip.clone())];
-                v.extend(prev.also.iter().cloned());
-                v
-            } else {
-                Vec::new()
-            };
-            for name in &cast_names {
-                let clip_name = performing.iter().find(|(h, _)| h == name)
-                    .map(|(_, c)| c.clone())
-                    .unwrap_or_else(|| "idle".to_string());
-                if let Some(clip) = plan.clip_for(name, &clip_name) {
-                    let local = if performing.iter().any(|(h, _)| h == name) {
-                        local_t
-                    } else {
-                        t % clip.duration.max(0.01)
-                    };
-                    if let (Some(node), Some(rest)) =
-                        (scene.root.find_mut(name), rest_by_hero.get(name))
-                    {
-                        if fading {
-                            let prev_clip_name = prev_performing.iter()
-                                .find(|(h, _)| h == name)
-                                .map(|(_, c)| c.clone())
-                                .unwrap_or_else(|| "idle".to_string());
-                            match plan.clip_for(name, &prev_clip_name) {
-                                Some(prev_clip) => {
-                                    // Previous end pose, frozen: clip
-                                    // time at the segment boundary
-                                    // (loop-aware, exact end not wrap).
-                                    let prev_seg = &plan.segments[seg_idx - 1];
-                                    let prev_local = if prev_performing.iter().any(|(h, _)| h == name) {
-                                        let dur = prev_clip.duration.max(0.01);
-                                        let m = prev_seg.seconds % dur;
-                                        if m < 1e-4 { dur } else { m }
-                                    } else {
-                                        seg_start_t % prev_clip.duration.max(0.01)
-                                    };
-                                    let w = crossfade_weight(elapsed, seg.fade);
-                                    blend_apply(&prev_clip, &clip, node, rest,
-                                                prev_local, local, w);
-                                }
-                                None => clip.apply(node, rest, local),
-                            }
-                        } else {
-                            clip.apply(node, rest, local);
-                        }
-                        // A2 additive layers + procedural breathing
-                        // over the base pose, sampled on global
-                        // movie time so phase stays continuous
-                        // across segment crossfades. No layers
-                        // authored = frame unchanged. Posters are
-                        // static and never get layers.
-                        if let Some(def) = plan.character(name) {
-                            for layer in &def.layers {
-                                if let Some(layer_clip) =
-                                    plan.clip_for(name, &layer.clip)
-                                {
-                                    additive_apply(&layer_clip, node, t,
-                                                   layer.weight,
-                                                   layer.mask.as_deref());
-                                }
-                            }
-                            if let Some((period, depth)) = def.breathing {
-                                breathing_apply(node, t, period, depth);
-                            }
-                        }
-                    }
-                }
-            }
-            apply_facial(&plan, &mut scene, &rest_by_hero, Some(&FaceCtx {
-                performing: &performing,
-                prev_performing: &prev_performing,
-                local_t,
-                prev_seconds: if seg_idx > 0 {
-                    plan.segments[seg_idx - 1].seconds
-                } else { 0.0 },
-                seg_start_t,
-                global_t: t,
-                fade_w: if fading {
-                    Some(crossfade_weight(elapsed, seg.fade))
-                } else { None },
-            }));
-            // Timeline VFX: rebuild particle nodes at local effect time.
-            scene.root.children.retain(|n| !n.name.starts_with("VFX_"));
-            for vfx in &plan.vfx {
-                let local = t - vfx.start;
-                if local >= 0.0 && local <= vfx.duration {
-                    let origin = match &vfx.hero {
-                        Some(hero) => plan.character(hero)
-                            .map(|c| c.node.transform.position)
-                            .unwrap_or(killer_core::math::Vec3::ZERO) + vfx.origin,
-                        None => vfx.origin,
-                    };
-                    if let Ok(node) = killer_core::vfx::build_vfx_node_tinted(
-                        &vfx.preset, vfx.seed, local, origin,
-                        vfx.tint, vfx.power) {
-                        scene.root.children.push(node);
-                    }
-                }
-            }
-            // A8 clip events + emitters, anchored to posed parts.
-            apply_event_vfx(&plan, &mut scene, &performing,
-                            seg_start_t, t, &mut vfx_state);
-            // Cinematic camera: smooth orbit within the segment.
-            let seg_start: f32 = plan.segments[..seg_idx].iter().map(|s| s.seconds).sum();
-            let u = if seg.seconds > 0.0 {
-                ((t - seg_start) / seg.seconds).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let eased = u * u * (3.0 - 2.0 * u);
-            let angle = seg.camera_from + (seg.camera_to - seg.camera_from) * eased;
-            scene.camera.target.x = seg.camera_target.0;
-            scene.camera.target.y = seg.camera_target.1;
-            scene.camera.orbit(angle, seg.camera_radius, 0.55);
-            apply_physics_and_camera(&plan, &mut scene, t, &mut cloth_state);
+        // A11 motion blur: build the scene at each shutter
+        // sub-frame time (ascending) and accumulate. One sample
+        // (default) is the exact pre-A11 single render.
+        let frame_dt = if frames > 1 {
+            total / (frames - 1) as f32
+        } else { 0.0 };
+        let sample_times = plan.cinematic.sample_times(t, frame_dt, total);
+        let mut scenes: Vec<killer_core::scene::Scene> = Vec::new();
+        let mut seg_at_t: Option<usize> = None;
+        for sample_t in &sample_times {
+            let (scene, seg_idx) = build_movie_frame_scene(
+                &plan, &base_scene, &rest_by_hero, *sample_t,
+                &mut cloth_state, &mut vfx_state);
+            if (sample_t - t).abs() < 1e-6 { seg_at_t = seg_idx; }
+            scenes.push(scene);
+        }
+        if seg_at_t.is_none() {
+            seg_at_t = plan.locate(t).map(|(i, _)| i);
+        }
+        if let Some(seg_idx) = seg_at_t {
             if last_segment != Some(seg_idx) {
                 last_segment = Some(seg_idx);
-                if let Some(caption) = &seg.caption {
-                    println!("   🎥 {} — \"{caption}\"", seg.clip);
+                if let Some(caption) = &plan.segments[seg_idx].caption {
+                    println!("   🎥 {} — \"{caption}\"",
+                             plan.segments[seg_idx].clip);
                 }
             }
         }
+        let scene = &scenes[scenes.len() / 2];
         apply_composite(&plan, &mut renderer, frame_no as u64);
         // Compositor node graph (studio.comp_graph): capture
         // passes and execute the graph over them, phase-2 connect.
@@ -1646,8 +1768,13 @@ fn main() -> ExitCode {
         let mut frame = if plan.sdf_pbr {
             let settings = killer_render::sdf::SdfRenderSettings::default();
             killer_render::sdf::render_fruit_heroes_sdf(width, height, &settings)
+        } else if scenes.len() > 1 && comp_graph.is_none() {
+            // Temporal accumulation across shutter sub-frames.
+            // (comp_graph owns the frame when authored, so blur
+            // is skipped there rather than double-composited.)
+            renderer.render_motion_blur(&scenes, width, height)
         } else {
-            renderer.render(&scene, width, height)
+            renderer.render(scene, width, height)
         };
         if let (Some(graph), Some(passes)) = (&comp_graph, &renderer.passes) {
             match killer_render::gpu::execute_comp_graph(passes, graph) {
@@ -1656,6 +1783,7 @@ fn main() -> ExitCode {
             }
         }
         renderer.capture_passes = false;
+        apply_cinematic_finish(&plan, &mut frame, t, frame_no);
         if let Some((seg_idx, _)) = plan.locate(t) {
             if plan.segments[seg_idx].caption.is_some() { draw_caption_bar(&mut frame); }
         }
@@ -2151,7 +2279,8 @@ fn battle_benchmark() -> String {
                 }
             }
             let mut cloth_state = std::collections::HashMap::new();
-            apply_physics_and_camera(&plan, &mut scene, t, &mut cloth_state);
+            apply_physics_and_camera(&plan, &mut scene, t, &mut cloth_state,
+                                     1.0, plan.aperture);
         }
         scene
     };

@@ -26,7 +26,8 @@ use killer_core::framework::{build_character, standard_clips, CharacterConfig};
 use killer_core::scene::{Carve, CarveShape, Color, Material, Mesh, Node, PosterCamera,
     PostSettings, Scene, TRIM_CHECKER, TRIM_MEANDER, TRIM_STRIPE};
 use killer_core::vfx::{build_vfx_node_tinted, fx_duration, FxSpec};
-use killer_core::camera::{CameraKey, CameraPath};
+use killer_core::camera::{CameraKey, CameraPath, CinematicSettings,
+    GradeSpec, ShotSpec, TransitionSpec};
 use killer_core::watermelon_superhero;
 use killer_core::compositing::CompGraph;
 use killer_core::hair::HairSystem;
@@ -71,6 +72,12 @@ pub struct Segment {
     /// Crossfade seconds into this segment from the previous
     /// segment's end pose (roadmap A1). 0 = hard cut (default).
     pub fade: f32,
+    /// Cinematic camera shot for this segment (A11:
+    /// studio.shot(...) before play). None = legacy orbit.
+    pub shot: Option<ShotSpec>,
+    /// Picture transition into this segment (A11:
+    /// studio.transition(...)). Default cut.
+    pub transition: TransitionSpec,
 }
 
 /// A hero poster rendered after the movie: one hero (or the whole team
@@ -229,6 +236,10 @@ pub struct MoviePlan {
     /// None = engine defaults (soft shadow 0.65, AO 0.55,
     /// bloom 0.55); authored values apply to posters + movie.
     pub post: Option<PostSettings>,
+    /// Cinematic movie finish (A11): letterbox, grade, motion
+    /// blur, DOF. Defaults reproduce the pre-A11 movie exactly;
+    /// posters never see it.
+    pub cinematic: CinematicSettings,
 }
 
 /// A vehicle after its Killer-scripted drive (studio.vehicle).
@@ -345,6 +356,7 @@ impl Default for MoviePlan {
             cinematic_rig: false,
             sdf_pbr: false,
             post: None,
+            cinematic: CinematicSettings::default(),
         }
     }
 }
@@ -1068,6 +1080,10 @@ struct PlanBuilder {
     /// Output size for the next poster only (equal pass 1:
     /// square reference framing); consumed like poster_camera.
     poster_size: Option<(u32, u32)>,
+    /// Shot/transition being authored for the NEXT play segment
+    /// (A11); consumed by studio.play like poster_camera.
+    pending_shot: Option<ShotSpec>,
+    pending_transition: Option<TransitionSpec>,
 }
 
 fn hero_name(object: &str) -> String {
@@ -1349,6 +1365,90 @@ impl StudioApi for PlanBuilder {
                 self.plan.post = Some(post);
                 Ok(Value::None)
             }
+            ("studio", "shot") => {
+                // shot(kind [, amount]) — cinematic camera move
+                // for the NEXT play segment (A11). Kinds: static,
+                // dolly (push_in/pull_back), orbit (amount =
+                // degrees), low_angle, close_up, crane. Eased
+                // across the segment; consumed by studio.play.
+                let kind = args.first()
+                    .ok_or_else(|| ScriptError("shot(kind [, amount])".into()))?
+                    .as_str()?;
+                let amount = args.get(1).map(|v| v.as_f32()).transpose()?;
+                self.pending_shot = Some(
+                    ShotSpec::new(&kind, amount).map_err(ScriptError)?);
+                Ok(Value::None)
+            }
+            ("studio", "transition") => {
+                // transition(kind [, seconds]) — picture cut /
+                // fade-in from black / dip-to-black into the
+                // NEXT play segment (A11). Distinct from the
+                // play(..., fade) pose crossfade.
+                let kind = args.first()
+                    .ok_or_else(|| ScriptError(
+                        "transition(kind [, seconds])".into()))?.as_str()?;
+                let seconds = args.get(1).map(|v| v.as_f32()).transpose()?;
+                self.pending_transition = Some(
+                    TransitionSpec::new(&kind, seconds)
+                        .map_err(ScriptError)?);
+                Ok(Value::None)
+            }
+            ("studio", "letterbox") => {
+                // letterbox(aspect) — scope bars for the movie
+                // (2.39 cinema scope, 1.85 flat; 0 = off).
+                let aspect = args.first()
+                    .ok_or_else(|| ScriptError("letterbox(aspect)".into()))?
+                    .as_f32()?;
+                let mut cine = self.plan.cinematic;
+                cine.letterbox_aspect = aspect;
+                cine.validate().map_err(ScriptError)?;
+                self.plan.cinematic = cine;
+                Ok(Value::None)
+            }
+            ("studio", "grade") => {
+                // grade(name [, strength]) — movie color grade
+                // (neutral/blockbuster/rich/warm/cool/noir).
+                let name = args.first()
+                    .ok_or_else(|| ScriptError("grade(name [, strength])".into()))?
+                    .as_str()?;
+                let strength = args.get(1).map(|v| v.as_f32()).transpose()?;
+                self.plan.cinematic.grade = Some(
+                    GradeSpec::new(&name, strength).map_err(ScriptError)?);
+                Ok(Value::None)
+            }
+            ("studio", "motion_blur") => {
+                // motion_blur(samples [, shutter]) — temporal
+                // sub-frame accumulation (samples 1 = off,
+                // shutter = fraction of the frame interval).
+                let samples = args.first()
+                    .ok_or_else(|| ScriptError(
+                        "motion_blur(samples [, shutter])".into()))?.as_f32()?;
+                if samples.fract() != 0.0 {
+                    return Err(ScriptError(format!(
+                        "motion_blur samples {samples} must be an integer 1..=8")));
+                }
+                let mut cine = self.plan.cinematic;
+                cine.motion_blur_samples = samples as u32;
+                if let Some(sh) = args.get(1) {
+                    cine.motion_blur_shutter = sh.as_f32()?;
+                }
+                cine.validate().map_err(ScriptError)?;
+                self.plan.cinematic = cine;
+                Ok(Value::None)
+            }
+            ("studio", "dof") => {
+                // dof(strength) — depth-of-field aperture 0..1
+                // for the movie (focus tracks the camera target;
+                // close_up shots add extra falloff).
+                let strength = args.first()
+                    .ok_or_else(|| ScriptError("dof(strength)".into()))?
+                    .as_f32()?;
+                let mut cine = self.plan.cinematic;
+                cine.dof = Some(strength);
+                cine.validate().map_err(ScriptError)?;
+                self.plan.cinematic = cine;
+                Ok(Value::None)
+            }
             ("studio", "camera") => {
                 // camera("cinematic", radius) or camera(angle_degrees, radius)
                 if let Some(a) = args.first() {
@@ -1427,6 +1527,9 @@ impl StudioApi for PlanBuilder {
                     caption,
                     background: self.background.clone(),
                     fade,
+                    shot: self.pending_shot.take(),
+                    transition: self.pending_transition.take()
+                        .unwrap_or_default(),
                 });
                 Ok(Value::None)
             }
@@ -1447,6 +1550,11 @@ impl StudioApi for PlanBuilder {
                 Ok(Value::None)
             }
             ("studio", "render_movie") => {
+                if self.pending_shot.is_some()
+                    || self.pending_transition.is_some() {
+                    return Err(ScriptError(
+                        "studio.shot/transition authored but no following studio.play(...) segment".into()));
+                }
                 if let Some(dir) = args.first() {
                     self.plan.output_dir = dir.as_str()?;
                 }
@@ -3726,7 +3834,7 @@ pub fn run_killer_script_in(source: &str, base_dir: &std::path::Path) -> Result<
     let program = parser.parse_program()?;
     let mut interp = Interpreter {
         vars: HashMap::new(),
-        api: PlanBuilder { plan: MoviePlan::default(), editor: Editor::default(), lod: 2, camera_angle: 0.0, camera_radius: 7.5, camera_target: (0.0, 1.6), background: "magic_forest".into(), poster_camera: None, poster_size: None },
+        api: PlanBuilder { plan: MoviePlan::default(), editor: Editor::default(), lod: 2, camera_angle: 0.0, camera_radius: 7.5, camera_target: (0.0, 1.6), background: "magic_forest".into(), poster_camera: None, poster_size: None, pending_shot: None, pending_transition: None },
         base_dir: base_dir.to_path_buf(),
     };
     interp.run(&program)?;
@@ -4934,4 +5042,77 @@ studio.play(hero, "idle", 1.0)
             assert!(run_killer_script(&src).is_err(), "{bad}");
         }
     }
+    #[test]
+    fn cinematic_shots_transitions_and_finish_authoring() {
+        use killer_core::camera::{ShotKind, TransitionKind};
+        let plan = run_killer_script(r#"
+            let studio = ClickNMixStudio()
+            let hero = studio.character("CineHero")
+            hero.part("CineHero", "Body", "sphere", 0.5, "red", 0, 1, 0)
+            hero.clip("idle", 2.0)
+            hero.clip("punch", 1.2)
+            studio.letterbox(2.39)
+            studio.grade("blockbuster", 0.85)
+            studio.motion_blur(4, 0.5)
+            studio.dof(0.55)
+            studio.transition("fade", 0.6)
+            studio.shot("dolly", 0.8)
+            studio.play(hero, "idle", 2.0, "Ready")
+            studio.transition("dip", 0.4)
+            studio.shot("low_angle")
+            studio.play(hero, "punch", 1.2, "Punch!")
+            studio.play(hero, "idle", 1.0, "Calm")
+            studio.render_movie("output", 48)
+        "#).unwrap();
+        assert_eq!(plan.cinematic.letterbox_aspect, 2.39);
+        assert_eq!(plan.cinematic.motion_blur_samples, 4);
+        assert_eq!(plan.cinematic.dof, Some(0.55));
+        assert!(plan.cinematic.grade.is_some());
+        assert_eq!(plan.segments[0].shot.unwrap().kind, ShotKind::Dolly);
+        assert_eq!(plan.segments[0].transition.kind, TransitionKind::Fade);
+        assert_eq!(plan.segments[1].shot.unwrap().kind, ShotKind::LowAngle);
+        assert_eq!(plan.segments[1].transition.kind, TransitionKind::Dip);
+        // Consumed: third segment is legacy orbit + cut.
+        assert!(plan.segments[2].shot.is_none());
+        assert_eq!(plan.segments[2].transition.kind, TransitionKind::Cut);
+        // Defaults: no cinematic authoring = pre-A11 plan.
+        let plain = run_killer_script(r#"
+            let studio = ClickNMixStudio()
+            let hero = studio.character("PlainHero")
+            hero.part("PlainHero", "Body", "sphere", 0.5, "red", 0, 1, 0)
+            hero.clip("idle", 1.0)
+            studio.play(hero, "idle", 1.0)
+            studio.render_movie("output", 12)
+        "#).unwrap();
+        assert_eq!(plain.cinematic,
+            killer_core::camera::CinematicSettings::default());
+        assert!(plain.segments[0].shot.is_none());
+        // Validation: bad kinds/amounts/ranges are script errors,
+        // and a shot with no following play is caught.
+        for bad in [
+            "studio.shot(\"zoom\")\nstudio.play(hero, \"idle\", 1.0)",
+            "studio.shot(\"dolly\", 3)\nstudio.play(hero, \"idle\", 1.0)",
+            "studio.transition(\"wipe\")\nstudio.play(hero, \"idle\", 1.0)",
+            "studio.transition(\"fade\", 0)\nstudio.play(hero, \"idle\", 1.0)",
+            "studio.letterbox(4.0)\nstudio.play(hero, \"idle\", 1.0)",
+            "studio.grade(\"sepia\")\nstudio.play(hero, \"idle\", 1.0)",
+            "studio.grade(\"rich\", 2)\nstudio.play(hero, \"idle\", 1.0)",
+            "studio.motion_blur(0)\nstudio.play(hero, \"idle\", 1.0)",
+            "studio.motion_blur(2.5)\nstudio.play(hero, \"idle\", 1.0)",
+            "studio.motion_blur(4, 1.5)\nstudio.play(hero, \"idle\", 1.0)",
+            "studio.dof(1.5)\nstudio.play(hero, \"idle\", 1.0)",
+            "studio.shot(\"orbit\", 45)",
+        ] {
+            let src = format!(r#"
+                let studio = ClickNMixStudio()
+                let hero = studio.character("BadHero")
+                hero.part("BadHero", "Body", "sphere", 0.5, "red", 0, 1, 0)
+                hero.clip("idle", 1.0)
+                {bad}
+                studio.render_movie("output", 12)
+            "#);
+            assert!(run_killer_script(&src).is_err(), "{bad}");
+        }
+    }
+
 }

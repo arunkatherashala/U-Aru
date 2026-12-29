@@ -231,3 +231,71 @@ and posters byte-identical.
 Demo: `examples/vfx_demo.killer` (Watermelon Fighter emitter +
 flex burst + punch trail/shockwave + landing ring); TitanX
 transformation burst and punch impact in `examples/titanx.killer`.
+
+## Cinematic shots, transitions, finish (A11)
+
+Camera work is authored per segment in Killer, before the
+segment's `studio.play(...)` (like `poster_camera` for posters,
+the shot is consumed by the next play):
+
+```killer
+studio.grade("blockbuster", 0.85)
+studio.motion_blur(4, 0.5)
+studio.dof(0.55)
+studio.transition("fade", 0.7)
+studio.shot("dolly", 0.55)
+studio.play(titan, "breathe", 3.0, "TitanX stands ready.")
+studio.transition("dip", 0.45)
+studio.shot("orbit", 42)
+studio.play(titan, "transformation", 3.0, "TitanX awakens!", 0.4)
+studio.shot("low_angle", 1.0)
+studio.play(titan, "hero_entrance", 5.0, "TitanX!", 0.4)
+studio.transition("cut")
+studio.shot("close_up", 0.85)
+studio.play(titan, "power_punch", 1.2, "Power punch!", 0.25)
+```
+
+- `studio.shot(kind [, amount])` — eased (smootherstep) camera
+  move across the whole segment. Kinds: `static` (locked),
+  `dolly`/`push_in` (amount = strength 0..2, default 1;
+  negative or `pull_back` dollies out), `orbit` (amount =
+  degrees -180..180, default 35), `low_angle` (camera drops
+  below the hero and looks up, wide lens), `close_up` (pushes
+  to the face, telephoto compression + extra DOF falloff),
+  `crane` (rises from low to a high reveal). Unknown kind or
+  out-of-range amount is a script error, as is a shot authored
+  with no following `play`. No shot = the legacy segment orbit,
+  frame for frame. An explicit `camera_key` path or editor
+  viewport still overrides shot framing.
+- `studio.transition(kind [, seconds])` — picture transition
+  into the next segment: `cut` (default), `fade` (fade in from
+  black), `dip` (dip to black across the cut — tail of the
+  previous shot darkens, head of this one ramps back). Seconds
+  (0, 3], default 0.5. Distinct from the A1 pose crossfade in
+  `play(..., fade)`; the two compose.
+- `studio.letterbox(aspect)` — scope bars for the movie
+  (`2.39` cinema scope, `1.85` flat, `0` off). Render wide
+  (`--width 960 --height 540`) for the intended framing.
+- `studio.grade(name [, strength])` — movie color grade:
+  `neutral`, `blockbuster` (teal/warm, contrast, vignette,
+  grain), `rich`/`vivid` (saturated toy-commercial), `warm`,
+  `cool`, `noir`. Strength 0..1.5, default 1; 0 is identity.
+- `studio.motion_blur(samples [, shutter])` — temporal
+  accumulation: the scene is built and rendered at `samples`
+  sub-frame times across the shutter (fraction of the frame
+  interval, default 0.5) and averaged. Samples 1..8, 1 = off.
+  Cost is linear in samples. Skipped when `comp_graph` owns
+  the frame, and on the static `sdf_pbr` path.
+- `studio.dof(strength)` — depth-of-field aperture 0..1 for
+  the movie, focus tracking the camera target (the renderer
+  DOF pass from the camera engine, now authorable per movie;
+  `close_up` shots add falloff on top).
+
+Grade, letterbox, transitions and blur are movie-only:
+posters keep their studio look, and a script that authors none
+of A11 renders byte-identical frames and posters.
+
+Demo: `examples/cinematic_demo.killer` (Watermelon Fighter
+dolly/orbit/low-angle/close-up/crane shot list, scope
+letterbox, rich grade); TitanX cinematic sequence in
+`examples/titanx.killer`.
