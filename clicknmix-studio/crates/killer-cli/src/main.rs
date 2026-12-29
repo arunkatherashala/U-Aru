@@ -1205,14 +1205,15 @@ fn watermelon_benchmark(out_dir: &str) -> ExitCode {
         && edited.find("Body").map(|n| n.transform.scale) != before
         && killer_core::validate_scene(&edited).faces == report.faces;
     // Anatomy: defined arms/chest/legs/fists present as named parts.
-    let anatomy = ["LeftDeltoid","LeftBicep","LeftTricep","LeftForearm",
-        "RightDeltoid","RightBicep","RightTricep","RightForearm",
-        "LeftThigh","LeftCalf","RightThigh","RightCalf",
-        "LeftFist","RightFist","LeftFinger0","LeftThumb",
-        "RightFinger3","RightThumb","Belt","LeftShoe","RightShoe"];
+    // FORM SYSTEM anatomy: smooth limb tubes + fist/shoe
+    // helpers replace the segmented sphere parts.
+    let anatomy = ["LeftArmMesh","RightArmMesh",
+        "LeftLegMesh","RightLegMesh",
+        "LeftFist","RightFist","Belt","LeftShoe","RightShoe",
+        "LeftShoeLace0","LeftShoeToe","RightShoeSole"];
     let anatomy_ok = anatomy.iter().all(|p| node.find(p).is_some());
     // Procedural rind shader on body + thighs.
-    let rind_ok = ["Body","LeftThigh","RightThigh"].iter().all(|p|
+    let rind_ok = ["Body","LeftLegMesh","RightLegMesh"].iter().all(|p|
         node.find(p).and_then(|n| n.material.as_ref())
             .map(|m| m.pattern == PATTERN_MELON_STRIPES && m.detail > 0.5)
             .unwrap_or(false));
@@ -1493,8 +1494,8 @@ fn titanx_motion(out_dir: &str) -> ExitCode {
     let report = killer_core::validate_scene(&node);
     let rest = capture_rest(&node);
     let parts_ok = ["Chest","LeftPec","RightPec","Ab00","Ab21","EnergyCore",
-        "EmblemX0","CapeMain","LeftDeltoid","LeftBicep","LeftForearm",
-        "RightFist","RightFinger3","LeftThigh","LeftCalf","RightBoot",
+        "EmblemX0","CapeMain","LeftDeltoid","LeftArmMesh",
+        "RightFist","LeftLegMesh","RightBoot",
         "Head","LeftIris","Mouth","AuraShell","AuraRing0","GroundRing"]
         .iter().all(|p| node.find(p).is_some());
     let aura_ok = node.find("AuraShell")

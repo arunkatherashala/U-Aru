@@ -1119,6 +1119,235 @@ impl Mesh {
         mesh
     }
 
+    /// FORM SYSTEM smooth tapered limb (one lever for every
+    /// character): a single tube along a quadratic-bezier spine
+    /// with a muscle profile — deltoid/bicep bulge, elbow dip,
+    /// forearm bulge, wrist taper — so arms/legs read as one
+    /// sculpted form, never segmented spheres. Origin at the
+    /// shoulder/hip, spine runs down -Y; `bend` (signed, -1..1)
+    /// bows the elbow/knee sideways, `flex` (0..1) curls the
+    /// end back up toward shoulder height (flexed bicep pose:
+    /// bend=side, flex~0.9; straight leg: bend small, flex 0).
+    /// `bulge` 0..1 scales the muscle peaks. UV u around the
+    /// limb (stripes wrap), v along it.
+    pub fn limb(length: f32, radius: f32, bulge: f32,
+                bend: f32, flex: f32) -> Mesh {
+        let bulge = bulge.clamp(0.0, 1.0);
+        let flex = flex.clamp(0.0, 1.0);
+        // Muscle radius profile (t, factor): cap, upper bulge,
+        // joint dip, lower bulge, wrist/ankle taper, cap.
+        let peak = 1.0 + 0.34 * bulge;
+        let fore = 0.82 + 0.26 * bulge;
+        let pts: [(f32, f32); 9] = [
+            (0.0, 0.30), (0.05, 0.82), (0.20, peak),
+            (0.38, 0.94 + 0.10 * bulge), (0.54, 0.76),
+            (0.70, fore), (0.86, 0.72), (0.96, 0.60), (1.0, 0.26),
+        ];
+        let factor = |t: f32| -> f32 {
+            for w in pts.windows(2) {
+                if t <= w[1].0 {
+                    let u = ((t - w[0].0) / (w[1].0 - w[0].0))
+                        .clamp(0.0, 1.0);
+                    let sm = u * u * (3.0 - 2.0 * u);
+                    return w[0].1 + (w[1].1 - w[0].1) * sm;
+                }
+            }
+            pts[pts.len() - 1].1
+        };
+        // Bezier spine: shoulder -> elbow (bowed out+down) ->
+        // wrist (straight down, or curled up when flexed).
+        let p0 = Vec3::ZERO;
+        let p1 = Vec3::new(bend * length * 0.62,
+                           -length * (0.58 + 0.10 * flex), 0.0);
+        let p2 = Vec3::new(bend * length * (0.30 + 0.22 * flex),
+                           -length * (1.0 - 0.94 * flex), 0.0);
+        let spine = |t: f32| -> Vec3 {
+            let a = p0 * ((1.0 - t) * (1.0 - t));
+            let b = p1 * (2.0 * (1.0 - t) * t);
+            let c = p2 * (t * t);
+            a + b + c
+        };
+        let tangent = |t: f32| -> Vec3 {
+            (p1 - p0) * (2.0 * (1.0 - t)) + (p2 - p1) * (2.0 * t)
+        };
+        let rows = 40u32; let segs = 36u32;
+        let mut mesh = Mesh::default();
+        // Start pole tucked back along the tangent.
+        let t0 = tangent(0.0).normalize();
+        mesh.push(p0 - t0 * radius * 0.55, t0 * -1.0, [0.5, 0.0]);
+        for row in 0..=rows {
+            let t = row as f32 / rows as f32;
+            let c = spine(t);
+            let tan = tangent(t).normalize();
+            // Frame: in-plane normal + Z binormal (spine is XY).
+            let nrm = Vec3::new(-tan.y, tan.x, 0.0).normalize();
+            let r = radius * factor(t);
+            for seg in 0..=segs {
+                let a = if seg == segs { 0.0 }
+                    else { seg as f32 / segs as f32 * std::f32::consts::TAU };
+                let dir = nrm * a.cos() + Vec3::new(0.0, 0.0, 1.0) * a.sin();
+                let pos = c + Vec3::new(dir.x * r, dir.y * r,
+                                        dir.z * r * 0.94);
+                mesh.push(pos, dir.normalize(),
+                          [seg as f32 / segs as f32, t]);
+            }
+        }
+        let t1 = tangent(1.0).normalize();
+        let end_pole = mesh.push(p2 + t1 * radius * 0.55, t1, [0.5, 1.0]);
+        let stride = segs + 1;
+        for seg in 0..segs {
+            mesh.indices.push([0, 1 + seg + 1, 1 + seg]);
+        }
+        for row in 0..rows {
+            let base = 1 + row * stride;
+            for seg in 0..segs {
+                let (a, b) = (base + seg, base + seg + 1);
+                let (c, d) = (a + stride, b + stride);
+                mesh.indices.push([a, b, c]);
+                mesh.indices.push([b, d, c]);
+            }
+        }
+        let last = 1 + rows * stride;
+        for seg in 0..segs {
+            mesh.indices.push([last + seg, last + seg + 1, end_pole]);
+        }
+        mesh
+    }
+
+    /// FORM SYSTEM fist: palm mass + four curled finger capsules
+    /// with knuckle bumps and groove valleys + thumb wrapped
+    /// across the front, merged into ONE part (finish/carve
+    /// apply whole). `size` = fist radius; front faces +Z,
+    /// knuckles up; `thumb_side` -1/+1 mirrors the thumb.
+    pub fn fist(size: f32, thumb_side: f32) -> Mesh {
+        let s = size;
+        let side = if thumb_side < 0.0 { -1.0 } else { 1.0 };
+        let mut mesh = Mesh::default();
+        // Palm / back-of-hand mass.
+        mesh.merge(&Mesh::sphere(s, 30, 22), Vec3::new(0.0, 0.0, -s * 0.12),
+                   Vec3::new(1.02, 0.96, 0.92));
+        // Four curled fingers: vertical capsules on the front,
+        // spaced so AO carves the grooves between them; knuckle
+        // sphere crowning each finger.
+        for i in 0..4 {
+            let fx = (i as f32 - 1.5) * s * 0.46;
+            let arc = 1.0 - (i as f32 - 1.5).abs() * 0.10;
+            let finger = Mesh::capsule(s * 0.27, s * 0.78 * arc, 18);
+            mesh.merge(&finger, Vec3::new(fx, s * 0.02, s * 0.66),
+                       Vec3::new(1.0, 1.0, 0.92));
+            mesh.merge(&Mesh::sphere(s * 0.30, 18, 13),
+                       Vec3::new(fx, s * (0.52 * arc + 0.06), s * 0.60),
+                       Vec3::new(1.0, 0.92, 0.95));
+            // Fingertip tuck at the bottom of the curl.
+            mesh.merge(&Mesh::sphere(s * 0.25, 16, 12),
+                       Vec3::new(fx, -s * 0.52, s * 0.58),
+                       Vec3::ONE);
+        }
+        // Thumb wrapped diagonally across the finger fronts.
+        let thumb = Mesh::capsule(s * 0.35, s * 0.72, 18);
+        mesh.merge_rot(&thumb,
+                       Vec3::new(side * s * 0.42, -s * 0.38, s * 0.72),
+                       Vec3::new(1.0, 1.0, 0.9),
+                       Vec3::new(0.0, 0.0, side * 0.72));
+        mesh
+    }
+
+    /// FORM SYSTEM open hand / thumbs-up. `pose` 0 = open palm
+    /// (karate chop / wave: four fingers up, thumb out),
+    /// 1 = thumbs-up (fist mass + thumb capsule raised).
+    /// `size` = palm radius, front faces +Z.
+    pub fn hand(size: f32, thumb_side: f32, pose: f32) -> Mesh {
+        let s = size;
+        let side = if thumb_side < 0.0 { -1.0 } else { 1.0 };
+        if pose > 0.5 {
+            let mut mesh = Mesh::fist(s, side);
+            let thumb = Mesh::capsule(s * 0.38, s * 0.88, 18);
+            mesh.merge_rot(&thumb,
+                           Vec3::new(side * s * 0.74, s * 0.84, s * 0.30),
+                           Vec3::ONE,
+                           Vec3::new(0.0, 0.0, -side * 0.16));
+            return mesh;
+        }
+        let mut mesh = Mesh::default();
+        mesh.merge(&Mesh::sphere(s, 30, 22), Vec3::ZERO,
+                   Vec3::new(0.98, 1.08, 0.46));
+        // Four straight fingers, middle longest, slight fan.
+        let lens = [0.92f32, 1.18, 1.26, 1.05];
+        for i in 0..4 {
+            let fx = (i as f32 - 1.5) * s * 0.47;
+            let finger = Mesh::capsule(s * 0.24, s * lens[i], 16);
+            mesh.merge_rot(&finger,
+                           Vec3::new(fx, s * (0.95 + lens[i] * 0.42), 0.0),
+                           Vec3::new(1.0, 1.0, 0.85),
+                           Vec3::new(0.0, 0.0, (1.5 - i as f32) * 0.07));
+        }
+        // Thumb angled out from the palm side.
+        let thumb = Mesh::capsule(s * 0.27, s * 0.85, 16);
+        mesh.merge_rot(&thumb,
+                       Vec3::new(side * s * 1.05, s * 0.28, s * 0.05),
+                       Vec3::new(1.0, 1.0, 0.85),
+                       Vec3::new(0.0, 0.0, -side * 0.85));
+        mesh
+    }
+
+    /// FORM SYSTEM sneaker upper: lofted profile heel->toe
+    /// (ankle collar high at back, vamp sloping down, round
+    /// toe), collar torus + heel mass merged in. Origin at
+    /// sole-center ground, toe toward +Z; `size` scales all
+    /// (length ~2.6*size, width ~1.5*size, height ~1.05*size).
+    /// Sole/toe-cap/laces are separate accent parts the VM
+    /// helper adds (hero.shoe) so they keep their own color.
+    pub fn shoe_upper(size: f32) -> Mesh {
+        let s = size;
+        // (z, half-width, height) control rings heel -> toe.
+        let rings: [(f32, f32, f32); 8] = [
+            (-1.18, 0.30, 0.62), (-1.02, 0.56, 1.02),
+            (-0.62, 0.64, 1.14), (-0.15, 0.68, 0.92),
+            (0.35, 0.72, 0.74), (0.80, 0.71, 0.56),
+            (1.18, 0.58, 0.42), (1.42, 0.20, 0.24),
+        ];
+        let arc = 26u32;
+        let mut mesh = Mesh::default();
+        for (ri, &(z, w, h)) in rings.iter().enumerate() {
+            for a in 0..=arc {
+                let t = a as f32 / arc as f32;
+                let ang = t * std::f32::consts::PI;
+                // Half-ellipse section sitting on the sole line.
+                let pos = Vec3::new(ang.cos() * w * s,
+                                    0.14 * s + ang.sin() * h * s,
+                                    z * s);
+                let n = Vec3::new(ang.cos() / w.max(0.05),
+                                  ang.sin() / h.max(0.05), 0.0)
+                    .normalize();
+                mesh.push(pos, n, [t, ri as f32 / (rings.len() - 1) as f32]);
+            }
+        }
+        let stride = arc + 1;
+        for ri in 0..rings.len() as u32 - 1 {
+            let base = ri * stride;
+            for a in 0..arc {
+                let (p, q) = (base + a, base + a + 1);
+                let (r, u) = (p + stride, q + stride);
+                mesh.indices.push([p, q, r]);
+                mesh.indices.push([q, u, r]);
+            }
+            // Bottom strip closing the section underside.
+            let (r0, l0) = (base, base + arc);
+            let (r1, l1) = (base + stride, base + stride + arc);
+            mesh.indices.push([r0, r1, l0]);
+            mesh.indices.push([l0, r1, l1]);
+        }
+        // Ankle collar: flattened torus around the opening.
+        let collar = Mesh::torus(s * 0.50, s * 0.17, 30, 12);
+        mesh.merge(&collar, Vec3::new(0.0, s * 1.14, -s * 0.66),
+                   Vec3::new(1.05, 0.62, 1.30));
+        // Heel counter mass.
+        mesh.merge(&Mesh::sphere(s * 0.52, 24, 17),
+                   Vec3::new(0.0, s * 0.52, -s * 0.92),
+                   Vec3::new(1.12, 1.05, 0.72));
+        mesh
+    }
+
     /// Append another mesh transformed by offset + per-axis
     /// scale (curl cores, curl-row instancing in one part).
     pub fn merge(&mut self, other: &Mesh, offset: Vec3, scale: Vec3) {
@@ -1138,6 +1367,29 @@ impl Mesh {
                                tri[2] + base]);
         }
     }
+    /// Append another mesh with offset + scale + euler rotation
+    /// (form-system fingers/thumbs/laces merged into one part).
+    pub fn merge_rot(&mut self, other: &Mesh, offset: Vec3,
+                     scale: Vec3, euler: Vec3) {
+        let q = Quat::from_euler(euler.x, euler.y, euler.z);
+        let base = self.positions.len() as u32;
+        for i in 0..other.positions.len() {
+            let p = other.positions[i];
+            let n = other.normals[i];
+            let sp = Vec3::new(p.x * scale.x, p.y * scale.y,
+                               p.z * scale.z);
+            let sn = Vec3::new(n.x / scale.x.max(1e-6),
+                               n.y / scale.y.max(1e-6),
+                               n.z / scale.z.max(1e-6)).normalize();
+            self.push(offset + q.rotate(sp), q.rotate(sn),
+                      other.uv(i));
+        }
+        for tri in &other.indices {
+            self.indices.push([tri[0] + base, tri[1] + base,
+                               tri[2] + base]);
+        }
+    }
+
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -2538,6 +2790,54 @@ mod tests {
         let v = Material::preset("vinyl", Color::rgb(0.9, 0.1, 0.15));
         assert!(v.clearcoat > 0.8 && v.roughness < 0.35);
         assert!(v.variation < 0.08);
+    }
+
+
+    #[test]
+    fn form_system_limb_fist_hand_shoe() {
+        let volume = |m: &Mesh| -> f32 { m.indices.iter().map(|t| {
+            let (a, b, c) = (m.positions[t[0] as usize],
+                m.positions[t[1] as usize], m.positions[t[2] as usize]);
+            a.dot(b.cross(c)) / 6.0 }).sum() };
+        // Straight leg: hangs down length, outward winding,
+        // muscle bulge wider than the wrist taper.
+        let leg = Mesh::limb(1.0, 0.3, 0.9, -0.4, 0.0);
+        let (lo, hi) = leg.bounds();
+        assert!(lo.y < -0.95 && hi.y < 0.25, "leg {lo:?} {hi:?}");
+        assert!(volume(&leg) > 0.05, "limb volume {}", volume(&leg));
+        let width_at = |y0: f32, y1: f32| {
+            let xs: Vec<f32> = leg.positions.iter()
+                .filter(|p| p.y >= y0 && p.y <= y1)
+                .map(|p| p.x).collect();
+            xs.iter().fold(f32::MIN, |a, &b| a.max(b))
+                - xs.iter().fold(f32::MAX, |a, &b| a.min(b))
+        };
+        assert!(width_at(-0.35, -0.1) > width_at(-1.0, -0.9) * 1.3);
+        // Flexed arm: wrist curls back up near shoulder height,
+        // elbow bows out to the bend side.
+        let arm = Mesh::limb(1.55, 0.42, 1.0, -0.85, 0.92);
+        let (lo, hi) = arm.bounds();
+        assert!(lo.x < -1.0, "elbow bow {}", lo.x);
+        assert!(arm.positions.iter().any(|p| p.y > -0.2 && p.x < -0.4),
+            "wrist curled up");
+        assert!(hi.y < 0.3);
+        // Fist/hand: merged fingers, thumb side mirrors, finite.
+        let fist = Mesh::fist(0.4, 1.0);
+        assert!(fist.positions.len() > 800);
+        assert!(volume(&fist) > 0.02);
+        let open = Mesh::hand(0.3, 1.0, 0.0);
+        let (_, hi) = open.bounds();
+        assert!(hi.y > 0.55, "fingers up {}", hi.y);
+        let up = Mesh::hand(0.32, -1.0, 1.0);
+        let (_, hi) = up.bounds();
+        assert!(hi.y > 0.45, "thumb up {}", hi.y);
+        // Shoe upper: toe forward +Z, collar high at heel.
+        let shoe = Mesh::shoe_upper(0.55);
+        let (lo, hi) = shoe.bounds();
+        assert!(hi.z > 0.7 && lo.z < -0.55, "shoe z {lo:?} {hi:?}");
+        assert!(hi.y > 0.6, "collar {}", hi.y);
+        assert!(shoe.positions.iter().all(|p| p.x.is_finite()
+            && p.y.is_finite() && p.z.is_finite()));
     }
 
     #[test]

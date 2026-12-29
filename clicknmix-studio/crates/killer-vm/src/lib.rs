@@ -1086,6 +1086,27 @@ struct PlanBuilder {
     pending_transition: Option<TransitionSpec>,
 }
 
+
+/// Attach a form-system node under a parent part (or the hero
+/// root / a bone node), mirroring cluster/eyes parenting.
+fn attach_form_node(hero: &mut Node, parent: &str, node: Node)
+    -> Result<()> {
+    if parent == hero.name {
+        hero.children.push(node);
+        return Ok(());
+    }
+    let parent_node = if hero.find(parent).is_some() {
+        parent.to_string()
+    } else {
+        bone_node_name(parent)
+    };
+    let p = hero.find_mut(&parent_node)
+        .ok_or_else(|| ScriptError(format!(
+            "unknown parent part '{parent}'")))?;
+    p.children.push(node);
+    Ok(())
+}
+
 fn hero_name(object: &str) -> String {
     object.strip_prefix("hero:").unwrap_or(object).to_string()
 }
@@ -2039,6 +2060,199 @@ impl StudioApi for PlanBuilder {
                         -side * (std::f32::consts::FRAC_PI_2 - brow_angle));
                     let p = hero.find_mut(&parent_node).unwrap();
                     p.children.extend(parts);
+                }
+                Ok(Value::None)
+            }
+            (obj, "limb") if obj.starts_with("hero:") => {
+                // FORM SYSTEM smooth tapered limb, one mesh:
+                // hero.limb(parent, name, color, x, y, z,
+                //   length, radius [, bulge [, bend [, flex]]])
+                // Muscle profile (bulge/dip/bulge/taper) along a
+                // bezier spine from the shoulder/hip at (x,y,z)
+                // down -Y; bend -1..1 bows elbow/knee sideways
+                // (sign = side), flex 0..1 curls the end back up
+                // (flexed bicep). No segmented spheres.
+                let usage = "limb(parent,name,color,x,y,z,length,radius[,bulge[,bend[,flex]]])";
+                let get_s = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_str();
+                let get_n = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_f32();
+                let (parent, name, color) = (get_s(0)?, get_s(1)?, get_s(2)?);
+                let pos = Vec3::new(get_n(3)?, get_n(4)?, get_n(5)?);
+                let (length, radius) = (get_n(6)?, get_n(7)?);
+                if !(0.1..=4.0).contains(&length) {
+                    return Err(ScriptError(format!(
+                        "limb length {length} outside 0.1..=4")));
+                }
+                if !(0.03..=1.0).contains(&radius) {
+                    return Err(ScriptError(format!(
+                        "limb radius {radius} outside 0.03..=1")));
+                }
+                let opt = |i: usize, dflt: f32, lo: f32, hi: f32,
+                           what: &str| -> Result<f32> {
+                    match args.get(i) {
+                        Some(v) => {
+                            let x = v.as_f32()?;
+                            if !(lo..=hi).contains(&x) {
+                                return Err(ScriptError(format!(
+                                    "limb {what} {x} outside {lo}..={hi}")));
+                            }
+                            Ok(x)
+                        }
+                        None => Ok(dflt),
+                    }
+                };
+                let bulge = opt(8, 0.7, 0.0, 1.0, "bulge")?;
+                let bend = opt(9, 0.0, -1.0, 1.0, "bend")?;
+                let flex = opt(10, 0.0, 0.0, 1.0, "flex")?;
+                let mesh = Mesh::limb(length, radius, bulge, bend, flex);
+                let material = Material::preset("vinyl", parse_color(&color)?);
+                let node = Node::new(&name).with_mesh(mesh, material).at(pos);
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError("call studio.character(name) before hero.limb(...)".into()))?.node;
+                attach_form_node(hero, &parent, node)?;
+                Ok(Value::None)
+            }
+            (obj, "fist") if obj.starts_with("hero:") => {
+                // FORM SYSTEM fist (palm + curled fingers +
+                // knuckles + thumb, one part):
+                // hero.fist(parent, name, color, x, y, z, size
+                //           [, thumb_side])
+                let usage = "fist(parent,name,color,x,y,z,size[,thumb_side])";
+                let get_s = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_str();
+                let get_n = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_f32();
+                let (parent, name, color) = (get_s(0)?, get_s(1)?, get_s(2)?);
+                let pos = Vec3::new(get_n(3)?, get_n(4)?, get_n(5)?);
+                let size = get_n(6)?;
+                if !(0.05..=1.0).contains(&size) {
+                    return Err(ScriptError(format!(
+                        "fist size {size} outside 0.05..=1")));
+                }
+                let side = match args.get(7) {
+                    Some(v) => {
+                        let x = v.as_f32()?;
+                        if x != -1.0 && x != 1.0 {
+                            return Err(ScriptError(format!(
+                                "fist thumb_side {x} must be -1 or 1")));
+                        }
+                        x
+                    }
+                    None => 1.0,
+                };
+                let mesh = Mesh::fist(size, side);
+                let material = Material::preset("vinyl", parse_color(&color)?);
+                let node = Node::new(&name).with_mesh(mesh, material).at(pos);
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError("call studio.character(name) before hero.fist(...)".into()))?.node;
+                attach_form_node(hero, &parent, node)?;
+                Ok(Value::None)
+            }
+            (obj, "hand") if obj.starts_with("hero:") => {
+                // FORM SYSTEM hand: hero.hand(parent, name,
+                // color, x, y, z, size [, pose [, thumb_side]])
+                // pose "open" (palm + fingers up) or
+                // "thumbs_up" (fist + raised thumb).
+                let usage = "hand(parent,name,color,x,y,z,size[,pose[,thumb_side]])";
+                let get_s = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_str();
+                let get_n = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_f32();
+                let (parent, name, color) = (get_s(0)?, get_s(1)?, get_s(2)?);
+                let pos = Vec3::new(get_n(3)?, get_n(4)?, get_n(5)?);
+                let size = get_n(6)?;
+                if !(0.05..=1.0).contains(&size) {
+                    return Err(ScriptError(format!(
+                        "hand size {size} outside 0.05..=1")));
+                }
+                let pose = match args.get(7) {
+                    Some(v) => match v.as_str()?.as_str() {
+                        "open" => 0.0,
+                        "thumbs_up" => 1.0,
+                        other => return Err(ScriptError(format!(
+                            "hand pose '{other}' must be \"open\" or \"thumbs_up\""))),
+                    },
+                    None => 0.0,
+                };
+                let side = match args.get(8) {
+                    Some(v) => {
+                        let x = v.as_f32()?;
+                        if x != -1.0 && x != 1.0 {
+                            return Err(ScriptError(format!(
+                                "hand thumb_side {x} must be -1 or 1")));
+                        }
+                        x
+                    }
+                    None => 1.0,
+                };
+                let mesh = Mesh::hand(size, side, pose);
+                let material = Material::preset("vinyl", parse_color(&color)?);
+                let node = Node::new(&name).with_mesh(mesh, material).at(pos);
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError("call studio.character(name) before hero.hand(...)".into()))?.node;
+                attach_form_node(hero, &parent, node)?;
+                Ok(Value::None)
+            }
+            (obj, "shoe") if obj.starts_with("hero:") => {
+                // FORM SYSTEM sneaker: hero.shoe(parent, name,
+                // color, accent, x, y, z, size) — lofted upper
+                // (name) + nameSole + nameToe + nameLace0..2 in
+                // accent. Origin at sole-center ground, toe +Z.
+                let usage = "shoe(parent,name,color,accent,x,y,z,size)";
+                let get_s = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_str();
+                let get_n = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_f32();
+                let (parent, name, color, accent) =
+                    (get_s(0)?, get_s(1)?, get_s(2)?, get_s(3)?);
+                let pos = Vec3::new(get_n(4)?, get_n(5)?, get_n(6)?);
+                let size = get_n(7)?;
+                if !(0.08..=1.2).contains(&size) {
+                    return Err(ScriptError(format!(
+                        "shoe size {size} outside 0.08..=1.2")));
+                }
+                let s = size;
+                let upper_c = parse_color(&color)?;
+                let accent_c = parse_color(&accent)?;
+                let mut parts: Vec<Node> = Vec::new();
+                let mut add = |suffix: &str, mesh: Mesh, c: Color,
+                               off: Vec3, scale: Vec3, rot_z: f32| {
+                    let mut n = Node::new(&format!("{name}{suffix}"))
+                        .with_mesh(mesh, Material::preset("vinyl", c))
+                        .at(pos + off);
+                    n.transform.scale = scale;
+                    n.transform.rotation = Quat::from_euler(0.0, 0.0, rot_z);
+                    parts.push(n);
+                };
+                add("", Mesh::shoe_upper(s), upper_c,
+                    Vec3::ZERO, Vec3::ONE, 0.0);
+                add("Sole", Mesh::rounded_box(
+                        Vec3::new(s * 1.58, s * 0.36, s * 2.86), 0.55),
+                    accent_c, Vec3::new(0.0, s * 0.13, s * 0.10),
+                    Vec3::ONE, 0.0);
+                add("Toe", Mesh::sphere(s * 0.58, 28, 20), accent_c,
+                    Vec3::new(0.0, s * 0.24, s * 1.06),
+                    Vec3::new(1.02, 0.52, 0.78), 0.0);
+                // Three lace bars across the vamp, stepping down
+                // toward the toe (real geometry, not one slab).
+                for (i, (lz, ly)) in [(-0.02f32, 1.02f32),
+                                      (0.34, 0.88), (0.68, 0.72)]
+                    .iter().enumerate() {
+                    add(&format!("Lace{i}"),
+                        Mesh::capsule(s * 0.085, s * 0.92, 14),
+                        accent_c, Vec3::new(0.0, s * ly, s * lz),
+                        Vec3::new(1.0, 1.0, 0.8),
+                        std::f32::consts::FRAC_PI_2);
+                }
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError("call studio.character(name) before hero.shoe(...)".into()))?.node;
+                for node in parts {
+                    attach_form_node(hero, &parent, node)?;
                 }
                 Ok(Value::None)
             }
@@ -3953,14 +4167,16 @@ mod tests {
             assert!(plan.character(hero).unwrap().node.count_nodes() > 35, "{hero} detail");
         }
         assert!(plan.character("GrapesHero").unwrap().node.find("LensLeft").is_some());
-        assert!(plan.character("GrapesHero").unwrap().node.find("LeftThumb").is_some());
+        assert!(plan.character("GrapesHero").unwrap().node.find("LeftHand").is_some());
         assert!(plan.character("WatermelonFighter").unwrap().node.find("LeftWristband").is_some());
         assert!(plan.character("WatermelonFighter").unwrap().node.find("SashTail0").is_some());
         // Reference-range quality push: sculpted flex parts + rind
         // pattern material + cloth sash finish.
         let melon = &plan.character("WatermelonFighter").unwrap().node;
-        for part in ["LeftForearm", "RightForearm", "LeftFist", "RightFist",
-                     "LeftWristband2", "RightWristband2", "BeltKnot", "Teeth", "Tongue"] {
+        // FORM SYSTEM: smooth limb tubes + fist/shoe helpers.
+        for part in ["LeftArmMesh", "RightArmMesh", "LeftLegMesh", "RightLegMesh",
+                     "LeftFist", "RightFist", "LeftShoe", "LeftShoeLace0",
+                     "BeltKnot", "Teeth", "Tongue"] {
             assert!(melon.find(part).is_some(), "melon missing {part}");
         }
         let body_mat = melon.find("Body").unwrap().material.unwrap();
@@ -3974,9 +4190,9 @@ mod tests {
         // Heroes push (all 4): sculpted anatomy parts on the other
         // three heroes + fruit-skin pattern finishes + glove cream
         // below bloom (white gloves blew out in posters).
-        for (hero, part) in [("StrawberryHero","Cape"),("StrawberryHero","LeftForearm"),
-                             ("BananaNinja","LeftPalm"),("BananaNinja","WrapPanelL"),
-                             ("GrapesHero","StemCurl"),("GrapesHero","RightThumbTip")] {
+        for (hero, part) in [("StrawberryHero","Cape"),("StrawberryHero","LeftArmMesh"),
+                             ("BananaNinja","LeftHand"),("BananaNinja","WrapPanelL"),
+                             ("GrapesHero","StemCurl"),("GrapesHero","RightHand")] {
             assert!(plan.character(hero).unwrap().node.find(part).is_some(), "{hero} missing {part}");
         }
         let grape_mat = plan.character("GrapesHero").unwrap().node
@@ -4004,9 +4220,10 @@ mod tests {
         assert_eq!(plan.posters[0].background, "#9B30FF");
         // Heroes jump: landscape reference framing.
         assert_eq!((plan.posters[0].width, plan.posters[0].height), (1440, 1080));
-        // Watermelon body/arms are SDF sculpt meshes (many verts).
+        // Watermelon body is an SDF sculpt; limbs are form-system
+        // tubes (many verts, one smooth mesh each).
         let melon = &plan.character("WatermelonFighter").unwrap().node;
-        for part in ["Body", "LeftBicep", "LeftForearm", "LeftThigh", "Belt"] {
+        for part in ["Body", "LeftArmMesh", "RightArmMesh", "LeftLegMesh", "Belt"] {
             let mesh = melon.find(part).unwrap().mesh.as_ref().unwrap();
             assert!(mesh.positions.len() > 300, "{part} sculpt verts {}", mesh.positions.len());
         }
@@ -5115,4 +5332,49 @@ studio.play(hero, "idle", 1.0)
         }
     }
 
+    #[test]
+    fn form_system_api_limb_fist_hand_shoe() {
+        let plan = run_killer_script(r##"
+            let studio = ClickNMixStudio()
+            let hero = studio.character("FormHero")
+            hero.part("FormHero", "Body", "sphere", 0.8, "#5FBF2A", 0, 1.8, 0)
+            hero.part("FormHero", "LeftArm", "sphere", 0.01, "#79D93B", -0.9, 2.1, 0)
+            hero.limb("LeftArm", "LeftArmMesh", "#79D93B", 0, 0, 0, 1.55, 0.42, 1.0, -0.85, 0.92)
+            hero.fist("LeftArm", "LeftFist", "#79D93B", -0.66, 0.08, 0.14, 0.4, 1)
+            hero.hand("LeftArm", "LeftHand", "#FFFFFF", 0.5, 0, 0.4, 0.3, "thumbs_up", -1)
+            hero.part("FormHero", "LeftLeg", "sphere", 0.01, "#5FBF2A", -0.5, 1.0, 0)
+            hero.limb("LeftLeg", "LeftLegMesh", "#5FBF2A", 0, 0, 0, 0.98, 0.4, 0.9, -0.55, 0.08)
+            hero.shoe("LeftLeg", "LeftShoe", "#E8112D", "#FFFFFF", -0.2, -1.0, 0.1, 0.56)
+            hero.clip("idle", 1.0)
+            studio.play(hero, "idle", 1.0)
+            studio.render_movie("output", 12)
+        "##).unwrap();
+        let hero = &plan.characters[0].node;
+        for part in ["LeftArmMesh", "LeftFist", "LeftHand",
+                     "LeftLegMesh", "LeftShoe", "LeftShoeSole",
+                     "LeftShoeToe", "LeftShoeLace0", "LeftShoeLace2"] {
+            assert!(hero.find(part).is_some(), "missing {part}");
+        }
+        // Validation: ranges/pose/side are script errors.
+        for bad in [
+            "hero.limb(\"Body\", \"L\", \"#fff\", 0, 0, 0, 9, 0.3)",
+            "hero.limb(\"Body\", \"L\", \"#fff\", 0, 0, 0, 1, 0.3, 2)",
+            "hero.limb(\"Body\", \"L\", \"#fff\", 0, 0, 0, 1, 0.3, 0.5, 2)",
+            "hero.limb(\"Nope\", \"L\", \"#fff\", 0, 0, 0, 1, 0.3)",
+            "hero.fist(\"Body\", \"F\", \"#fff\", 0, 0, 0, 0.4, 2)",
+            "hero.hand(\"Body\", \"H\", \"#fff\", 0, 0, 0, 0.3, \"wave\")",
+            "hero.shoe(\"Body\", \"S\", \"#f00\", \"#fff\", 0, 0, 0, 3)",
+        ] {
+            let src = format!(r#"
+                let studio = ClickNMixStudio()
+                let hero = studio.character("BadForm")
+                hero.part("BadForm", "Body", "sphere", 0.5, "red", 0, 1, 0)
+                {bad}
+                hero.clip("idle", 1.0)
+                studio.play(hero, "idle", 1.0)
+                studio.render_movie("output", 12)
+            "#);
+            assert!(run_killer_script(&src).is_err(), "{bad}");
+        }
+    }
 }
