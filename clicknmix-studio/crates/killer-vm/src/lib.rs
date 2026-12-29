@@ -91,12 +91,27 @@ pub struct PosterDef {
     pub camera: Option<PosterCamera>,
 }
 
+/// One additive animation layer authored in Killer (roadmap A2):
+/// a clip whose delta from rest is added over the base pose.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayerDef {
+    pub clip: String,
+    pub weight: f32,
+    /// Restrict the layer to this node's subtree when set.
+    pub mask: Option<String>,
+}
+
 /// A character defined in Killer code, with its own animation clips.
 #[derive(Clone, Debug)]
 pub struct CharacterDef {
     pub name: String,
     pub node: Node,
     pub clips: HashMap<String, Clip>,
+    /// Additive layers (hero.layer(...)), applied over every movie
+    /// segment pose. Empty = existing movies byte-identical.
+    pub layers: Vec<LayerDef>,
+    /// Procedural breathing (hero.breathe(period, depth)).
+    pub breathing: Option<(f32, f32)>,
     /// Killer 2.0 skeletal rig (bones + skin bindings).
     pub rig: Rig,
     pub expression: String,
@@ -1261,6 +1276,8 @@ impl StudioApi for PlanBuilder {
                 if let Some(existing) = self.plan.character_mut(&name) {
                     existing.node = Node::new(&name);
                     existing.clips.clear();
+                    existing.layers.clear();
+                    existing.breathing = None;
                     existing.rig = Rig::default();
                     existing.facial = FacialController::default();
                     existing.state_machine = StateMachine::default();
@@ -1271,6 +1288,8 @@ impl StudioApi for PlanBuilder {
                         name: name.clone(),
                         node: Node::new(&name),
                         clips: HashMap::new(),
+                        layers: Vec::new(),
+                        breathing: None,
                         rig: Rig::default(),
                         expression: "neutral".into(),
                         facial: FacialController::default(),
@@ -1811,6 +1830,62 @@ impl StudioApi for PlanBuilder {
                     .ok_or_else(|| ScriptError(format!(
                         "key_ease: no key at {time}s on '{node_name}' in clip '{clip_name}'")))?;
                 key.ease = ease;
+                Ok(Value::None)
+            }
+            (obj, "layer") if obj.starts_with("hero:") => {
+                // hero.layer("breathe", 0.6 [, "Chest"]) — additive
+                // layer (A2): the clip's delta from rest is added
+                // over every base segment pose, looping on global
+                // movie time. Optional mask restricts it to one
+                // node's subtree. Weight 0..=2.
+                let clip_name = args.first().ok_or_else(|| ScriptError("layer(clip,weight[,mask])".into()))?.as_str()?;
+                let weight = args.get(1).map(|v| v.as_f32()).transpose()?.unwrap_or(1.0);
+                if !(0.0..=2.0).contains(&weight) {
+                    return Err(ScriptError(format!(
+                        "layer weight {weight} outside 0..=2")));
+                }
+                let mask = args.get(2).map(|v| v.as_str()).transpose()?;
+                let cname = hero_name(obj);
+                if self.plan.clip_for(&cname, &clip_name).is_none() {
+                    return Err(ScriptError(format!(
+                        "unknown layer clip '{clip_name}' for {cname}")));
+                }
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!("unknown character '{cname}'")))?;
+                if let Some(mask_name) = &mask {
+                    if c.node.find(mask_name).is_none() {
+                        return Err(ScriptError(format!(
+                            "layer mask: unknown part '{mask_name}' on {cname}")));
+                    }
+                }
+                c.layers.push(LayerDef {
+                    clip: clip_name.to_lowercase().replace([' ', '-'], "_"),
+                    weight,
+                    mask,
+                });
+                Ok(Value::None)
+            }
+            (obj, "breathe") if obj.starts_with("hero:") => {
+                // hero.breathe(period_seconds, depth) — procedural
+                // breathing/idle layer (A2) over every segment:
+                // chest expansion, body rise, head bob, arm sway.
+                // Depth 0 turns it off. Phase follows global movie
+                // time, continuous across crossfades.
+                let period = args.first().map(|v| v.as_f32()).transpose()?
+                    .ok_or_else(|| ScriptError("breathe(period,depth)".into()))?;
+                let depth = args.get(1).map(|v| v.as_f32()).transpose()?.unwrap_or(1.0);
+                if !(0.5..=12.0).contains(&period) {
+                    return Err(ScriptError(format!(
+                        "breathe period {period} outside 0.5..=12 seconds")));
+                }
+                if !(0.0..=2.0).contains(&depth) {
+                    return Err(ScriptError(format!(
+                        "breathe depth {depth} outside 0..=2")));
+                }
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!("unknown character '{cname}'")))?;
+                c.breathing = if depth == 0.0 { None } else { Some((period, depth)) };
                 Ok(Value::None)
             }
             (obj, "material") if obj.starts_with("hero:") => {
@@ -3735,5 +3810,62 @@ mod tests {
             studio.play(hero, "punch", 0.5, "x", 0.8)
         "#;
         assert!(run_killer_script(src).is_err(), "fade longer than segment");
+    }
+
+    #[test]
+    fn layer_and_breathe_authoring() {
+        let plan = run_killer_script(r#"
+            let studio = ClickNMixStudio()
+            let hero = studio.character("LifeHero")
+            hero.part("LifeHero", "Hips", "sphere", 0.4, "red", 0, 1.6, 0)
+            hero.part("Hips", "Chest", "sphere", 0.5, "red", 0, 1.0, 0)
+            hero.clip("breathe", 3.0)
+            hero.key("breathe", "Chest", 0, 0, 0, 0, 0, 0, 0)
+            hero.key("breathe", "Chest", 1.5, 0, 0.05, 0, 0, 0, 0)
+            hero.clip("punch", 1.2)
+            hero.layer("breathe", 0.6, "Hips")
+            hero.layer("idle", 0.4)
+            hero.breathe(3.0, 0.8)
+            studio.play(hero, "punch", 1.2, "Punch!")
+            studio.render_movie("output", 24)
+        "#).unwrap();
+        let hero = plan.character("LifeHero").unwrap();
+        assert_eq!(hero.layers.len(), 2);
+        assert_eq!(hero.layers[0].clip, "breathe");
+        assert!((hero.layers[0].weight - 0.6).abs() < 1e-6);
+        assert_eq!(hero.layers[0].mask.as_deref(), Some("Hips"));
+        assert_eq!(hero.layers[1].mask, None);
+        assert_eq!(hero.breathing, Some((3.0, 0.8)));
+        // Depth 0 turns breathing off; defaults are empty.
+        let plan = run_killer_script(r#"
+            let studio = ClickNMixStudio()
+            let hero = studio.character("CalmHero")
+            hero.part("CalmHero", "Body", "sphere", 0.5, "red", 0, 1, 0)
+            hero.breathe(3.0, 0)
+            studio.play(hero, "idle", 1.0)
+        "#).unwrap();
+        let hero = plan.character("CalmHero").unwrap();
+        assert!(hero.layers.is_empty() && hero.breathing.is_none());
+        // Validation: unknown clip/mask, weight/period/depth ranges.
+        for bad in [
+            "hero.layer(\"nope\", 0.6)",
+            "hero.layer(\"breathe\", 2.5)",
+            "hero.layer(\"breathe\", -0.1)",
+            "hero.layer(\"breathe\", 0.6, \"Nope\")",
+            "hero.breathe(0.2, 1.0)",
+            "hero.breathe(20.0, 1.0)",
+            "hero.breathe(3.0, 2.5)",
+            "hero.breathe(3.0, -1.0)",
+        ] {
+            let src = format!(r#"
+                let studio = ClickNMixStudio()
+                let hero = studio.character("LifeHero")
+                hero.part("LifeHero", "Chest", "sphere", 0.5, "red", 0, 1, 0)
+                hero.clip("breathe", 3.0)
+                {bad}
+                studio.play(hero, "breathe", 1.0)
+            "#);
+            assert!(run_killer_script(&src).is_err(), "{bad}");
+        }
     }
 }

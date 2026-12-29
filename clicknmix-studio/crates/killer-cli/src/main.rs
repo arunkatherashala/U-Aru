@@ -8,7 +8,8 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use killer_core::animation::{blend_apply, capture_rest, crossfade_weight};
+use killer_core::animation::{additive_apply, blend_apply, breathing_apply,
+    capture_rest, crossfade_weight};
 use killer_render::{Renderer, SoftwareRenderer};
 use killer_vm::run_killer_script_in;
 
@@ -1377,6 +1378,26 @@ fn main() -> ExitCode {
                             }
                         } else {
                             clip.apply(node, rest, local);
+                        }
+                        // A2 additive layers + procedural breathing
+                        // over the base pose, sampled on global
+                        // movie time so phase stays continuous
+                        // across segment crossfades. No layers
+                        // authored = frame unchanged. Posters are
+                        // static and never get layers.
+                        if let Some(def) = plan.character(name) {
+                            for layer in &def.layers {
+                                if let Some(layer_clip) =
+                                    plan.clip_for(name, &layer.clip)
+                                {
+                                    additive_apply(&layer_clip, node, t,
+                                                   layer.weight,
+                                                   layer.mask.as_deref());
+                                }
+                            }
+                            if let Some((period, depth)) = def.breathing {
+                                breathing_apply(node, t, period, depth);
+                            }
                         }
                     }
                 }

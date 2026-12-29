@@ -4,10 +4,14 @@ studio.title("TitanX")
 studio.environment("titan")
 include("../killer/characters/titanx.killer")
 titan.place(0, 0)
+// A2: procedural breathing over every segment — chest expansion,
+// body rise, arm sway on global time, continuous across crossfades.
+titan.breathe(3.0, 0.7)
 studio.camera("cinematic", 9.5)
 studio.background("titan")
 studio.focus(titan)
-studio.play(titan, "transformation", 3.0, "TitanX awakens!")
+studio.play(titan, "breathe", 3.0, "TitanX stands ready.")
+studio.play(titan, "transformation", 3.0, "TitanX awakens!", 0.4)
 studio.play(titan, "hero_entrance", 5.0, "TitanX!", 0.4)
 studio.play(titan, "power_punch", 1.2, "Power punch!", 0.25)
 // Step 6 poster camera: slight low angle, authored distance so

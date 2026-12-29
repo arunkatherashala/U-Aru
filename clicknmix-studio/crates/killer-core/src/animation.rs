@@ -404,6 +404,115 @@ pub fn find_clip(name: &str) -> Option<Clip> {
     clip_library().into_iter().find(|c| c.name == normalized)
 }
 
+// ------------------------------------------------- additive layers (A2)
+
+/// Names in the subtree rooted at `mask` (mask node included), for
+/// additive-layer masking. Empty when the mask node does not exist.
+fn subtree_names(root: &Node, mask: &str) -> Vec<String> {
+    fn collect(node: &Node, out: &mut Vec<String>) {
+        out.push(node.name.clone());
+        for child in &node.children {
+            collect(child, out);
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(node) = root.find(mask) {
+        collect(node, &mut out);
+    }
+    out
+}
+
+/// Add one node's weighted delta onto its current (base-posed)
+/// transform: position offset added, rotation delta premultiplied,
+/// scale multiplier blended toward 1 by weight. Weight 0 is a no-op,
+/// so unused layers keep existing movies byte-identical.
+fn add_delta(root: &mut Node, node_name: &str, offset: Vec3, rot: Quat,
+             scale: Vec3, weight: f32) {
+    if weight == 0.0 {
+        return;
+    }
+    if let Some(node) = root.find_mut(node_name) {
+        node.transform.position = node.transform.position + offset * weight;
+        let delta = Quat::IDENTITY.slerp(rot, weight);
+        node.transform.rotation = delta * node.transform.rotation;
+        let m = Vec3::ONE.lerp(scale, weight);
+        node.transform.scale = Vec3::new(
+            node.transform.scale.x * m.x,
+            node.transform.scale.y * m.y,
+            node.transform.scale.z * m.z,
+        );
+    }
+}
+
+/// Additive clip layer (roadmap A2): the layer clip's pose delta
+/// from rest (its sampled offset/rotation/scale, exactly as
+/// `Clip::apply` interprets them) added onto the current base pose
+/// with `weight`. `mask` restricts the layer to one node's subtree
+/// (e.g. "Chest" for upper-body-only life). Layer time loops over
+/// the clip duration, so a layer authored once runs under every
+/// segment; sample it with global movie time for phase continuity
+/// across segment crossfades.
+pub fn additive_apply(clip: &Clip, root: &mut Node, t: f32, weight: f32,
+                      mask: Option<&str>) {
+    if weight == 0.0 {
+        return;
+    }
+    let allowed = mask.map(|m| subtree_names(root, m));
+    let local = if clip.duration > 0.01 { t % clip.duration } else { 0.0 };
+    for track in &clip.tracks {
+        if let Some(names) = &allowed {
+            if !names.iter().any(|n| n == &track.node) {
+                continue;
+            }
+        }
+        let (offset, rot, scale) = track.sample(local);
+        add_delta(root, &track.node, offset, rot, scale, weight);
+    }
+}
+
+/// Procedural breathing/idle layer (roadmap A2): chest expansion,
+/// shoulder/body rise, head bob, arm sway and cape/aura swell as a
+/// deterministic sine of global movie time. `period` is seconds per
+/// breath, `depth` scales every amplitude (1 = authored life,
+/// 0 = off). Conventional node names are posed when present
+/// (Chest/Hips/Body/Head/LeftArm/RightArm/Cape/Aura), missing
+/// nodes are skipped, so any cast member can breathe. Sampling
+/// with global time keeps the phase continuous across segment
+/// boundaries and crossfades — no reset pop.
+pub fn breathing_apply(root: &mut Node, t: f32, period: f32, depth: f32) {
+    if depth == 0.0 || period <= 0.01 {
+        return;
+    }
+    // Inhale amount 0..1: 0 at t=0, full at half period, periodic.
+    let inhale = 0.5 - 0.5 * (std::f32::consts::TAU * t / period).cos();
+    let sway = (std::f32::consts::TAU * t / period).sin();
+    let d = depth;
+    // Chest expands on the inhale.
+    add_delta(root, "Chest", Vec3::new(0.0, 0.012 * d * inhale, 0.0),
+              Quat::IDENTITY,
+              Vec3::new(1.0 + 0.045 * d * inhale, 1.0 + 0.02 * d * inhale,
+                        1.0 + 0.03 * d * inhale), 1.0);
+    // Body rise: Hips on humanoids, Body on the fruit heroes.
+    for name in ["Hips", "Body"] {
+        add_delta(root, name, Vec3::new(0.0, 0.035 * d * inhale, 0.0),
+                  Quat::IDENTITY, Vec3::ONE, 1.0);
+    }
+    // Head bob + slight counter-tilt, arms sway with the breath.
+    add_delta(root, "Head", Vec3::new(0.0, 0.015 * d * inhale, 0.0),
+              Quat::from_euler(0.02 * d * sway, 0.0, 0.03 * d * sway),
+              Vec3::ONE, 1.0);
+    add_delta(root, "LeftArm", Vec3::ZERO,
+              Quat::from_euler(0.0, 0.0, 0.04 * d * inhale), Vec3::ONE, 1.0);
+    add_delta(root, "RightArm", Vec3::ZERO,
+              Quat::from_euler(0.0, 0.0, -0.04 * d * inhale), Vec3::ONE, 1.0);
+    // Cape lift and aura swell follow the same breath.
+    add_delta(root, "Cape", Vec3::ZERO,
+              Quat::from_euler(0.05 * d * inhale, 0.0, 0.0), Vec3::ONE, 1.0);
+    let aura = 1.0 + 0.04 * d * inhale;
+    add_delta(root, "Aura", Vec3::ZERO, Quat::IDENTITY,
+              Vec3::new(aura, aura, aura), 1.0);
+}
+
 
 // ------------------------------------------------- state machine
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -718,5 +827,94 @@ mod tests {
         // (fresh scene clone) drops Body straight to rest:
         let jump = (before.y - rest_y).abs();
         assert!(jump > 0.7, "hard-cut jump {jump}");
+    }
+
+    fn layered_hero() -> Node {
+        let mut root = Node::new("Hero");
+        let mut hips = Node::new("Hips");
+        hips.transform.position = Vec3::new(0.0, 1.6, 0.0);
+        let mut chest = Node::new("Chest");
+        chest.transform.position = Vec3::new(0.0, 1.0, 0.0);
+        chest.transform.scale = Vec3::new(1.16, 0.92, 0.74);
+        let mut head = Node::new("Head");
+        head.transform.position = Vec3::new(0.0, 0.8, 0.0);
+        chest.children.push(head);
+        hips.children.push(chest);
+        let mut arm = Node::new("LeftArm");
+        arm.transform.position = Vec3::new(-0.7, 1.3, 0.0);
+        hips.children.push(arm);
+        root.children.push(hips);
+        root
+    }
+
+    #[test]
+    fn additive_layer_adds_weighted_delta_and_mask() {
+        // Layer clip: Chest rises + scales, LeftArm rotates.
+        let layer = Clip { name: "life".into(), duration: 2.0, tracks: vec![
+            track("Chest", vec![
+                Key::new(0.0, Vec3::ZERO, Vec3::ZERO),
+                Key::new(1.0, Vec3::new(0.0, 0.2, 0.0), Vec3::ZERO),
+                Key::new(2.0, Vec3::ZERO, Vec3::ZERO)]),
+            track("LeftArm", vec![
+                Key::rot(0.0, 0.0, 0.0, 0.0),
+                Key::rot(1.0, 0.0, 0.0, 0.4),
+                Key::rot(2.0, 0.0, 0.0, 0.0)]),
+        ]};
+        // Weight 0 = exact no-op (byte-identical when unused).
+        let mut hero = layered_hero();
+        additive_apply(&layer, &mut hero, 1.0, 0.0, None);
+        assert_eq!(hero.find("Chest").unwrap().transform.position.y, 1.0);
+        // Full weight at peak adds the whole delta onto the base pose.
+        let mut hero = layered_hero();
+        hero.find_mut("Chest").unwrap().transform.position.y = 1.5; // base clip pose
+        additive_apply(&layer, &mut hero, 1.0, 1.0, None);
+        assert!((hero.find("Chest").unwrap().transform.position.y - 1.7).abs() < 1e-5);
+        let arm_rot = hero.find("LeftArm").unwrap().transform.rotation;
+        assert!(arm_rot.rotate(Vec3::new(1.0, 0.0, 0.0)).y > 0.3, "arm delta rotated");
+        // Half weight = half delta; layer time loops (t=3 == t=1).
+        let mut hero = layered_hero();
+        additive_apply(&layer, &mut hero, 3.0, 0.5, None);
+        assert!((hero.find("Chest").unwrap().transform.position.y - 1.1).abs() < 1e-5);
+        // Mask to Chest subtree: arm untouched, chest still posed.
+        let mut hero = layered_hero();
+        additive_apply(&layer, &mut hero, 1.0, 1.0, Some("Chest"));
+        assert!((hero.find("Chest").unwrap().transform.position.y - 1.2).abs() < 1e-5);
+        assert_eq!(hero.find("LeftArm").unwrap().transform.rotation, Quat::IDENTITY);
+    }
+
+    #[test]
+    fn breathing_is_periodic_continuous_and_expands_chest() {
+        let period = 3.0f32;
+        let chest_at = |t: f32| {
+            let mut hero = layered_hero();
+            breathing_apply(&mut hero, t, period, 1.0);
+            let chest = hero.find("Chest").unwrap();
+            (chest.transform.scale.x, chest.transform.position.y,
+             hero.find("Hips").unwrap().transform.position.y)
+        };
+        // Exhaled at t=0, full inhale at half period.
+        let (sx0, _, hips0) = chest_at(0.0);
+        let (sx1, cy1, hips1) = chest_at(period / 2.0);
+        assert!((sx0 - 1.16).abs() < 1e-5, "exhale rest scale {sx0}");
+        assert!(sx1 > sx0 * 1.04, "chest expands {sx0} -> {sx1}");
+        assert!(cy1 > 1.0 && hips1 > hips0, "body rises on inhale");
+        // Periodic: same phase one period later, any global offset.
+        let a = chest_at(1.1);
+        let b = chest_at(1.1 + period);
+        let c = chest_at(1.1 + 7.0 * period);
+        assert!((a.0 - b.0).abs() < 1e-5 && (a.0 - c.0).abs() < 1e-4);
+        // Continuous across a segment boundary: tiny time steps
+        // never pop, including across the period wrap.
+        let mut prev = chest_at(2.9);
+        for i in 1..=40 {
+            let cur = chest_at(2.9 + i as f32 * 0.01);
+            assert!((cur.0 - prev.0).abs() < 0.01, "breath pop at step {i}");
+            assert!((cur.2 - prev.2).abs() < 0.01, "hips pop at step {i}");
+            prev = cur;
+        }
+        // Depth 0 = exact no-op.
+        let mut hero = layered_hero();
+        breathing_apply(&mut hero, 1.5, period, 0.0);
+        assert_eq!(hero.find("Chest").unwrap().transform.scale.x, 1.16);
     }
 }

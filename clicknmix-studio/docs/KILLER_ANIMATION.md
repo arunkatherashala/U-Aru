@@ -62,3 +62,31 @@ segment; absent/`0` is the original hard cut, frame for frame.
 Frame sampling stays deterministic: same script, same frames.
 
 Demo: `examples/easing_demo.killer` (bounce drop → crossfade → roll).
+
+## Additive layers + breathing (A2)
+
+A layer clip's delta from rest is **added** over whatever base clip
+is playing, so life runs under every segment instead of replacing
+it. Layers loop on global movie time, so their phase is continuous
+across segment crossfades. Posters are static and never get layers;
+no layers authored = existing movies byte-identical.
+
+```killer
+titan.layer("breathe", 0.6)          // additive clip, weight 0..=2
+titan.layer("breathe", 0.5, "Hips")  // masked to one subtree
+titan.breathe(3.0, 0.7)              // procedural: period s, depth
+```
+
+`hero.layer(clip, weight [, mask])` validates the clip exists
+(Killer-defined or stdlib), weight `0..=2`, and the mask part.
+Position deltas add, rotation deltas premultiply, scale deltas
+blend toward 1 by weight.
+
+`hero.breathe(period, depth)` is the procedural idle layer: chest
+expansion, body rise, head bob, arm sway, cape lift and aura swell
+as a deterministic sine of global time, posing conventional nodes
+(Chest/Hips/Body/Head/LeftArm/RightArm/Cape/Aura) when present.
+Period `0.5..=12` seconds, depth `0..=2` (`0` turns it off).
+
+Demo: `examples/breathing_demo.killer` (stand+breathe, then punch
+with breathing still layered underneath).
