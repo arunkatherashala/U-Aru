@@ -2269,16 +2269,16 @@ impl Mesh {
     pub fn hair_long(r: f32) -> Mesh {
         let mut mesh = Mesh::default();
         mesh.merge(&Mesh::sphere(r * 0.96, 44, 30),
-            Vec3::new(0.0, r * 0.58, -r * 0.34),
-            Vec3::new(0.90, 0.72, 0.92));
+            Vec3::new(0.0, r * 0.66, -r * 0.34),
+            Vec3::new(0.94, 0.85, 0.94)); // top_volume 0.03 class, not flat
         // Back sheet down past shoulders.
         mesh.merge(&Mesh::sphere(r * 0.92, 40, 28),
             Vec3::new(0.0, -r * 1.05, -r * 0.66),
-            Vec3::new(0.92, 2.00, 0.52)); // QUEUED back length/volume
+            Vec3::new(1.00, 2.00, 0.58)); // back volume, curtains kadu
         for side in [-1.0f32, 1.0] {
-            mesh.merge(&Mesh::capsule(r * 0.30, r * 2.3, 20),
-                Vec3::new(side * r * 0.88, -r * 1.00, -r * 0.16),
-                Vec3::new(0.80, 1.05, 0.78)); // QUEUED side volume, behind face
+            mesh.merge(&Mesh::capsule(r * 0.36, r * 2.3, 20),
+                Vec3::new(side * r * 0.92, -r * 1.00, -r * 0.16),
+                Vec3::new(0.95, 1.05, 0.88)); // side_volume 0.045 class half
             mesh.merge(&Mesh::sphere(r * 0.42, 28, 20),
                 Vec3::new(side * r * 0.62, r * 0.55, r * 0.10),
                 Vec3::new(0.55, 0.75, 0.80));
@@ -2374,8 +2374,10 @@ impl Mesh {
         mesh.merge(&Mesh::armor_shell(shaft_len, radius * 1.08,
             radius * 1.02, radius * 0.86), Vec3::ZERO, Vec3::ONE);
         let foot = Mesh::shoe_upper(radius * 1.05);
+        // BOOTS foot_length 0.27 class: longer toe, narrower
+        // width — foot reads bigger than the shin shaft.
         mesh.merge(&foot, Vec3::new(0.0, -shaft_len - radius * 0.55,
-            -radius * 0.55), Vec3::ONE);
+            -radius * 0.55), Vec3::new(0.92, 1.0, 1.24));
         mesh
     }
 
@@ -2612,16 +2614,18 @@ impl Mesh {
             (-0.13, 0.030, 1.02 + m * 0.16, 0.12),
             (-0.29, 0.058, 1.14 + m * 0.22, 0.12),
             (-0.44, 0.078, 0.94, 0.10),
-            (-0.54, 0.088, 0.88, 0.09), // elbow dip
-            (-0.68, 0.090, 0.96 + m * 0.14, 0.11), // forearm
+            (-0.54, 0.088, 0.94, 0.09), // elbow dip filled (arm_blend 0.018 class)
+            (-0.68, 0.090, 1.00 + m * 0.12, 0.11), // forearm
             (-0.84, 0.082, 0.78, 0.10),
-            (-0.97, 0.072, 0.60, 0.08), // wrist
+            (-0.97, 0.072, 0.66, 0.08), // wrist
         ];
         let blobs: Vec<(Vec3, Vec3)> = pts.iter().map(|&(y, x, rf, ry)| (
             Vec3::new(s * x * len, y * len, 0.0),
             Vec3::new(radius * rf, len * ry, radius * rf * 0.94),
         )).collect();
-        Self::sdf_blobs_cell(&blobs, radius * 0.70, radius * 0.16) // small blend: bicep/forearm, thigh/calf separate
+        // BOOTS+ARMS arm_blend 0.018 class half: smoother
+        // bicep->elbow->forearm, no segment gaps.
+        Self::sdf_blobs_cell(&blobs, radius * 0.88, radius * 0.16)
     }
 
     /// Continuous leg: hip ball -> thigh -> knee dip -> calf ->
@@ -4883,6 +4887,33 @@ mod tests {
         assert!(upper > mid && mid > knee,
             "taper not gradual {upper} {mid} {knee}");
         assert!(knee / upper < 0.72, "knee taper {}", knee / upper);
+    }
+
+    #[test]
+    fn boots_arms_half_correction() {
+        // Boot: foot longer than shaft is wide (foot 0.27
+        // class), shaft slim; hair_long has top+side volume;
+        // arm elbow band filled (blend, no segment gap).
+        let boot = Mesh::boot(0.13, 0.11);
+        let (lo, hi) = boot.bounds();
+        assert!(hi.z - lo.z > (hi.x - lo.x) * 1.8,
+            "boot foot not long {} vs {}", hi.z-lo.z, hi.x-lo.x);
+        assert!(hi.x - lo.x < 0.30, "boot shaft wide {}", hi.x-lo.x);
+        let hair = Mesh::hair_long(0.20);
+        let (lo, hi) = hair.bounds();
+        assert!(hi.y > 0.20, "hair top flat {}", hi.y);
+        assert!(hi.x - lo.x > 0.49, "hair side volume {}", hi.x-lo.x);
+        let arm = Mesh::human_arm(1.30, 0.11, 0.78, 1.0);
+        let width = |y0: f32, y1: f32| {
+            let xs: Vec<f32> = arm.positions.iter()
+                .filter(|p| p.y >= y0 && p.y <= y1)
+                .map(|p| p.x).collect();
+            xs.iter().fold(f32::MIN, |a, &b| a.max(b))
+                - xs.iter().fold(f32::MAX, |a, &b| a.min(b))
+        };
+        // Elbow band nearly as wide as forearm band: no pinch gap.
+        assert!(width(-0.78, -0.62) > width(-0.98, -0.82) * 0.82,
+            "elbow gap {} vs {}", width(-0.78,-0.62), width(-0.98,-0.82));
     }
 
     #[test]

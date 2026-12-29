@@ -247,3 +247,17 @@ Girl cape narrowed (0.34/0.46 class, back -0.06), Sai navy
 lighter + `studio.cinematic(1.25)`, red boy tee curve
 0.035/width 0.17, red cap, buttons 0.005.
 Demo: `examples/body_v2_demo.killer`.
+
+## Boots + arms — half correction, visible
+
+Boots height 0.28 / shin radius 0.062 / foot length 0.27 /
+knee pad 0.035 class (half correction: shin armor shorter +
+slimmer, boot shaft shorter, foot longer+narrower, knee shell
+smaller — legs no longer shin-guard dabbalu). Arm blend 0.018
+class (elbow dip filled, SDF blend up), gauntlet top radius
+forearm*1.05 class overlapping the elbow. Girl head 1.10 half
+(1.05), hair side/top/back volume, neck radius 0.045 class.
+Red boy tee curve 0.018 half + width 0.19, shirt panel
+thickness 0.010, sleeve radius 0.055 class. Sai brows 0.005,
+mustache thickness 0.007 / width 0.055 class.
+Demo: `examples/boots_arms_demo.killer`.

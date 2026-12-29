@@ -2917,7 +2917,8 @@ impl StudioApi for PlanBuilder {
                 // head, broad shoulders, heavy stance.
                 let leg_len = t * if kid { 0.42 } else if premium { 0.435 } else { 0.495 };
                 let torso_len = t * if kid { 0.30 } else if premium { 0.305 } else { 0.315 };
-                let head_r = t / if kid { 9.0 } else if premium { 7.55 } else { 15.0 }; // REAL: diameter = t/7.5 (7.5-head ratio); premium cartoon separate
+                let head_r = t / if kid { 9.0 } else if premium { 7.55 } else { 15.0 }
+                    * if female { 1.05 } else { 1.0 }; // BOOTS+ARMS girl head 1.10 half correction
                 // FIX V3 girl: shoulder 0.165 class (narrower),
                 // hips wider via leg pivot below, neck thinner.
                 let width = t * if female { 0.070 + muscle * 0.016 } // QUEUED girl shoulder 0.165 class else if kid { 0.125 }
@@ -2931,7 +2932,7 @@ impl StudioApi for PlanBuilder {
                 let head_cy = leg_len + torso_len + t * if kid || premium { 0.052 } else { 0.020 }
                     + head_r * 0.92;
                 let arm_len = t * if kid { 0.34 } else if premium { 0.365 } else { 0.425 };
-                let arm_r = t * (0.025 + muscle * 0.016) * if premium { 1.40 } else if female { 0.76 } else { 1.0 }; // premium arm_thickness 1.4; girl arms slimmer
+                let arm_r = t * (0.025 + muscle * 0.016) * if premium { 1.28 } else if female { 0.76 } else { 1.0 }; // BOOTS+ARMS boy sleeve 0.055 class (was balloon)
                 let leg_r = t * (0.035 + muscle * 0.015) * if female { 0.92 } else { 1.0 }; // BODY V2 girl thighs full slim
                 let dark_c = suit_c.scaled(if style == "hero" { 0.58 } else { 0.42 }); // BODY V2 navy not black
                 let pants_c = parse_color("#26262E")?;
@@ -3102,8 +3103,8 @@ impl StudioApi for PlanBuilder {
                         // FIX V3 tee = curved plane (0.22 class),
                         // white pill/dot mesh deleted for good.
                         add("Hips", "InnerTee",
-                            Mesh::curved_plane(width * 0.97, // BODY V2 tee width 0.17m class
-                                torso_len * 0.96, width * 0.28), // curve 0.035m, not board
+                            Mesh::curved_plane(width * 1.05, // BOOTS+ARMS tee width 0.19 class
+                                torso_len * 0.96, width * 0.15), // curve 0.018 half (was toilet-roll cylinder)
                             Material::preset("cape_fabric", white),
                             Vec3::new(0.0, torso_len * 0.52, width * 0.70), // in front of pecs, behind panel fronts
                             one, zero);
@@ -3114,7 +3115,7 @@ impl StudioApi for PlanBuilder {
                                 // not capsule/drape slab).
                                 Mesh::box_mesh(
                                     Vec3::new(width * 0.70, torso_len * 0.92,
-                                              width * 0.045)),
+                                              width * 0.028)), // panel_thickness 0.010 class
                                 Material::preset("plaid", suit_c),
                                 Vec3::new(side * width * 0.94,
                                           torso_len * 0.52, width * 0.70),
@@ -3203,8 +3204,8 @@ impl StudioApi for PlanBuilder {
                 let neck_h = (neck_top - neck_base).max(t * 0.04);
                 add("Hips", "Neck",
                     Mesh::human_neck(
-                        head_r * if female { 0.38 } else { 0.42 },
-                        head_r * if female { 0.56 } else { 0.62 },
+                        head_r * if female { 0.34 } else { 0.42 }, // BOOTS+ARMS girl neck 0.045 class
+                        head_r * if female { 0.48 } else { 0.62 },
                         neck_h),
                     skin_mat(skin_c),
                     Vec3::new(0.0, neck_base + neck_h * 0.5, t * 0.002),
@@ -3350,7 +3351,7 @@ impl StudioApi for PlanBuilder {
                         _ => side * 0.04,
                     };
                     add("Head", &format!("{sname}Brow"),
-                        Mesh::brow(head_r * if premium { 0.46 } else { 0.34 }, head_r * if premium { 0.075 } else if identity == "beard" { 0.055 } else { 0.045 },
+                        Mesh::brow(head_r * if premium { 0.46 } else { 0.34 }, head_r * if premium { 0.075 } else if identity == "beard" { 0.044 } else { 0.045 }, // Sai brow 0.005 class half
                                    side, head_r * 0.05),
                         Material::preset("hair", hair_c),
                         Vec3::new(ex, head_r * if premium { 0.36 } else { 0.30 }, head_r * 0.72), // face thirds: brow line
@@ -3457,7 +3458,7 @@ impl StudioApi for PlanBuilder {
                         Mesh::human_mustache(head_r),
                         Material::preset("hair", hair_c),
                         Vec3::new(0.0, -head_r * 0.42, head_r * 0.74),
-                        one, zero);
+                        Vec3::new(0.88, 0.76, 0.85), zero); // thickness 0.007 / width 0.055 half
                     for side in [-1.0f32, 1.0] {
                         add("Head", if side < 0.0 { "MustacheL" } else { "MustacheR" },
                             Mesh::sphere(head_r * 0.02, 8, 6),
@@ -3518,8 +3519,8 @@ impl StudioApi for PlanBuilder {
                         add(&format!("{sname}Forearm"),
                             &format!("{sname}Gauntlet"),
                             if cont {
-                                Mesh::armor_shell(arm_len * 0.34, // QUEUED gauntlet stops before fingers
-                                    arm_r * 1.30, arm_r * 1.22, arm_r * 0.98)
+                                Mesh::armor_shell(arm_len * 0.38, // BOOTS+ARMS gauntlet overlaps elbow, stops before fingers
+                                    arm_r * 1.16, arm_r * 1.10, arm_r * 0.92) // forearm radius *1.05 class
                             } else {
                                 Mesh::beveled_box(
                                     Vec3::new(arm_r * 1.85, arm_len * 0.32,
@@ -3530,7 +3531,7 @@ impl StudioApi for PlanBuilder {
                                 else { suit_c.scaled(0.82) }),
                             if cont {
                                 Vec3::new(side * arm_len * 0.004,
-                                          -arm_len * 0.02, 0.0)
+                                          arm_len * 0.03, 0.0)
                             } else {
                                 Vec3::new(side * arm_len * 0.052,
                                           -arm_len * 0.22, 0.0)
@@ -3542,7 +3543,7 @@ impl StudioApi for PlanBuilder {
                     if premium {
                         add(&format!("{sname}Arm"),
                             &format!("{sname}RolledCuff"),
-                            Mesh::sphere(arm_r * 1.04, 28, 20),
+                            Mesh::sphere(arm_r * 0.94, 28, 20), // sleeve_radius 0.055 class
                             Material::preset("plaid", suit_c.scaled(0.85)),
                             Vec3::new(side * arm_len * if cont { 0.088 } else { 0.10 },
                                       -arm_len * 0.52, 0.0),
@@ -3551,8 +3552,8 @@ impl StudioApi for PlanBuilder {
                         add(&format!("{sname}Forearm"),
                             &format!("{sname}ForearmSkin"),
                             if cont {
-                                Mesh::armor_shell(arm_len * 0.50,
-                                    arm_r * 1.06, arm_r * 0.98, arm_r * 0.78)
+                                Mesh::armor_shell(arm_len * 0.56,
+                                    arm_r * 1.10, arm_r * 1.04, arm_r * 0.86) // covers red arm mesh, no patches
                             } else {
                                 Mesh::limb(arm_len * 0.48, arm_r * 0.82,
                                            muscle, side * 0.10, 0.02)
@@ -3700,18 +3701,18 @@ impl StudioApi for PlanBuilder {
                             one, zero);
                         add(&format!("{sname}Shin"),
                             &format!("{sname}Knee"),
-                            Mesh::armor_shell(leg_r * 0.95, leg_r * 0.82,
-                                leg_r * 0.78, leg_r * 0.62), // FIX V4 curved knee shell
+                            Mesh::armor_shell(leg_r * 0.80, leg_r * 0.68,
+                                leg_r * 0.64, leg_r * 0.52), // knee_pad 0.035 class half
                             Material::preset("hero_armor", accent_c),
                             Vec3::new(side * leg_len * -0.002,
                                       leg_len * if cont { 0.07 } else { 0.04 },
                                       leg_r * if cont { 0.72 } else { 0.55 }),
-                            Vec3::new(0.92, 0.82, 0.55), zero);
+                            Vec3::new(0.82, 0.72, 0.50), zero);
                         add(&format!("{sname}Shin"),
                             &format!("{sname}ShinArmor"),
                             if cont {
-                                Mesh::armor_shell(leg_len * 0.36,
-                                    leg_r * 1.14, leg_r * 1.06, leg_r * 0.84)
+                                Mesh::armor_shell(leg_len * 0.29, // BOOTS height 0.28 class half (was shin dabba)
+                                    leg_r * 1.08, leg_r * 1.02, leg_r * 0.84) // shin_radius half, still covers calf (no patch holes)
                             } else {
                                 Mesh::beveled_box(
                                     Vec3::new(leg_r * 1.50, leg_len * 0.30,
@@ -3742,7 +3743,7 @@ impl StudioApi for PlanBuilder {
                         &format!("{sname}Shoe"),
                         // FIX V4 anatomical boot for heroes.
                         if style == "hero" || style == "armor" {
-                            Mesh::boot(t * 0.055, leg_r * 0.92)
+                            Mesh::boot(t * 0.042, leg_r * 0.80) // boot height/shin half correction
                         } else {
                             Mesh::beveled_box(
                                 Vec3::new(leg_r * 1.85, t * 0.045,
@@ -3756,8 +3757,8 @@ impl StudioApi for PlanBuilder {
                     add(&format!("{sname}Shin"),
                         &format!("{sname}Sole"),
                         Mesh::rounded_box(
-                            Vec3::new(leg_r * 1.60, t * 0.018,
-                                      t * 0.125), 0.5),
+                            Vec3::new(leg_r * 1.40, t * 0.018,
+                                      t * 0.145), 0.5), // foot_length 0.27 class
                         suit_mat(if kid || premium { white } else { dark_c }),
                         Vec3::new(side * leg_len * 0.018,
                                   -leg_len * 0.44 + t * 0.009, t * 0.024),
