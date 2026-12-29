@@ -3519,8 +3519,8 @@ impl StudioApi for PlanBuilder {
                         add(&format!("{sname}Forearm"),
                             &format!("{sname}Gauntlet"),
                             if cont {
-                                Mesh::armor_shell(arm_len * 0.38, // BOOTS+ARMS gauntlet overlaps elbow, stops before fingers
-                                    arm_r * 1.16, arm_r * 1.10, arm_r * 0.92) // forearm radius *1.05 class
+                                Mesh::gauntlet_shell(arm_len * 0.42, // HANDS gauntlet tapered to wrist, overlaps elbow
+                                    arm_r * 1.24, arm_r * 1.22, arm_r * 0.94) // covers forearm bulge, tapers to wrist
                             } else {
                                 Mesh::beveled_box(
                                     Vec3::new(arm_r * 1.85, arm_len * 0.32,
@@ -3538,7 +3538,26 @@ impl StudioApi for PlanBuilder {
                             },
                             one, Vec3::new(0.0, 0.0,
                                 side * if cont { 0.03 } else { 0.10 }));
-                        // FIX V4 gauntlet stripe geometry deleted (texture).
+                        // HANDS gold trim: cuff + wrist rings
+                        // (readable accent, not a stripe slab).
+                        if cont {
+                            add(&format!("{sname}Forearm"),
+                                &format!("{sname}GauntletCuff"),
+                                Mesh::gauntlet_shell(arm_len * 0.05, arm_r * 1.28, arm_r * 1.27, arm_r * 1.26), // gold cuff band
+                                glow_mat(accent_c, 0.55), // gold trim readable (metal torus reads black)
+                                Vec3::new(side * arm_len * 0.004,
+                                          arm_len * 0.025, 0.0),
+                                one,
+                                Vec3::new(0.0, 0.0, side * 0.03));
+                            add(&format!("{sname}Forearm"),
+                                &format!("{sname}GauntletWrist"),
+                                Mesh::gauntlet_shell(arm_len * 0.04, arm_r * 0.98, arm_r * 0.97, arm_r * 0.96), // gold wrist band
+                                glow_mat(accent_c, 0.55),
+                                Vec3::new(side * arm_len * 0.004,
+                                          -arm_len * 0.335, 0.0),
+                                one,
+                                Vec3::new(0.0, 0.0, side * 0.03));
+                        }
                     }
                     if premium {
                         add(&format!("{sname}Arm"),
@@ -3579,21 +3598,23 @@ impl StudioApi for PlanBuilder {
                     }
                     let hand_c = if kid || premium || style == "jacket" {
                         skin_c
-                    } else { dark_c };
+                    } else { suit_c.scaled(0.78) }; // HANDS glove lighter than dark_c: fingers readable, not black-on-black
                     add(&format!("{sname}Forearm"),
                         &format!("{sname}Fist"),
-                        // FIX V4 hero hands: 5 fingers (open
-                        // hand rotated fingers-down), not blocks.
+                        // HANDS hero glove: human_hand (flat
+                        // palm, tapered separated fingers,
+                        // thumb, wrist into gauntlet) rotated
+                        // fingers-down. Premium/kid unchanged.
                         if premium || kid || style == "jacket" {
                             Mesh::fist(arm_r * if premium { 0.65 } else { 1.12 }, -side)
                         } else {
-                            Mesh::hand(arm_r * 1.05, side, 0.0) // QUEUED hero fingers visible
+                            Mesh::human_hand(arm_r * 0.98, side)
                         },
                         if kid || premium || style == "jacket" {
                             skin_mat(hand_c)
                         } else { suit_mat(hand_c) },
                         Vec3::new(side * arm_len * if cont { -0.013 } else { 0.072 },
-                                  -arm_len * 0.52, t * 0.022),
+                                  -arm_len * if premium || kid || style == "jacket" { 0.52 } else { 0.47 }, t * 0.022),
                         one,
                         if premium || kid || style == "jacket" { zero }
                         else { Vec3::new(0.0, 0.0, std::f32::consts::PI) });

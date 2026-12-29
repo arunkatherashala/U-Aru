@@ -261,3 +261,19 @@ Red boy tee curve 0.018 half + width 0.19, shirt panel
 thickness 0.010, sleeve radius 0.055 class. Sai brows 0.005,
 mustache thickness 0.007 / width 0.055 class.
 Demo: `examples/boots_arms_demo.killer`.
+
+## Hands + gauntlets — human proportions
+
+Hero glove is `Mesh::human_hand` (generic engine mesh):
+flat palm slab longer than wide (not a ball), knuckle
+shelf, thenar mound, wrist taper buried in the gauntlet,
+four two-segment tapered fingers with visible gaps and a
+slight relaxed curl (middle longest, pinky shortest,
+index on the thumb side), thumb reaching mid-index.
+Glove color suit*0.78 (was dark 0.58, black-on-black).
+Gauntlet is `Mesh::gauntlet_shell`: flared cuff tapering
+steadily to a rounded wrist end, elliptical section
+following the forearm (radii 1.24/1.22/0.94 arm_r, length
+0.42 arm_len), with gold cuff + wrist trim bands.
+Premium/kid/jacket hands unchanged.
+Demo: `examples/hands_gauntlets_demo.killer`.

@@ -1487,6 +1487,141 @@ impl Mesh {
         mesh
     }
 
+    /// HUMAN hand (hero glove): flat palm slab longer than
+    /// wide (not a ball), knuckle shelf, thenar mound, wrist
+    /// taper that buries into the gauntlet, four two-segment
+    /// fingers with taper, visible gaps and a slight relaxed
+    /// curl, thumb on the correct (index) side reaching
+    /// mid-index. `size` ~ palm half-width; fingers +Y,
+    /// palm front +Z. Total wrist->middle-tip ~2.96*size
+    /// (real hand ~0.19m at hero scale), finger:palm ~0.85.
+    pub fn human_hand(size: f32, thumb_side: f32) -> Mesh {
+        let s = size;
+        let side = if thumb_side < 0.0 { -1.0 } else { 1.0 };
+        let mut mesh = Mesh::default();
+        // Palm: flattened slab, thin front-to-back.
+        mesh.merge(&Mesh::sphere(s, 36, 26), Vec3::ZERO,
+                   Vec3::new(0.78, 1.00, 0.38));
+        // Knuckle shelf across the finger bases.
+        mesh.merge(&Mesh::sphere(s * 0.62, 30, 20),
+                   Vec3::new(0.0, s * 0.56, s * 0.04),
+                   Vec3::new(1.14, 0.50, 0.50));
+        // Thenar (thumb) mound on the thumb side.
+        mesh.merge(&Mesh::sphere(s * 0.46, 26, 18),
+                   Vec3::new(side * s * 0.46, -s * 0.30, s * 0.14),
+                   Vec3::new(0.72, 1.05, 0.55));
+        // Wrist taper below the palm, buried in the gauntlet.
+        mesh.merge(&Mesh::capsule(s * 0.34, s * 0.55, 20),
+                   Vec3::new(0.0, -s * 0.74, 0.0),
+                   Vec3::new(0.92, 1.0, 0.70));
+        // Fingers index->pinky from the thumb side: middle
+        // longest, pinky shortest, gaps between capsules.
+        let lens = [1.00f32, 1.12, 1.04, 0.80];
+        for i in 0..4 {
+            let fx = side * (0.69 - i as f32 * 0.46) * s;
+            let l = lens[i];
+            let fan = -(fx / s) * 0.055; // tips fan outward
+            // Knuckle bump.
+            mesh.merge(&Mesh::sphere(s * 0.20, 18, 13),
+                       Vec3::new(fx, s * 0.80, s * 0.05),
+                       Vec3::new(1.0, 0.90, 0.85));
+            // Base segment.
+            let base = Mesh::capsule(s * 0.185, s * 0.58 * l, 18);
+            mesh.merge_rot(&base,
+                           Vec3::new(fx, s * (0.80 + 0.29 * l), 0.0),
+                           Vec3::new(1.0, 1.0, 0.88),
+                           Vec3::new(0.06, 0.0, fan));
+            // Tip segment, thinner, slight relaxed curl
+            // toward the palm front (+Z).
+            let tip = Mesh::capsule(s * 0.155, s * 0.52 * l, 16);
+            mesh.merge_rot(&tip,
+                           Vec3::new(fx * 1.04,
+                                     s * (0.86 + 0.74 * l), s * 0.09),
+                           Vec3::new(1.0, 1.0, 0.88),
+                           Vec3::new(0.32, 0.0, fan * 1.3));
+        }
+        // Thumb: thick base off the thenar mound, tapered
+        // tip angled up/out, ending near mid-index height.
+        let tbase = Mesh::capsule(s * 0.24, s * 0.60, 18);
+        mesh.merge_rot(&tbase,
+                       Vec3::new(side * s * 0.78, -s * 0.16, s * 0.14),
+                       Vec3::new(1.0, 1.0, 0.88),
+                       Vec3::new(0.10, 0.0, -side * 0.68));
+        let ttip = Mesh::capsule(s * 0.19, s * 0.50, 16);
+        mesh.merge_rot(&ttip,
+                       Vec3::new(side * s * 1.05, s * 0.30, s * 0.20),
+                       Vec3::new(1.0, 1.0, 0.88),
+                       Vec3::new(0.22, 0.0, -side * 0.42));
+        mesh
+    }
+
+    /// HUMAN gauntlet shell: lofted forearm armor, flared
+    /// cuff at the elbow end tapering steadily to a rounded
+    /// wrist end, elliptical section (narrower side-to-side,
+    /// fuller front plate) so it follows the forearm instead
+    /// of reading as a box/dabba. Origin at top centre,
+    /// extends down -Y by `len`; UV u around / v along.
+    pub fn gauntlet_shell(len: f32, r_top: f32, r_mid: f32,
+                          r_wrist: f32) -> Mesh {
+        // (t, profile factor): cuff flare -> wrist taper.
+        let prof: [(f32, f32); 7] = [
+            (0.0, 1.04), (0.07, 1.0), (0.28, 0.98), (0.55, 0.95),
+            (0.82, 0.88), (0.96, 0.82), (1.0, 0.72),
+        ];
+        let radius = |t: f32| -> f32 {
+            let base = if t < 0.45 {
+                r_top + (r_mid - r_top) * (t / 0.45)
+            } else {
+                r_mid + (r_wrist - r_mid) * ((t - 0.45) / 0.55)
+            };
+            for w in prof.windows(2) {
+                if t <= w[1].0 {
+                    let u = ((t - w[0].0) / (w[1].0 - w[0].0))
+                        .clamp(0.0, 1.0);
+                    let sm = u * u * (3.0 - 2.0 * u);
+                    return base * (w[0].1 + (w[1].1 - w[0].1) * sm);
+                }
+            }
+            base * 0.58
+        };
+        let rows = 30u32; let segs = 38u32;
+        let mut mesh = Mesh::default();
+        mesh.push(Vec3::new(0.0, len * 0.02, 0.0), Vec3::Y, [0.5, 0.0]);
+        for row in 0..=rows {
+            let t = row as f32 / rows as f32;
+            let r = radius(t);
+            for seg in 0..=segs {
+                let a = if seg == segs { 0.0 }
+                    else { seg as f32 / segs as f32 * std::f32::consts::TAU };
+                let (cx, sz) = (a.cos(), a.sin());
+                let zf = if sz > 0.0 { 1.04 } else { 0.86 };
+                let pos = Vec3::new(cx * r * 0.98, -t * len, sz * r * zf);
+                let n = Vec3::new(cx / 0.98, 0.12, sz / zf).normalize();
+                mesh.push(pos, n, [seg as f32 / segs as f32, t]);
+            }
+        }
+        let bot = mesh.push(Vec3::new(0.0, -len * 1.015, 0.0),
+                            Vec3::new(0.0, -1.0, 0.0), [0.5, 1.0]);
+        let stride = segs + 1;
+        for seg in 0..segs {
+            mesh.indices.push([0, 1 + seg + 1, 1 + seg]);
+        }
+        for row in 0..rows {
+            let base = 1 + row * stride;
+            for seg in 0..segs {
+                let (a, b) = (base + seg, base + seg + 1);
+                let (c, d) = (a + stride, b + stride);
+                mesh.indices.push([a, b, c]);
+                mesh.indices.push([b, d, c]);
+            }
+        }
+        let last = 1 + rows * stride;
+        for seg in 0..segs {
+            mesh.indices.push([last + seg, bot, last + seg + 1]);
+        }
+        mesh
+    }
+
     /// FORM SYSTEM sneaker upper: lofted profile heel->toe
     /// (ankle collar high at back, vamp sloping down, round
     /// toe), collar torus + heel mass merged in. Origin at
@@ -4914,6 +5049,51 @@ mod tests {
         // Elbow band nearly as wide as forearm band: no pinch gap.
         assert!(width(-0.78, -0.62) > width(-0.98, -0.82) * 0.82,
             "elbow gap {} vs {}", width(-0.78,-0.62), width(-0.98,-0.82));
+    }
+
+    #[test]
+    fn hands_gauntlets_human_proportions() {
+        // Hand: palm flat (thin z, longer than wide at palm
+        // band), fingers reach well past palm, thumb mirrors
+        // with thumb_side, total length ~2.9*size not ball.
+        let s = 0.11;
+        let hand = Mesh::human_hand(s, 1.0);
+        let (lo, hi) = hand.bounds();
+        assert!(hi.y - lo.y > s * 3.2 && hi.y - lo.y < s * 3.9,
+            "hand length {}", hi.y - lo.y);
+        assert!(hi.z - lo.z < (hi.x - lo.x) * 0.55,
+            "palm not flat {} vs {}", hi.z - lo.z, hi.x - lo.x);
+        // Finger band above palm: separated columns — some
+        // x slices in the finger band are empty (gaps).
+        let band: Vec<f32> = hand.positions.iter()
+            .filter(|p| p.y > s * 1.55).map(|p| p.x).collect();
+        assert!(!band.is_empty(), "no fingers above palm");
+        let gaps = (0..24).filter(|i| {
+            let x = -s * 0.85 + *i as f32 * s * 0.074;
+            !band.iter().any(|b| (b - x).abs() < s * 0.03)
+        }).count();
+        assert!(gaps >= 2, "finger gaps missing ({gaps})");
+        // Thumb side mirrors: widest x extent flips sign.
+        let (lo_r, hi_r) = Mesh::human_hand(s, -1.0).bounds();
+        assert!(hi.x > -lo.x && -lo_r.x > hi_r.x,
+            "thumb mirror {} {} / {} {}", lo.x, hi.x, lo_r.x, hi_r.x);
+        // Gauntlet: cuff wider than wrist end (taper), and
+        // narrower side-to-side than front-to-back (not box).
+        let g = Mesh::gauntlet_shell(0.55, 0.143, 0.140, 0.108);
+        let band_w = |y0: f32, y1: f32| {
+            let xs: Vec<f32> = g.positions.iter()
+                .filter(|p| p.y >= y0 && p.y <= y1)
+                .map(|p| p.x).collect();
+            xs.iter().fold(f32::MIN, |a, &b| a.max(b))
+                - xs.iter().fold(f32::MAX, |a, &b| a.min(b))
+        };
+        assert!(band_w(-0.06, 0.0) > band_w(-0.52, -0.46) * 1.35,
+            "gauntlet taper {} vs {}",
+            band_w(-0.06, 0.0), band_w(-0.52, -0.46));
+        let (lo, hi) = g.bounds();
+        // Front plate fuller than back (follows forearm).
+        assert!(hi.z > -lo.z * 1.12,
+            "gauntlet front fuller {} vs {}", hi.z, lo.z);
     }
 
     #[test]
