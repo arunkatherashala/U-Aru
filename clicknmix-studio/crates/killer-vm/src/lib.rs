@@ -3722,18 +3722,18 @@ impl StudioApi for PlanBuilder {
                             one, zero);
                         add(&format!("{sname}Shin"),
                             &format!("{sname}Knee"),
-                            Mesh::armor_shell(leg_r * 0.60, leg_r * 0.52,
-                                leg_r * 0.49, leg_r * 0.39), // BOOTS V2 knee_pad 0.035/0.012 FULL small disc
+                            Mesh::armor_shell(leg_r * 0.72, leg_r * 0.58,
+                                leg_r * 0.55, leg_r * 0.44), // BOOTS MID knee_pad radius 0.042
                             Material::preset("hero_armor", accent_c),
                             Vec3::new(side * leg_len * -0.002,
-                                      leg_len * if cont { 0.07 } else { 0.04 },
-                                      leg_r * if cont { 0.72 } else { 0.55 }),
-                            Vec3::new(0.85, 0.75, 0.50), zero); // BOOTS V2 knee disc flat+small
+                                      leg_len * if cont { 0.20 } else { 0.04 }, // BOOTS MID knee y_offset 0.035 on knee
+                                      leg_r * if cont { 1.05 } else { 0.55 }),
+                            Vec3::new(1.0, 0.90, 0.55), zero); // BOOTS MID knee disc 0.042
                         add(&format!("{sname}Shin"),
                             &format!("{sname}ShinArmor"),
                             if cont {
-                                Mesh::armor_shell(leg_len * 0.18, // BOOTS V2 FULL height 0.28: SHORT shin guard only, calf suit visible below
-                                    leg_r * 0.92, leg_r * 0.84, leg_r * 0.66) // shin_radius 0.062 FULL slim front plate
+                                Mesh::armor_shell(leg_len * 0.38, // BOOTS MID height 0.36: boot body ankle->calf continuous
+                                    leg_r * 1.18, leg_r * 1.10, leg_r * 0.85) // calf 0.082 / shin 0.076 / taper 0.72, proud of leg SDF
                             } else {
                                 Mesh::beveled_box(
                                     Vec3::new(leg_r * 1.50, leg_len * 0.30,
@@ -3744,7 +3744,7 @@ impl StudioApi for PlanBuilder {
                                 else { suit_c.scaled(0.82) }),
                             if cont {
                                 Vec3::new(side * leg_len * 0.003,
-                                          -leg_len * 0.02, leg_r * 0.38) // BOOTS V2 guard on shin front, calf sides visible
+                                          leg_len * 0.14, leg_r * 0.10) // BOOTS MID wraps calf, top below knee
                             } else {
                                 Vec3::new(side * leg_len * 0.008,
                                           -leg_len * 0.18, leg_r * 0.66)
@@ -3753,11 +3753,11 @@ impl StudioApi for PlanBuilder {
                         if cont {
                             add(&format!("{sname}Shin"),
                                 &format!("{sname}BootRim"),
-                                Mesh::armor_shell(leg_len * 0.035, // rim 0.020 FULL gold band
-                                    leg_r * 0.97, leg_r * 0.96, leg_r * 0.95),
+                                Mesh::armor_shell(leg_len * 0.020, // BOOTS MID rim height 0.008 thin trim, cap buried in guard
+                                    leg_r * 1.19, leg_r * 1.19, leg_r * 1.18), // rim radius calf*1.02
                                 glow_mat(accent_c, 0.55),
                                 Vec3::new(side * leg_len * 0.003,
-                                          -leg_len * 0.02, leg_r * 0.38),
+                                          leg_len * 0.125, leg_r * 0.10),
                                 one, zero);
                         }
                         // FIX V4 shin stripe geometry deleted (texture).
@@ -3774,7 +3774,7 @@ impl StudioApi for PlanBuilder {
                         &format!("{sname}Shoe"),
                         // FIX V4 anatomical boot for heroes.
                         if style == "hero" || style == "armor" {
-                            Mesh::boot(t * 0.034, leg_r * 0.68) // BOOTS V2 FULL ankle 0.048 slim shaft, big foot
+                            Mesh::boot(t * 0.055, leg_r * 0.80) // BOOTS MID ankle 0.055 shaft meets boot body
                         } else {
                             Mesh::beveled_box(
                                 Vec3::new(leg_r * 1.85, t * 0.045,
@@ -3782,7 +3782,7 @@ impl StudioApi for PlanBuilder {
                         },
                         suit_mat(shoe_c),
                         Vec3::new(side * leg_len * 0.018,
-                                  -leg_len * 0.44 + t * if style == "hero" || style == "armor" { 0.088 } else { 0.032 },
+                                  -leg_len * 0.44 + t * if style == "hero" || style == "armor" { 0.109 } else { 0.032 },
                                   t * 0.022),
                         one, zero);
                     add(&format!("{sname}Shin"),

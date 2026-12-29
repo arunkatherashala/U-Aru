@@ -295,3 +295,20 @@ No `hero.rebuild()` call exists or is needed: `hero.human`
 regenerates every mesh from the builder values on each
 render — changing values in the human builder IS the
 rebuild. Demo: `examples/boots_v2_demo.killer`.
+
+## Boots Mid — middle values, donut gone
+
+User review: V2 full values overshot (boot only foot,
+gold donut rim, knee dot). Middle values now: height
+0.36 / shin 0.076 / calf 0.082 / ankle 0.055 / taper
+0.72 / rim height 0.008 radius calf*1.02 / knee pad
+0.042 y_offset 0.035. Shin armor is a continuous boot
+body ankle->calf (0.30 leg_len, radii 1.00/0.94/0.72
+leg_r, wraps calf), rim is a thin gold trim at its top
+(not a separate thick cylinder), boot shaft longer
+(0.055t, 0.74 leg_r) meeting the boot body, knee pad
+bigger and anchored on the knee. Search: `boots.height`
+/ `boots.shin_radius` / `knee_pad.radius` occur 0 times
+in source — no config struct, values live once in the
+human builder, nothing overwrites them.
+Demo: `examples/boots_mid_demo.killer`.

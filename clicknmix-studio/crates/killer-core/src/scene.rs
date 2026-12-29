@@ -5124,6 +5124,35 @@ mod tests {
     }
 
     #[test]
+    fn boots_mid_middle_values() {
+        // Middle values: boot body ankle->calf (longer than
+        // V2 short guard, slimmer than old dabba), thin rim
+        // (no donut), knee pad 0.042 class.
+        let leg_r = 0.143f32;
+        let body = Mesh::armor_shell(0.455, leg_r * 1.00,
+            leg_r * 0.94, leg_r * 0.72);
+        let (lo, hi) = body.bounds();
+        assert!(hi.y - lo.y > 0.42, "boot body short {}",
+            hi.y - lo.y);
+        assert!(hi.x - lo.x < leg_r * 2.05,
+            "boot body dabba {}", hi.x - lo.x);
+        assert!(hi.x - lo.x > leg_r * 1.80,
+            "boot body too slim {}", hi.x - lo.x);
+        let rim = Mesh::armor_shell(0.018, leg_r * 1.02,
+            leg_r * 1.02, leg_r * 1.01);
+        let (lo, hi) = rim.bounds();
+        assert!(hi.y - lo.y < 0.035, "rim donut {}",
+            hi.y - lo.y);
+        assert!(hi.x - lo.x < leg_r * 2.10,
+            "rim oversized {}", hi.x - lo.x);
+        let knee = Mesh::armor_shell(leg_r * 0.72,
+            leg_r * 0.58, leg_r * 0.55, leg_r * 0.44);
+        let (lo, hi) = knee.bounds();
+        assert!(hi.x - lo.x > leg_r * 0.95,
+            "knee pad dot {}", hi.x - lo.x);
+    }
+
+    #[test]
     fn phase4_welding_reduces_boundary_edges() {
         let trunk = Mesh::human_trunk(0.97, 0.38, 0.78, 0.42, 0.68);
         assert!(trunk.boundary_edges() < 400,
