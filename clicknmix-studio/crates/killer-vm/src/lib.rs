@@ -1002,6 +1002,9 @@ struct PlanBuilder {
     /// Framing being authored for the next poster (step 6);
     /// consumed by the next hero/team/face-off poster call.
     poster_camera: Option<PosterCamera>,
+    /// Output size for the next poster only (equal pass 1:
+    /// square reference framing); consumed like poster_camera.
+    poster_size: Option<(u32, u32)>,
 }
 
 fn hero_name(object: &str) -> String {
@@ -1045,7 +1048,7 @@ impl StudioApi for PlanBuilder {
                 self.plan.posters.push(PosterDef {
                     file, hero: Some(hero),
                     clip: clip.to_lowercase().replace([' ', '-'], "_"),
-                    background, hidden, width: 1440, height: 1080, also: Vec::new(),
+                    background, hidden, width: self.poster_size.map(|s| s.0).unwrap_or(1440), height: self.poster_size.take().map(|s| s.1).unwrap_or(1080), also: Vec::new(),
                     camera: self.poster_camera.take(),
                 });
                 Ok(Value::None)
@@ -1057,7 +1060,7 @@ impl StudioApi for PlanBuilder {
                 parse_backdrop(&background)?;
                 self.plan.posters.push(PosterDef {
                     file, hero: None, clip: "idle".into(), background, hidden: Vec::new(),
-                    width: 1440, height: 1080, also: Vec::new(),
+                    width: self.poster_size.map(|s| s.0).unwrap_or(1440), height: self.poster_size.take().map(|s| s.1).unwrap_or(1080), also: Vec::new(),
                     camera: self.poster_camera.take(),
                 });
                 Ok(Value::None)
@@ -1078,7 +1081,7 @@ impl StudioApi for PlanBuilder {
                 parse_backdrop(&background)?;
                 self.plan.posters.push(PosterDef {
                     file, hero: Some(hero), clip, background, hidden: Vec::new(),
-                    width: 1440, height: 1080, also: vec![(rival, rival_clip)],
+                    width: self.poster_size.map(|s| s.0).unwrap_or(1440), height: self.poster_size.take().map(|s| s.1).unwrap_or(1080), also: vec![(rival, rival_clip)],
                     camera: self.poster_camera.take(),
                 });
                 Ok(Value::None)
@@ -1091,6 +1094,22 @@ impl StudioApi for PlanBuilder {
             ("studio", "watermelon_hero") => {
                 self.plan.hero = "watermelon".into();
                 Ok(Value::Object("hero:watermelon".into()))
+            }
+            ("studio", "poster_size") => {
+                // poster_size(width, height) — output pixels for
+                // the NEXT poster only (e.g. 1200x1200 square to
+                // match a square reference); resets after use.
+                let w = args.first()
+                    .ok_or_else(|| ScriptError("poster_size(width, height)".into()))?.as_f32()?;
+                let h = args.get(1)
+                    .ok_or_else(|| ScriptError("poster_size(width, height)".into()))?.as_f32()?;
+                if !(256.0..=4096.0).contains(&w) || !(256.0..=4096.0).contains(&h)
+                    || w.fract() != 0.0 || h.fract() != 0.0 {
+                    return Err(ScriptError(format!(
+                        "poster_size {w}x{h} outside integer 256..=4096")));
+                }
+                self.poster_size = Some((w as u32, h as u32));
+                Ok(Value::None)
             }
             ("studio", "poster_camera") => {
                 // poster_camera(yaw_deg, pitch_deg [, distance [, fov_deg]])
@@ -2934,7 +2953,7 @@ pub fn run_killer_script_in(source: &str, base_dir: &std::path::Path) -> Result<
     let program = parser.parse_program()?;
     let mut interp = Interpreter {
         vars: HashMap::new(),
-        api: PlanBuilder { plan: MoviePlan::default(), editor: Editor::default(), lod: 2, camera_angle: 0.0, camera_radius: 7.5, camera_target: (0.0, 1.6), background: "magic_forest".into(), poster_camera: None },
+        api: PlanBuilder { plan: MoviePlan::default(), editor: Editor::default(), lod: 2, camera_angle: 0.0, camera_radius: 7.5, camera_target: (0.0, 1.6), background: "magic_forest".into(), poster_camera: None, poster_size: None },
         base_dir: base_dir.to_path_buf(),
     };
     interp.run(&program)?;
@@ -3672,6 +3691,7 @@ mod tests {
             h.clip(\"idle\", 1.0)\n\
             studio.play(h, \"idle\", 1.0)\n\
             studio.poster_camera(-4, 3)\n\
+            studio.poster_size(1200, 1200)\n\
             studio.frame_all(0.06)\n\
             studio.poster_shift(0, -0.02)\n\
             studio.team_poster(\"team.png\", \"team\")\n\
@@ -3687,6 +3707,9 @@ mod tests {
         assert_eq!(team.shift, (0.0, -0.02));
         assert!(plan.posters[1].camera.is_none(),
                 "framing consumed by next poster only");
+        assert_eq!((plan.posters[0].width, plan.posters[0].height), (1200, 1200));
+        assert_eq!((plan.posters[1].width, plan.posters[1].height), (1440, 1080),
+                "poster size consumed by next poster only");
         let orbit = plan.posters[2].camera.expect("orbit framing");
         assert_eq!(orbit.distance, Some(7.5));
         assert_eq!(orbit.fov_degrees, Some(32.0));
@@ -3700,6 +3723,8 @@ mod tests {
             "studio.frame_all(-0.1)",
             "studio.poster_shift(0.9, 0)",
             "studio.poster_target(0, 1)",
+            "studio.poster_size(100, 1200)",
+            "studio.poster_size(1200.5, 1200)",
         ] {
             let bad_script = format!(
                 "let studio = ClickNMixStudio()\n{bad}");

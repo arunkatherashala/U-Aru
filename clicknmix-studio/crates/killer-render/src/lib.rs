@@ -891,14 +891,15 @@ impl SoftwareRenderer {
                 for x in 0..width as i32 {
                     let p = src.pixel(x as u32, y as u32);
                     let lum = (p[0] as f32 + p[1] as f32 + p[2] as f32) / 765.0;
-                    // Step 7: glare only from emissive / opaque
-                    // bright pixels — the white cyclorama used
-                    // to streak horizontally across characters.
+                    // Step 7 + equal pass 1: glare only from
+                    // EMISSIVE pixels — bright opaque surfaces
+                    // (studio floor, cream cloth) accumulated
+                    // streaks into a clipped white ellipse.
                     let idx = (y as u32 * width + x as u32) as usize;
                     let em = (self.emission_buffer[idx * 3] as f32
                         + self.emission_buffer[idx * 3 + 1] as f32
                         + self.emission_buffer[idx * 3 + 2] as f32) / 765.0;
-                    if lum < 0.88 || (em < 0.05 && !self.zbuffer[idx].is_finite()) {
+                    if lum < 0.88 || em < 0.05 {
                         continue;
                     }
                     for dx in -streak..=streak {

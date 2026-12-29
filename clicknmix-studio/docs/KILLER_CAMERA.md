@@ -71,3 +71,13 @@ at 1440x1080.
   matching the reference picture's composition.
 - `examples/camera_demo.killer` — same cast three ways:
   built-in default, authored orbit, fit + shift.
+
+## Poster size (equal pass 1)
+
+```killer
+studio.poster_size(1200, 1200)  // square, next poster only
+studio.team_poster("scene.png", "#ECECEC")
+```
+
+Output pixels for the next poster only, then resets to
+1440x1080. Integer 256..=4096 per side, validated.
