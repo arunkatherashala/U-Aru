@@ -1,0 +1,57 @@
+# Killer Post Quality — Shadow / AO / Bloom (Roadmap Step 7)
+
+Final engine step of the reference-quality roadmap. Defaults are
+ON with tasteful values; author them per scene from Killer:
+
+```killer
+// studio.post(shadow_softness, ao_strength, bloom_strength
+//             [, bloom_radius [, ao_radius]])
+studio.post(0.7, 0.6, 0.5, 16, 28)
+```
+
+- Strengths are `0..1` (`0` = off; all-zero restores the
+  pre-step-7 look as closely as possible).
+- Radii are pixels at 1080p frame height and scale with
+  resolution (`0..=96`). Defaults: shadow `0.65`, AO `0.55`
+  radius `26`, bloom `0.55` radius `18`.
+- Out-of-range values are script errors, never silent clamps.
+- Applies to posters and movie frames. The legacy
+  `studio.composite(bloom, ...)` amount still scales bloom
+  relative to the old poster default, and composite bloom `0`
+  (or the FAST profile) disables bloom entirely.
+
+## What each control does
+
+**Soft shadows** — the key-light PCF kernel spreads over a
+wider penumbra as softness rises, and the studio floor takes
+the real shadow-map term, so every character grounds with its
+own soft pool offset along the key light (previously only a
+radial blob under the origin; side characters floated). The
+blob remains as a weaker, wider contact core.
+
+**AO** — screen-space ambient occlusion from the depth +
+normal buffers at half resolution. A neighbour occludes only
+when it sits in front of the pixel's tangent plane, so flat
+panels and the floor do not self-darken, while contact zones
+(feet on floor, arm against body, beard over chest, mech
+joints) do. Emissive surfaces are mostly protected. Honest
+limit: screen-space only — off-screen occluders contribute
+nothing, and very thin crevices below the sampling radius
+are approximated, not traced.
+
+**Bloom** — bright-pass from the emission buffer (mech eye,
+TitanX energy core, magic) plus a very high luminance
+threshold on opaque surfaces only (specular sparkle), blurred
+at two scales for a tight core with a wide halo. The old
+luminance-only bloom also bloomed the white cyclorama and
+cream cloth, washing silhouettes out; backdrop pixels have
+no emission and infinite depth, so they contribute nothing
+and display-exact backdrop corners keep their authored color.
+Glare streaks use the same emission/opaque mask.
+
+## Examples
+
+- `examples/post_demo.killer` — pool + AO + core bloom on white.
+- `examples/reference_scene.killer` — `studio.post(0.7, 0.6, 0.5, 16, 28)`.
+- `examples/titanx.killer` — stronger bloom for the energy core.
+- `examples/fruit_heroes.killer` — calm post for the team poster.

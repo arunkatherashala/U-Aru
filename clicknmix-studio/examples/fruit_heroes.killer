@@ -62,6 +62,8 @@ studio.hero_poster("poster_watermelon.png", melon, "poster", "green")
 studio.hero_poster("poster_banana.png", banana, "poster", "yellow")
 studio.hero_poster("poster_strawberry.png", strawberry, "poster", "red")
 // Step 6 poster camera: auto-frame the whole team with margin.
+// Step 7 post: soft shadows + contact AO, calm bloom.
+studio.post(0.65, 0.5, 0.45, 16, 24)
 studio.poster_camera(-3, 4)
 studio.frame_all(0.03)
 studio.poster_shift(0, -0.04)

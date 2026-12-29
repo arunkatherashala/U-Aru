@@ -1364,6 +1364,60 @@ pub struct Scene {
     /// Volumetric fog / light-shaft density (0..1).
     pub volumetric_density: f32,
     pub volumetric_color: Color,
+    /// Roadmap step 7 post quality: soft shadows, screen-space
+    /// AO and emission bloom. Defaults are ON with tasteful
+    /// values; studio.post(...) in Killer overrides per scene,
+    /// all-zero strengths restore the pre-step-7 look.
+    pub post: PostSettings,
+}
+
+/// Shadow / AO / bloom settings (roadmap step 7). Radii are in
+/// pixels at 1080p frame height and scale with resolution.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PostSettings {
+    /// PCF penumbra width + floor pool softness (0..1).
+    pub shadow_softness: f32,
+    /// Screen-space AO strength (0..1).
+    pub ao_strength: f32,
+    /// AO sampling radius, px at 1080p (0..=96).
+    pub ao_radius: f32,
+    /// Emission bloom strength (0..1).
+    pub bloom_strength: f32,
+    /// Bloom blur radius, px at 1080p (0..=96).
+    pub bloom_radius: f32,
+}
+
+impl Default for PostSettings {
+    fn default() -> Self {
+        Self { shadow_softness: 0.65, ao_strength: 0.55,
+               ao_radius: 26.0, bloom_strength: 0.55,
+               bloom_radius: 18.0 }
+    }
+}
+
+impl PostSettings {
+    /// All effects off (pre-step-7 look, as close as possible).
+    pub fn off() -> Self {
+        Self { shadow_softness: 0.0, ao_strength: 0.0,
+               bloom_strength: 0.0, ..Self::default() }
+    }
+    pub fn validate(&self) -> Result<(), String> {
+        let unit = |name: &str, v: f32| -> Result<(), String> {
+            if (0.0..=1.0).contains(&v) { Ok(()) } else {
+                Err(format!("post {name} {v} out of range 0..=1"))
+            }
+        };
+        unit("shadow_softness", self.shadow_softness)?;
+        unit("ao_strength", self.ao_strength)?;
+        unit("bloom_strength", self.bloom_strength)?;
+        for (name, v) in [("ao_radius", self.ao_radius),
+                          ("bloom_radius", self.bloom_radius)] {
+            if !(0.0..=96.0).contains(&v) {
+                return Err(format!("post {name} {v} out of range 0..=96"));
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Scene {
@@ -1389,6 +1443,7 @@ impl Scene {
             contact_shadow: 0.45,
             volumetric_density: 0.12,
             volumetric_color: Color::rgb(0.55, 0.48, 0.78),
+            post: PostSettings::default(),
         }
     }
 

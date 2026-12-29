@@ -383,8 +383,10 @@ impl ShadowMap {
     /// (Visual Quality 2.0: the old rounded 3x3 taps produced
     /// blocky, fragmented shadow edges; bias now scales with
     /// shadow texel size and surface slope to stop acne without
-    /// peter-panning).
-    fn sample(&self, world: Vec3, normal: Vec3) -> f32 {
+    /// peter-panning). Roadmap step 7: `softness` 0..1 spreads
+    /// the same 16 taps over a wider penumbra (softbox shadow);
+    /// 0 reproduces the pre-step-7 tap layout exactly.
+    fn sample(&self, world: Vec3, normal: Vec3, softness: f32) -> f32 {
         let slope = 1.0 - normal.dot(self.forward * -1.0).abs().clamp(0.0, 1.0);
         let texel = 2.0 * self.extent / self.size as f32;
         let biased = world + normal * texel * (1.2 + 3.0 * slope);
@@ -393,10 +395,14 @@ impl ShadowMap {
         let d = biased.dot(self.forward);
         let bias = texel * (0.6 + 1.8 * slope);
         let (mut lit, mut count) = (0.0f32, 0.0f32);
+        // Penumbra spread in shadow texels: softness 0 = old
+        // 4-texel kernel, 1 = ~13 texels (big softbox pool).
+        let spread = 1.0 + softness.clamp(0.0, 1.0) * 2.2;
         for dy in -1..=2 {
             for dx in -1..=2 {
                 // Fractional tap position -> smooth PCF weights.
-                let (fx, fy) = (u + dx as f32 - 0.5, v + dy as f32 - 0.5);
+                let (fx, fy) = (u + (dx as f32 - 0.5) * spread,
+                                v + (dy as f32 - 0.5) * spread);
                 let (x, y) = (fx.floor() as i32, fy.floor() as i32);
                 let w = (1.0 - (fx - x as f32 - 0.5).abs())
                     * (1.0 - (fy - y as f32 - 0.5).abs());
@@ -792,34 +798,26 @@ impl SoftwareRenderer {
                 }
             }
         }
-        // Controlled bloom: bright areas glow softly (magic/eyes).
-        // Visual Engine 4.0: FAST profile spec disables bloom.
-        if scene.profile.spec().bloom {
-            let src = frame.clone();
-            let r = 3i32;
-            for y in 0..height as i32 {
-                for x in 0..width as i32 {
-                    let p = src.pixel(x as u32, y as u32);
-                    let lum = (p[0] as f32 + p[1] as f32 + p[2] as f32) / 765.0;
-                    let thr = self.composite.bloom_threshold;
-                    // VQ3.9 soft knee: hard threshold made bloom
-                    // pop on/off frame-to-frame in motion.
-                    let knee = ((lum - (thr - 0.12)) / 0.24).clamp(0.0, 1.0);
-                    let knee = knee * knee * (3.0 - 2.0 * knee);
-                    if knee <= 0.0 { continue; }
-                    let strength = knee * ((lum - thr).max(0.0) / (1.0 - thr).max(0.05) + 0.10)
-                        * self.composite.bloom;
-                    for dy in -r..=r { for dx in -r..=r {
-                        let (nx, ny) = (x + dx, y + dy);
-                        if nx < 0 || ny < 0 || nx >= width as i32 || ny >= height as i32 { continue; }
-                        let fall = 1.0 - ((dx*dx + dy*dy) as f32).sqrt() / (r as f32 + 1.0);
-                        if fall <= 0.0 { continue; }
-                        let q = frame.pixel(nx as u32, ny as u32);
-                        let add = |v: u8, c: u8| (v as f32 + c as f32 * strength * fall * 0.20).min(255.0) as u8;
-                        frame.set(nx as u32, ny as u32, [add(q[0],p[0]), add(q[1],p[1]), add(q[2],p[2])]);
-                    }}
-                }
-            }
+        // Roadmap step 7 post: screen-space AO, then emission
+        // bloom. Radii are authored in px at 1080p output
+        // height; native (supersampled) height scales them.
+        // FAST profile spec disables bloom; a zero composite
+        // bloom (comp-graph owns the look) also disables it.
+        let post_scale = height as f32 / 1080.0;
+        apply_ssao(&mut frame, &self.zbuffer, &self.normal_buffer,
+                   &self.emission_buffer, right, up, forward, focal,
+                   scene.post.ao_strength,
+                   scene.post.ao_radius * post_scale);
+        if scene.profile.spec().bloom && self.composite.bloom > 0.001 {
+            // Legacy composite.bloom (studio.composite / CLI
+            // gates) scales the authored post strength around
+            // the old 0.22 poster default, so existing scripts
+            // keep their relative glow level.
+            let legacy = (self.composite.bloom / 0.22).sqrt().clamp(0.0, 1.5);
+            apply_bloom(&mut frame, &self.emission_buffer,
+                        &self.zbuffer,
+                        scene.post.bloom_strength * legacy,
+                        scene.post.bloom_radius * post_scale);
         }
         // Depth-of-field approximation: soften far background using
         // the depth buffer (focus at camera target distance).
@@ -893,7 +891,16 @@ impl SoftwareRenderer {
                 for x in 0..width as i32 {
                     let p = src.pixel(x as u32, y as u32);
                     let lum = (p[0] as f32 + p[1] as f32 + p[2] as f32) / 765.0;
-                    if lum < 0.88 { continue; }
+                    // Step 7: glare only from emissive / opaque
+                    // bright pixels — the white cyclorama used
+                    // to streak horizontally across characters.
+                    let idx = (y as u32 * width + x as u32) as usize;
+                    let em = (self.emission_buffer[idx * 3] as f32
+                        + self.emission_buffer[idx * 3 + 1] as f32
+                        + self.emission_buffer[idx * 3 + 2] as f32) / 765.0;
+                    if lum < 0.88 || (em < 0.05 && !self.zbuffer[idx].is_finite()) {
+                        continue;
+                    }
                     for dx in -streak..=streak {
                         let nx = x + dx;
                         if nx < 0 || nx >= width as i32 { continue; }
@@ -971,6 +978,236 @@ impl SoftwareRenderer {
             });
         }
         frame
+    }
+}
+
+// --------------------------------------- post quality (step 7)
+/// Separable box blur over a single-channel f32 buffer
+/// (3 passes approximate a gaussian). Radius in buffer pixels.
+fn blur_f32(src: &[f32], w: usize, h: usize, radius: usize) -> Vec<f32> {
+    if radius == 0 || w == 0 || h == 0 { return src.to_vec(); }
+    let mut cur = src.to_vec();
+    let mut tmp = vec![0f32; w * h];
+    for _ in 0..3 {
+        // Horizontal, sliding window.
+        for y in 0..h {
+            let row = y * w;
+            let mut acc = 0f32;
+            for x in 0..=radius.min(w - 1) { acc += cur[row + x]; }
+            for x in 0..w {
+                let lo = x.saturating_sub(radius);
+                let hi = (x + radius).min(w - 1);
+                tmp[row + x] = acc / (hi - lo + 1) as f32;
+                if x >= radius { acc -= cur[row + x - radius]; }
+                if x + radius + 1 < w { acc += cur[row + x + radius + 1]; }
+            }
+        }
+        // Vertical, sliding window.
+        for x in 0..w {
+            let mut acc = 0f32;
+            for y in 0..=radius.min(h - 1) { acc += tmp[y * w + x]; }
+            for y in 0..h {
+                let lo = y.saturating_sub(radius);
+                let hi = (y + radius).min(h - 1);
+                cur[y * w + x] = acc / (hi - lo + 1) as f32;
+                if y >= radius { acc -= tmp[(y - radius) * w + x]; }
+                if y + radius + 1 < h { acc += tmp[(y + radius + 1) * w + x]; }
+            }
+        }
+    }
+    cur
+}
+
+/// Bilinear sample of a single-channel buffer at normalized uv.
+fn sample_bilinear(buf: &[f32], w: usize, h: usize, u: f32, v: f32) -> f32 {
+    if w == 0 || h == 0 { return 0.0; }
+    let x = (u * w as f32 - 0.5).clamp(0.0, (w - 1) as f32);
+    let y = (v * h as f32 - 0.5).clamp(0.0, (h - 1) as f32);
+    let (x0, y0) = (x.floor() as usize, y.floor() as usize);
+    let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+    let top = buf[y0 * w + x0] * (1.0 - fx) + buf[y0 * w + x1] * fx;
+    let bot = buf[y1 * w + x0] * (1.0 - fx) + buf[y1 * w + x1] * fx;
+    top * (1.0 - fy) + bot * fy
+}
+
+/// Screen-space AO (roadmap step 7): half-resolution obscurance
+/// from the depth + normal buffers. A neighbour occludes only
+/// when it sits in front of the pixel's tangent plane, so flat
+/// slanted surfaces (mech panels, floor) do not self-darken,
+/// while contact zones (feet on floor, arm against body,
+/// beard over chest, mech joints) do. Honest approximation:
+/// screen-space only — off-screen occluders contribute nothing.
+/// Backdrop pixels (infinite depth) are never darkened, which
+/// keeps display-exact white corners at #FFFFFF.
+#[allow(clippy::too_many_arguments)]
+fn apply_ssao(frame: &mut Frame, zbuffer: &[f32], normal_buffer: &[u8],
+              emission_buffer: &[u8], right: Vec3, up: Vec3,
+              forward: Vec3, focal: f32, strength: f32, radius_px: f32) {
+    let (w, h) = (frame.width as usize, frame.height as usize);
+    if strength <= 0.001 || radius_px < 1.0 || w < 8 || h < 8 { return; }
+    let (hw, hh) = (w.div_ceil(2), h.div_ceil(2));
+    let aspect = w as f32 / h as f32;
+    let radius_half = (radius_px * 0.5).clamp(2.0, 64.0);
+    // Deterministic golden-spiral tap disc.
+    let taps: Vec<(f32, f32, f32)> = (0..12).map(|i| {
+        let a = i as f32 * 2.399_963;
+        let r = radius_half * (0.22 + 0.78 * ((i as f32 + 0.5) / 12.0).sqrt());
+        (a.cos() * r, a.sin() * r, 1.0 - (r / radius_half).powi(2) * 0.55)
+    }).collect();
+    let cam_pos = |px: usize, py: usize, z: f32| -> Vec3 {
+        let u = (px as f32 + 0.5) / w as f32;
+        let v = (py as f32 + 0.5) / h as f32;
+        Vec3::new((2.0 * u - 1.0) * aspect / focal * z,
+                  (1.0 - 2.0 * v) / focal * z, z)
+    };
+    let mut ao = vec![0f32; hw * hh];
+    for hy in 0..hh {
+        for hx in 0..hw {
+            let (px, py) = ((hx * 2).min(w - 1), (hy * 2).min(h - 1));
+            let idx = py * w + px;
+            let z = zbuffer[idx];
+            if !z.is_finite() { continue; }
+            let n_raw = Vec3::new(
+                normal_buffer[idx * 3] as f32 / 255.0 * 2.0 - 1.0,
+                normal_buffer[idx * 3 + 1] as f32 / 255.0 * 2.0 - 1.0,
+                normal_buffer[idx * 3 + 2] as f32 / 255.0 * 2.0 - 1.0,
+            );
+            // Unwritten normal buffer (128 grey) decodes near
+            // zero length — skip instead of inventing a normal.
+            if n_raw.length() < 0.2 { continue; }
+            let n = n_raw.normalize();
+            // World normal -> camera space (x right, y up, z fwd).
+            let nc = Vec3::new(n.dot(right), n.dot(up), n.dot(forward));
+            let p = cam_pos(px, py, z);
+            let bias = 0.015 + z * 0.002;
+            let range = 0.85f32;
+            let mut occ = 0f32;
+            for &(dx, dy, fall) in &taps {
+                let nx = (px as f32 + dx * 2.0).round() as i32;
+                let ny = (py as f32 + dy * 2.0).round() as i32;
+                if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
+                    continue;
+                }
+                let zn = zbuffer[ny as usize * w + nx as usize];
+                if !zn.is_finite() { continue; }
+                let d = cam_pos(nx as usize, ny as usize, zn) - p;
+                let plane = nc.dot(d);
+                if plane > bias && plane < range {
+                    occ += (1.0 - plane / range) * fall;
+                }
+            }
+            ao[hy * hw + hx] = (occ / taps.len() as f32 * 2.2).clamp(0.0, 1.0);
+        }
+    }
+    let ao = blur_f32(&ao, hw, hh, 2);
+    let k = strength.clamp(0.0, 1.0) * 0.55;
+    for y in 0..h {
+        for x in 0..w {
+            let idx = y * w + x;
+            if !zbuffer[idx].is_finite() { continue; }
+            let a = sample_bilinear(&ao, hw, hh,
+                (x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
+            if a <= 0.003 { continue; }
+            // Emissive surfaces (mech eye, energy core) keep
+            // their glow: AO mostly skips them.
+            let em = (emission_buffer[idx * 3] as f32
+                + emission_buffer[idx * 3 + 1] as f32
+                + emission_buffer[idx * 3 + 2] as f32) / 765.0;
+            let protect = 1.0 - ((em - 0.10) / 0.30).clamp(0.0, 1.0) * 0.85;
+            let f = 1.0 - k * a * protect;
+            for c in 0..3 {
+                frame.pixels[idx * 3 + c] =
+                    (frame.pixels[idx * 3 + c] as f32 * f) as u8;
+            }
+        }
+    }
+}
+
+/// Emission bloom (roadmap step 7): bright-pass from the
+/// emission buffer (mech eye, TitanX core, magic) plus a very
+/// high luminance threshold on opaque surfaces only (specular
+/// sparkle). The old luminance-only bloom also bloomed the
+/// white cyclorama and cream cloth, washing silhouettes out;
+/// backdrop pixels have no emission and infinite depth, so
+/// they contribute nothing and exact-white corners stay exact.
+/// Two blur scales (quarter + eighth res) for a tight core
+/// with a wide soft halo.
+fn apply_bloom(frame: &mut Frame, emission_buffer: &[u8],
+               zbuffer: &[f32], strength: f32, radius_px: f32) {
+    let (w, h) = (frame.width as usize, frame.height as usize);
+    if strength <= 0.001 || w < 16 || h < 16 { return; }
+    // Bright-pass at quarter resolution; block-max emission so
+    // small glowing parts (eyes, sparkles) survive downsampling.
+    let (qw, qh) = (w.div_ceil(4), h.div_ceil(4));
+    let mut bright = vec![[0f32; 3]; qw * qh];
+    for qy in 0..qh {
+        for qx in 0..qw {
+            let mut em = [0f32; 3];
+            let mut hi = [0f32; 3];
+            for dy in 0..4 { for dx in 0..4 {
+                let (x, y) = ((qx * 4 + dx).min(w - 1), (qy * 4 + dy).min(h - 1));
+                let idx = y * w + x;
+                for c in 0..3 {
+                    em[c] = em[c].max(emission_buffer[idx * 3 + c] as f32 / 255.0);
+                }
+                if zbuffer[idx].is_finite() {
+                    let p = frame.pixel(x as u32, y as u32);
+                    let lum = (p[0] as f32 + p[1] as f32 + p[2] as f32) / 765.0;
+                    if lum > 0.97 {
+                        let s = (lum - 0.97) / 0.03 * 0.18;
+                        for c in 0..3 {
+                            hi[c] = hi[c].max(p[c] as f32 / 255.0 * s);
+                        }
+                    }
+                }
+            }}
+            let em_lum = (em[0] + em[1] + em[2]) / 3.0;
+            let knee = ((em_lum - 0.04) / 0.30).clamp(0.0, 1.0);
+            let knee = knee * knee * (3.0 - 2.0 * knee);
+            for c in 0..3 {
+                bright[qy * qw + qx][c] = em[c] * knee * 0.90 + hi[c];
+            }
+        }
+    }
+    let blur_rgb = |src: &[[f32; 3]], bw: usize, bh: usize, r: usize|
+        -> [Vec<f32>; 3] {
+        [0, 1, 2].map(|c| {
+            let ch: Vec<f32> = src.iter().map(|p| p[c]).collect();
+            blur_f32(&ch, bw, bh, r)
+        })
+    };
+    let rq = ((radius_px / 4.0).round() as usize).clamp(1, 32);
+    let near = blur_rgb(&bright, qw, qh, rq);
+    // Wide halo at eighth resolution.
+    let (ew, eh) = (qw.div_ceil(2), qh.div_ceil(2));
+    let mut eighth = vec![[0f32; 3]; ew * eh];
+    for ey in 0..eh { for ex in 0..ew {
+        let mut acc = [0f32; 3];
+        let mut n = 0f32;
+        for dy in 0..2 { for dx in 0..2 {
+            let (x, y) = ((ex * 2 + dx).min(qw - 1), (ey * 2 + dy).min(qh - 1));
+            for c in 0..3 { acc[c] += bright[y * qw + x][c]; }
+            n += 1.0;
+        }}
+        for c in 0..3 { eighth[ey * ew + ex][c] = acc[c] / n; }
+    }}
+    let wide = blur_rgb(&eighth, ew, eh, (rq / 2).max(1));
+    let k = strength.clamp(0.0, 1.0) * 0.62;
+    for y in 0..h {
+        for x in 0..w {
+            let u = (x as f32 + 0.5) / w as f32;
+            let v = (y as f32 + 0.5) / h as f32;
+            let idx = y * w + x;
+            for c in 0..3 {
+                let glow = sample_bilinear(&near[c], qw, qh, u, v) * 0.65
+                    + sample_bilinear(&wide[c], ew, eh, u, v) * 0.45;
+                if glow > 0.001 {
+                    frame.pixels[idx * 3 + c] = (frame.pixels[idx * 3 + c] as f32
+                        + glow * k * 255.0).min(255.0) as u8;
+                }
+            }
+        }
     }
 }
 
@@ -1659,9 +1896,19 @@ fn rasterize(
                 let u = x as f32 / width.max(1) as f32;
                 let v = y as f32 / frame_h.max(1) as f32;
                 let mut c = backdrop_color(scene, u, v);
+                // Roadmap step 7: contact blob widens/softens
+                // with shadow_softness, and the real shadow-map
+                // term pools under EVERY character (the blob
+                // alone only grounded the origin; side heroes
+                // floated). Softness 0 = old blob exactly.
+                let soft = scene.post.shadow_softness.clamp(0.0, 1.0);
                 let bd = (world.x * world.x + (world.z * 1.35) * (world.z * 1.35)).sqrt();
-                let blob = (1.0 - (bd / 1.85).clamp(0.0, 1.0)).powf(1.6);
-                c = c.scaled(1.0 - blob * 0.30);
+                let blob = (1.0 - (bd / (1.85 + soft * 1.1)).clamp(0.0, 1.0)).powf(1.6);
+                c = c.scaled(1.0 - blob * (0.30 - soft * 0.14));
+                let shadow_lit = shadow
+                    .map(|s| s.sample(world, base_normal, soft))
+                    .unwrap_or(1.0);
+                c = c.scaled(1.0 - (1.0 - shadow_lit) * soft * 0.30);
                 let px = if scene.backdrop_display_exact {
                     c.to_u8()
                 } else {
@@ -1669,6 +1916,17 @@ fn rasterize(
                 };
                 zbuffer[idx] = z;
                 pixels[idx * 3..idx * 3 + 3].copy_from_slice(&px);
+                // Step 7: write diagnostic/post buffers too —
+                // SSAO reads depth+normal, and the unwritten
+                // 128-grey default decoded as a diagonal normal
+                // that AO-darkened the whole floor.
+                normal_buffer[idx * 3] = ((base_normal.x * 0.5 + 0.5) * 255.0) as u8;
+                normal_buffer[idx * 3 + 1] = ((base_normal.y * 0.5 + 0.5) * 255.0) as u8;
+                normal_buffer[idx * 3 + 2] = ((base_normal.z * 0.5 + 0.5) * 255.0) as u8;
+                emission_buffer[idx * 3..idx * 3 + 3].copy_from_slice(&[0, 0, 0]);
+                albedo_buffer[idx * 3..idx * 3 + 3].copy_from_slice(&px);
+                let sv = (shadow_lit * 255.0) as u8;
+                shadow_buffer[idx * 3..idx * 3 + 3].copy_from_slice(&[sv, sv, sv]);
                 continue;
             }
             let view = (cam_pos - world).normalize();
@@ -1861,7 +2119,10 @@ fn rasterize(
 
             // Shadow applies at all heights (review fix: old y<1.35
             // hack left upper-body self-shadowing missing).
-            let shadow_factor = shadow.map(|s| 0.30 + 0.70 * s.sample(world, normal)).unwrap_or(1.0);
+            let shadow_lit = shadow
+                .map(|s| s.sample(world, normal, scene.post.shadow_softness))
+                .unwrap_or(1.0);
+            let shadow_factor = 0.30 + 0.70 * shadow_lit;
 
             let fresnel = (1.0 - normal.dot(view).max(0.0)).powf(3.0);
             // GGX microfacet PBR (Killer 3.0): D (GGX) * G (Smith)
@@ -2013,14 +2274,8 @@ fn rasterize(
                 * carve_hit.as_ref().map(|h| 1.0 - h.blend).unwrap_or(1.0));
             lit.r += em.r; lit.g += em.g; lit.b += em.b;
 
-            // Heroes push: soft radial contact blob on the studio
-            // floor so heroes ground instead of floating (the
-            // shadow map barely darkens the emissive cyclorama).
-            if scene.studio_backdrop && normal.y > 0.9 && world.y < 0.05 {
-                let d = (world.x * world.x + (world.z * 1.35) * (world.z * 1.35)).sqrt();
-                let blob = (1.0 - (d / 1.85).clamp(0.0, 1.0)).powf(1.6);
-                lit = lit.scaled(1.0 - blob * 0.34);
-            }
+            // Studio-floor contact pool lives in the cyclorama
+            // early-out above (step 7 shadow-map pool + blob).
             // Carve cavity AO: depth gradient + rim contact darkening.
             if let Some(hit) = &carve_hit {
                 lit = lit.scaled(hit.ao);
@@ -2800,5 +3055,83 @@ mod tests {
         } }
         assert!(blue_trim > 120, "blue trim px {blue_trim}");
         assert_eq!(black, 0, "pure-black NaN px");
+    }
+
+    #[test]
+    fn post_shadow_ao_bloom_render_proof() {
+        // Step 7: white cyclorama, matte sphere hero + emissive
+        // cyan core. Post ON must (a) pool a soft shadow under
+        // the sphere, (b) halo the emissive core, (c) leave the
+        // authored backdrop corner pixel untouched; post OFF
+        // restores the flatter pre-step-7 look.
+        use killer_core::scene::{Material, Mesh, Node, PostSettings};
+        let scene_with = |post: PostSettings| {
+            let mut scene = Scene::studio_display_exact(
+                C::rgb(1.0, 1.0, 1.0), C::rgb(0.94, 0.95, 0.97),
+                C::rgb(0.97, 0.97, 0.98));
+            scene.post = post;
+            scene.root.children.push(Node::new("Hero")
+                .with_mesh(Mesh::sphere(1.0, 48, 36),
+                           Material::matte(C::rgb(0.25, 0.55, 0.30)))
+                .at(Vec3::new(0.0, 1.05, 0.0)));
+            scene.root.children.push(Node::new("Core")
+                .with_mesh(Mesh::sphere(0.20, 32, 24),
+                           Material::glowing(C::rgb(0.0, 0.85, 1.0),
+                                             C::rgb(0.0, 0.90, 1.0)))
+                .at(Vec3::new(0.0, 1.35, 0.92)));
+            scene.camera.target = Vec3::new(0.0, 1.25, 0.0);
+            scene.camera.orbit(0.0, 6.5, 0.30);
+            scene
+        };
+        let mut r = SoftwareRenderer::with_quality(1);
+        let off = r.render(&scene_with(PostSettings::off()), 320, 320);
+        let on = r.render(&scene_with(PostSettings::default()), 320, 320);
+        // (c) Corner = authored backdrop, identical on/off.
+        assert_eq!(off.pixel(4, 4), on.pixel(4, 4),
+                   "backdrop corner changed by post");
+        // (a) Floor pool: mean luminance in a strip under the
+        // sphere drops with post on; far floor stays white-ish.
+        // Shadow falls back-left of the sphere (key light dir),
+        // so scan the floor region left/under the hero.
+        let region_mean = |f: &Frame, x0: u32, x1: u32,
+                           y0: u32, y1: u32| -> f32 {
+            let mut acc = 0f32;
+            for y in y0..y1 { for x in x0..x1 {
+                let p = f.pixel(x, y);
+                acc += (p[0] as f32 + p[1] as f32 + p[2] as f32) / 3.0;
+            } }
+            acc / ((x1 - x0) * (y1 - y0)) as f32
+        };
+        let (pool_off, pool_on) = (region_mean(&off, 55, 150, 218, 262),
+                                   region_mean(&on, 55, 150, 218, 262));
+        assert!(pool_on < pool_off - 4.0,
+                "shadow pool off {pool_off} on {pool_on}");
+        let far = region_mean(&on, 8, 48, 292, 312);
+        assert!(far > 225.0, "far floor darkened {far}");
+        // (b) Bloom halo: cyan-ish glow pixels around the core
+        // (outside the core disc itself) increase with post on.
+        // Cyan excess summed over an annulus around the core:
+        // bloom adds blue/green there, backdrop/sphere don't.
+        let halo = |f: &Frame| -> i64 {
+            let mut n = 0i64;
+            for y in 60..230 { for x in 80..240 {
+                let (dx, dy) = (x as i32 - 160, y as i32 - 140);
+                let d2 = dx * dx + dy * dy;
+                if d2 < 24 * 24 || d2 > 78 * 78 { continue; }
+                let p = f.pixel(x, y);
+                n += (p[2] as i64 - p[0] as i64).max(0);
+            } }
+            n
+        };
+        assert!(halo(&on) > halo(&off) + 2500,
+                "bloom halo off {} on {}", halo(&off), halo(&on));
+        // Blur helper sanity: constant field stays constant,
+        // impulse spreads but conserves roughly.
+        let flat = blur_f32(&vec![0.5f32; 64 * 64], 64, 64, 4);
+        assert!(flat.iter().all(|v| (v - 0.5).abs() < 1e-5));
+        let mut impulse = vec![0f32; 64 * 64];
+        impulse[32 * 64 + 32] = 1.0;
+        let spread = blur_f32(&impulse, 64, 64, 4);
+        assert!(spread[32 * 64 + 36] > 0.0 && spread[32 * 64 + 32] < 0.2);
     }
 }

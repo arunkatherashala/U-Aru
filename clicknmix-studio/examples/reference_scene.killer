@@ -522,6 +522,8 @@ studio.focus_at(0, 1.55)
 // Step 6 poster camera: frame like the reference picture —
 // mech towering behind, cat front-left, philosopher center-left,
 // crystal front-right, small headroom, floor near the bottom.
+// Step 7 post: soft floor pools, contact AO, gentle eye bloom.
+studio.post(0.7, 0.6, 0.5, 16, 28)
 studio.poster_camera(0, 2.5)
 studio.frame_all(0.04)
 studio.poster_shift(0, -0.015)

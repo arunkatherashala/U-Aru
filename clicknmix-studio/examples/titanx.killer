@@ -13,6 +13,8 @@ studio.play(titan, "power_punch", 1.2, "Power punch!")
 // Step 6 poster camera: slight low angle, authored distance so
 // TitanX fills the frame heroically (frame_all fits the aura
 // bounds and shrinks the hero, so distance wins here).
+// Step 7 post: stronger bloom for the energy core / eyes.
+studio.post(0.6, 0.5, 0.75, 22, 24)
 studio.poster_camera(-4, -6, 8.6, 34)
 studio.poster_target(0, 1.95, 0)
 studio.hero_poster("poster_titanx.png", titan, "transformation", "titan")

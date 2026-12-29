@@ -23,7 +23,7 @@ use killer_core::facial::FacialController;
 use killer_core::rig::{ik_pose, Rig};
 use killer_core::framework::{build_character, standard_clips, CharacterConfig};
 use killer_core::scene::{Carve, CarveShape, Color, Material, Mesh, Node, PosterCamera,
-    Scene, TRIM_CHECKER, TRIM_MEANDER, TRIM_STRIPE};
+    PostSettings, Scene, TRIM_CHECKER, TRIM_MEANDER, TRIM_STRIPE};
 use killer_core::vfx::build_vfx_node;
 use killer_core::camera::{CameraKey, CameraPath};
 use killer_core::watermelon_superhero;
@@ -159,6 +159,10 @@ pub struct MoviePlan {
     /// SDF ray-marching + Cook-Torrance PBR renderer:
     /// studio.renderer("sdf_pbr") (native, smooth-union heroes).
     pub sdf_pbr: bool,
+    /// Roadmap step 7 shadow/AO/bloom: studio.post(...).
+    /// None = engine defaults (soft shadow 0.65, AO 0.55,
+    /// bloom 0.55); authored values apply to posters + movie.
+    pub post: Option<PostSettings>,
 }
 
 /// A vehicle after its Killer-scripted drive (studio.vehicle).
@@ -271,6 +275,7 @@ impl Default for MoviePlan {
             profile: None,
             cinematic_rig: false,
             sdf_pbr: false,
+            post: None,
         }
     }
 }
@@ -321,6 +326,9 @@ impl MoviePlan {
         }
         if let Some(profile) = self.profile {
             scene.apply_profile(profile);
+        }
+        if let Some(post) = self.post {
+            scene.post = post;
         }
         if self.cinematic_rig {
             scene.apply_cinematic_rig();
@@ -1111,6 +1119,27 @@ impl StudioApi for PlanBuilder {
                 let pc = self.poster_camera.get_or_insert_with(PosterCamera::default);
                 pc.shift = (get(0)?, get(1)?);
                 pc.validate().map_err(ScriptError)?;
+                Ok(Value::None)
+            }
+            ("studio", "post") => {
+                // post(shadow_softness, ao_strength, bloom_strength
+                //      [, bloom_radius [, ao_radius]])
+                // Roadmap step 7 shadow/AO/bloom quality for
+                // posters + movie. Strengths 0..1 (0 = off),
+                // radii in px at 1080p. Unset radii keep the
+                // engine defaults (bloom 18, AO 26).
+                let usage = "post(shadow_softness, ao_strength, \
+                             bloom_strength [, bloom_radius [, ao_radius]])";
+                let get = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_f32();
+                let mut post = self.plan.post.unwrap_or_default();
+                post.shadow_softness = get(0)?;
+                post.ao_strength = get(1)?;
+                post.bloom_strength = get(2)?;
+                if let Some(r) = args.get(3) { post.bloom_radius = r.as_f32()?; }
+                if let Some(r) = args.get(4) { post.ao_radius = r.as_f32()?; }
+                post.validate().map_err(ScriptError)?;
+                self.plan.post = Some(post);
                 Ok(Value::None)
             }
             ("studio", "camera") => {
@@ -3533,6 +3562,47 @@ mod tests {
             "studio.frame_all(-0.1)",
             "studio.poster_shift(0.9, 0)",
             "studio.poster_target(0, 1)",
+        ] {
+            let bad_script = format!(
+                "let studio = ClickNMixStudio()\n{bad}");
+            assert!(run_killer_script(&bad_script).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn post_api_parses_validates_and_reaches_scene() {
+        // Defaults: no studio.post call = engine post defaults.
+        let base = "let studio = ClickNMixStudio()\n\
+            let h = studio.character(\"Hero\")\n\
+            h.part(\"Hero\", \"Body\", \"sphere\", 1.0, \"#3E9B4F\", 0, 1.5, 0)\n\
+            h.clip(\"idle\", 1.0)\n\
+            studio.play(h, \"idle\", 1.0)\n";
+        let plan = run_killer_script(base).unwrap();
+        assert!(plan.post.is_none());
+        assert_eq!(plan.build_scene().post, PostSettings::default());
+        // Authored values land on the plan and the built scene.
+        let script = format!("{base}studio.post(0.7, 0.6, 0.5, 16, 28)");
+        let plan = run_killer_script(&script).unwrap();
+        let post = plan.post.expect("authored post");
+        assert_eq!(post.shadow_softness, 0.7);
+        assert_eq!(post.ao_strength, 0.6);
+        assert_eq!(post.bloom_strength, 0.5);
+        assert_eq!(post.bloom_radius, 16.0);
+        assert_eq!(post.ao_radius, 28.0);
+        assert_eq!(plan.build_scene().post, post);
+        // Radii optional: defaults kept. Zero strengths = off.
+        let plan = run_killer_script(
+            &format!("{base}studio.post(0, 0, 0)")).unwrap();
+        let post = plan.post.unwrap();
+        assert_eq!(post.shadow_softness, 0.0);
+        assert_eq!(post.bloom_radius, PostSettings::default().bloom_radius);
+        for bad in [
+            "studio.post(1.5, 0.5, 0.5)",
+            "studio.post(0.5, -0.1, 0.5)",
+            "studio.post(0.5, 0.5, 2)",
+            "studio.post(0.5, 0.5, 0.5, 200)",
+            "studio.post(0.5, 0.5, 0.5, 16, -4)",
+            "studio.post(0.5, 0.5)",
         ] {
             let bad_script = format!(
                 "let studio = ClickNMixStudio()\n{bad}");
