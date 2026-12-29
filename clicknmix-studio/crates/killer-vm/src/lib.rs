@@ -3538,7 +3538,7 @@ mod tests {
         assert_eq!(finale.background, "team");
         assert_eq!(plan.posters.len(), 5);
         assert_eq!(plan.posters[0].file, "poster_grapes.png");
-        assert_eq!(plan.posters[0].background, "purple");
+        assert_eq!(plan.posters[0].background, "#8B2BE2");
         // Heroes jump: landscape reference framing.
         assert_eq!((plan.posters[0].width, plan.posters[0].height), (1440, 1080));
         // Watermelon body/arms are SDF sculpt meshes (many verts).

@@ -17,7 +17,7 @@ melon.part_finish("Body", "melon_rind")
 // subtracted from the Body sculpt; coords in Body local space
 // (same space the face parts below use), so they follow the
 // Body animation keys. Interior walls shade dark with depth AO.
-melon.carve("Body", "ellipsoid", 0, -0.30, 0.74, 0.50, 0.28, 0.34, "#6E1420", 0.4)
+melon.carve("Body", "ellipsoid", 0, -0.32, 0.74, 0.42, 0.24, 0.34, "#6E1420", 0.4)
 melon.carve("Body", "ellipsoid", -0.33, 0.34, 0.76, 0.28, 0.36, 0.26, "#1C4A22", 0.35)
 melon.carve("Body", "ellipsoid", 0.33, 0.34, 0.76, 0.28, 0.36, 0.26, "#1C4A22", 0.35)
 // No stem: the reference hero is a clean striped melon.
@@ -26,17 +26,18 @@ melon.carve("Body", "ellipsoid", 0.33, 0.34, 0.76, 0.28, 0.36, 0.26, "#1C4A22", 
 // Sash: wide fabric band wrapped on the body + fold ridges + knot
 // + two wide tails with fold stripes (not a thin line / ovals).
 melon.sculpt("Body", "Belt", "red", 0.28, 0.88, -0.64, 0.00, 0.25, 0.19, 0.25, 0.76, -0.64, 0.38, 0.25, 0.19, 0.25, 0.44, -0.64, 0.66, 0.25, 0.19, 0.25, 0.00, -0.64, 0.76, 0.25, 0.19, 0.25, -0.44, -0.64, 0.66, 0.25, 0.19, 0.25, -0.76, -0.64, 0.38, 0.25, 0.19, 0.25, -0.88, -0.64, 0.00, 0.25, 0.19, 0.25, -0.76, -0.64, -0.38, 0.25, 0.19, 0.25, -0.44, -0.64, -0.66, 0.25, 0.19, 0.25, -0.00, -0.64, -0.76, 0.25, 0.19, 0.25, 0.44, -0.64, -0.66, 0.25, 0.19, 0.25, 0.76, -0.64, -0.38, 0.25, 0.19, 0.25)
+melon.part_scale("Belt", 1.0, 0.9, 1.0)
 melon.part_finish("Belt", "cloth")
 
 melon.part("Body", "BeltKnot", "sphere", 0.15, "red", 0.16, -0.68, 0.92)
 melon.part_scale("BeltKnot", 1.25, 0.90, 0.75)
 melon.part_finish("BeltKnot", "cloth")
 melon.part("Body", "SashTail0", "rounded", 0.30, "red", 0.34, -1.14, 0.88)
-melon.part_scale("SashTail0", 0.72, 1.75, 0.20)
+melon.part_scale("SashTail0", 0.55, 1.55, 0.18)
 melon.part_rot("SashTail0", 0, 0, -0.14)
 melon.part_finish("SashTail0", "cloth")
 melon.part("Body", "SashTail1", "rounded", 0.27, "red", 0.04, -1.06, 0.90)
-melon.part_scale("SashTail1", 0.68, 1.45, 0.20)
+melon.part_scale("SashTail1", 0.52, 1.30, 0.18)
 melon.part_rot("SashTail1", 0, 0, 0.16)
 melon.part_finish("SashTail1", "cloth")
 
@@ -97,16 +98,16 @@ melon.part_finish("Nose", "satin")
 // D-smile: carved cavity (above), lips frame it, teeth/tongue
 // inside. No fake mouth part anymore.
 melon.part("Body", "UpperLip", "sphere", 0.24, "melon", 0, -0.05, 0.92)
-melon.part_scale("UpperLip", 1.35, 0.20, 0.28)
+melon.part_scale("UpperLip", 1.15, 0.16, 0.24)
 melon.part_finish("UpperLip", "satin")
 melon.part("Body", "LowerLip", "sphere", 0.22, "melon", 0, -0.58, 0.90)
 melon.part_scale("LowerLip", 1.15, 0.26, 0.28)
 melon.part_finish("LowerLip", "satin")
 melon.part("Body", "Teeth", "rounded", 0.30, "cream", 0, -0.20, 0.86)
-melon.part_scale("Teeth", 1.55, 0.34, 0.16)
+melon.part_scale("Teeth", 1.65, 0.45, 0.16)
 melon.part_finish("Teeth", "matte")
 melon.part("Body", "Tongue", "sphere", 0.17, "tongue", 0, -0.45, 0.84)
-melon.part_scale("Tongue", 1.20, 0.55, 0.24)
+melon.part_scale("Tongue", 1.35, 0.55, 0.24)
 melon.part_finish("Tongue", "satin")
 
 
