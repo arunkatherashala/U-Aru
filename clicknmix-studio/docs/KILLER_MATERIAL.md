@@ -57,7 +57,8 @@ hero.part_finish("Eye", "emissive", 2.0)    // self-lit, 0..=4
 ```
 
 `wear` 0 = clean paint with panel detail only; 1 = heavy chipping
-and scratches. Out-of-range wear/intensity are script errors. The
+and scratches. Scratches read as deep dark gouges (torn paint to
+dark undercoat) with bare-metal reveal, wider at high wear. Out-of-range wear/intensity are script errors. The
 same presets work through `hero.material(...)`. Weathering is
 face-UV based, so it is designed for `box` / `beveled` parts;
 on spheres/capsules the UV seam can show a faint wear line, so

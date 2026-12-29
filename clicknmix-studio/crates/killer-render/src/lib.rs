@@ -1312,7 +1312,7 @@ fn weathering(uv: [f32; 2], seed: f32, wear: f32) -> (f32, f32, f32) {
         let t = ((u - cx) * dx + (v - cy) * dy).clamp(-half_len, half_len);
         let (px, py) = (cx + dx * t, cy + dy * t);
         let dist = ((u - px) * (u - px) + (v - py) * (v - py)).sqrt();
-        let width = 0.0016 + hash2(k, 47, ks) * 0.0022;
+        let width = 0.0022 + hash2(k, 47, ks) * 0.0034;
         let fade = 1.0 - (t / half_len).abs().powf(3.0);
         scratch = scratch.max((1.0 - smoothstep(width, width * 2.6, dist))
             * fade * (0.38 + 0.34 * hash2(k, 67, ks)));
@@ -1322,7 +1322,11 @@ fn weathering(uv: [f32; 2], seed: f32, wear: f32) -> (f32, f32, f32) {
     // highlight just inside it, so the panel reads recessed.
     let groove = (-((edge_dist - 0.075) / 0.0075).powi(2)).exp();
     let lip = (-((edge_dist - 0.092) / 0.006).powi(2)).exp();
-    let mut shade = 1.0 - groove * 0.34 + lip * 0.08;
+    // Scratch gouges read deep/black at the core (paint torn
+    // through to dark undercoat), not only bright bare metal:
+    // darken albedo along the scratch in proportion to wear.
+    let mut shade = (1.0 - groove * 0.34 + lip * 0.08)
+        * (1.0 - scratch * wear * 0.62);
     // Rivets on the groove line: shaded dome + dark ring.
     for &(ru, rv) in &[(0.075f32, 0.075f32), (0.5, 0.075), (0.925, 0.075),
                        (0.075, 0.925), (0.5, 0.925), (0.925, 0.925),
@@ -2953,6 +2957,15 @@ mod tests {
             let (mx, mn) = (b.iter().max().unwrap(), b.iter().min().unwrap());
             if *mx - *mn < 28 && *mx > 70 && *mx < 225 { grey_metal += 1; }
         } }
+        // Deep gouges: some interior UVs get a dark shade core
+        // at high wear that clean paint never reaches.
+        let mut dark_gouge = 0;
+        for i in 0..80 { for j in 0..80 {
+            let uv = [0.15 + 0.7 * i as f32 / 80.0,
+                      0.15 + 0.7 * j as f32 / 80.0];
+            if weathering(uv, 123.0, 0.95).1 < 0.62 { dark_gouge += 1; }
+        } }
+        assert!(dark_gouge > 20, "dark gouge samples {dark_gouge}");
         assert!(changed > 800, "changed {changed}");
         assert!(grey_metal > 150, "grey metal px {grey_metal}");
     }
