@@ -1,0 +1,28 @@
+// A3 demo — facial animation over time + auto-blink (100% Killer).
+// TitanX blinks through every segment (global time, no phase
+// reset at crossfades) while his expression is keyed per clip:
+// determined transformation -> confident grin -> angry punch.
+// Run: cargo run --release -- examples/facial_demo.killer
+let studio = ClickNMixStudio()
+studio.title("Facial Demo")
+studio.environment("titan")
+include("../killer/characters/titanx.killer")
+titan.place(0, 0)
+titan.breathe(3.0, 0.7)
+titan.blink(2.6)
+titan.face_key("breathe", 0, "smirk", 0.7)
+titan.face_key("breathe", 3.0, "determined", 0.8)
+titan.face_key("transformation", 0, "determined", 0.8)
+titan.face_key("transformation", 3.0, "laugh", 0.9)
+titan.face_key("power_punch", 0, "angry", 0.8)
+titan.face_key("power_punch", 0.5, "angry", 1.0)
+titan.face_key("power_punch", 1.2, "happy", 0.9)
+titan.gaze_key("breathe", 1.5, 0.6, 0.1)
+studio.camera("cinematic", 9.5)
+studio.background("titan")
+studio.focus(titan)
+studio.post(0.6, 0.5, 0.75, 22, 24)
+studio.play(titan, "breathe", 3.0, "Calm... blinking.")
+studio.play(titan, "transformation", 3.0, "Determined -> laugh!", 0.4)
+studio.play(titan, "power_punch", 1.2, "Angry effort!", 0.25)
+studio.render_movie("output", 144)

@@ -13,15 +13,81 @@ use killer_core::animation::{additive_apply, blend_apply, breathing_apply,
 use killer_render::{Renderer, SoftwareRenderer};
 use killer_vm::run_killer_script_in;
 
-/// Apply a character's facial blendshapes/gaze after clip posing
-/// (neutral controllers are a no-op).
+/// Movie-time context for facial animation (roadmap A3): which clip
+/// each hero is performing, segment crossfade state, global time.
+struct FaceCtx<'a> {
+    performing: &'a [(String, String)],
+    prev_performing: &'a [(String, String)],
+    local_t: f32,
+    prev_seconds: f32,
+    seg_start_t: f32,
+    global_t: f32,
+    fade_w: Option<f32>,
+}
+
+/// Apply facial blendshapes/gaze after clip posing. Without a movie
+/// context (posters) this is the static expression, exactly as
+/// before A3. With one, face keys sample at clip-local time, the
+/// face blends across segment crossfades like the body pose, and
+/// auto-blink runs on global time (phase never resets).
 fn apply_facial(plan: &killer_vm::MoviePlan, scene: &mut killer_core::scene::Scene,
-                rest_by_hero: &std::collections::HashMap<String, Vec<(String, killer_core::math::Vec3, killer_core::math::Quat, killer_core::math::Vec3)>>) {
+                rest_by_hero: &std::collections::HashMap<String, Vec<(String, killer_core::math::Vec3, killer_core::math::Quat, killer_core::math::Vec3)>>,
+                ctx: Option<&FaceCtx>) {
+    use killer_core::facial::{blink_weight, sample_face_keys, FacialController};
+    // Face pose for one hero in one clip at a clip-local time.
+    let face_at = |character: &killer_vm::CharacterDef, clip_name: &str,
+                   local: f32| -> FacialController {
+        let key = clip_name.to_lowercase().replace([' ', '-'], "_");
+        let keys: Vec<(f32, FacialController)> = character.face_keys.iter()
+            .filter(|k| k.clip == key)
+            .map(|k| (k.time, k.face.clone())).collect();
+        sample_face_keys(&keys, &character.facial, local)
+    };
     for character in &plan.characters {
-        if character.facial.weights.values().all(|w| *w <= 0.001)
-            && character.facial.gaze == (0.0, 0.0) { continue; }
+        let mut face = character.facial.clone();
+        if let Some(ctx) = ctx {
+            let clip_of = |list: &[(String, String)]| list.iter()
+                .find(|(h, _)| h == &character.name)
+                .map(|(_, c)| c.clone());
+            let performing = clip_of(ctx.performing);
+            let clip_name = performing.clone().unwrap_or_else(|| "idle".into());
+            let local = if performing.is_some() {
+                ctx.local_t
+            } else {
+                let dur = plan.clip_for(&character.name, "idle")
+                    .map(|c| c.duration).unwrap_or(1.0).max(0.01);
+                ctx.global_t % dur
+            };
+            face = face_at(character, &clip_name, local);
+            // Segment crossfade: blend from the previous clip's end
+            // face with the same weight as the body pose (A1+A3).
+            if let Some(w) = ctx.fade_w {
+                let prev_perf = clip_of(ctx.prev_performing);
+                let prev_clip = prev_perf.clone().unwrap_or_else(|| "idle".into());
+                let prev_local = if prev_perf.is_some() {
+                    let dur = plan.clip_for(&character.name, &prev_clip)
+                        .map(|c| c.duration).unwrap_or(1.0).max(0.01);
+                    let m = ctx.prev_seconds % dur;
+                    if m < 1e-4 { dur } else { m }
+                } else {
+                    let dur = plan.clip_for(&character.name, "idle")
+                        .map(|c| c.duration).unwrap_or(1.0).max(0.01);
+                    ctx.seg_start_t % dur
+                };
+                face = face_at(character, &prev_clip, prev_local).lerp(&face, w);
+            }
+            // Auto-blink over whatever expression is playing.
+            if let Some((period, duration, depth)) = character.blink {
+                let b = blink_weight(ctx.global_t, period, duration, depth);
+                if b > face.get("blink") {
+                    face.weights.insert("blink".into(), b);
+                }
+            }
+        }
+        if face.weights.values().all(|w| *w <= 0.001)
+            && face.gaze == (0.0, 0.0) { continue; }
         if let (Some(node), Some(rest)) = (scene.root.find_mut(&character.name), rest_by_hero.get(&character.name)) {
-            character.facial.apply(node, rest);
+            face.apply(node, rest);
         }
     }
 }
@@ -1402,7 +1468,19 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            apply_facial(&plan, &mut scene, &rest_by_hero);
+            apply_facial(&plan, &mut scene, &rest_by_hero, Some(&FaceCtx {
+                performing: &performing,
+                prev_performing: &prev_performing,
+                local_t,
+                prev_seconds: if seg_idx > 0 {
+                    plan.segments[seg_idx - 1].seconds
+                } else { 0.0 },
+                seg_start_t,
+                global_t: t,
+                fade_w: if fading {
+                    Some(crossfade_weight(elapsed, seg.fade))
+                } else { None },
+            }));
             // Timeline VFX: rebuild particle nodes at local effect time.
             scene.root.children.retain(|n| !n.name.starts_with("VFX_"));
             for vfx in &plan.vfx {
@@ -1585,7 +1663,7 @@ fn main() -> ExitCode {
             pc.apply(&mut scene.camera, bounds,
                      poster.width as f32 / poster.height.max(1) as f32);
         }
-        apply_facial(&plan, &mut scene, &rest_by_hero);
+        apply_facial(&plan, &mut scene, &rest_by_hero, None);
         let frame = poster_renderer.render(&scene, poster.width, poster.height);
         let path = out_dir.join(&poster.file);
         match frame.write_png(&path) {
@@ -1944,7 +2022,7 @@ fn battle_benchmark() -> String {
                     }
                 }
             }
-            apply_facial(&plan, &mut scene, &rest_by_hero);
+            apply_facial(&plan, &mut scene, &rest_by_hero, None);
             scene.root.children.retain(|n| !n.name.starts_with("VFX_"));
             for vfx in &plan.vfx {
                 let local = t - vfx.start;

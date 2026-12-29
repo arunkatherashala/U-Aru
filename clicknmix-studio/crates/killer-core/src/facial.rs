@@ -127,6 +127,14 @@ impl FacialController {
             let sign = if side == "Left" { 1.0 } else { -1.0 };
             // Blink: lid slides down and thickens to cover the eye.
             add(lid, Vec3::new(0.0, -0.20 * blink, 0.0), Vec3::new(1.0, 1.0 + 1.9 * blink, 1.0), 0.0);
+            // Lid-less characters (TitanX) blink by squashing the
+            // eye/iris/pupil vertically toward a closed line (A3).
+            let squash = Vec3::new(1.0, (1.0 - 0.88 * blink).max(0.06), 1.0);
+            for part in [if side == "Left" { "LeftEye" } else { "RightEye" },
+                         if side == "Left" { "LeftIris" } else { "RightIris" },
+                         if side == "Left" { "LeftPupil" } else { "RightPupil" }] {
+                add(part, Vec3::ZERO, squash, 0.0);
+            }
             // Brows: raise lifts + tilts out; angry lowers + tilts in.
             add(brow, Vec3::new(0.0, 0.13 * brow_up - 0.07 * brow_angry, 0.0),
                 Vec3::ONE, sign * (0.55 * brow_angry - 0.30 * brow_up));
@@ -146,7 +154,11 @@ impl FacialController {
                       1.0 + 0.25 * smile - 0.30 * frown + 0.95 * jaw, 1.0), 0.0);
         add("UpperLip", Vec3::new(0.0, 0.05 * smile - 0.03 * frown + 0.04 * jaw, 0.0),
             Vec3::new(1.0 + 0.25 * smile - 0.15 * frown, 1.0, 1.0), 0.0);
-        add("Teeth", Vec3::new(0.0, 0.05 * jaw, 0.0), Vec3::ONE, 0.0);
+        // Teeth widen with smile (grin reads even without a Mouth
+        // part, e.g. TitanX's carved grin) and drop with jaw (A3).
+        add("Teeth", Vec3::new(0.0, -0.06 * jaw + 0.02 * smile, 0.0),
+            Vec3::new(1.0 + 0.30 * smile - 0.10 * frown,
+                      1.0 + 0.35 * jaw, 1.0), 0.0);
         add("Tongue", Vec3::new(0.0, -0.10 * jaw, 0.0),
             Vec3::new(1.0, 1.0 + 0.4 * jaw, 1.0), 0.0);
         for (part, (off, scale, rz)) in delta {
@@ -293,13 +305,56 @@ impl LipSyncTrack {
 
 /// Automatic blinking: deterministic blink weight at time t
 /// (blink every ~3.2s, 0.18s close-open). Characters feel alive.
-pub fn auto_blink(t: f32) -> f32 {
-    let cycle = 3.2;
-    let phase = t.rem_euclid(cycle);
-    if phase < 0.18 {
-        let f = phase / 0.18;
-        (f * std::f32::consts::PI).sin()
+pub fn auto_blink(t: f32) -> f32 { blink_weight(t, 3.2, 0.18, 1.0) }
+
+/// Parameterized auto-blink (roadmap A3, hero.blink in Killer):
+/// one close-open sine pulse of `duration` seconds at the start of
+/// every `period`, scaled by `depth`. Sampled on global movie time
+/// by the caller, so phase is continuous across segment crossfades
+/// and never resets at a boundary. Periodic and deterministic.
+pub fn blink_weight(t: f32, period: f32, duration: f32, depth: f32) -> f32 {
+    if period <= 0.01 || duration <= 0.001 || depth <= 0.0 { return 0.0; }
+    let phase = t.rem_euclid(period);
+    if phase < duration {
+        (phase / duration * std::f32::consts::PI).sin() * depth
     } else { 0.0 }
+}
+
+/// One expression preset as a standalone controller, scaled by
+/// `weight` (roadmap A3 face keys). Unknown names are an error.
+pub fn expression_controller(name: &str, weight: f32)
+    -> Result<FacialController, String>
+{
+    let mut face = FacialController::default();
+    face.set_expression(name)?;
+    for w in face.weights.values_mut() { *w *= weight; }
+    Ok(face)
+}
+
+/// Sample authored face keys (roadmap A3) at clip-local time `t`.
+/// Keys are full-face poses sorted by time; between keys the pose
+/// interpolates with the original smoothstep ease (never pops),
+/// before the first key it blends in from the character's static
+/// base expression, and after the last key it holds. No keys for
+/// the clip = the base expression, exactly as before A3.
+pub fn sample_face_keys(keys: &[(f32, FacialController)],
+                        base: &FacialController, t: f32) -> FacialController {
+    if keys.is_empty() { return base.clone(); }
+    let ease = |u: f32| { let u = u.clamp(0.0, 1.0); u * u * (3.0 - 2.0 * u) };
+    let (first_t, first) = &keys[0];
+    if t < *first_t {
+        if *first_t <= 0.001 { return first.clone(); }
+        return base.lerp(first, ease(t / first_t));
+    }
+    for w in keys.windows(2) {
+        let (t0, a) = &w[0];
+        let (t1, b) = &w[1];
+        if t >= *t0 && t <= *t1 {
+            let u = if t1 > t0 { (t - t0) / (t1 - t0) } else { 1.0 };
+            return a.lerp(b, ease(u));
+        }
+    }
+    keys[keys.len() - 1].1.clone()
 }
 
 /// Gaze saccades: small deterministic eye darts (seeded by time
@@ -341,5 +396,50 @@ mod lipsync_tests {
             assert!(x.abs() <= 0.36 && y.abs() <= 0.21);
         }
         assert_eq!(gaze_saccade(0.1, 7), gaze_saccade(0.8, 7)); // stable in bucket
+    }
+
+    #[test]
+    fn face_keys_interpolate_and_blink_is_periodic() {
+        // A3: determined -> happy over a clip, eased, no pop.
+        let keys = vec![
+            (0.0, expression_controller("determined", 1.0).unwrap()),
+            (2.0, expression_controller("happy", 1.0).unwrap()),
+        ];
+        let base = FacialController::default();
+        let start = sample_face_keys(&keys, &base, 0.0);
+        assert!(start.get("brow_angry") > 0.7 && start.get("smile") < 0.01);
+        let mid = sample_face_keys(&keys, &base, 1.0);
+        assert!(mid.get("brow_angry") > 0.3 && mid.get("smile") > 0.3,
+            "midpoint blends both: {mid:?}");
+        let end = sample_face_keys(&keys, &base, 5.0); // holds last
+        assert!(end.get("smile") > 0.8 && end.get("brow_angry") < 0.01);
+        // Continuity: small time steps never jump.
+        let mut prev = sample_face_keys(&keys, &base, 0.0);
+        for i in 1..=40 {
+            let cur = sample_face_keys(&keys, &base, i as f32 * 0.05);
+            for ch in CHANNELS {
+                assert!((cur.get(ch) - prev.get(ch)).abs() < 0.08,
+                    "{ch} pops at step {i}");
+            }
+            prev = cur;
+        }
+        // Weight scales the preset; unknown expression errors.
+        let half = expression_controller("angry", 0.5).unwrap();
+        assert!((half.get("brow_angry") - 0.5).abs() < 1e-6);
+        assert!(expression_controller("nope", 1.0).is_err());
+        // Before the first key: blends in from the static base.
+        let late = vec![(2.0, expression_controller("happy", 1.0).unwrap())];
+        assert!(sample_face_keys(&late, &base, 0.0).get("smile") < 0.01);
+        assert!(sample_face_keys(&late, &base, 1.0).get("smile") > 0.3);
+        // No keys = base unchanged (pre-A3 behavior).
+        assert_eq!(sample_face_keys(&[], &base, 1.0), base);
+        // Blink: periodic on global time, depth scales, off = 0.
+        assert!(blink_weight(0.09, 3.4, 0.18, 1.0) > 0.99);
+        assert_eq!(blink_weight(1.5, 3.4, 0.18, 1.0), 0.0);
+        assert!((blink_weight(3.49, 3.4, 0.18, 1.0)
+                 - blink_weight(0.09, 3.4, 0.18, 1.0)).abs() < 1e-5);
+        assert!((blink_weight(0.09, 3.4, 0.18, 0.5) - 0.5).abs() < 0.01);
+        assert_eq!(blink_weight(0.09, 3.4, 0.18, 0.0), 0.0);
+        assert_eq!(auto_blink(0.09), blink_weight(0.09, 3.2, 0.18, 1.0));
     }
 }

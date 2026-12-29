@@ -90,3 +90,44 @@ Period `0.5..=12` seconds, depth `0..=2` (`0` turns it off).
 
 Demo: `examples/breathing_demo.killer` (stand+breathe, then punch
 with breathing still layered underneath).
+
+## Facial animation + auto-blink (A3)
+
+Expressions are keyed inside clips and interpolate eased between
+keys, so the face changes during a clip instead of staying static
+for the whole movie. Keys are full-face poses; before the first key
+the face blends in from the character's static expression
+(`hero.expression(...)`), after the last key it holds, and during a
+segment crossfade the face blends from the previous clip's end pose
+with the same weight as the body. Posters stay static.
+
+```killer
+titan.face_key("transformation", 0, "determined", 0.8)
+titan.face_key("transformation", 3.0, "happy", 0.8)
+titan.face_key("power_punch", 0.5, "angry", 1.0)
+titan.blendshape_key("transformation", 1.5, "jaw_open", 0.6)
+titan.gaze_key("breathe", 1.5, 0.6, 0.1)
+titan.blink(3.4)            // period s [, duration [, depth]]
+```
+
+Expressions: `happy`, `determined`, `surprised`, `laugh`, `sad`,
+`angry`, `shocked`, `smirk`, `battle`, `neutral`. Channels for
+`blendshape_key`: `blink`, `smile`, `frown`, `brow_raise`,
+`brow_angry`, `jaw_open`, `cheek_raise`. Weight `0..=1.5`, key time
+inside the clip, unknown clip/expression/channel are script errors.
+Re-keying the same clip+time replaces the pose.
+
+`hero.blink(period [, duration [, depth]])` is procedural
+auto-blink: one close-open pulse per period (default duration
+0.18s, depth 1), sampled on global movie time so the phase is
+continuous across segment crossfades. Period `0.8..=12` (`0` =
+off), duration `0.05..=min(1, period/2)`, depth `0..=1`. It poses
+conventional parts when present — `LeftLid`/`RightLid` slide down,
+and lid-less characters blink by squashing
+`LeftEye`/`LeftIris`/`LeftPupil` (and Right) toward a closed line.
+Blink takes the max with the expression's own blink channel, so a
+laugh still squints. No blink/keys authored = existing movies and
+posters byte-identical.
+
+Demo: `examples/facial_demo.killer` (blink + determined → laugh →
+angry punch).

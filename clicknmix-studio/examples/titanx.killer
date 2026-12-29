@@ -7,6 +7,21 @@ titan.place(0, 0)
 // A2: procedural breathing over every segment — chest expansion,
 // body rise, arm sway on global time, continuous across crossfades.
 titan.breathe(3.0, 0.7)
+// A3: auto-blink on global time + facial keys per clip —
+// calm smirk, determined transformation, confident grin on
+// entrance, angry effort into the punch, grin after.
+titan.blink(3.4)
+titan.face_key("breathe", 0, "smirk", 0.7)
+titan.face_key("breathe", 3.0, "determined", 0.8)
+titan.face_key("transformation", 0, "determined", 0.8)
+titan.face_key("transformation", 1.8, "determined", 1.0)
+titan.face_key("transformation", 3.0, "happy", 0.8)
+titan.face_key("hero_entrance", 0, "happy", 0.8)
+titan.face_key("hero_entrance", 2.5, "smirk", 0.9)
+titan.face_key("hero_entrance", 5.0, "angry", 0.7)
+titan.face_key("power_punch", 0, "angry", 0.7)
+titan.face_key("power_punch", 0.5, "angry", 1.0)
+titan.face_key("power_punch", 1.2, "happy", 0.9)
 studio.camera("cinematic", 9.5)
 studio.background("titan")
 studio.focus(titan)

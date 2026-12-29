@@ -19,7 +19,7 @@ use std::fmt;
 use killer_core::animation::{find_clip, Clip, Ease, Key, Track};
 use killer_core::math::{Quat, Vec3};
 use killer_core::animation::{AnimState, StateMachine};
-use killer_core::facial::FacialController;
+use killer_core::facial::{expression_controller, FacialController};
 use killer_core::rig::{ik_pose, Rig};
 use killer_core::framework::{build_character, standard_clips, CharacterConfig};
 use killer_core::scene::{Carve, CarveShape, Color, Material, Mesh, Node, PosterCamera,
@@ -101,6 +101,16 @@ pub struct LayerDef {
     pub mask: Option<String>,
 }
 
+/// One facial key authored in Killer (roadmap A3): a full-face pose
+/// at a clip-local time. Keys interpolate eased between each other;
+/// see killer_core::facial::sample_face_keys.
+#[derive(Clone, Debug)]
+pub struct FaceKeyDef {
+    pub clip: String,
+    pub time: f32,
+    pub face: FacialController,
+}
+
 /// A character defined in Killer code, with its own animation clips.
 #[derive(Clone, Debug)]
 pub struct CharacterDef {
@@ -117,6 +127,12 @@ pub struct CharacterDef {
     pub expression: String,
     /// Facial blendshape channels + gaze (hero.blendshape/gaze/expression).
     pub facial: FacialController,
+    /// Facial keys over time (hero.face_key/blendshape_key/gaze_key),
+    /// sampled per movie segment. Empty = static face, as before A3.
+    pub face_keys: Vec<FaceKeyDef>,
+    /// Auto-blink (hero.blink(period[, duration[, depth]])):
+    /// (period, duration, depth) on global movie time. None = off.
+    pub blink: Option<(f32, f32, f32)>,
     /// Animation state machine (hero.state(...) validated transitions).
     pub state_machine: StateMachine,
     /// Shared-framework configuration (hero.config(...) in Killer).
@@ -1017,6 +1033,32 @@ fn hero_name(object: &str) -> String {
     object.strip_prefix("hero:").unwrap_or(object).to_string()
 }
 
+/// Shared validation/storage for hero.face_key / blendshape_key /
+/// gaze_key (A3): clip must exist, time inside the clip, keys kept
+/// sorted per clip; re-keying the same clip+time replaces the pose.
+fn push_face_key(plan: &mut MoviePlan, cname: &str, clip_name: &str,
+                 time: f32, face: FacialController) -> Result<Value> {
+    let clip_key = clip_name.to_lowercase().replace([' ', '-'], "_");
+    let clip = plan.clip_for(cname, &clip_key).ok_or_else(|| ScriptError(
+        format!("unknown face_key clip '{clip_name}' for {cname}")))?;
+    if !(0.0..=clip.duration).contains(&time) {
+        return Err(ScriptError(format!(
+            "face_key time {time} outside 0..={} for clip '{clip_name}'",
+            clip.duration)));
+    }
+    let c = plan.character_mut(cname)
+        .ok_or_else(|| ScriptError(format!("unknown character '{cname}'")))?;
+    if let Some(existing) = c.face_keys.iter_mut()
+        .find(|k| k.clip == clip_key && (k.time - time).abs() < 1e-4) {
+        existing.face = face;
+    } else {
+        c.face_keys.push(FaceKeyDef { clip: clip_key, time, face });
+        c.face_keys.sort_by(|a, b| a.clip.cmp(&b.clip)
+            .then(a.time.partial_cmp(&b.time).unwrap()));
+    }
+    Ok(Value::None)
+}
+
 impl StudioApi for PlanBuilder {
     fn call(&mut self, object: &str, method: &str, args: &[Value]) -> Result<Value> {
         match (object, method) {
@@ -1305,6 +1347,8 @@ impl StudioApi for PlanBuilder {
                     existing.breathing = None;
                     existing.rig = Rig::default();
                     existing.facial = FacialController::default();
+                    existing.face_keys.clear();
+                    existing.blink = None;
                     existing.state_machine = StateMachine::default();
                     existing.expression = "neutral".into();
                     existing.config = CharacterConfig { name: name.clone(), ..Default::default() };
@@ -1318,6 +1362,8 @@ impl StudioApi for PlanBuilder {
                         rig: Rig::default(),
                         expression: "neutral".into(),
                         facial: FacialController::default(),
+                        face_keys: Vec::new(),
+                        blink: None,
                         state_machine: StateMachine::default(),
                         config: CharacterConfig { name: name.clone(), ..Default::default() },
                     });
@@ -2064,6 +2110,93 @@ impl StudioApi for PlanBuilder {
                 let cname = hero_name(obj);
                 let c = self.plan.character_mut(&cname).ok_or_else(|| ScriptError("no character".into()))?;
                 c.facial.set_gaze(x, y);
+                Ok(Value::None)
+            }
+            (obj, "face_key") if obj.starts_with("hero:") => {
+                // hero.face_key(clip, time, expression [, weight]) —
+                // facial pose keyed inside a clip (A3): expressions
+                // change during the clip, eased between keys.
+                // hero.blendshape_key(clip, time, channel, weight)
+                // and hero.gaze_key(clip, time, x, y) key a single
+                // channel / gaze pose the same way.
+                let clip_name = args.first()
+                    .ok_or_else(|| ScriptError("face_key(clip,time,expression[,weight])".into()))?
+                    .as_str()?;
+                let time = args.get(1).map(|v| v.as_f32()).transpose()?
+                    .ok_or_else(|| ScriptError("face_key(clip,time,expression[,weight])".into()))?;
+                let expr = args.get(2)
+                    .ok_or_else(|| ScriptError("face_key(clip,time,expression[,weight])".into()))?
+                    .as_str()?;
+                let weight = args.get(3).map(|v| v.as_f32()).transpose()?.unwrap_or(1.0);
+                if !(0.0..=1.5).contains(&weight) {
+                    return Err(ScriptError(format!(
+                        "face_key weight {weight} outside 0..=1.5")));
+                }
+                let face = expression_controller(&expr, weight).map_err(ScriptError)?;
+                let cname = hero_name(obj);
+                push_face_key(&mut self.plan, &cname, &clip_name, time, face)
+            }
+            (obj, "blendshape_key") if obj.starts_with("hero:") => {
+                let clip_name = args.first()
+                    .ok_or_else(|| ScriptError("blendshape_key(clip,time,channel,weight)".into()))?
+                    .as_str()?;
+                let time = args.get(1).map(|v| v.as_f32()).transpose()?
+                    .ok_or_else(|| ScriptError("blendshape_key(clip,time,channel,weight)".into()))?;
+                let channel = args.get(2)
+                    .ok_or_else(|| ScriptError("blendshape_key(clip,time,channel,weight)".into()))?
+                    .as_str()?;
+                let weight = args.get(3).map(|v| v.as_f32()).transpose()?.unwrap_or(1.0);
+                if !(0.0..=1.5).contains(&weight) {
+                    return Err(ScriptError(format!(
+                        "blendshape_key weight {weight} outside 0..=1.5")));
+                }
+                let mut face = FacialController::default();
+                face.set(&channel, weight.min(1.0)).map_err(ScriptError)?;
+                if weight > 1.0 {
+                    face.weights.insert(channel, weight);
+                }
+                let cname = hero_name(obj);
+                push_face_key(&mut self.plan, &cname, &clip_name, time, face)
+            }
+            (obj, "gaze_key") if obj.starts_with("hero:") => {
+                let clip_name = args.first()
+                    .ok_or_else(|| ScriptError("gaze_key(clip,time,x,y)".into()))?.as_str()?;
+                let time = args.get(1).map(|v| v.as_f32()).transpose()?
+                    .ok_or_else(|| ScriptError("gaze_key(clip,time,x,y)".into()))?;
+                let x = args.get(2).map(|v| v.as_f32()).transpose()?.unwrap_or(0.0);
+                let y = args.get(3).map(|v| v.as_f32()).transpose()?.unwrap_or(0.0);
+                let mut face = FacialController::default();
+                face.set_gaze(x, y);
+                let cname = hero_name(obj);
+                push_face_key(&mut self.plan, &cname, &clip_name, time, face)
+            }
+            (obj, "blink") if obj.starts_with("hero:") => {
+                // hero.blink(period [, duration [, depth]]) — auto
+                // blink on global movie time (A3), phase continuous
+                // across segment crossfades. Period 0 / depth 0 = off.
+                let period = args.first().map(|v| v.as_f32()).transpose()?
+                    .ok_or_else(|| ScriptError("blink(period[,duration[,depth]])".into()))?;
+                let duration = args.get(1).map(|v| v.as_f32()).transpose()?.unwrap_or(0.18);
+                let depth = args.get(2).map(|v| v.as_f32()).transpose()?.unwrap_or(1.0);
+                if period != 0.0 && !(0.8..=12.0).contains(&period) {
+                    return Err(ScriptError(format!(
+                        "blink period {period} outside 0.8..=12 seconds (0 = off)")));
+                }
+                if !(0.05..=1.0).contains(&duration)
+                    || (period > 0.0 && duration > period / 2.0) {
+                    return Err(ScriptError(format!(
+                        "blink duration {duration} outside 0.05..=min(1, period/2)")));
+                }
+                if !(0.0..=1.0).contains(&depth) {
+                    return Err(ScriptError(format!(
+                        "blink depth {depth} outside 0..=1")));
+                }
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!("unknown character '{cname}'")))?;
+                c.blink = if period == 0.0 || depth == 0.0 {
+                    None
+                } else { Some((period, duration, depth)) };
                 Ok(Value::None)
             }
             (obj, "ik") if obj.starts_with("hero:") => {
@@ -3979,6 +4112,64 @@ mod tests {
                 hero.clip("breathe", 3.0)
                 {bad}
                 studio.play(hero, "breathe", 1.0)
+            "#);
+            assert!(run_killer_script(&src).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn face_key_and_blink_authoring() {
+        let plan = run_killer_script(r#"
+            let studio = ClickNMixStudio()
+            let hero = studio.character("FaceHero")
+            hero.part("FaceHero", "Head", "sphere", 0.4, "red", 0, 1.6, 0)
+            hero.clip("transform", 3.0)
+            hero.face_key("transform", 0, "determined")
+            hero.face_key("transform", 3.0, "happy", 0.9)
+            hero.blendshape_key("transform", 1.5, "jaw_open", 0.6)
+            hero.gaze_key("transform", 1.5, 0.5, 0.2)
+            hero.blink(3.4)
+            studio.play(hero, "transform", 3.0, "Awaken!")
+            studio.render_movie("output", 24)
+        "#).unwrap();
+        let hero = plan.character("FaceHero").unwrap();
+        // gaze_key at the same clip+time replaces blendshape_key.
+        assert_eq!(hero.face_keys.len(), 3);
+        assert_eq!(hero.face_keys[0].clip, "transform");
+        assert!(hero.face_keys[0].face.get("brow_angry") > 0.7);
+        assert!(hero.face_keys[2].face.get("smile") > 0.7);
+        assert_eq!(hero.blink, Some((3.4, 0.18, 1.0)));
+        // Defaults: no keys, blink off; period 0 turns blink off.
+        let plan = run_killer_script(r#"
+            let studio = ClickNMixStudio()
+            let hero = studio.character("CalmFace")
+            hero.part("CalmFace", "Head", "sphere", 0.4, "red", 0, 1.6, 0)
+            hero.blink(0)
+            studio.play(hero, "idle", 1.0)
+        "#).unwrap();
+        let hero = plan.character("CalmFace").unwrap();
+        assert!(hero.face_keys.is_empty() && hero.blink.is_none());
+        // Validation: unknown clip/expression/channel, time and
+        // weight ranges, blink period/duration/depth ranges.
+        for bad in [
+            "hero.face_key(\"nope\", 0, \"happy\")",
+            "hero.face_key(\"transform\", 0, \"nope\")",
+            "hero.face_key(\"transform\", 9.0, \"happy\")",
+            "hero.face_key(\"transform\", -1.0, \"happy\")",
+            "hero.face_key(\"transform\", 0, \"happy\", 2.0)",
+            "hero.blendshape_key(\"transform\", 0, \"nope\", 0.5)",
+            "hero.blink(0.2)",
+            "hero.blink(20.0)",
+            "hero.blink(3.4, 2.0)",
+            "hero.blink(3.4, 0.18, 1.5)",
+        ] {
+            let src = format!(r#"
+                let studio = ClickNMixStudio()
+                let hero = studio.character("FaceHero")
+                hero.part("FaceHero", "Head", "sphere", 0.4, "red", 0, 1.6, 0)
+                hero.clip("transform", 3.0)
+                {bad}
+                studio.play(hero, "transform", 1.0)
             "#);
             assert!(run_killer_script(&src).is_err(), "{bad}");
         }
