@@ -2918,7 +2918,7 @@ impl StudioApi for PlanBuilder {
                 let leg_len = t * if kid { 0.42 } else if premium { 0.435 } else { 0.495 };
                 let torso_len = t * if kid { 0.30 } else if premium { 0.305 } else { 0.315 };
                 let head_r = t / if kid { 9.0 } else if premium { 7.55 } else { 15.0 }
-                    * if female { 1.05 } else { 1.0 }; // BOOTS+ARMS girl head 1.10 half correction
+                    * if female { 1.10 } else { 1.0 }; // BOOTS V2 girl head 1.10 FULL
                 // FIX V3 girl: shoulder 0.165 class (narrower),
                 // hips wider via leg pivot below, neck thinner.
                 let width = t * if female { 0.070 + muscle * 0.016 } // QUEUED girl shoulder 0.165 class else if kid { 0.125 }
@@ -3103,10 +3103,10 @@ impl StudioApi for PlanBuilder {
                         // FIX V3 tee = curved plane (0.22 class),
                         // white pill/dot mesh deleted for good.
                         add("Hips", "InnerTee",
-                            Mesh::curved_plane(width * 1.05, // BOOTS+ARMS tee width 0.19 class
-                                torso_len * 0.96, width * 0.15), // curve 0.018 half (was toilet-roll cylinder)
+                            Mesh::curved_plane(width * 1.08, // BOOTS V2 tee narrower, not board/roll
+                                torso_len * 0.96, width * 0.10), // curve 0.018 FULL flat-ish, covers torso
                             Material::preset("cape_fabric", white),
-                            Vec3::new(0.0, torso_len * 0.52, width * 0.70), // in front of pecs, behind panel fronts
+                            Vec3::new(0.0, torso_len * 0.52, width * 0.70), // BOOTS V2 tee recessed behind panels
                             one, zero);
                         for side in [-1.0f32, 1.0] {
                             add("Hips",
@@ -3696,9 +3696,9 @@ impl StudioApi for PlanBuilder {
                                 // Thigh armor follows the
                                 // slimmer tapered thigh.
                                 if style == "hero" {
-                                    Mesh::armor_shell(leg_len * 0.36,
-                                        leg_r * 1.02, leg_r * 0.92,
-                                        leg_r * 0.70)
+                                    Mesh::armor_shell(leg_len * 0.30, // BOOTS V2 thigh shell shorter
+                                        leg_r * 0.98, leg_r * 0.88,
+                                        leg_r * 0.66)
                                 } else {
                                     Mesh::armor_shell(leg_len * 0.36,
                                         leg_r * 1.30, leg_r * 1.22,
@@ -3722,18 +3722,18 @@ impl StudioApi for PlanBuilder {
                             one, zero);
                         add(&format!("{sname}Shin"),
                             &format!("{sname}Knee"),
-                            Mesh::armor_shell(leg_r * 0.80, leg_r * 0.68,
-                                leg_r * 0.64, leg_r * 0.52), // knee_pad 0.035 class half
+                            Mesh::armor_shell(leg_r * 0.60, leg_r * 0.52,
+                                leg_r * 0.49, leg_r * 0.39), // BOOTS V2 knee_pad 0.035/0.012 FULL small disc
                             Material::preset("hero_armor", accent_c),
                             Vec3::new(side * leg_len * -0.002,
                                       leg_len * if cont { 0.07 } else { 0.04 },
                                       leg_r * if cont { 0.72 } else { 0.55 }),
-                            Vec3::new(0.82, 0.72, 0.50), zero);
+                            Vec3::new(0.85, 0.75, 0.50), zero); // BOOTS V2 knee disc flat+small
                         add(&format!("{sname}Shin"),
                             &format!("{sname}ShinArmor"),
                             if cont {
-                                Mesh::armor_shell(leg_len * 0.29, // BOOTS height 0.28 class half (was shin dabba)
-                                    leg_r * 1.08, leg_r * 1.02, leg_r * 0.84) // shin_radius half, still covers calf (no patch holes)
+                                Mesh::armor_shell(leg_len * 0.18, // BOOTS V2 FULL height 0.28: SHORT shin guard only, calf suit visible below
+                                    leg_r * 0.92, leg_r * 0.84, leg_r * 0.66) // shin_radius 0.062 FULL slim front plate
                             } else {
                                 Mesh::beveled_box(
                                     Vec3::new(leg_r * 1.50, leg_len * 0.30,
@@ -3744,12 +3744,22 @@ impl StudioApi for PlanBuilder {
                                 else { suit_c.scaled(0.82) }),
                             if cont {
                                 Vec3::new(side * leg_len * 0.003,
-                                          -leg_len * 0.02, 0.0)
+                                          -leg_len * 0.02, leg_r * 0.38) // BOOTS V2 guard on shin front, calf sides visible
                             } else {
                                 Vec3::new(side * leg_len * 0.008,
                                           -leg_len * 0.18, leg_r * 0.66)
                             },
                             one, zero);
+                        if cont {
+                            add(&format!("{sname}Shin"),
+                                &format!("{sname}BootRim"),
+                                Mesh::armor_shell(leg_len * 0.035, // rim 0.020 FULL gold band
+                                    leg_r * 0.97, leg_r * 0.96, leg_r * 0.95),
+                                glow_mat(accent_c, 0.55),
+                                Vec3::new(side * leg_len * 0.003,
+                                          -leg_len * 0.02, leg_r * 0.38),
+                                one, zero);
+                        }
                         // FIX V4 shin stripe geometry deleted (texture).
                     }
                     // Boot / shoe at ground.
@@ -3764,7 +3774,7 @@ impl StudioApi for PlanBuilder {
                         &format!("{sname}Shoe"),
                         // FIX V4 anatomical boot for heroes.
                         if style == "hero" || style == "armor" {
-                            Mesh::boot(t * 0.042, leg_r * 0.80) // boot height/shin half correction
+                            Mesh::boot(t * 0.034, leg_r * 0.68) // BOOTS V2 FULL ankle 0.048 slim shaft, big foot
                         } else {
                             Mesh::beveled_box(
                                 Vec3::new(leg_r * 1.85, t * 0.045,
@@ -3772,14 +3782,14 @@ impl StudioApi for PlanBuilder {
                         },
                         suit_mat(shoe_c),
                         Vec3::new(side * leg_len * 0.018,
-                                  -leg_len * 0.44 + t * if style == "hero" || style == "armor" { 0.105 } else { 0.032 },
+                                  -leg_len * 0.44 + t * if style == "hero" || style == "armor" { 0.088 } else { 0.032 },
                                   t * 0.022),
                         one, zero);
                     add(&format!("{sname}Shin"),
                         &format!("{sname}Sole"),
                         Mesh::rounded_box(
-                            Vec3::new(leg_r * 1.40, t * 0.018,
-                                      t * 0.145), 0.5), // foot_length 0.27 class
+                            Vec3::new(leg_r * 1.55, t * 0.018,
+                                      t * 0.165), 0.5), // BOOTS V2 foot_length 0.27 FULL bigger foot
                         suit_mat(if kid || premium { white } else { dark_c }),
                         Vec3::new(side * leg_len * 0.018,
                                   -leg_len * 0.44 + t * 0.009, t * 0.024),

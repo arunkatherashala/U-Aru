@@ -277,3 +277,21 @@ following the forearm (radii 1.24/1.22/0.94 arm_r, length
 0.42 arm_len), with gold cuff + wrist trim bands.
 Premium/kid/jacket hands unchanged.
 Demo: `examples/hands_gauntlets_demo.killer`.
+
+## Boots V2 — FULL values, visible
+
+Boots height 0.28 / shin radius 0.062 / knee pad 0.035 /
+arm blend 0.018 applied in FULL (half correction read as
+unchanged): shin armor is now a SHORT front guard
+(0.16 leg_len, radii 0.92/0.84/0.66 leg_r, offset to shin
+front) so navy calf suit shows around and below it; boot
+shaft short+slim (0.030t, 0.74 leg_r) with a bigger longer
+foot (shoe_upper 1.22r, scale z 1.42, sole 0.165t); knee
+disc small+flat; thigh shell shorter; arm SDF blend
+1.05 radius, elbow filled. Girl head 1.10 FULL, hair
+side/top/back volume FULL + front strand layer. Red boy
+tee narrower, curve flat-ish, recessed; shirt panels wrap.
+No `hero.rebuild()` call exists or is needed: `hero.human`
+regenerates every mesh from the builder values on each
+render — changing values in the human builder IS the
+rebuild. Demo: `examples/boots_v2_demo.killer`.

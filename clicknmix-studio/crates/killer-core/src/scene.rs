@@ -2405,15 +2405,18 @@ impl Mesh {
         let mut mesh = Mesh::default();
         mesh.merge(&Mesh::sphere(r * 0.96, 44, 30),
             Vec3::new(0.0, r * 0.66, -r * 0.34),
-            Vec3::new(0.94, 0.85, 0.94)); // top_volume 0.03 class, not flat
+            Vec3::new(0.98, 0.92, 0.96)); // BOOTS V2 top_volume FULL, not flat
         // Back sheet down past shoulders.
         mesh.merge(&Mesh::sphere(r * 0.92, 40, 28),
             Vec3::new(0.0, -r * 1.05, -r * 0.66),
-            Vec3::new(1.00, 2.00, 0.58)); // back volume, curtains kadu
+            Vec3::new(1.10, 2.00, 0.62)); // BOOTS V2 back volume FULL
         for side in [-1.0f32, 1.0] {
-            mesh.merge(&Mesh::capsule(r * 0.36, r * 2.3, 20),
-                Vec3::new(side * r * 0.92, -r * 1.00, -r * 0.16),
-                Vec3::new(0.95, 1.05, 0.88)); // side_volume 0.045 class half
+            mesh.merge(&Mesh::capsule(r * 0.43, r * 2.3, 20),
+                Vec3::new(side * r * 0.95, -r * 1.00, -r * 0.16),
+                Vec3::new(1.05, 1.05, 0.92)); // BOOTS V2 side_volume 0.045 FULL, curtains kadu
+            mesh.merge(&Mesh::capsule(r * 0.30, r * 1.9, 18),
+                Vec3::new(side * r * 0.78, -r * 0.92, r * 0.22),
+                Vec3::new(0.90, 1.0, 0.80)); // front strand layer, separation
             mesh.merge(&Mesh::sphere(r * 0.42, 28, 20),
                 Vec3::new(side * r * 0.62, r * 0.55, r * 0.10),
                 Vec3::new(0.55, 0.75, 0.80));
@@ -2506,13 +2509,13 @@ impl Mesh {
     /// Origin at ankle, foot extends +Z, sole at y=-shaft.
     pub fn boot(shaft_len: f32, radius: f32) -> Mesh {
         let mut mesh = Mesh::default();
-        mesh.merge(&Mesh::armor_shell(shaft_len, radius * 1.08,
-            radius * 1.02, radius * 0.86), Vec3::ZERO, Vec3::ONE);
-        let foot = Mesh::shoe_upper(radius * 1.05);
+        mesh.merge(&Mesh::armor_shell(shaft_len, radius * 1.02,
+            radius * 0.96, radius * 0.82), Vec3::ZERO, Vec3::ONE);
+        let foot = Mesh::shoe_upper(radius * 1.38); // BOOTS V2 foot bigger than shaft
         // BOOTS foot_length 0.27 class: longer toe, narrower
         // width — foot reads bigger than the shin shaft.
         mesh.merge(&foot, Vec3::new(0.0, -shaft_len - radius * 0.55,
-            -radius * 0.55), Vec3::new(0.92, 1.0, 1.24));
+            -radius * 0.55), Vec3::new(1.05, 1.28, 1.50)); // BOOTS V2 foot 0.27/0.105/0.075 FULL
         mesh
     }
 
@@ -2749,7 +2752,7 @@ impl Mesh {
             (-0.13, 0.030, 1.02 + m * 0.16, 0.12),
             (-0.29, 0.058, 1.14 + m * 0.22, 0.12),
             (-0.44, 0.078, 0.94, 0.10),
-            (-0.54, 0.088, 0.94, 0.09), // elbow dip filled (arm_blend 0.018 class)
+            (-0.54, 0.088, 0.99, 0.09), // BOOTS V2 elbow filled FULL arm_blend 0.018
             (-0.68, 0.090, 1.00 + m * 0.12, 0.11), // forearm
             (-0.84, 0.082, 0.78, 0.10),
             (-0.97, 0.072, 0.66, 0.08), // wrist
@@ -2760,7 +2763,7 @@ impl Mesh {
         )).collect();
         // BOOTS+ARMS arm_blend 0.018 class half: smoother
         // bicep->elbow->forearm, no segment gaps.
-        Self::sdf_blobs_cell(&blobs, radius * 0.88, radius * 0.16)
+        Self::sdf_blobs_cell(&blobs, radius * 1.05, radius * 0.16) // BOOTS V2 arm blend FULL, no segments
     }
 
     /// Continuous leg: hip ball -> thigh -> knee dip -> calf ->
@@ -5094,6 +5097,30 @@ mod tests {
         // Front plate fuller than back (follows forearm).
         assert!(hi.z > -lo.z * 1.12,
             "gauntlet front fuller {} vs {}", hi.z, lo.z);
+    }
+
+    #[test]
+    fn boots_v2_visible_full_values() {
+        // Short slim shin guard: much narrower than calf leg
+        // radius, so navy calf shows around/below it; boot
+        // foot long+wide vs slim shaft; hair side volume big.
+        let leg_r = 0.143f32;
+        let guard = Mesh::armor_shell(0.24, leg_r * 0.92,
+            leg_r * 0.84, leg_r * 0.66);
+        let (lo, hi) = guard.bounds();
+        assert!(hi.x - lo.x < leg_r * 1.75,
+            "shin guard wide {}", hi.x - lo.x);
+        assert!(hi.y - lo.y < 0.30, "shin guard long {}",
+            hi.y - lo.y);
+        let boot = Mesh::boot(0.092, leg_r * 0.74);
+        let (lo, hi) = boot.bounds();
+        assert!(hi.z - lo.z > (hi.x - lo.x) * 2.0,
+            "boot foot not big {} vs {}", hi.z - lo.z,
+            hi.x - lo.x);
+        let hair = Mesh::hair_long(0.22);
+        let (lo, hi) = hair.bounds();
+        assert!(hi.x - lo.x > 0.58, "hair volume {}",
+            hi.x - lo.x);
     }
 
     #[test]
