@@ -1,0 +1,76 @@
+// PHASE 1 CONTINUOUS HUMAN MESH demo (100% Killer):
+// trunk/arms/legs are ONE SDF smooth-union surface each —
+// smooth neck/shoulder/elbow/hip/knee transitions, curved
+// armor shells, no segmented doll look. Acceptance views:
+// front / side / back + a bend pose (arm + leg + torso lean)
+// proving joints rotate in their sockets without collapse.
+// Run: cargo run --release -- examples/continuous_demo.killer --posters-only
+let studio = ClickNMixStudio()
+studio.title("Continuous Human Mesh")
+studio.environment("team")
+
+include("../killer/characters/sai_arun_hero.killer")
+include("../killer/characters/nova.killer")
+include("../killer/characters/premium_boy.killer")
+
+// Bend pose clip: right arm raised bent, left leg stepped,
+// torso lean — shoulder/hip balls stay in their sockets.
+sai.clip("bend", 2.0)
+sai.key("bend", "Hips", 0, 0, 0, 0, 0.10, 0, 0.08)
+sai.key("bend", "Hips", 2, 0, 0, 0, 0.10, 0, 0.08)
+sai.key("bend", "RightArm", 0, 0, 0, 0, -0.85, 0, 1.15)
+sai.key("bend", "RightArm", 2, 0, 0, 0, -0.85, 0, 1.15)
+sai.key("bend", "LeftArm", 0, 0, 0, 0, 0.45, 0, -0.55)
+sai.key("bend", "LeftArm", 2, 0, 0, 0, 0.45, 0, -0.55)
+sai.key("bend", "LeftLeg", 0, 0, 0, 0, -0.55, 0, -0.10)
+sai.key("bend", "LeftLeg", 2, 0, 0, 0, -0.55, 0, -0.10)
+sai.key("bend", "RightLeg", 0, 0, 0, 0, 0.30, 0, 0.10)
+sai.key("bend", "RightLeg", 2, 0, 0, 0, 0.30, 0, 0.10)
+sai.key("bend", "Head", 0, 0, 0, 0, 0, -0.35, 0.06)
+sai.key("bend", "Head", 2, 0, 0, 0, 0, -0.35, 0.06)
+
+sai.part_rot("LeftArm", 0, 0, -0.30)
+sai.part_rot("RightArm", 0, 0, 0.30)
+sai.breathe(3.0, 0.6)
+sai.blink(3.8)
+nova.part_rot("LeftArm", 0, 0, -0.28)
+nova.part_rot("RightArm", 0, 0, 0.28)
+nova.breathe(3.0, 0.6)
+boy.part_rot("LeftArm", 0, 0, -0.16)
+boy.part_rot("RightArm", 0, 0, 0.20)
+boy.breathe(3.0, 0.5)
+
+sai.place(0, 0)
+nova.place(-2.6, -0.4)
+boy.place(2.6, -0.4)
+
+studio.camera("cinematic", 10.5)
+studio.background("#0B1233")
+studio.focus_at(0, 1.65)
+studio.play(sai, "idle", 2.0, "Continuous mesh!")
+studio.also(nova, "idle")
+studio.also(boy, "idle")
+studio.cinematic()
+studio.poster_size(900, 1200)
+studio.poster_camera(0, 2, 6.2, 34)
+studio.poster_target(0, 1.58, 0)
+studio.hero_poster("cont_front.png", sai, "poster", "#1B2E66")
+// Side/back on PremiumBoy (no cape hiding the body).
+studio.poster_size(900, 1200)
+studio.poster_camera(90, 2, 5.8, 34)
+studio.poster_target(0, 1.42, 0)
+studio.hero_poster("cont_side.png", boy, "poster", "#4A3A6B")
+studio.poster_size(900, 1200)
+studio.poster_camera(180, 2, 5.8, 34)
+studio.poster_target(0, 1.42, 0)
+studio.hero_poster("cont_back.png", boy, "poster", "#4A3A6B")
+studio.poster_size(900, 1200)
+studio.poster_camera(-18, 2, 6.2, 34)
+studio.poster_target(0, 1.58, 0)
+studio.hero_poster("cont_bend.png", sai, "bend", "#1B2E66")
+studio.poster_size(1920, 1080)
+studio.poster_camera(0, 2)
+studio.frame_all(0.04)
+studio.team_poster("cont_team.png", "#1B2E66")
+studio.export_obj(sai, "sai_arun_continuous.obj")
+studio.render_movie("output", 36)

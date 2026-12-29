@@ -765,6 +765,21 @@ impl Mesh {
     /// (rind stripes) wrap like on a sphere.
     /// blobs: (center, radii). smooth: smin blend radius.
     pub fn sdf_blobs(blobs: &[(Vec3, Vec3)], smooth: f32, resolution: u32) -> Mesh {
+        // Legacy cube grid, byte-identical for existing sculpt
+        // content (fruit heroes regression gate).
+        Self::sdf_blobs_grid(blobs, smooth,
+            Some(resolution.clamp(12, 64) as usize), 0.0)
+    }
+
+    /// SDF smooth-union with an explicit near-cubic cell size
+    /// (anisotropic grid: a long thin limb does not pay for a
+    /// cube of samples — Phase 1 continuous mesh).
+    pub fn sdf_blobs_cell(blobs: &[(Vec3, Vec3)], smooth: f32, cell: f32) -> Mesh {
+        Self::sdf_blobs_grid(blobs, smooth, None, cell)
+    }
+
+    fn sdf_blobs_grid(blobs: &[(Vec3, Vec3)], smooth: f32,
+                      cube: Option<usize>, cell: f32) -> Mesh {
         if blobs.is_empty() { return Mesh::default(); }
         let sdf = |p: Vec3| -> f32 {
             let mut d = f32::INFINITY;
@@ -790,22 +805,30 @@ impl Mesh {
         }
         lo = lo - Vec3::new(pad, pad, pad);
         hi = hi + Vec3::new(pad, pad, pad);
-        let n = resolution.clamp(12, 64) as usize;
-        let step = Vec3::new((hi.x - lo.x) / n as f32, (hi.y - lo.y) / n as f32,
-                             (hi.z - lo.z) / n as f32);
+        let (nx, ny, nz) = match cube {
+            Some(n) => (n, n, n),
+            None => {
+                let cell = cell.clamp(0.004, 0.25);
+                let dims = |a: f32, b: f32|
+                    (((b - a) / cell).ceil() as usize).clamp(8, 80);
+                (dims(lo.x, hi.x), dims(lo.y, hi.y), dims(lo.z, hi.z))
+            }
+        };
+        let step = Vec3::new((hi.x - lo.x) / nx as f32, (hi.y - lo.y) / ny as f32,
+                             (hi.z - lo.z) / nz as f32);
         let gp = |i: usize, j: usize, k: usize| Vec3::new(
             lo.x + step.x * i as f32, lo.y + step.y * j as f32, lo.z + step.z * k as f32);
         // Cache SDF on the grid once.
-        let mut vals = vec![0f32; (n + 1) * (n + 1) * (n + 1)];
-        for k in 0..=n { for j in 0..=n { for i in 0..=n {
-            vals[(k * (n + 1) + j) * (n + 1) + i] = sdf(gp(i, j, k));
+        let mut vals = vec![0f32; (nx + 1) * (ny + 1) * (nz + 1)];
+        for k in 0..=nz { for j in 0..=ny { for i in 0..=nx {
+            vals[(k * (ny + 1) + j) * (nx + 1) + i] = sdf(gp(i, j, k));
         }}}
-        let val = |i: usize, j: usize, k: usize| vals[(k * (n + 1) + j) * (n + 1) + i];
+        let val = |i: usize, j: usize, k: usize| vals[(k * (ny + 1) + j) * (nx + 1) + i];
         let mut mesh = Mesh::default();
         // Vertex dedup by grid-edge key so the surface is watertight
         // and smooth normals shade continuously.
         let mut cache: std::collections::HashMap<(u32, u32), u32> = Default::default();
-        let gid = |i: usize, j: usize, k: usize| ((k * (n + 1) + j) * (n + 1) + i) as u32;
+        let gid = |i: usize, j: usize, k: usize| ((k * (ny + 1) + j) * (nx + 1) + i) as u32;
         let mut vert = |mesh: &mut Mesh, a: (usize, usize, usize), b: (usize, usize, usize)| -> u32 {
             let (ga, gb) = (gid(a.0, a.1, a.2), gid(b.0, b.1, b.2));
             let key = if ga < gb { (ga, gb) } else { (gb, ga) };
@@ -831,7 +854,7 @@ impl Mesh {
             (0,0,0),(1,0,0),(1,1,0),(0,1,0),(0,0,1),(1,0,1),(1,1,1),(0,1,1)];
         const TETS: [[usize; 4]; 6] = [
             [0,1,2,6],[0,2,3,6],[0,3,7,6],[0,7,4,6],[0,4,5,6],[0,5,1,6]];
-        for k in 0..n { for j in 0..n { for i in 0..n {
+        for k in 0..nz { for j in 0..ny { for i in 0..nx {
             let corner = |c: usize| (i + CORNERS[c].0, j + CORNERS[c].1, k + CORNERS[c].2);
             for tet in &TETS {
                 let pts: Vec<(usize, usize, usize)> = tet.iter().map(|&c| corner(c)).collect();
@@ -2123,6 +2146,190 @@ impl Mesh {
         mesh
     }
 
+    /// PHASE 1 CONTINUOUS HUMAN MESH: trunk as ONE SDF
+    /// smooth-union surface — pelvis, waist, abs, chest, pecs,
+    /// lats, traps, neck and both shoulder roots fused with
+    /// fillets, so there is no pelvis-sphere crease, no neck
+    /// capsule seam and no deltoid ball intersection. Origin at
+    /// the Hips pivot, +Y up the spine; `shoulder_dx` is the
+    /// arm-pivot distance so the shoulder root ball sits exactly
+    /// in the arm socket and rotation cannot open a gap.
+    /// UVs wrap around Y (u) and run pelvis->neck (v).
+    pub fn human_trunk(len: f32, width: f32, muscle: f32,
+                       shoulder_dx: f32) -> Mesh {
+        let m = muscle.clamp(0.0, 1.0);
+        let w = width.max(0.05);
+        let l = len.max(0.1);
+        let mut blobs: Vec<(Vec3, Vec3)> = vec![
+            // Pelvis + hip masses.
+            (Vec3::new(0.0, l * 0.05, 0.0),
+             Vec3::new(w * 0.76, l * 0.14, w * 0.54)),
+            // Waist -> abs -> chest (V-taper by blob radii).
+            (Vec3::new(0.0, l * 0.30, 0.0),
+             Vec3::new(w * 0.68, l * 0.20, w * 0.54)),
+            (Vec3::new(0.0, l * 0.50, w * 0.06),
+             Vec3::new(w * (0.70 + m * 0.08), l * 0.20, w * 0.56)),
+            (Vec3::new(0.0, l * 0.72, 0.0),
+             Vec3::new(w * (0.94 + m * 0.10), l * 0.25, w * 0.66)),
+            // Traps sweeping into the neck.
+            (Vec3::new(0.0, l * 0.93, -w * 0.14),
+             Vec3::new(w * 0.80, l * 0.15, w * 0.52)),
+            // Neck column rising into the skull volume.
+            (Vec3::new(0.0, l * 1.05, -w * 0.04),
+             Vec3::new(w * 0.31, l * 0.17, w * 0.31)),
+        ];
+        for side in [-1.0f32, 1.0] {
+            blobs.push((Vec3::new(side * w * 0.44, l * 0.03, 0.0),
+                Vec3::new(w * 0.40, l * 0.13, w * 0.48))); // hip
+            blobs.push((Vec3::new(side * w * 0.44, l * 0.76, w * 0.40),
+                Vec3::new(w * (0.44 + m * 0.10), l * 0.16,
+                          w * 0.36))); // pec
+            blobs.push((Vec3::new(side * w * 0.80, l * 0.56, -w * 0.10),
+                Vec3::new(w * 0.36, l * 0.26, w * 0.46))); // lat
+            // Shoulder root ball centred on the arm pivot.
+            blobs.push((Vec3::new(side * shoulder_dx, l * 0.90, 0.0),
+                Vec3::new(w * 0.38, w * 0.42, w * 0.38)));
+            // Clavicle bridge chest -> shoulder root.
+            blobs.push((Vec3::new(side * w * 0.86, l * 0.86, w * 0.16),
+                Vec3::new(w * 0.42, l * 0.11, w * 0.34)));
+        }
+        Self::sdf_blobs_cell(&blobs, w * 0.30, w * 0.058)
+    }
+
+    /// Continuous arm: deltoid -> bicep -> elbow dip -> forearm
+    /// -> wrist as one SDF smooth-union chain along a gentle
+    /// outward curve. Origin at the shoulder pivot; the first
+    /// blob is centred on the pivot so arm rotation stays in
+    /// the trunk's shoulder socket (bend without collapse).
+    pub fn human_arm(len: f32, radius: f32, muscle: f32,
+                     side: f32) -> Mesh {
+        let m = muscle.clamp(0.0, 1.0);
+        let s = if side < 0.0 { -1.0 } else { 1.0 };
+        // (y/len, x/len, radius factor, ry/len)
+        let pts: [(f32, f32, f32, f32); 8] = [
+            (0.00, 0.000, 1.24, 0.10),
+            (-0.13, 0.030, 1.30 + m * 0.28, 0.12),
+            (-0.29, 0.058, 1.14 + m * 0.22, 0.12),
+            (-0.44, 0.078, 0.94, 0.10),
+            (-0.54, 0.088, 0.88, 0.09), // elbow dip
+            (-0.68, 0.090, 0.96 + m * 0.14, 0.11), // forearm
+            (-0.84, 0.082, 0.78, 0.10),
+            (-0.97, 0.072, 0.60, 0.08), // wrist
+        ];
+        let blobs: Vec<(Vec3, Vec3)> = pts.iter().map(|&(y, x, rf, ry)| (
+            Vec3::new(s * x * len, y * len, 0.0),
+            Vec3::new(radius * rf, len * ry, radius * rf * 0.94),
+        )).collect();
+        Self::sdf_blobs_cell(&blobs, radius * 0.90, radius * 0.16)
+    }
+
+    /// Continuous leg: hip ball -> thigh -> knee dip -> calf ->
+    /// ankle as one SDF smooth-union chain. Origin at the hip
+    /// pivot (first blob centred there, so leg rotation stays
+    /// in the pelvis socket).
+    pub fn human_leg(len: f32, radius: f32, muscle: f32,
+                     side: f32) -> Mesh {
+        let m = muscle.clamp(0.0, 1.0);
+        let s = if side < 0.0 { -1.0 } else { 1.0 };
+        let pts: [(f32, f32, f32, f32); 8] = [
+            (0.00, 0.000, 1.28, 0.09),
+            (-0.16, 0.012, 1.32 + m * 0.24, 0.11),
+            (-0.34, 0.024, 1.12 + m * 0.16, 0.11),
+            (-0.48, 0.032, 0.90, 0.09),
+            (-0.56, 0.037, 0.90, 0.08), // knee dip
+            (-0.70, 0.043, 1.00 + m * 0.14, 0.10), // calf
+            (-0.86, 0.050, 0.74, 0.09),
+            (-0.97, 0.054, 0.58, 0.07), // ankle
+        ];
+        let blobs: Vec<(Vec3, Vec3)> = pts.iter().map(|&(y, x, rf, ry)| (
+            Vec3::new(s * x * len, y * len, 0.0),
+            Vec3::new(radius * rf, len * ry, radius * rf * 0.96),
+        )).collect();
+        Self::sdf_blobs_cell(&blobs, radius * 0.90, radius * 0.16)
+    }
+
+    /// Curved armor shell: lofted tapered tube segment hugging
+    /// a limb (gauntlet / thigh / shin), front (+Z) fuller than
+    /// the back, capped poles, UV u around / v along so
+    /// hero_armor scratches wrap. Origin at the top centre,
+    /// extends down -Y by `len`. Replaces blocky beveled boxes
+    /// that read as separate doll segments.
+    pub fn armor_shell(len: f32, r_top: f32, r_mid: f32,
+                       r_bot: f32) -> Mesh {
+        let prof: [(f32, f32); 7] = [
+            (0.0, 0.55), (0.08, 0.92), (0.30, 1.0), (0.55, 0.97),
+            (0.80, 0.90), (0.94, 0.78), (1.0, 0.45),
+        ];
+        let radius = |t: f32| -> f32 {
+            let base = if t < 0.5 {
+                r_top + (r_mid - r_top) * (t * 2.0)
+            } else {
+                r_mid + (r_bot - r_mid) * ((t - 0.5) * 2.0)
+            };
+            for w in prof.windows(2) {
+                if t <= w[1].0 {
+                    let u = ((t - w[0].0) / (w[1].0 - w[0].0))
+                        .clamp(0.0, 1.0);
+                    let sm = u * u * (3.0 - 2.0 * u);
+                    return base * (w[0].1 + (w[1].1 - w[0].1) * sm);
+                }
+            }
+            base * 0.45
+        };
+        let rows = 28u32; let segs = 36u32;
+        let mut mesh = Mesh::default();
+        mesh.push(Vec3::new(0.0, len * 0.03, 0.0), Vec3::Y, [0.5, 0.0]);
+        for row in 0..=rows {
+            let t = row as f32 / rows as f32;
+            let r = radius(t);
+            for seg in 0..=segs {
+                let a = if seg == segs { 0.0 }
+                    else { seg as f32 / segs as f32 * std::f32::consts::TAU };
+                let (cx, sz) = (a.cos(), a.sin());
+                // Front plate fuller, back hugs the limb.
+                let zf = if sz > 0.0 { 1.02 } else { 0.80 };
+                let pos = Vec3::new(cx * r, -t * len, sz * r * zf);
+                let n = Vec3::new(cx, 0.10, sz / zf).normalize();
+                mesh.push(pos, n, [seg as f32 / segs as f32, t]);
+            }
+        }
+        let bot = mesh.push(Vec3::new(0.0, -len * 1.03, 0.0),
+                            Vec3::new(0.0, -1.0, 0.0), [0.5, 1.0]);
+        let stride = segs + 1;
+        for seg in 0..segs {
+            mesh.indices.push([0, 1 + seg + 1, 1 + seg]);
+        }
+        for row in 0..rows {
+            let base = 1 + row * stride;
+            for seg in 0..segs {
+                let (a, b) = (base + seg, base + seg + 1);
+                let (c, d) = (a + stride, b + stride);
+                mesh.indices.push([a, b, c]);
+                mesh.indices.push([b, d, c]);
+            }
+        }
+        let last = 1 + rows * stride;
+        for seg in 0..segs {
+            mesh.indices.push([last + seg, bot, last + seg + 1]);
+        }
+        mesh
+    }
+
+    /// Curved chest/ab plate: three fused SDF blobs forming a
+    /// rounded plate that follows the trunk instead of a flat
+    /// beveled slab. Origin at plate centre, front +Z.
+    pub fn armor_plate(w: f32, h: f32, d: f32) -> Mesh {
+        let blobs = [
+            (Vec3::new(0.0, h * 0.22, 0.0),
+             Vec3::new(w * 0.50, h * 0.34, d * 0.55)),
+            (Vec3::new(0.0, -h * 0.18, d * 0.06),
+             Vec3::new(w * 0.44, h * 0.34, d * 0.52)),
+            (Vec3::new(0.0, -h * 0.44, 0.0),
+             Vec3::new(w * 0.34, h * 0.20, d * 0.44)),
+        ];
+        Self::sdf_blobs_cell(&blobs, d * 0.45, d * 0.16)
+    }
+
     /// HUMAN GENERATOR hair: swept cap + sculpted strand spikes
     /// (merged, one part). style 0 swept hero, 1 spiky kid,
     /// 2 slick armor. Origin at head centre, `r` = head radius.
@@ -2464,6 +2671,58 @@ impl Node {
         }
         self.children.iter().find_map(|c| c.find(name))
     }
+    /// Wavefront OBJ export of this subtree in world space:
+    /// one `o <part>` group per visible mesh node, v/vt/vn/f
+    /// with the part's material color as a comment. Proof
+    /// artifact for the continuous mesh (open in any DCC to
+    /// inspect topology/UVs); carves are renderer-analytic
+    /// and are not baked into the export.
+    pub fn to_obj(&self) -> String {
+        fn walk(node: &Node, parent: Mat4, out: &mut String,
+                base: &mut u32) {
+            if !node.visible { return; }
+            let world = parent * node.transform.matrix();
+            if let Some(mesh) = &node.mesh {
+                if !mesh.positions.is_empty() && !mesh.indices.is_empty() {
+                    let c = node.material.map(|m| m.color)
+                        .unwrap_or(Color::rgb(1.0, 1.0, 1.0));
+                    out.push_str(&format!(
+                        "o {}\n# material rgb {:.3} {:.3} {:.3}\n",
+                        node.name, c.r, c.g, c.b));
+                    for p in &mesh.positions {
+                        let w = world.transform_point(*p);
+                        out.push_str(&format!("v {:.5} {:.5} {:.5}\n",
+                            w.x, w.y, w.z));
+                    }
+                    for i in 0..mesh.positions.len() {
+                        let uv = mesh.uv(i);
+                        out.push_str(&format!("vt {:.5} {:.5}\n",
+                            uv[0], uv[1]));
+                    }
+                    for n in &mesh.normals {
+                        let w = world.transform_normal(*n).normalize();
+                        out.push_str(&format!("vn {:.5} {:.5} {:.5}\n",
+                            w.x, w.y, w.z));
+                    }
+                    for t in &mesh.indices {
+                        let (a, b, cc) = (t[0] + 1 + *base,
+                            t[1] + 1 + *base, t[2] + 1 + *base);
+                        out.push_str(&format!(
+                            "f {a}/{a}/{a} {b}/{b}/{b} {cc}/{cc}/{cc}\n"));
+                    }
+                    *base += mesh.positions.len() as u32;
+                }
+            }
+            for child in &node.children {
+                walk(child, world, out, base);
+            }
+        }
+        let mut out = format!("# K-Studios OBJ export: {}\n", self.name);
+        let mut base = 0u32;
+        walk(self, Mat4::IDENTITY, &mut out, &mut base);
+        out
+    }
+
     pub fn count_nodes(&self) -> usize {
         1 + self.children.iter().map(|c| c.count_nodes()).sum::<usize>()
     }
@@ -4066,6 +4325,65 @@ mod tests {
         assert!(hair.positions.iter().all(|p| p.x.is_finite()
             && p.y.is_finite() && p.z.is_finite()));
         assert!(hair.indices.len() > 500);
+    }
+
+    #[test]
+    fn continuous_human_mesh_is_one_surface() {
+        // Phase 1: trunk/arm/leg are single SDF smooth-union
+        // surfaces — finite, UVs per vertex, outward volume,
+        // near-manifold edges (no holes), pivot balls centred
+        // at the origin so joints rotate in their sockets.
+        let volume = |m: &Mesh| -> f32 { m.indices.iter().map(|t| {
+            let (a, b, c) = (m.positions[t[0] as usize],
+                m.positions[t[1] as usize], m.positions[t[2] as usize]);
+            a.dot(b.cross(c)) / 6.0 }).sum() };
+        let check = |m: &Mesh, name: &str| {
+            assert!(m.positions.len() > 800, "{name} verts {}",
+                m.positions.len());
+            assert_eq!(m.positions.len(), m.normals.len(), "{name}");
+            assert_eq!(m.positions.len(), m.uvs.len(), "{name}");
+            assert!(m.positions.iter().all(|p| p.x.is_finite()
+                && p.y.is_finite() && p.z.is_finite()), "{name}");
+            assert!(m.uvs.iter().all(|uv| uv.iter()
+                .all(|v| (0.0..=1.0).contains(v))), "{name} uv");
+            assert!(volume(m) > 0.01, "{name} vol {}", volume(m));
+            // Edge manifoldness: closed surface => every edge
+            // shared by exactly 2 triangles (allow <2% from
+            // degenerate filtering at the grid surface).
+            let mut edges: std::collections::HashMap<(u32, u32), u32> =
+                Default::default();
+            for t in &m.indices {
+                for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                    *edges.entry(if a < b { (a, b) } else { (b, a) })
+                        .or_insert(0) += 1;
+                }
+            }
+            let bad = edges.values().filter(|&&c| c != 2).count();
+            assert!(bad * 50 < edges.len(),
+                "{name} non-manifold edges {bad}/{}", edges.len());
+        };
+        let trunk = Mesh::human_trunk(0.97, 0.38, 0.78, 0.42);
+        check(&trunk, "trunk");
+        let (lo, hi) = trunk.bounds();
+        // Shoulder roots reach the arm pivots, neck rises
+        // above the torso into the skull, pelvis below hips.
+        assert!(hi.x > 0.42 && lo.x < -0.42, "trunk {lo:?} {hi:?}");
+        assert!(hi.y > 1.05 && lo.y < -0.05, "trunk y {lo:?} {hi:?}");
+        let arm = Mesh::human_arm(1.30, 0.11, 0.78, -1.0);
+        check(&arm, "arm");
+        let (lo, hi) = arm.bounds();
+        assert!(hi.y > 0.10 && lo.y < -1.24, "arm y {lo:?} {hi:?}");
+        let leg = Mesh::human_leg(1.50, 0.14, 0.78, 1.0);
+        check(&leg, "leg");
+        let (lo, hi) = leg.bounds();
+        assert!(hi.y > 0.12 && lo.y < -1.42, "leg y {lo:?} {hi:?}");
+        // Curved armor shell/plate: closed, outward, UVs.
+        let shell = Mesh::armor_shell(0.55, 0.20, 0.18, 0.14);
+        assert!(volume(&shell) > 0.01
+            && shell.uvs.len() == shell.positions.len());
+        let plate = Mesh::armor_plate(0.60, 0.52, 0.24);
+        assert!(volume(&plate) > 0.005
+            && plate.uvs.len() == plate.positions.len());
     }
 
     #[test]

@@ -1952,6 +1952,21 @@ fn main() -> ExitCode {
         }
     }
 
+    // OBJ mesh exports (studio.export_obj): world-space
+    // groups per part, proof artifact for mesh inspection.
+    for (hero, file) in &plan.obj_exports {
+        if let Some(node) = base_scene.root.find(hero) {
+            let path = out_dir.join(file);
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            match std::fs::write(&path, node.to_obj()) {
+                Ok(()) => println!("   🧊 OBJ {} ({})", path.display(), hero),
+                Err(e) => eprintln!("Cannot write {}: {e}", path.display()),
+            }
+        }
+    }
+
     println!("✅ Movie frames ready in {}/ ({} PNG frames + hero.png)", out_dir.display(), frames);
     println!("   Next: stitch frames into MP4, or wait for v0.5 cinematic rendering.");
     ExitCode::SUCCESS

@@ -84,3 +84,41 @@ studio.poster_size(1080, 1350)
 
 Examples: `killer/characters/premium_boy.killer`,
 `examples/premium_boy_demo.killer`.
+
+## Phase 1 — Continuous human mesh
+
+Trunk, arms and legs are now ONE SDF smooth-union surface
+each (`Mesh::human_trunk` / `human_arm` / `human_leg`,
+polynomial smooth-min ellipsoid masses polygonized by
+marching tetrahedra on a near-cubic anisotropic grid):
+pelvis–waist–chest–traps–neck–shoulder-roots fused with
+fillets, deltoid–bicep–elbow–forearm–wrist and
+hip–thigh–knee–calf–ankle chains with joint dips. Shoulder
+and hip pivot balls are centred on the animation pivots, so
+arms/legs rotate in their sockets without opening gaps.
+Gauntlets, thigh/shin armor are curved lofted shells
+(`Mesh::armor_shell`) hugging the limb; chest/ab/shirt
+plates are fused rounded plates (`Mesh::armor_plate`)
+instead of beveled slabs. UVs wrap around Y (u) and run
+along the body (v) for the procedural finishes.
+
+```killer
+// continuous is the default; classic keeps the old
+// segmented loft+limb construction for comparison
+sai.human(1.75, 0.78, "#9A6642", "#142B55", "#D6A52A",
+          "#2A1D16", "hero", "calm", "beard", "SAI",
+          "continuous")
+```
+
+Optional 11th param: mesh `continuous|classic` (validated).
+Applies to every style (hero/kid/jacket/armor/premium) and
+therefore Sai Arun, NOVA, PremiumBoy and the trio. Example:
+`examples/continuous_demo.killer` (front/side/back + bend
+pose acceptance views). Honest limits: still rigid pivots
+(no skinning — Phase 3), head/face/hair/costume remain
+separate parts over the continuous body, SDF build adds
+~0.3–1s per character at script load.
+
+`studio.export_obj(hero, "file.obj")` writes the character
+world-space meshes as Wavefront OBJ (one group per part,
+UVs + normals) for topology inspection in any DCC.
