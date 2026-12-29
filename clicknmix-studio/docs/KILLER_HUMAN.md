@@ -63,3 +63,24 @@ Finishes `hero_armor` / `cape_fabric` / `suit_fabric` work
 via `part_finish` on any part. Examples:
 `killer/characters/sai_arun_hero.killer` (idle/fly clips),
 `examples/sai_arun_demo.killer`.
+
+## PremiumBoy — stylized premium teen
+
+Style `premium`: big head (1.28x), narrow shoulders, big
+brown eyes with double catchlight + blush, messy fringe
+hair clumps (`Mesh::hair_clumps`), grey knit beanie, open
+red plaid shirt over white tee, rolled sleeves, denim jeans,
+backpack strap. New generic finishes via `part_finish`:
+`plaid` (dark checks + white pinstripes), `knit` (V-stitch
+ribs), `denim` (twill + knee fade).
+
+```killer
+boy.human(1.62, 0.35, "#F2B98A", "#B91C1C", "#767C86",
+          "#6B3F1D", "premium", "calm")
+studio.cinematic(0.85)
+studio.dof(0.7)
+studio.poster_size(1080, 1350)
+```
+
+Examples: `killer/characters/premium_boy.killer`,
+`examples/premium_boy_demo.killer`.

@@ -42,6 +42,9 @@ pub const PATTERN_MELON_STRIPES: u8 = 10;
 pub const PATTERN_SKIN_PORES: u8 = 11;
 pub const PATTERN_FABRIC_WEAVE: u8 = 12;
 pub const PATTERN_SUIT_SEAMS: u8 = 13;
+pub const PATTERN_PLAID: u8 = 14;
+pub const PATTERN_KNIT: u8 = 15;
+pub const PATTERN_DENIM: u8 = 16;
 
 /// Procedural trim-band kinds (roadmap step 5 cloth): woven
 /// border patterns drawn in the v-edges of UV space (hem /
@@ -309,6 +312,18 @@ impl Material {
                 m.normal_strength=0.34; m.noise_scale=24.0;
                 m.variation=0.06; m.detail=0.40; m.pore=0.22;
                 m.ao=0.40; }
+            "plaid" => { m.pattern=PATTERN_PLAID;
+                m.sheen=0.30; m.shininess=0.14; m.roughness=0.85;
+                m.normal_strength=0.34; m.noise_scale=24.0;
+                m.variation=0.05; m.detail=0.85; m.pore=0.18; }
+            "knit" => { m.pattern=PATTERN_KNIT;
+                m.sheen=0.48; m.shininess=0.08; m.roughness=0.92;
+                m.normal_strength=0.55; m.noise_scale=28.0;
+                m.variation=0.08; m.detail=0.80; m.pore=0.25; }
+            "denim" => { m.pattern=PATTERN_DENIM;
+                m.sheen=0.22; m.shininess=0.16; m.roughness=0.82;
+                m.normal_strength=0.42; m.noise_scale=30.0;
+                m.variation=0.10; m.detail=0.75; m.pore=0.22; }
             _ => {}
         }
         m
@@ -2145,6 +2160,30 @@ impl Mesh {
                        Vec3::new(r * 0.14, r * 0.98, r * 0.22),
                        Vec3::new(1.15, 0.40, 0.62),
                        Vec3::new(0.25, 0.0, -0.22));
+        mesh
+    }
+
+    /// Messy fringe hair clumps: separate tapered locks over
+    /// crown/fringe/sides (premium animation hair, not a cap).
+    pub fn hair_clumps(r: f32, count: u32) -> Mesh {
+        let mut mesh = Mesh::default();
+        mesh.merge(&Mesh::sphere(r * 0.94, 40, 28),
+                   Vec3::new(0.0, r * 0.58, -r * 0.42),
+                   Vec3::new(0.92, 0.68, 0.90));
+        let n = count.clamp(6, 40);
+        for i in 0..n {
+            let f = i as f32 / n as f32;
+            let a = f * std::f32::consts::TAU;
+            let front = (a.sin() * 0.5 + 0.5).powf(1.5);
+            let len = r * (0.55 + front * 0.75
+                + ((i * 37 % 10) as f32) * 0.035);
+            let x = a.cos() * r * 0.72;
+            let z = a.sin() * r * 0.62 - r * 0.10;
+            let y = r * (0.78 - front * 0.22);
+            mesh.merge_rot(&Mesh::cone(r * 0.20, len, 14),
+                Vec3::new(x, y, z), Vec3::new(0.9, 1.0, 0.62),
+                Vec3::new(2.55 - front * 0.55, 0.0, -a.cos() * 0.65));
+        }
         mesh
     }
 
@@ -4013,6 +4052,20 @@ mod tests {
         assert!(cine.cinematic && cine.key > 1.6 && cine.rim >= 1.5
             && cine.fill < 0.45);
         assert!(RichSettings::preset("cinematic", Some(2.0)).is_err());
+    }
+
+    #[test]
+    fn premium_patterns_and_hair_clumps() {
+        assert_eq!(Material::preset("plaid", Color::rgb(0.7,0.1,0.1)).pattern,
+            PATTERN_PLAID);
+        assert_eq!(Material::preset("knit", Color::rgb(0.5,0.5,0.5)).pattern,
+            PATTERN_KNIT);
+        assert_eq!(Material::preset("denim", Color::rgb(0.2,0.3,0.4)).pattern,
+            PATTERN_DENIM);
+        let hair = Mesh::hair_clumps(0.28, 24);
+        assert!(hair.positions.iter().all(|p| p.x.is_finite()
+            && p.y.is_finite() && p.z.is_finite()));
+        assert!(hair.indices.len() > 500);
     }
 
     #[test]

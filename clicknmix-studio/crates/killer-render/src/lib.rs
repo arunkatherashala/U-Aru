@@ -20,7 +20,8 @@ use killer_core::scene::{CarveShape, Color, Material, Node, Scene,
     PATTERN_GRAPE_BLOOM, PATTERN_IRIS_RAYS, PATTERN_MELON_STRIPES,
     PATTERN_ORANGE_PORES, PATTERN_ROOF_TILES, PATTERN_STONE_BLOCKS,
     PATTERN_FABRIC_WEAVE, PATTERN_SKIN_PORES, PATTERN_STRAWBERRY_SEEDS,
-    PATTERN_SUIT_SEAMS, TRIM_CHECKER, TRIM_MEANDER,
+    PATTERN_SUIT_SEAMS, PATTERN_PLAID, PATTERN_KNIT,
+    PATTERN_DENIM, TRIM_CHECKER, TRIM_MEANDER,
     TRIM_NONE, TRIM_STRIPE};
 
 #[derive(Clone, Debug)]
@@ -1716,6 +1717,41 @@ fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32)
                         m * (1.0 + stitch * 0.22), m),
              seam * 0.16 - stitch * 0.05,
              0.55 - seam * 0.40 + stitch * 0.25)
+        }
+        PATTERN_PLAID => {
+            // Open-shirt checks: wide dark bands + thin white
+            // pinstripes over the base color, woven under.
+            let bu = frac(uv[0] * 5.0); let bv = frac(uv[1] * 4.0);
+            let dark = ((bu < 0.34) as i32 + (bv < 0.34) as i32) as f32;
+            let pin = (((bu - 0.52).abs() < 0.025)
+                || ((bv - 0.52).abs() < 0.025)) as i32 as f32;
+            let weave = ((uv[0] * 160.0).sin()
+                * (uv[1] * 160.0).sin()) * 0.5 + 0.5;
+            let m = (1.0 - dark * 0.34 * d + weave * 0.05 * d)
+                * (1.0 - pin * 0.75) + pin * 1.15;
+            (Color::rgb(m, m * (0.92 + pin * 0.20),
+                        m * (0.92 + pin * 0.20)),
+             dark * 0.05, 0.45 + weave * 0.2)
+        }
+        PATTERN_KNIT => {
+            // Chunky knit: V-stitch ribs for beanies/sweaters.
+            let col = frac(uv[0] * 26.0);
+            let row = frac(uv[1] * 18.0 + (col - 0.5).abs() * 0.8);
+            let stitch = ((col - 0.5).abs() * 2.0).min(row * 2.0);
+            let m = 0.78 + stitch * 0.34 * d
+                + (n3 - 0.5) * 0.08 * d;
+            (Color::rgb(m, m, m * 1.02),
+             (1.0 - stitch) * 0.22 * d, 0.25 + stitch * 0.6)
+        }
+        PATTERN_DENIM => {
+            // Diagonal twill + faded patches (knees/thighs).
+            let twill = (frac((uv[0] + uv[1]) * 42.0) - 0.5).abs();
+            let fade = ((uv[1] - 0.45).abs() < 0.16) as i32 as f32
+                * (0.5 + n1 * 0.5);
+            let m = 0.86 + twill * 0.28 * d + fade * 0.42 * d;
+            (Color::rgb(m * (0.92 + fade * 0.25), m,
+                        m * (1.05 + fade * 0.18)),
+             twill * 0.10, 0.40 + twill * 0.3)
         }
         _ => (Color::rgb(1.0, 1.0, 1.0), 0.0, 0.5),
     }

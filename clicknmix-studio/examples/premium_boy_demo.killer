@@ -1,0 +1,28 @@
+// PremiumBoy demo (100% Killer): stylized premium animation
+// teen, studio.cinematic softbox key + warm rim, DOF backdrop
+// blur, 1080x1350 portrait poster.
+// Run: cargo run --release -- examples/premium_boy_demo.killer --posters-only
+let studio = ClickNMixStudio()
+studio.title("PremiumBoy")
+studio.environment("team")
+
+include("../killer/characters/premium_boy.killer")
+
+boy.part_rot("Head", 0, 0, 0.07)
+boy.part_rot("LeftArm", 0, 0, -0.18)
+boy.part_rot("RightArm", 0, 0, 0.22)
+boy.breathe(3.0, 0.5)
+boy.blink(3.6)
+boy.place(0, 0)
+
+studio.camera("cinematic", 9.0)
+studio.background("#2A2140")
+studio.focus_at(0, 1.35)
+studio.play(boy, "idle", 2.0, "PremiumBoy!")
+studio.cinematic(0.85)
+studio.dof(0.7)
+studio.poster_size(1080, 1350)
+studio.poster_camera(0, 2, 5.6, 36)
+studio.poster_target(0, 1.28, 0)
+studio.hero_poster("poster_premium_boy.png", boy, "poster", "#4A3A6B")
+studio.render_movie("output", 36)

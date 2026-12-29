@@ -1,0 +1,19 @@
+// K Studios — PremiumBoy (100% Killer)
+// Stylized premium Marvel-animation teen: big head, big brown
+// eyes double catchlight, blush, messy fringe clumps, grey
+// knit beanie, open red plaid shirt, white tee, denim jeans,
+// backpack strap. Requires: let studio = ClickNMixStudio()
+let boy = studio.character("PremiumBoy")
+boy.human(1.62, 0.35, "#F2B98A", "#B91C1C", "#767C86", "#6B3F1D", "premium", "calm")
+
+boy.clip("idle", 3.0)
+boy.key("idle", "Hips", 0, 0, 0, 0, 0, 0, 0)
+boy.key("idle", "Hips", 1.5, 0, 0.025, 0, 0, 0, 0)
+boy.key("idle", "Hips", 3, 0, 0, 0, 0, 0, 0)
+boy.key("idle", "Head", 0, 0, 0, 0, 0, 0, 0.07)
+boy.key("idle", "Head", 1.5, 0, 0, 0, 0, 0, 0.02)
+boy.key("idle", "Head", 3, 0, 0, 0, 0, 0, 0.07)
+boy.key("idle", "LeftArm", 0, 0, 0, 0, 0, 0, 0.05)
+boy.key("idle", "LeftArm", 3, 0, 0, 0, 0, 0, 0.05)
+boy.key("idle", "RightArm", 0, 0, 0, 0, 0, 0, -0.05)
+boy.key("idle", "RightArm", 3, 0, 0, 0, 0, 0, -0.05)
