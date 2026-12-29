@@ -23,9 +23,27 @@ hero.part_finish("Shard", "iridescent", 1.45, 1.0)  // full rainbow film
 | `iridescent` | 0.90         | 1.45 | 1.00        | yes                   |
 
 Optional parameters: `part_finish(name, finish, ior, iridescence
-[, internal])` — `ior` in 1.0..=2.5 (1.0 air, 1.33 water, 1.5
-glass, ~1.55 gem), `iridescence` in 0..=1, `internal` in 0..=1.5.
-Out-of-range values are script errors.
+[, internal [, layer]])` — `ior` in 1.0..=2.5 (1.0 air, 1.33
+water, 1.5 glass, ~1.55 gem), `iridescence` in 0..=1, `internal`
+in 0..=1.5, `layer` an integer in 0..=8. Out-of-range values are
+script errors.
+
+`layer` (equal pass 7, default 0) is multi-layer transmission:
+transparent parts render in ascending layer groups and the
+refraction snapshot refreshes between groups, so an inner core
+on layer 1 is refracted through an outer shell on layer 2
+instead of being overwritten by it:
+
+```killer
+hero.part_finish("InnerCore", "iridescent", 1.60, 0.95, 1.10, 1)
+hero.part_finish("Shell", "crystal", 1.55, 0.45, 1.10, 2)
+hero.part_finish("Glow", "emissive", 0.3, 1)  // inner glow core
+hero.part_finish("Halo", "aura", 3)           // over the shell
+```
+
+Layered shells also throw a stronger caustic pool, and layered
+emissive cores feed bloom. Scenes that never set a layer keep
+the single legacy transparent pass exactly.
 
 `internal` (equal pass 3, default glass 0.35 / crystal 0.75 /
 iridescent 0.90) adds the gem interior: far-side facets render
@@ -42,7 +60,8 @@ thick parts. The same presets work through `hero.material(...)`.
 Honest limits: this is screen-space refraction — it bends what is
 already on screen behind the part, so it cannot show geometry
 that is off-screen or hidden behind the gem itself. Internal
-facets are one far-side layer, not multi-bounce ray tracing, and
+facets are one far-side layer plus authored transmission layers,
+not multi-bounce ray tracing, and
 the caustic pool is a deterministic focused-light approximation
 on the studio floor only, not a caustic solve. Overlapping
 transmissive parts blend back-to-front over the opaque scene.

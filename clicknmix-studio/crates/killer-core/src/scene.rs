@@ -140,26 +140,33 @@ pub struct Material {
     /// rainbow line, and a tinted caustic pool lands on the
     /// studio floor. 0 = step-2 screen-space refraction only.
     pub internal: f32,
+    /// Multi-layer transmission order (equal pass 7): transparent
+    /// parts render in ascending layer groups, and the refraction
+    /// snapshot refreshes between groups — so an inner core on
+    /// layer 1 is visible (refracted) through an outer shell on
+    /// layer 2 instead of being overwritten by it. 0 = the single
+    /// legacy transparent pass (every pre-pass-7 material).
+    pub layer: f32,
 }
 
 impl Material {
     pub fn matte(color: Color) -> Self {
-        Self { color, shininess: 0.18, clearcoat: 0.08, subsurface: 0.25, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.72, metallic: 0.0, specular: 0.28, normal_strength: 0.15, height: 0.10, ao: 0.35, variation: 0.10, noise_scale: 6.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.25, pore: 0.15, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0, curl_shade: 0.0, internal: 0.0 }
+        Self { color, shininess: 0.18, clearcoat: 0.08, subsurface: 0.25, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.72, metallic: 0.0, specular: 0.28, normal_strength: 0.15, height: 0.10, ao: 0.35, variation: 0.10, noise_scale: 6.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.25, pore: 0.15, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0, curl_shade: 0.0, internal: 0.0, layer: 0.0 }
     }
     pub fn shiny(color: Color) -> Self {
         // Visual Quality 2.0: was roughness 0.30 / clearcoat 0.9
         // (glossy plastic toy look, blown highlights).
-        Self { color, shininess: 0.6, clearcoat: 0.45, subsurface: 0.45, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.42, metallic: 0.0, specular: 0.42, normal_strength: 0.22, height: 0.14, ao: 0.30, variation: 0.16, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.35, pore: 0.20, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0, curl_shade: 0.0, internal: 0.0 }
+        Self { color, shininess: 0.6, clearcoat: 0.45, subsurface: 0.45, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.42, metallic: 0.0, specular: 0.42, normal_strength: 0.22, height: 0.14, ao: 0.30, variation: 0.16, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.35, pore: 0.20, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0, curl_shade: 0.0, internal: 0.0, layer: 0.0 }
     }
     pub fn glowing(color: Color, glow: Color) -> Self {
-        Self { color, shininess: 0.4, clearcoat: 0.35, subsurface: 0.3, emissive: glow, roughness: 0.45, metallic: 0.0, specular: 0.4, normal_strength: 0.1, height: 0.05, ao: 0.2, variation: 0.08, noise_scale: 5.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.15, pore: 0.08, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0, curl_shade: 0.0, internal: 0.0 }
+        Self { color, shininess: 0.4, clearcoat: 0.35, subsurface: 0.3, emissive: glow, roughness: 0.45, metallic: 0.0, specular: 0.4, normal_strength: 0.1, height: 0.05, ao: 0.2, variation: 0.08, noise_scale: 5.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.15, pore: 0.08, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0, curl_shade: 0.0, internal: 0.0, layer: 0.0 }
     }
     /// Killer 2.0 PBR constructor: base_color/roughness/metallic/
     /// specular/subsurface/clearcoat (Sai's material table).
     pub fn pbr(color: Color, roughness: f32, metallic: f32, specular: f32, subsurface: f32, clearcoat: f32) -> Self {
         Self { color, shininess: (1.0 - roughness).clamp(0.05, 1.0), clearcoat, subsurface,
                emissive: Color::rgb(0.0,0.0,0.0), roughness, metallic, specular,
-               normal_strength: 0.25, height: 0.15, ao: 0.35, variation: 0.15, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.4, pore: 0.25, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0, curl_shade: 0.0, internal: 0.0 }
+               normal_strength: 0.25, height: 0.15, ao: 0.35, variation: 0.15, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.4, pore: 0.25, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0, curl_shade: 0.0, internal: 0.0, layer: 0.0 }
     }
     /// Named physical presets (fruit skins differ per fruit).
     pub fn preset(name: &str, color: Color) -> Self {

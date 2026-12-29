@@ -1,4 +1,4 @@
-// Killer transmission demo (roadmap step 2 + equal pass 3):
+// Killer transmission demo (step 2 + pass 3 internal + pass 7 layers):
 // crystal / glass / iridescent finishes refract the scene
 // behind them, with internal facet reflections + caustics.
 // Run: cargo run --release -- examples/crystal_demo.killer --posters-only
@@ -43,6 +43,17 @@ demo.part_finish("GlassOrb", "glass", 1.33, 0.05)
 demo.part("CrystalDemo", "Shard", "cone", 0.95, "#CDE8FF", 1.55, 2.35, 0)
 demo.part_rot("Shard", 0, 0, -0.25)
 demo.part_finish("Shard", "iridescent", 1.45, 1.0)
+
+// Pass 7 nested gem: inner rainbow core (layer 1) refracted
+// through the outer crystal shell (layer 2) — multi-layer
+// transmission, not overwritten by the shell.
+demo.part("CrystalDemo", "NestedCore", "gem", 0.52, "#C9A7F2", 0, 1.35, 0.55)
+demo.part_scale("NestedCore", 0.9, 1.25, 0.75)
+demo.part_rot("NestedCore", 0, 0.4, 0.1)
+demo.part_finish("NestedCore", "iridescent", 1.60, 1.0, 1.1, 1)
+demo.part("CrystalDemo", "NestedShell", "gem", 0.92, "#E4F2FA", 0, 1.45, 0.55)
+demo.part_scale("NestedShell", 0.95, 1.22, 0.82)
+demo.part_finish("NestedShell", "crystal", 1.55, 0.45, 1.1, 2)
 
 demo.clip("idle", 1.0)
 studio.play(demo, "idle", 1.0)

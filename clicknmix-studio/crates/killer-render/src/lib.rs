@@ -298,7 +298,8 @@ fn collect(node: &Node, parent: Mat4, frustum: &Frustum,
                     center: (lo_w + hi_w) * 0.5,
                     radius,
                     tint: material.color,
-                    strength: material.transmission * material.internal,
+                    strength: material.transmission * material.internal
+                        * (1.0 + 0.30 * material.layer.clamp(0.0, 2.0)),
                 });
             }
         }
@@ -743,7 +744,14 @@ impl SoftwareRenderer {
             match (a.0.material.alpha < 0.99, b.0.material.alpha < 0.99) {
                 (false, true) => std::cmp::Ordering::Less,
                 (true, false) => std::cmp::Ordering::Greater,
-                (true, true) => zb.partial_cmp(&za).unwrap_or(std::cmp::Ordering::Equal),
+                // Pass 7: lower transmission layers first
+                // (inner core), higher later (outer shell);
+                // back-to-front depth inside each layer.
+                (true, true) => a.0.material.layer
+                    .partial_cmp(&b.0.material.layer)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| zb.partial_cmp(&za)
+                        .unwrap_or(std::cmp::Ordering::Equal)),
                 (false, false) => za.partial_cmp(&zb).unwrap_or(std::cmp::Ordering::Equal),
             }
         });
@@ -756,12 +764,22 @@ impl SoftwareRenderer {
         // materials sample that snapshot with a normal offset
         // (screen-space refraction). Without the snapshot a
         // crystal could only alpha-blend the pixel under itself.
-        for phase in 0..2 {
-            let want_transparent = phase == 1;
-            if want_transparent
-                && !projected.iter().any(|(t, _)| t.material.alpha < 0.99) {
-                break;
-            }
+        // Pass 7 multi-layer transmission: opaque phase, then
+        // one phase per distinct transparent layer (ascending).
+        // The refraction snapshot refreshes before every layer,
+        // so inner cores (layer 1) are IN the snapshot the outer
+        // shell (layer 2) refracts — previously one snapshot of
+        // the opaque scene meant inner shards were overwritten.
+        // Scenes with only layer 0 keep the exact old two phases.
+        let mut layers: Vec<f32> = projected.iter()
+            .filter(|(t, _)| t.material.alpha < 0.99)
+            .map(|(t, _)| t.material.layer).collect();
+        layers.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        layers.dedup();
+        let phases: Vec<Option<f32>> = std::iter::once(None)
+            .chain(layers.iter().map(|l| Some(*l))).collect();
+        for phase in phases {
+            let want_transparent = phase.is_some();
             let background: Option<Vec<u8>> = if want_transparent {
                 Some(frame.pixels.clone())
             } else { None };
@@ -769,7 +787,12 @@ impl SoftwareRenderer {
             // band thread scans only its own triangles.
             let mut band_tris: Vec<Vec<usize>> = vec![Vec::new(); bands];
             for (idx, (tri, screen)) in projected.iter().enumerate() {
-                if (tri.material.alpha < 0.99) != want_transparent { continue; }
+                let in_phase = match phase {
+                    None => tri.material.alpha >= 0.99,
+                    Some(l) => tri.material.alpha < 0.99
+                        && tri.material.layer == l,
+                };
+                if !in_phase { continue; }
                 let min_y = screen.iter().map(|p| p.1).fold(f32::INFINITY, f32::min).floor() as i32;
                 let max_y = screen.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max).ceil() as i32;
                 let b0 = (min_y.max(0) as usize / band_h).min(bands - 1);
@@ -2519,6 +2542,18 @@ fn rasterize(
                     pixels[idx * 3 + ch] =
                         (out[ch] as f32 * alpha + dst * (1.0 - alpha)) as u8;
                 }
+                // Pass 7: layered inner cores feed bloom like
+                // opaque emissive parts (max, never overwrite a
+                // brighter core already written this frame).
+                if mat.layer > 0.0 {
+                    let ec = grade(em.scaled(1.6));
+                    for ch in 0..3 {
+                        let e = (ec[ch] as f32 * alpha) as u8;
+                        if e > emission_buffer[idx * 3 + ch] {
+                            emission_buffer[idx * 3 + ch] = e;
+                        }
+                    }
+                }
                 continue;
             }
             zbuffer[idx] = z;
@@ -3416,5 +3451,56 @@ assert!(changed > 200 && darkened > 80,
         impulse[32 * 64 + 32] = 1.0;
         let spread = blur_f32(&impulse, 64, 64, 4);
         assert!(spread[32 * 64 + 36] > 0.0 && spread[32 * 64 + 32] < 0.2);
+    }
+
+    #[test]
+    fn crystal_multi_layer_inner_core_visible_through_shell() {
+        // Pass 7: inner magenta core inside a clear shell.
+        // Unlayered (both layer 0, one snapshot) the shell
+        // refracts the opaque scene only and overwrites the
+        // core; layered (core 1, shell 2) the snapshot refresh
+        // puts the core behind the shell's refraction.
+        let scene_with = |core_layer: f32, shell_layer: f32| {
+            let mut scene = Scene::studio_display_exact(
+                C::rgb(0.95, 0.95, 0.96), C::rgb(0.94, 0.95, 0.97),
+                C::rgb(0.97, 0.97, 0.98));
+            let mut core = killer_core::scene::Material::preset(
+                "iridescent", C::rgb(0.95, 0.10, 0.85));
+            core.layer = core_layer;
+            core.emissive = C::rgb(0.45, 0.02, 0.40);
+            scene.root.children.push(killer_core::scene::Node::new("Core")
+                .with_mesh(killer_core::scene::Mesh::sphere(0.55, 32, 22), core)
+                .at(killer_core::math::Vec3::new(0.0, 1.45, 0.0)));
+            let mut shell = killer_core::scene::Material::preset(
+                "crystal", C::rgb(0.88, 0.95, 0.99));
+            shell.layer = shell_layer;
+            scene.root.children.push(killer_core::scene::Node::new("Shell")
+                .with_mesh(killer_core::scene::Mesh::sphere(1.05, 40, 28), shell)
+                .at(killer_core::math::Vec3::new(0.0, 1.55, 0.0)));
+            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.35, 0.0);
+            scene.camera.orbit(0.0, 7.0, 0.4);
+            scene
+        };
+        let mut r = SoftwareRenderer::with_quality(1);
+        let flat = r.render(&scene_with(0.0, 0.0), 320, 320);
+        let layered = r.render(&scene_with(1.0, 2.0), 320, 320);
+        // Magenta excess (red+blue over green) in the core zone.
+        let magenta = |f: &Frame| -> i64 {
+            let mut n = 0i64;
+            for y in 110..230 { for x in 110..210 {
+                let p = f.pixel(x, y);
+                n += ((p[0] as i64 + p[2] as i64) / 2
+                    - p[1] as i64).max(0);
+            } }
+            n
+        };
+        assert!(magenta(&layered) > magenta(&flat) + 4000,
+            "layered {} flat {}", magenta(&layered), magenta(&flat));
+        // Layer order matters: shell first, core after puts the
+        // core OVER the shell (more magenta still), proving the
+        // groups really render in layer order.
+        let reversed = r.render(&scene_with(2.0, 1.0), 320, 320);
+        assert!(magenta(&reversed) > magenta(&layered),
+            "reversed {} layered {}", magenta(&reversed), magenta(&layered));
     }
 }

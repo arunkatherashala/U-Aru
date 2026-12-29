@@ -1666,7 +1666,18 @@ impl StudioApi for PlanBuilder {
                         "glow" => { m.shininess = 0.6; m.emissive = m.color.scaled(0.35); }
                         "energy" => { m.shininess = 0.9; m.clearcoat = 1.0; m.emissive = m.color.scaled(0.85); }
                         // Translucent energy aura shell (VQ3.9 alpha pass).
-                        "aura" => { m.shininess = 0.7; m.clearcoat = 0.6; m.emissive = m.color.scaled(0.55); m.alpha = 0.20; m.roughness = 0.35; }
+                        "aura" => { m.shininess = 0.7; m.clearcoat = 0.6; m.emissive = m.color.scaled(0.55); m.alpha = 0.20; m.roughness = 0.35;
+                            // Pass 7 optional transmission layer:
+                            // part_finish(name, "aura", layer).
+                            if let Some(v) = args.get(2) {
+                                let layer = v.as_f32()?;
+                                if !(0.0..=8.0).contains(&layer) || layer.fract() != 0.0 {
+                                    return Err(ScriptError(format!(
+                                        "part_finish layer {layer} outside integer 0..=8")));
+                                }
+                                m.layer = layer;
+                            }
+                        }
                         "metal" => { m.shininess = 1.0; m.clearcoat = 1.0; m.subsurface = 0.0; }
                         // Roadmap step 2: transmissive finishes.
                         // Screen-space refraction + fresnel +
@@ -1713,6 +1724,20 @@ impl StudioApi for PlanBuilder {
                                         "part_finish internal {internal} outside 0..=1.5")));
                                 }
                                 m.internal = internal;
+                            }
+                            // Pass 7 multi-layer transmission:
+                            // part_finish(name, "crystal", ior,
+                            // iridescence, internal, layer) —
+                            // inner cores on lower layers render
+                            // first and are refracted through
+                            // outer shells on higher layers.
+                            if let Some(v) = args.get(5) {
+                                let layer = v.as_f32()?;
+                                if !(0.0..=8.0).contains(&layer) || layer.fract() != 0.0 {
+                                    return Err(ScriptError(format!(
+                                        "part_finish layer {layer} outside integer 0..=8")));
+                                }
+                                m.layer = layer;
                             }
                         }
                         // Roadmap step 3 hard-surface finishes:
@@ -1766,6 +1791,19 @@ impl StudioApi for PlanBuilder {
                             m.subsurface = 0.0; m.variation = 0.0;
                             m.normal_strength = 0.0; m.detail = 0.0;
                             m.emissive = m.color.scaled(intensity);
+                            // Pass 7: optional layer so an inner
+                            // glowing core can sit inside a shell:
+                            // part_finish(name,"emissive",i,layer)
+                            // also makes it transparent-pass.
+                            if let Some(v) = args.get(3) {
+                                let layer = v.as_f32()?;
+                                if !(0.0..=8.0).contains(&layer) || layer.fract() != 0.0 {
+                                    return Err(ScriptError(format!(
+                                        "part_finish layer {layer} outside integer 0..=8")));
+                                }
+                                m.layer = layer;
+                                if layer > 0.0 && m.alpha >= 0.99 { m.alpha = 0.92; }
+                            }
                         }
                         // Roadmap step 5 cloth finish: woven drape
                         // (sheen rim + fold-valley AO + weave noise).
@@ -3741,7 +3779,7 @@ mod tests {
             h.part(\"Gem\", \"Orb\", \"sphere\", 0.4, \"#FFFFFF\", 1, 1, 0)\n\
             h.part_finish(\"Orb\", \"glass\", 1.33, 0.2)\n\
             h.part(\"Gem\", \"Shard\", \"box\", 0.3, \"#E8F4FF\", -1, 1, 0)\n\
-            h.part_finish(\"Shard\", \"iridescent\", 1.45, 1.0)\n\
+            h.part_finish(\"Shard\", \"iridescent\", 1.45, 1.0, 0.9, 2)\n\
             h.clip(\"idle\", 1.0)\n\
             studio.play(h, \"idle\", 1.0)";
         let plan = run_killer_script(script).unwrap();
@@ -3755,9 +3793,15 @@ mod tests {
         assert!(!orb.flat_shading);
         let shard = node.find("Shard").unwrap().material.unwrap();
         assert_eq!(shard.iridescence, 1.0);
+        // Pass 7 layer param parses; default stays layer 0.
+        assert_eq!(shard.layer, 2.0);
+        assert_eq!(body.layer, 0.0);
         // Out-of-range params are script errors, not silent clamps.
         for bad_finish in ["h.part_finish(\"Body\", \"crystal\", 3.0)",
-                           "h.part_finish(\"Body\", \"crystal\", 1.5, 2.0)"] {
+                           "h.part_finish(\"Body\", \"crystal\", 1.5, 2.0)",
+                           "h.part_finish(\"Body\", \"crystal\", 1.5, 0.5, 0.9, 9)",
+                           "h.part_finish(\"Body\", \"crystal\", 1.5, 0.5, 0.9, 1.5)",
+                           "h.part_finish(\"Body\", \"aura\", -1)"] {
             let bad = format!("let studio = ClickNMixStudio()\n\
                 let h = studio.character(\"Gem\")\n\
                 h.part(\"Gem\", \"Body\", \"box\", 1.0, \"crystal\", 0, 1, 0)\n{bad_finish}");

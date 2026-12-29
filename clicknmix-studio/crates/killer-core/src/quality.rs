@@ -83,6 +83,10 @@ impl Material {
                 return Err(format!("material {name} has negative/non-finite channel"));
             }
         }
+        if !self.layer.is_finite() || !(0.0..=8.0).contains(&self.layer)
+            || self.layer.fract() != 0.0 {
+            return Err(format!("material layer={} outside integer 0..=8", self.layer));
+        }
         if !self.ior.is_finite() || !(1.0..=2.5).contains(&self.ior) {
             return Err(format!("material ior={} outside 1.0..=2.5", self.ior));
         }
