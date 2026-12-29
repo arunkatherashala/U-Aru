@@ -2902,15 +2902,15 @@ impl StudioApi for PlanBuilder {
                 // head, broad shoulders, heavy stance.
                 let leg_len = t * if kid { 0.42 } else if premium { 0.435 } else { 0.495 };
                 let torso_len = t * if kid { 0.30 } else if premium { 0.305 } else { 0.315 };
-                let head_r = t / if kid { 9.0 } else if premium { 9.6 } else { 13.9 };
+                let head_r = t / if kid { 9.0 } else if premium { 8.55 } else { 13.9 }; // premium head_scale ~1.35
                 let width = t * if kid { 0.125 }
                     else if premium { 0.118 }
                     else { 0.094 + muscle * 0.040 };
                 let shoulder_y = leg_len + torso_len * 0.90;
-                let head_cy = leg_len + torso_len + t * 0.028
+                let head_cy = leg_len + torso_len + t * 0.052
                     + head_r * 0.92;
                 let arm_len = t * if kid { 0.34 } else if premium { 0.365 } else { 0.425 };
-                let arm_r = t * (0.025 + muscle * 0.016);
+                let arm_r = t * (0.025 + muscle * 0.016) * if premium { 1.40 } else { 1.0 }; // premium arm_thickness 1.4
                 let leg_r = t * (0.035 + muscle * 0.015);
                 let dark_c = suit_c.scaled(0.42);
                 let pants_c = parse_color("#26262E")?;
@@ -2929,6 +2929,16 @@ impl StudioApi for PlanBuilder {
                     if cont { m.detail *= 0.40; m.variation *= 0.45;
                         m.normal_strength *= 0.35; m.noise_scale *= 0.5;
                         m.pore *= 0.4; }
+                    m
+                };
+                // Premium skin: clean #F2B98A, zero grain/noise.
+                let skin_mat = |c: Color| {
+                    let mut m = Material::preset("skin", c);
+                    if premium {
+                        m.detail = 0.0; m.variation = 0.0;
+                        m.normal_strength = 0.0; m.pore = 0.0;
+                        m.roughness = 0.52;
+                    }
                     m
                 };
                 let glow_mat = |c: Color, k: f32| {
@@ -3001,7 +3011,7 @@ impl StudioApi for PlanBuilder {
                 match style.as_str() {
                     "hero" => {
                         add("Hips", "Emblem",
-                            Mesh::sphere(t * 0.040, 32, 22),
+                            Mesh::sphere(t * 0.052, 32, 22),
                             Material::preset("gold_metal", accent_c),
                             Vec3::new(0.0, torso_len * 0.74, width * 0.70),
                             Vec3::new(1.0, 1.15, 0.42), zero);
@@ -3069,16 +3079,16 @@ impl StudioApi for PlanBuilder {
                         // dark buttons + backpack strap.
                         add("Hips", "InnerTee",
                             Mesh::rounded_box(
-                                Vec3::new(width * 0.92, torso_len * 0.80,
-                                          width * 0.36), 0.5),
+                                Vec3::new(width * 0.45, torso_len * 0.74,
+                                          width * 0.14), 0.05),
                             Material::preset("cape_fabric", white),
-                            Vec3::new(0.0, torso_len * 0.50, width * if cont { 0.66 } else { 0.48 }),
+                            Vec3::new(0.0, torso_len * 0.50, width * 0.62),
                             one, zero);
                         for side in [-1.0f32, 1.0] {
                             add("Hips",
                                 if side < 0.0 { "ShirtFrontL" } else { "ShirtFrontR" },
                                 if cont {
-                                    Mesh::armor_plate(width * 0.66,
+                                    Mesh::armor_plate(width * 0.84,
                                         torso_len * 0.90, width * 0.30)
                                 } else {
                                     Mesh::rounded_box(
@@ -3086,8 +3096,8 @@ impl StudioApi for PlanBuilder {
                                                   width * 0.22), 0.45)
                                 },
                                 Material::preset("plaid", suit_c),
-                                Vec3::new(side * width * 0.78,
-                                          torso_len * 0.52, width * 0.52),
+                                Vec3::new(side * width * 0.72,
+                                          torso_len * 0.52, width * 0.54),
                                 one, Vec3::new(0.0, side * 0.22, side * 0.05));
                             for i in 0..4 {
                                 add("Hips", &format!("Button{}{i}",
@@ -3174,12 +3184,12 @@ impl StudioApi for PlanBuilder {
                         }).collect();
                     for (i, (x1, y1, x2, y2)) in strokes.iter().enumerate() {
                         let (dx, dy) = (x2 - x1, y2 - y1);
-                        let len = (dx * dx + dy * dy).sqrt() * t * 0.055;
+                        let len = (dx * dx + dy * dy).sqrt() * t * 0.068;
                         add("Hips", &format!("EmblemLetter{i}"),
-                            Mesh::capsule(t * 0.0062, len.max(t * 0.012), 10),
-                            suit_mat(dark_c.scaled(0.55)),
-                            Vec3::new((x1 + x2) / 2.0 * t * 0.055,
-                                torso_len * 0.74 + (y1 + y2) / 2.0 * t * 0.055,
+                            Mesh::capsule(t * 0.0085, len.max(t * 0.014), 10),
+                            suit_mat(parse_color("#0A1E42")?),
+                            Vec3::new((x1 + x2) / 2.0 * t * 0.068,
+                                torso_len * 0.74 + (y1 + y2) / 2.0 * t * 0.068,
                                 width * 0.86),
                             one, Vec3::new(0.0, 0.0,
                                 (-dx).atan2(dy)));
@@ -3201,7 +3211,7 @@ impl StudioApi for PlanBuilder {
                 // Neck + collar + head.
                 add("Hips", "Neck",
                     Mesh::capsule(head_r * 0.38, torso_len * 0.05, 24),
-                    Material::preset("skin", skin_c),
+                    skin_mat(skin_c),
                     Vec3::new(0.0, torso_len * 0.99, -t * 0.012),
                     if cont { Vec3::new(0.001, 0.001, 0.001) } else { one },
                     zero);
@@ -3212,67 +3222,115 @@ impl StudioApi for PlanBuilder {
                     Vec3::new(1.0, 0.85, 1.0),
                     zero);
                 add("", "Head", Mesh::sphere(0.01, 8, 6),
-                    Material::preset("skin", skin_c),
+                    skin_mat(skin_c),
                     Vec3::new(0.0, head_cy, 0.0), one, zero);
                 add("Head", "Skull",
                     Mesh::human_head(head_r, if kid || premium { 0.30 } else { 0.85 }),
-                    Material::preset("skin", skin_c), zero, one, zero);
+                    skin_mat(skin_c), zero, one, zero);
+                // PHASE 2 FACE GENERATOR: sculpted skull relief
+                // + almond eyes with lids/lashes, SDF nose/lips/
+                // ears, cheek planes, identity beard/hairline.
+                // Standard part names so blendshape channels
+                // (blink/smile/jaw/brow/cheek) drive every human.
+                let lip_c = parse_color(
+                    if identity == "beard" { "#8A5240" }
+                    else if premium { "#C46A5A" } else { "#9A5A48" })?;
                 for side in [-1.0f32, 1.0] {
                     let sname = if side < 0.0 { "Left" } else { "Right" };
+                    // Ear: helix shell + inner ear shadow.
                     add("Head", &format!("{sname}Ear"),
-                        Mesh::sphere(head_r * 0.20, 22, 16),
-                        Material::preset("skin", skin_c),
-                        Vec3::new(side * head_r * 0.74, -head_r * 0.05, 0.0),
-                        Vec3::new(0.42, 0.85, 0.62), zero);
-                    // Almond human eye: white/iris/pupil/shine/lid.
+                        Mesh::human_ear(head_r),
+                        skin_mat(skin_c),
+                        Vec3::new(side * head_r * 0.74, -head_r * 0.02, -head_r * 0.02),
+                        one, Vec3::new(0.0, side * 0.18, side * -0.06));
+                    add("Head", &format!("{sname}InnerEar"),
+                        Mesh::sphere(head_r * 0.11, 20, 14),
+                        skin_mat(skin_c.scaled(0.72)),
+                        Vec3::new(side * head_r * 0.80, head_r * 0.02, head_r * 0.02),
+                        Vec3::new(0.35, 0.85, 0.60), zero);
+                    // Cheek plane (blendshape cheek_raise target).
+                    add("Head", &format!("{sname}Cheek"),
+                        Mesh::sphere(head_r * 0.24, 28, 20),
+                        skin_mat(skin_c),
+                        Vec3::new(side * head_r * 0.48, -head_r * 0.22, head_r * 0.40),
+                        Vec3::new(1.0, 0.72, 0.42), zero);
+                    // Almond eye: white/iris/pupil/shines/lids/lash.
                     let ex = side * head_r * 0.34;
                     let ey = head_r * 0.10;
-                    let ez = head_r * 0.72;
+                    let ez = head_r * 0.70;
+                    let eye_r = head_r * if premium { 0.26 } else { 0.185 }; // premium eye_size 1.6x hero
                     add("Head", &format!("{sname}Eye"),
-                        Mesh::sphere(head_r * if premium { 0.24 } else { 0.165 }, 30, 22),
+                        Mesh::almond_eye(eye_r),
                         Material::preset("eye_white", white),
                         Vec3::new(ex, ey, ez),
-                        Vec3::new(1.0, 0.80, 0.48), zero);
+                        Vec3::new(1.0, 1.0, 1.0), Vec3::new(0.0, 0.0, side * 0.07));
                     add("Head", &format!("{sname}Iris"),
-                        Mesh::sphere(head_r * if premium { 0.155 } else { 0.105 }, 26, 20),
+                        Mesh::sphere(head_r * if premium { 0.145 } else { 0.098 }, 28, 20),
                         Material::preset("iris",
                             parse_color(if identity == "beard" { "#3A2113" } else if premium { "#5A3418" } else { "#2E7FC4" })?),
-                        Vec3::new(ex, ey, ez + head_r * 0.055),
-                        Vec3::new(1.0, 1.0, 0.5), zero);
+                        Vec3::new(ex, ey, ez + eye_r * 0.40),
+                        Vec3::new(1.0, 1.0, 0.45), zero);
                     add("Head", &format!("{sname}Pupil"),
-                        Mesh::sphere(head_r * if premium { 0.068 } else { 0.045 }, 20, 14),
+                        Mesh::sphere(head_r * if premium { 0.064 } else { 0.044 }, 20, 14),
                         suit_mat(black),
-                        Vec3::new(ex, ey, ez + head_r * 0.095),
-                        Vec3::new(1.0, 1.0, 0.5), zero);
+                        Vec3::new(ex, ey, ez + eye_r * 0.60),
+                        Vec3::new(1.0, 1.0, 0.45), zero);
                     add("Head", &format!("{sname}EyeShine"),
-                        Mesh::sphere(head_r * 0.028, 14, 10),
-                        glow_mat(white, 0.8),
+                        Mesh::sphere(head_r * 0.026, 14, 10),
+                        glow_mat(white, 0.9),
                         Vec3::new(ex - head_r * 0.03, ey + head_r * 0.04,
-                                  ez + head_r * 0.12),
+                                  ez + eye_r * 0.72),
                         one, zero);
                     if premium {
                         add("Head", &format!("{sname}EyeShine2"),
-                            Mesh::sphere(head_r * 0.020, 12, 10),
+                            Mesh::sphere(head_r * 0.019, 12, 10),
                             glow_mat(white, 0.7),
                             Vec3::new(ex + head_r * 0.07,
                                       ey - head_r * 0.07,
-                                      ez + head_r * 0.13),
+                                      ez + eye_r * 0.74),
                             one, zero);
                         let mut blush = Material::preset("skin",
                             parse_color("#F49A7A")?);
-                        blush.alpha = 0.45; blush.layer = 1.0;
+                        blush.alpha = 0.30; blush.layer = 1.0;
                         add("Head", &format!("{sname}Blush"),
                             Mesh::sphere(head_r * 0.20, 24, 18), blush,
                             Vec3::new(side * head_r * 0.52,
                                       -head_r * 0.28, head_r * 0.62),
                             Vec3::new(1.0, 0.55, 0.35), zero);
                     }
+                    // Upper lid pressing over the almond top +
+                    // lower lid line + dark lash arc segments.
                     add("Head", &format!("{sname}Lid"),
-                        Mesh::sphere(head_r * 0.175, 28, 20),
-                        Material::preset("skin", skin_c),
-                        Vec3::new(ex, ey + head_r * if premium { 0.16 } else { 0.085 },
-                                  ez - head_r * 0.01),
-                        Vec3::new(1.02, 0.55, 0.5), zero);
+                        Mesh::almond_eye(eye_r * 1.04),
+                        skin_mat(skin_c),
+                        Vec3::new(ex, ey + eye_r * 0.58,
+                                  ez - head_r * 0.015),
+                        Vec3::new(1.0, 0.62, 0.85), Vec3::new(0.0, 0.0, side * 0.07));
+                    add("Head", &format!("{sname}LowerLid"),
+                        Mesh::almond_eye(eye_r * 0.98),
+                        skin_mat(skin_c.scaled(0.94)),
+                        Vec3::new(ex, ey - eye_r * 0.60,
+                                  ez - head_r * 0.02),
+                        Vec3::new(1.0, 0.38, 0.75), Vec3::new(0.0, 0.0, side * 0.07));
+                    for i in 0..3 {
+                        let u = i as f32 / 2.0 - 0.5;
+                        add("Head", &format!("{sname}Lash{i}"),
+                            Mesh::capsule(head_r * 0.008, eye_r * 0.34, 8),
+                            suit_mat(black),
+                            Vec3::new(ex + side * u * eye_r * 1.55,
+                                      ey + eye_r * (0.62 - u.abs() * 0.55),
+                                      ez + head_r * 0.075),
+                            one,
+                            Vec3::new(0.0, 0.0,
+                                std::f32::consts::FRAC_PI_2
+                                + side * u * 0.85));
+                    }
+                    // Named lash anchor for blink channel.
+                    add("Head", &format!("{sname}Lash"),
+                        Mesh::sphere(head_r * 0.012, 8, 6),
+                        suit_mat(black),
+                        Vec3::new(ex, ey + eye_r * 0.62, ez + head_r * 0.08),
+                        one, zero);
                     let brow_angle = match expr.as_str() {
                         "determined" => side * 0.30,
                         "confident" => side * 0.14,
@@ -3280,19 +3338,30 @@ impl StudioApi for PlanBuilder {
                         _ => side * 0.04,
                     };
                     add("Head", &format!("{sname}Brow"),
-                        Mesh::brow(head_r * 0.44, head_r * if premium { 0.075 } else { 0.058 },
+                        Mesh::brow(head_r * 0.46, head_r * if premium { 0.075 } else if identity == "beard" { 0.068 } else { 0.058 },
                                    side, head_r * 0.05),
                         Material::preset("hair", hair_c),
-                        Vec3::new(ex, head_r * 0.38, head_r * 0.74),
+                        Vec3::new(ex, head_r * 0.36, head_r * 0.72),
                         one, Vec3::new(0.0, 0.0, brow_angle));
                 }
-                // Nose + smile (open grin for happy/kid).
+                // Sculpted nose (bridge/tip/nostril wings) +
+                // nostril shadows.
                 add("Head", "Nose",
-                    Mesh::capsule(head_r * if premium { 0.065 } else { 0.085 }, head_r * if premium { 0.20 } else { 0.30 }, 18),
-                    Material::preset("skin", skin_c),
-                    Vec3::new(0.0, -head_r * 0.14, head_r * 0.78),
-                    Vec3::new(0.85, 1.0, 0.8),
-                    Vec3::new(0.35, 0.0, 0.0));
+                    Mesh::human_nose(head_r,
+                        if identity == "beard" { 1.12 }
+                        else if premium { 0.82 } else { 1.0 }),
+                    skin_mat(skin_c),
+                    Vec3::new(0.0, -head_r * 0.06, head_r * 0.62),
+                    Vec3::new(0.82, 0.80, 0.82), zero);
+                for side in [-1.0f32, 1.0] {
+                    add("Head", if side < 0.0 { "NostrilL" } else { "NostrilR" },
+                        Mesh::sphere(head_r * 0.038, 14, 10),
+                        suit_mat(skin_c.scaled(0.38)),
+                        Vec3::new(side * head_r * 0.070,
+                                  -head_r * 0.34, head_r * 0.72),
+                        Vec3::new(1.0, 0.62, 0.5), zero);
+                }
+                // Lips + mouth line (open grin for happy/kid).
                 if expr == "happy" || kid {
                     add("Head", "Mouth",
                         Mesh::sphere(head_r * 0.20, 28, 20),
@@ -3311,94 +3380,94 @@ impl StudioApi for PlanBuilder {
                         suit_mat(parse_color("#E85D75")?),
                         Vec3::new(0.0, -head_r * 0.60, head_r * 0.70),
                         Vec3::new(1.1, 0.55, 0.6), zero);
+                    add("Head", "Lips",
+                        Mesh::human_lips(head_r, 0.9),
+                        skin_mat(lip_c),
+                        Vec3::new(0.0, -head_r * 0.50, head_r * 0.66),
+                        Vec3::new(1.15, 0.85, 0.8), zero);
                 } else {
+                    add("Head", "Lips",
+                        Mesh::human_lips(head_r,
+                            if identity == "beard" { 0.92 } else { 1.0 }),
+                        skin_mat(lip_c),
+                        Vec3::new(0.0, -head_r * 0.52, head_r * 0.66),
+                        Vec3::new(0.88, 0.88, 0.88), zero);
+                    // Mouth line arc over the lips (gentle smile).
                     for (i, (mx, rz)) in [(-0.20f32, -0.55f32),
                                           (0.0, 0.0),
                                           (0.20, 0.55)].iter().enumerate() {
                         add("Head", &format!("Smile{i}"),
-                            Mesh::capsule(head_r * 0.030,
-                                          head_r * 0.20, 12),
-                            suit_mat(parse_color("#8A4A3A")?),
+                            Mesh::capsule(head_r * if premium { 0.009 } else { 0.016 },
+                                          head_r * 0.20, 10),
+                            suit_mat(lip_c.scaled(0.55)),
                             Vec3::new(mx * head_r,
-                                      -head_r * (0.50
-                                          - mx.abs() * 0.18),
-                                      head_r * 0.70),
+                                      -head_r * (0.52
+                                          - mx.abs() * 0.20),
+                                      head_r * 0.78),
                             one,
                             Vec3::new(0.0, 0.0,
                                       std::f32::consts::FRAC_PI_2 + rz));
                     }
                 }
-                let hair_style = if identity == "beard" { 2.0 }
-                    else { match style.as_str() {
-                    "kid" => 1.0, "armor" => 2.0, _ => 0.0,
-                } };
                 if premium {
                     add("Head", "Hair",
-                        Mesh::hair_clumps(head_r * 1.02, 24),
+                        Mesh::human_hair_short(head_r * 1.04),
                         Material::preset("hair", hair_c),
-                        Vec3::new(0.0, -head_r * 0.06, head_r * 0.10),
-                        one, zero);
+                        Vec3::new(0.0, -head_r * 0.26, head_r * 0.20),
+                        Vec3::new(0.94, 0.80, 0.94), zero);
                     // Grey knit beanie: loose dome + ribbed brim.
                     add("Head", "Beanie",
-                        Mesh::sphere(head_r * 1.02, 40, 28),
+                        Mesh::sphere(head_r * 1.10, 40, 28),
                         Material::preset("knit", accent_c),
-                        Vec3::new(0.0, head_r * 0.72, -head_r * 0.20),
-                        Vec3::new(0.96, 0.62, 0.96), zero);
+                        Vec3::new(0.0, head_r * 0.80, -head_r * 0.22),
+                        Vec3::new(1.0, 0.78, 1.0), zero);
                     add("Head", "BeanieBrim",
-                        Mesh::torus(head_r * 0.88, head_r * 0.16, 44, 14),
+                        Mesh::torus(head_r * 0.94, head_r * 0.19, 44, 14),
                         Material::preset("knit", accent_c.scaled(0.82)),
                         Vec3::new(0.0, head_r * 0.58, -head_r * 0.08),
                         Vec3::new(1.0, 0.75, 1.0), zero);
+                } else if identity == "beard" {
+                    // Sai identity hair: short, defined hairline.
+                    add("Head", "Hair",
+                        Mesh::human_hair_short(head_r * 1.02),
+                        Material::preset("hair", hair_c), zero, one, zero);
                 } else {
+                    let hair_style = match style.as_str() {
+                        "kid" => 1.0, "armor" => 2.0, _ => 0.0,
+                    };
                     add("Head", "Hair",
                         Mesh::hair_swept(head_r * 1.04, hair_style),
                         Material::preset("hair", hair_c), zero, one, zero);
                 }
 
                 if identity == "beard" {
-                    // Identity: short beard + mustache + chin patch
-                    // (Sai Arun refs), hair material, jaw-hugging.
+                    // Identity: trimmed jaw beard shell + mustache
+                    // + sideburns (Sai Arun refs), mouth open.
                     add("Head", "Beard",
-                        Mesh::sphere(head_r * 0.78, 40, 28),
+                        Mesh::human_beard(head_r),
                         Material::preset("hair", hair_c),
-                        Vec3::new(0.0, -head_r * 0.62, head_r * 0.10),
-                        Vec3::new(0.86, 0.58, 0.78), zero);
-                    add("Head", "BeardChin",
-                        Mesh::sphere(head_r * 0.42, 30, 22),
+                        zero, one, zero);
+                    add("Head", "Mustache",
+                        Mesh::human_mustache(head_r),
                         Material::preset("hair", hair_c),
-                        Vec3::new(0.0, -head_r * 0.88, head_r * 0.42),
-                        Vec3::new(0.95, 0.62, 0.72), zero);
+                        Vec3::new(0.0, -head_r * 0.42, head_r * 0.74),
+                        one, zero);
                     for side in [-1.0f32, 1.0] {
-                        add("Head", if side < 0.0 { "MustacheL" }
-                                else { "MustacheR" },
-                            Mesh::capsule(head_r * 0.075, head_r * 0.34, 14),
+                        add("Head", if side < 0.0 { "MustacheL" } else { "MustacheR" },
+                            Mesh::sphere(head_r * 0.02, 8, 6),
                             Material::preset("hair", hair_c),
-                            Vec3::new(side * head_r * 0.20,
-                                -head_r * 0.40, head_r * 0.76),
-                            Vec3::new(1.0, 0.72, 0.62),
-                            Vec3::new(0.0, 0.0,
-                                std::f32::consts::FRAC_PI_2 + side * 0.28));
+                            Vec3::new(side * head_r * 0.15,
+                                -head_r * 0.42, head_r * 0.80),
+                            one, zero);
+                    }
+                    for side in [-1.0f32, 1.0] {
                         add("Head", if side < 0.0 { "SideburnL" }
                                 else { "SideburnR" },
-                            Mesh::capsule(head_r * 0.10, head_r * 0.55, 14),
+                            Mesh::capsule(head_r * 0.085, head_r * 0.42, 14),
                             Material::preset("hair", hair_c),
-                            Vec3::new(side * head_r * 0.72,
-                                -head_r * 0.18, head_r * 0.10),
+                            Vec3::new(side * head_r * 0.70,
+                                -head_r * 0.10, head_r * 0.16),
                             Vec3::new(0.55, 1.0, 0.70), zero);
-                    }
-                    // Gentle smile over the beard.
-                    for (i, (mx, rz)) in [(-0.18f32, -0.5f32),
-                                          (0.0, 0.0),
-                                          (0.18, 0.5)].iter().enumerate() {
-                        add("Head", &format!("Lip{i}"),
-                            Mesh::capsule(head_r * 0.034,
-                                          head_r * 0.18, 12),
-                            suit_mat(parse_color("#9A5A48")?),
-                            Vec3::new(mx * head_r,
-                                      -head_r * (0.50 - mx.abs() * 0.16),
-                                      head_r * 0.84),
-                            one, Vec3::new(0.0, 0.0,
-                                std::f32::consts::FRAC_PI_2 + rz));
                     }
                 }
                 // Arms + legs (form-system limbs, standard pivots).
@@ -3485,7 +3554,7 @@ impl StudioApi for PlanBuilder {
                                 Mesh::limb(arm_len * 0.48, arm_r * 0.82,
                                            muscle, side * 0.10, 0.02)
                             },
-                            Material::preset("skin", skin_c),
+                            skin_mat(skin_c),
                             if cont {
                                 Vec3::new(side * arm_len * 0.090,
                                           -arm_len * 0.50, 0.0)
@@ -3511,7 +3580,7 @@ impl StudioApi for PlanBuilder {
                         &format!("{sname}Fist"),
                         Mesh::fist(arm_r * 1.45, -side),
                         if kid || premium || style == "jacket" {
-                            Material::preset("skin", hand_c)
+                            skin_mat(hand_c)
                         } else { suit_mat(hand_c) },
                         Vec3::new(side * arm_len * if cont { 0.075 } else { 0.16 },
                                   -arm_len * 1.04, t * 0.01),
@@ -4448,6 +4517,46 @@ impl StudioApi for PlanBuilder {
                 let cname = hero_name(obj);
                 let c = self.plan.character_mut(&cname).ok_or_else(|| ScriptError("no character".into()))?;
                 c.facial.set(&channel, weight).map_err(ScriptError)?;
+                Ok(Value::None)
+            }
+            (obj, "face_pose") if obj.starts_with("hero:") => {
+                // PHASE 2: hero.face_pose(smile, blink, jaw, brow)
+                // — blendshape-style expression controls in one
+                // Killer call. smile/blink/jaw 0..=1, brow -1..=1
+                // (negative = angry lower, positive = raise).
+                // Cheek follows smile; frown is the inverse smile
+                // only when smile is negative — kept explicit via
+                // blendshape("frown", w) for authored sadness.
+                let usage = "face_pose(smile,blink,jaw,brow)";
+                if args.len() != 4 {
+                    return Err(ScriptError(usage.into()));
+                }
+                let v: Vec<f32> = args.iter()
+                    .map(|a| a.as_f32()).collect::<Result<Vec<_>>>()?;
+                let (smile, blink, jaw, brow) = (v[0], v[1], v[2], v[3]);
+                for (name, val, lo, hi) in [
+                    ("smile", smile, 0.0, 1.0),
+                    ("blink", blink, 0.0, 1.0),
+                    ("jaw", jaw, 0.0, 1.0),
+                    ("brow", brow, -1.0, 1.0),
+                ] {
+                    if !(lo..=hi).contains(&val) {
+                        return Err(ScriptError(format!(
+                            "face_pose {name} {val} outside {lo}..={hi}")));
+                    }
+                }
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError("no character".into()))?;
+                c.facial.set("smile", smile).map_err(ScriptError)?;
+                c.facial.set("blink", blink).map_err(ScriptError)?;
+                c.facial.set("jaw_open", jaw).map_err(ScriptError)?;
+                c.facial.set("cheek_raise", smile * 0.7)
+                    .map_err(ScriptError)?;
+                c.facial.set("brow_raise", brow.max(0.0))
+                    .map_err(ScriptError)?;
+                c.facial.set("brow_angry", (-brow).max(0.0))
+                    .map_err(ScriptError)?;
                 Ok(Value::None)
             }
             (obj, "gaze") if obj.starts_with("hero:") => {
@@ -6641,6 +6750,37 @@ studio.play(hero, "idle", 1.0)
              let b = studio.character(\"B\")\n\
              b.human(1.6,0.3,\"#F2B98A\",\"#B91C1C\",\"#888888\",\
                      \"#6B3F1D\",\"premiumx\")").is_err());
+    }
+
+    #[test]
+    fn face_pose_controls_validate_and_build_face_parts() {
+        // Phase 2: face_pose(smile,blink,jaw,brow) validated,
+        // human face carries sculpted standard parts.
+        let script = r##"
+            let studio = ClickNMixStudio()
+            let sai = studio.character("SaiArunHero")
+            sai.human(1.75, 0.78, "#9A6642", "#142B55", "#D6A52A", "#2A1D16", "hero", "calm", "beard", "SAI")
+            sai.face_pose(0.55, 0.2, 0.1, -0.4)
+            sai.clip("idle", 1.0)
+            studio.play(sai, "idle", 1.0)
+        "##;
+        let plan = run_killer_script(script).unwrap();
+        let hero = plan.character("SaiArunHero").unwrap();
+        for part in ["Skull","LeftEye","LeftLid","LeftLash","LeftEar",
+                     "LeftCheek","Nose","Lips","Beard","Mustache","Hair"] {
+            assert!(hero.node.find(part).is_some(), "missing {part}");
+        }
+        assert!((hero.facial.get("smile") - 0.55).abs() < 1e-6);
+        assert!((hero.facial.get("brow_angry") - 0.4).abs() < 1e-6);
+        for bad in ["sai.face_pose(1.5, 0, 0, 0)",
+                    "sai.face_pose(0, -0.1, 0, 0)",
+                    "sai.face_pose(0, 0, 2, 0)",
+                    "sai.face_pose(0, 0, 0, -2)",
+                    "sai.face_pose(0.5, 0.5)"] {
+            assert!(run_killer_script(&script.replace(
+                "sai.face_pose(0.55, 0.2, 0.1, -0.4)", bad)).is_err(),
+                "{bad}");
+        }
     }
 
     #[test]

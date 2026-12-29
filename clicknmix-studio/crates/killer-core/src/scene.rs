@@ -2114,8 +2114,28 @@ impl Mesh {
                     1.0 - 0.16 * sz * sz
                         * (-((yf - 0.05) / 0.75).powi(2)).exp()
                 } else { 1.0 };
+                // PHASE 2 FACE sculpt: brow ridge, eye-socket
+                // hollow, cheekbones, jaw angle and chin relief
+                // displaced into the front surface (stylized
+                // premium planes, not a plain lofted egg).
+                let gauss = |cx0: f32, cy0: f32, sx: f32, sy: f32| {
+                    (-(((cx.abs() - cx0) / sx).powi(2)
+                       + ((yf - cy0) / sy).powi(2))).exp()
+                };
+                let front_w = sz.max(0.0).powf(1.5);
+                let relief = front_w * (
+                    0.055 * gauss(0.42, 0.34, 0.34, 0.13)   // brow
+                    - 0.045 * gauss(0.42, 0.10, 0.30, 0.16) // socket
+                    + 0.050 * gauss(0.68, -0.20, 0.30, 0.20) // cheek
+                    + 0.040 * gauss(0.72, -0.62, 0.28, 0.22) // jaw
+                    + 0.045 * (-((cx / 0.30).powi(2)
+                        + ((yf + 0.88) / 0.16).powi(2))).exp() // chin
+                    - 0.030 * (-((cx / 0.55).powi(2)
+                        + ((yf + 0.38) / 0.18).powi(2))).exp() // mouth hollow
+                );
                 let x = cx * r * 0.80 * wf;
-                let z = sz * r * 0.86 * df * flat + zs * r;
+                let z = sz * r * 0.86 * df * flat + zs * r
+                    + relief * r;
                 let n = Vec3::new(cx / wf.max(0.25),
                                   yf * 0.55,
                                   sz / df.max(0.25)).normalize();
@@ -2142,6 +2162,161 @@ impl Mesh {
         let last = 1 + rows * stride;
         for seg in 0..segs {
             mesh.indices.push([last + seg, top, last + seg + 1]);
+        }
+        mesh
+    }
+
+
+    /// PHASE 2 FACE: almond eye white — sphere tapered to
+    /// pointed inner/outer corners (human almond, not a ball).
+    /// Origin at eye centre, front +Z, `r` = eye half-width.
+    pub fn almond_eye(r: f32) -> Mesh {
+        let mut mesh = Mesh::sphere(r, 36, 26);
+        for p in mesh.positions.iter_mut() {
+            let nx = (p.x / r).clamp(-1.0, 1.0);
+            let taper = (1.0 - 0.62 * nx.abs().powf(2.4)).max(0.18);
+            p.y *= 0.72 * taper;
+            p.z *= 0.52;
+            // Outer corner lifts slightly (almond slant).
+            p.y += r * 0.10 * nx;
+        }
+        for n in mesh.normals.iter_mut() {
+            *n = Vec3::new(n.x, n.y * 1.35, n.z * 1.9).normalize();
+        }
+        mesh
+    }
+
+    /// PHASE 2 FACE: sculpted nose as ONE SDF surface —
+    /// bridge, dorsum, rounded tip, nostril wings (alae) and
+    /// columella. Origin at nose centre (between the eyes'
+    /// lower line and the tip), `r` = head radius.
+    pub fn human_nose(r: f32, width: f32) -> Mesh {
+        let w = width.clamp(0.6, 1.6);
+        let blobs = [
+            (Vec3::new(0.0, r * 0.34, -r * 0.04),
+             Vec3::new(r * 0.085 * w, r * 0.30, r * 0.10)),
+            (Vec3::new(0.0, r * 0.08, r * 0.03),
+             Vec3::new(r * 0.105 * w, r * 0.22, r * 0.13)),
+            (Vec3::new(0.0, -r * 0.16, r * 0.09),
+             Vec3::new(r * 0.135 * w, r * 0.13, r * 0.13)),
+            (Vec3::new(-r * 0.15 * w, -r * 0.26, r * 0.01),
+             Vec3::new(r * 0.105 * w, r * 0.095, r * 0.105)),
+            (Vec3::new(r * 0.15 * w, -r * 0.26, r * 0.01),
+             Vec3::new(r * 0.105 * w, r * 0.095, r * 0.105)),
+            (Vec3::new(0.0, -r * 0.31, r * 0.05),
+             Vec3::new(r * 0.060 * w, r * 0.085, r * 0.085)),
+        ];
+        Self::sdf_blobs_cell(&blobs, r * 0.10, r * 0.045)
+    }
+
+    /// PHASE 2 FACE: lips as ONE SDF surface — cupid's-bow
+    /// upper lip (two peaks), fuller lower lip, mouth corners.
+    /// Origin at mouth centre, `r` = head radius.
+    pub fn human_lips(r: f32, fullness: f32) -> Mesh {
+        let f = fullness.clamp(0.5, 1.6);
+        let blobs = [
+            (Vec3::new(-r * 0.13, r * 0.045, 0.0),
+             Vec3::new(r * 0.16, r * 0.058 * f, r * 0.075)),
+            (Vec3::new(r * 0.13, r * 0.045, 0.0),
+             Vec3::new(r * 0.16, r * 0.058 * f, r * 0.075)),
+            (Vec3::new(0.0, -r * 0.085, r * 0.015),
+             Vec3::new(r * 0.21, r * 0.082 * f, r * 0.085)),
+            (Vec3::new(-r * 0.28, -r * 0.005, -r * 0.03),
+             Vec3::new(r * 0.075, r * 0.052 * f, r * 0.055)),
+            (Vec3::new(r * 0.28, -r * 0.005, -r * 0.03),
+             Vec3::new(r * 0.075, r * 0.052 * f, r * 0.055)),
+        ];
+        Self::sdf_blobs_cell(&blobs, r * 0.07, r * 0.040)
+    }
+
+    /// PHASE 2 FACE: ear — outer helix shell + lobe as one
+    /// SDF surface. Origin at ear centre, `r` = head radius;
+    /// caller mirrors with scale.x sign via placement side.
+    pub fn human_ear(r: f32) -> Mesh {
+        let blobs = [
+            (Vec3::new(0.0, r * 0.10, 0.0),
+             Vec3::new(r * 0.085, r * 0.20, r * 0.14)),
+            (Vec3::new(0.0, -r * 0.10, r * 0.01),
+             Vec3::new(r * 0.075, r * 0.15, r * 0.12)),
+            (Vec3::new(0.0, -r * 0.26, r * 0.02),
+             Vec3::new(r * 0.065, r * 0.085, r * 0.085)),
+        ];
+        Self::sdf_blobs_cell(&blobs, r * 0.08, r * 0.045)
+    }
+
+    /// PHASE 2 FACE identity: trimmed beard shell following
+    /// the jaw (cheek line, jaw angles, chin, under-jaw) with
+    /// the mouth left open. Origin at head centre, `r` = head
+    /// radius. Sai refs: short boxed beard, not a blob.
+    pub fn human_beard(r: f32) -> Mesh {
+        let mut blobs = vec![
+            (Vec3::new(0.0, -r * 0.84, r * 0.38),
+             Vec3::new(r * 0.34, r * 0.20, r * 0.26)),
+            (Vec3::new(0.0, -r * 0.98, r * 0.18),
+             Vec3::new(r * 0.36, r * 0.16, r * 0.30)),
+            (Vec3::new(0.0, -r * 0.72, r * 0.52),
+             Vec3::new(r * 0.26, r * 0.13, r * 0.16)),
+        ];
+        for side in [-1.0f32, 1.0] {
+            blobs.push((Vec3::new(side * r * 0.52, -r * 0.38, r * 0.34),
+                Vec3::new(r * 0.20, r * 0.30, r * 0.24)));
+            blobs.push((Vec3::new(side * r * 0.58, -r * 0.62, r * 0.22),
+                Vec3::new(r * 0.20, r * 0.28, r * 0.26)));
+            blobs.push((Vec3::new(side * r * 0.40, -r * 0.88, r * 0.24),
+                Vec3::new(r * 0.26, r * 0.18, r * 0.26)));
+            // Cheek line rising toward the sideburn.
+            blobs.push((Vec3::new(side * r * 0.62, -r * 0.16, r * 0.26),
+                Vec3::new(r * 0.14, r * 0.20, r * 0.18)));
+        }
+        Self::sdf_blobs_cell(&blobs, r * 0.14, r * 0.055)
+    }
+
+    /// PHASE 2 FACE identity: mustache — two swept wings over
+    /// the upper lip with a centre dip. Origin at mouth centre.
+    pub fn human_mustache(r: f32) -> Mesh {
+        let blobs = [
+            (Vec3::new(-r * 0.15, r * 0.02, 0.0),
+             Vec3::new(r * 0.17, r * 0.062, r * 0.075)),
+            (Vec3::new(r * 0.15, r * 0.02, 0.0),
+             Vec3::new(r * 0.17, r * 0.062, r * 0.075)),
+            (Vec3::new(-r * 0.30, -r * 0.03, -r * 0.03),
+             Vec3::new(r * 0.09, r * 0.055, r * 0.06)),
+            (Vec3::new(r * 0.30, -r * 0.03, -r * 0.03),
+             Vec3::new(r * 0.09, r * 0.055, r * 0.06)),
+        ];
+        Self::sdf_blobs_cell(&blobs, r * 0.06, r * 0.038)
+    }
+
+    /// PHASE 2 FACE identity: short natural hair — close cap
+    /// with a defined hairline arc, temple corners, side
+    /// panels above the ears and short fringe tufts (Sai refs:
+    /// short black hair, no spikes). Origin at head centre.
+    pub fn human_hair_short(r: f32) -> Mesh {
+        let mut mesh = Mesh::default();
+        // Crown cap, pushed back/up so the hairline reads.
+        mesh.merge(&Mesh::sphere(r * 0.94, 44, 30),
+                   Vec3::new(0.0, r * 0.52, -r * 0.30),
+                   Vec3::new(0.86, 0.72, 0.92));
+        // Hairline band across the forehead top.
+        mesh.merge(&Mesh::sphere(r * 0.62, 36, 24),
+                   Vec3::new(0.0, r * 0.82, r * 0.28),
+                   Vec3::new(1.02, 0.42, 0.62));
+        for side in [-1.0f32, 1.0] {
+            // Temple corner + side panel above ear.
+            mesh.merge(&Mesh::sphere(r * 0.40, 28, 20),
+                       Vec3::new(side * r * 0.62, r * 0.62, r * 0.18),
+                       Vec3::new(0.55, 0.72, 0.78));
+            mesh.merge(&Mesh::sphere(r * 0.46, 28, 20),
+                       Vec3::new(side * r * 0.70, r * 0.34, -r * 0.28),
+                       Vec3::new(0.42, 0.85, 0.85));
+        }
+        // Short fringe tufts along the hairline.
+        for i in 0..7 {
+            let fx = -0.54 + i as f32 * 0.18;
+            let lift = 0.05 * ((i * 29 % 5) as f32 - 2.0);
+            mesh.merge(&Mesh::sphere(r * 0.20, 20, 14),
+                Vec3::new(fx * r, r * (0.86 + lift), r * 0.48),
+                Vec3::new(0.85, 0.55, 0.62));
         }
         mesh
     }
@@ -4325,6 +4500,29 @@ mod tests {
         assert!(hair.positions.iter().all(|p| p.x.is_finite()
             && p.y.is_finite() && p.z.is_finite()));
         assert!(hair.indices.len() > 500);
+    }
+
+    #[test]
+    fn face_generator_meshes_are_sculpted_and_finite() {
+        // Phase 2: nose/lips/ear/beard/mustache/hair/almond eye
+        // are real geometry with UVs, bounded near head radius.
+        let r = 0.24;
+        for mesh in [Mesh::human_nose(r, 1.12), Mesh::human_lips(r, 0.92),
+                     Mesh::human_ear(r), Mesh::human_beard(r),
+                     Mesh::human_mustache(r), Mesh::human_hair_short(r),
+                     Mesh::almond_eye(r * 0.185)] {
+            assert!(mesh.positions.len() > 100);
+            assert_eq!(mesh.positions.len(), mesh.normals.len());
+            assert!(mesh.positions.iter().all(|p|
+                p.x.is_finite() && p.y.is_finite() && p.z.is_finite()
+                && p.length() < r * 1.65));
+            assert!(!mesh.indices.is_empty());
+        }
+        // Almond eye is wider than tall (pointed corners).
+        let eye = Mesh::almond_eye(0.05);
+        let (mut mx, mut my) = (0.0f32, 0.0f32);
+        for p in &eye.positions { mx = mx.max(p.x.abs()); my = my.max(p.y.abs()); }
+        assert!(mx > my * 1.3, "almond {mx} vs {my}");
     }
 
     #[test]

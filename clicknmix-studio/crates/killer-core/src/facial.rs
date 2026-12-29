@@ -109,11 +109,21 @@ impl FacialController {
     /// Missing parts are skipped (works for any fruit character that
     /// names its parts LeftLid/Mouth/... as Grape 2.0 does).
     pub fn apply(&self, root: &mut Node, rest: &[(String, Vec3, Quat, Vec3)]) {
+        // PHASE 2: offsets were authored at fruit-hero face
+        // scale (eye spacing ~0.72). Scale them by the actual
+        // eye spacing so human faces (spacing ~0.15) blink and
+        // smile in proportion instead of exploding.
+        let eye_dx = match (rest.iter().find(|(n,_,_,_)| n=="LeftEye"),
+                            rest.iter().find(|(n,_,_,_)| n=="RightEye")) {
+            (Some(a), Some(b)) => (a.1.x - b.1.x).abs(),
+            _ => 0.72,
+        };
+        let fs = (eye_dx / 0.72).clamp(0.12, 1.25);
         // (part, offset, scale multiplier, z-rotation) accumulated.
         let mut delta: HashMap<&str, (Vec3, Vec3, f32)> = HashMap::new();
         let mut add = |part: &'static str, off: Vec3, scale: Vec3, rz: f32| {
             let e = delta.entry(part).or_insert((Vec3::ZERO, Vec3::ONE, 0.0));
-            e.0 = e.0 + off;
+            e.0 = e.0 + off * fs;
             e.1 = Vec3::new(e.1.x * scale.x, e.1.y * scale.y, e.1.z * scale.z);
             e.2 += rz;
         };
@@ -161,6 +171,36 @@ impl FacialController {
                       1.0 + 0.35 * jaw, 1.0), 0.0);
         add("Tongue", Vec3::new(0.0, -0.10 * jaw, 0.0),
             Vec3::new(1.0, 1.0 + 0.4 * jaw, 1.0), 0.0);
+        // PHASE 2 human face parts: lashes follow blink,
+        // smile arcs + lips + mustache follow smile/jaw,
+        // beard/chin drop with jaw, cheeks already handled.
+        for side in ["Left", "Right"] {
+            let sign = if side == "Left" { 1.0 } else { -1.0 };
+            let lash: &'static str = if side == "Left" { "LeftLash" } else { "RightLash" };
+            add(lash, Vec3::new(0.0, -0.16 * blink + 0.02 * cheek, 0.0),
+                Vec3::new(1.0, 1.0 - 0.35 * blink, 1.0), 0.0);
+            let lower: &'static str = if side == "Left" { "LeftLowerLid" } else { "RightLowerLid" };
+            add(lower, Vec3::new(0.0, 0.05 * cheek + 0.03 * blink, 0.0),
+                Vec3::ONE, 0.0);
+            let mus: &'static str = if side == "Left" { "MustacheL" } else { "MustacheR" };
+            add(mus, Vec3::new(sign * 0.03 * smile, 0.035 * smile - 0.05 * jaw, 0.0),
+                Vec3::new(1.0 + 0.12 * smile, 1.0, 1.0), sign * 0.10 * smile);
+        }
+        add("Mustache", Vec3::new(0.0, 0.035 * smile - 0.05 * jaw, 0.0),
+            Vec3::new(1.0 + 0.14 * smile, 1.0, 1.0), 0.0);
+        for part in ["Smile0", "Smile1", "Smile2", "Lip0", "Lip1", "Lip2"] {
+            add(part, Vec3::new(0.0, 0.03 * smile - 0.06 * jaw - 0.03 * frown, 0.0),
+                Vec3::new(1.0 + 0.30 * smile - 0.18 * frown,
+                          1.0 + 0.55 * jaw, 1.0), 0.0);
+        }
+        add("Lips", Vec3::new(0.0, 0.02 * smile - 0.045 * jaw, 0.0),
+            Vec3::new(1.0 + 0.22 * smile - 0.14 * frown,
+                      1.0 + 0.30 * jaw - 0.15 * smile, 1.0), 0.0);
+        add("LowerLip", Vec3::new(0.0, -0.09 * jaw, 0.0),
+            Vec3::new(1.0 + 0.15 * smile, 1.0 + 0.3 * jaw, 1.0), 0.0);
+        add("Beard", Vec3::new(0.0, -0.10 * jaw, 0.0),
+            Vec3::new(1.0, 1.0 + 0.06 * jaw, 1.0), 0.0);
+        add("BeardChin", Vec3::new(0.0, -0.12 * jaw, 0.0), Vec3::ONE, 0.0);
         for (part, (off, scale, rz)) in delta {
             if off == Vec3::ZERO && scale == Vec3::ONE && rz == 0.0 { continue; }
             let Some((_, rest_pos, rest_rot, rest_scale)) =

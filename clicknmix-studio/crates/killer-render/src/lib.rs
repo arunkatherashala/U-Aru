@@ -1727,7 +1727,7 @@ fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32)
                 || ((bv - 0.52).abs() < 0.025)) as i32 as f32;
             let weave = ((uv[0] * 160.0).sin()
                 * (uv[1] * 160.0).sin()) * 0.5 + 0.5;
-            let m = (1.0 - dark * 0.34 * d + weave * 0.05 * d)
+            let m = (1.0 - dark * 0.62 * d.max(0.55) + weave * 0.05 * d)
                 * (1.0 - pin * 0.75) + pin * 1.15;
             (Color::rgb(m, m * (0.92 + pin * 0.20),
                         m * (0.92 + pin * 0.20)),

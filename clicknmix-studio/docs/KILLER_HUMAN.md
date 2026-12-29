@@ -122,3 +122,21 @@ separate parts over the continuous body, SDF build adds
 `studio.export_obj(hero, "file.obj")` writes the character
 world-space meshes as Wavefront OBJ (one group per part,
 UVs + normals) for topology inspection in any DCC.
+
+## Phase 2 Face Generator
+
+Sculpted skull relief (brow ridge, eye sockets, cheekbones,
+jaw, chin), almond eyes with upper/lower lids and lash arcs,
+SDF nose (bridge/tip/nostril wings), SDF lips, ears with inner
+ear, cheek planes, trimmed jaw beard + mustache + short
+hairline identity. Expression controls in Killer:
+
+```killer
+sai.face_pose(0.55, 0.0, 0.0, 0.15)  // smile, blink, jaw, brow
+// smile/blink/jaw 0..=1, brow -1 (angry) ..= 1 (raise)
+```
+
+Blendshape offsets scale with eye spacing, so human and fruit
+faces share the same channels. Demo:
+`examples/face_generator_demo.killer` (Sai expressions, NOVA,
+PremiumBoy close-ups + full posters).
