@@ -2920,14 +2920,18 @@ impl StudioApi for PlanBuilder {
                 let head_r = t / if kid { 9.0 } else if premium { 7.55 } else { 15.0 }; // REAL: diameter = t/7.5 (7.5-head ratio); premium cartoon separate
                 // FIX V3 girl: shoulder 0.165 class (narrower),
                 // hips wider via leg pivot below, neck thinner.
-                let width = t * if female { 0.074 + muscle * 0.020 } else if kid { 0.125 }
+                let width = t * if female { 0.070 + muscle * 0.016 } // QUEUED girl shoulder 0.165 class else if kid { 0.125 }
                     else if premium { 0.118 }
                     else { 0.094 + muscle * 0.040 };
-                let shoulder_y = leg_len + torso_len * 0.90;
-                let head_cy = leg_len + torso_len + t * if kid || premium { 0.052 } else { 0.048 } // FIX V4 neck visible 0.055 class
+                let shoulder_y = leg_len + torso_len * 0.90 + if kid || premium { 0.0 } else { t * 0.008 }; // QUEUED shoulders up (half of 0.020)
+                // NECK FIX half correction: visible neck
+                // 0.035m class (was 0.09 over-corrected, before
+                // that 0). Scene unit = height/1.75 m, so the
+                // skull-to-traps gap drops by ~0.028*t only.
+                let head_cy = leg_len + torso_len + t * if kid || premium { 0.052 } else { 0.020 }
                     + head_r * 0.92;
                 let arm_len = t * if kid { 0.34 } else if premium { 0.365 } else { 0.425 };
-                let arm_r = t * (0.025 + muscle * 0.016) * if premium { 1.40 } else if female { 0.82 } else { 1.0 }; // premium arm_thickness 1.4
+                let arm_r = t * (0.025 + muscle * 0.016) * if premium { 1.40 } else if female { 0.76 } else { 1.0 }; // premium arm_thickness 1.4; girl arms slimmer
                 let leg_r = t * (0.035 + muscle * 0.015) * if female { 1.08 } else { 1.0 };
                 let dark_c = suit_c.scaled(0.42);
                 let pants_c = parse_color("#26262E")?;
@@ -3089,10 +3093,10 @@ impl StudioApi for PlanBuilder {
                         // FIX V3 tee = curved plane (0.22 class),
                         // white pill/dot mesh deleted for good.
                         add("Hips", "InnerTee",
-                            Mesh::curved_plane(width * 0.58,
-                                torso_len * 0.96, width * 0.10),
+                            Mesh::curved_plane(width * 1.05, // QUEUED tee equal width to panel edges, no tie/bowtie
+                                torso_len * 0.96, width * 0.06),
                             Material::preset("cape_fabric", white),
-                            Vec3::new(0.0, torso_len * 0.52, width * 0.60),
+                            Vec3::new(0.0, torso_len * 0.52, width * 0.70), // in front of pecs, behind panel fronts
                             one, zero);
                         for side in [-1.0f32, 1.0] {
                             add("Hips",
@@ -3103,17 +3107,17 @@ impl StudioApi for PlanBuilder {
                                     Vec3::new(width * 0.70, torso_len * 0.92,
                                               width * 0.07)),
                                 Material::preset("plaid", suit_c),
-                                Vec3::new(side * width * 0.88,
+                                Vec3::new(side * width * 0.94,
                                           torso_len * 0.52, width * 0.70),
-                                one, Vec3::new(0.0, side * 0.30, side * 0.05));
+                                one, Vec3::new(0.0, side * 0.22, side * 0.05));
                             for i in 0..4 {
                                 add("Hips", &format!("Button{}{i}",
                                         if side < 0.0 { "L" } else { "R" }),
-                                    Mesh::sphere(t * 0.011, 14, 10),
-                                    suit_mat(black),
-                                    Vec3::new(side * width * 0.44,
+                                    Mesh::sphere(t * 0.006, 14, 10), // QUEUED button 0.006
+                                    suit_mat(parse_color("#5E1414")?), // dark red, not black
+                                    Vec3::new(side * width * 0.54,
                                         torso_len * (0.82 - i as f32 * 0.19),
-                                        width * 0.80),
+                                        width * 0.76),
                                     Vec3::new(1.0, 1.0, 0.5), zero);
                             }
                         }
@@ -3181,19 +3185,37 @@ impl StudioApi for PlanBuilder {
                     }
                 }
                 // Neck + collar + head.
-                // FIX V4 visible skin neck (mesh rebuilt, not
-                // hidden): collar low 0.030 class, neck shows.
+                // NECK FIX: tapered loft (flare into traps,
+                // narrow under jaw), ends buried in torso /
+                // skull; only ~0.035m of skin shows. Collar
+                // band 0.045m class covers the lower neck.
+                let neck_base = torso_len * 0.86;
+                let neck_top = head_cy - leg_len + head_r * 0.20;
+                let neck_h = (neck_top - neck_base).max(t * 0.04);
                 add("Hips", "Neck",
-                    Mesh::capsule(head_r * if female { 0.34 } else { 0.50 }, torso_len * 0.07, 24),
+                    Mesh::human_neck(
+                        head_r * if female { 0.38 } else { 0.42 },
+                        head_r * if female { 0.56 } else { 0.62 },
+                        neck_h),
                     skin_mat(skin_c),
-                    Vec3::new(0.0, torso_len * 0.99, t * 0.004),
+                    Vec3::new(0.0, neck_base + neck_h * 0.5, t * 0.002),
                     if premium { Vec3::new(0.001, 0.001, 0.001) } else { one }, zero);
-                add("Hips", "Collar",
-                    Mesh::torus(width * 0.26, t * 0.008, 40, 12),
-                    suit_mat(if kid { suit_c } else { suit_c.scaled(0.85) }),
-                    Vec3::new(0.0, torso_len * 0.94, 0.0),
-                    Vec3::new(1.0, 0.70, 1.0),
-                    zero);
+                if kid || premium {
+                    add("Hips", "Collar",
+                        Mesh::torus(width * 0.26, t * 0.008, 40, 12),
+                        suit_mat(suit_c),
+                        Vec3::new(0.0, torso_len * 0.94, 0.0),
+                        Vec3::new(1.0, 0.70, 1.0),
+                        zero);
+                } else {
+                    // Collar height 0.045m = t*0.026 scene.
+                    add("Hips", "Collar",
+                        Mesh::costume_band(width * 0.335, width * 0.295,
+                                           t * 0.026, t * 0.007, 0.0),
+                        suit_mat(suit_c.scaled(0.85)),
+                        Vec3::new(0.0, torso_len * 0.945, t * 0.002),
+                        one, zero);
+                }
                 add("", "Head", Mesh::sphere(0.01, 8, 6),
                     skin_mat(skin_c),
                     Vec3::new(0.0, head_cy, 0.0), one, zero);
@@ -3394,7 +3416,7 @@ impl StudioApi for PlanBuilder {
                         Mesh::sphere(head_r * 1.02, 40, 28),
                         knit,
                         Vec3::new(0.0, head_r * 0.88, -head_r * 0.18),
-                        Vec3::new(0.92, 0.50, 0.92), zero); // FIX V4 beanie dome
+                        Vec3::new(0.92, 0.58, 0.92), zero); // QUEUED beanie dome y 0.58, not flat plate
                     add("Head", "BeanieBrim",
                         Mesh::torus(head_r * 0.90, head_r * 0.16, 44, 14),
                         Material::preset("knit", accent_c.scaled(0.82)),
@@ -3487,7 +3509,7 @@ impl StudioApi for PlanBuilder {
                         add(&format!("{sname}Forearm"),
                             &format!("{sname}Gauntlet"),
                             if cont {
-                                Mesh::armor_shell(arm_len * 0.40,
+                                Mesh::armor_shell(arm_len * 0.34, // QUEUED gauntlet stops before fingers
                                     arm_r * 1.30, arm_r * 1.22, arm_r * 0.98)
                             } else {
                                 Mesh::beveled_box(
@@ -3555,13 +3577,13 @@ impl StudioApi for PlanBuilder {
                         if premium || kid || style == "jacket" {
                             Mesh::fist(arm_r * if premium { 0.65 } else { 1.12 }, -side)
                         } else {
-                            Mesh::hand(arm_r * 0.95, side, 0.0)
+                            Mesh::hand(arm_r * 1.05, side, 0.0) // QUEUED hero fingers visible
                         },
                         if kid || premium || style == "jacket" {
                             skin_mat(hand_c)
                         } else { suit_mat(hand_c) },
                         Vec3::new(side * arm_len * if cont { -0.013 } else { 0.072 },
-                                  -arm_len * 0.50, t * 0.01),
+                                  -arm_len * 0.52, t * 0.022),
                         one,
                         if premium || kid || style == "jacket" { zero }
                         else { Vec3::new(0.0, 0.0, std::f32::consts::PI) });
@@ -3570,11 +3592,11 @@ impl StudioApi for PlanBuilder {
                         // review): 4 fingers + thumb hanging
                         // relaxed below the palm, gaps between.
                         for i in 0..4 {
-                            let fx = (i as f32 - 1.5) * arm_r * 0.52;
-                            let fl = arm_r * 0.70 * (1.05 - (i as f32 - 1.5).abs() * 0.14); // FIX V4 finger_length 0.70
+                            let fx = (i as f32 - 1.5) * arm_r * 0.46; // QUEUED spacing tight
+                            let fl = arm_r * 0.62 * (1.05 - (i as f32 - 1.5).abs() * 0.14); // QUEUED finger_length 0.65 class
                             add(&format!("{sname}Forearm"),
                                 &format!("{sname}Finger{i}"),
-                                Mesh::capsule(arm_r * 0.21, fl * 0.9, 14),
+                                Mesh::capsule(arm_r * 0.23, fl * 0.9, 14),
                                 skin_mat(skin_c),
                                 Vec3::new(side * arm_len * -0.013 + fx,
                                           -arm_len * 0.50 - arm_r * 1.15,

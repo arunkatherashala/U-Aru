@@ -222,3 +222,17 @@ skin-matched, female long hair + sharp star emblem prism,
 plaid 4 lines opacity 0.35 + uniform tee, beanie dome
 0.92/0.50, curved knee shell + anatomical boot.
 Demo: `examples/fix_v4_demo.killer`.
+
+## Neck fix — half correction pass
+
+Visible neck 0.035m class + collar band 0.045m class on both
+heroes (was 0.09 over-corrected long skin cylinder, before
+that no neck). `Mesh::human_neck` tapered elliptical loft:
+flared base blending into traps/collar, narrow under jaw,
+ends buried in torso/skull — not a separate cylinder.
+Queued half-corrections in same pass: shoulders up + traps
+0.45 class, girl hair side/back volume + narrower shoulders,
+boy tee equal width to panel edges + small dark-red buttons
++ fingers 0.65 class + beanie dome y 0.58, hero gauntlet
+shorter + finger gaps visible.
+Demo: `examples/neck_fix_demo.killer`.

@@ -1471,8 +1471,8 @@ impl Mesh {
         // Four straight fingers, middle longest, slight fan.
         let lens = [0.92f32, 1.18, 1.26, 1.05];
         for i in 0..4 {
-            let fx = (i as f32 - 1.5) * s * 0.47;
-            let finger = Mesh::capsule(s * 0.24, s * lens[i], 16);
+            let fx = (i as f32 - 1.5) * s * 0.52;
+            let finger = Mesh::capsule(s * 0.21, s * lens[i], 16); // QUEUED finger gaps visible
             mesh.merge_rot(&finger,
                            Vec3::new(fx, s * (0.95 + lens[i] * 0.42), 0.0),
                            Vec3::new(1.0, 1.0, 0.85),
@@ -2273,12 +2273,12 @@ impl Mesh {
             Vec3::new(0.90, 0.72, 0.92));
         // Back sheet down past shoulders.
         mesh.merge(&Mesh::sphere(r * 0.92, 40, 28),
-            Vec3::new(0.0, -r * 0.95, -r * 0.62),
-            Vec3::new(0.78, 1.85, 0.48));
+            Vec3::new(0.0, -r * 1.05, -r * 0.66),
+            Vec3::new(0.92, 2.00, 0.52)); // QUEUED back length/volume
         for side in [-1.0f32, 1.0] {
             mesh.merge(&Mesh::capsule(r * 0.30, r * 2.3, 20),
-                Vec3::new(side * r * 0.84, -r * 0.95, -r * 0.06),
-                Vec3::new(0.58, 1.0, 0.72));
+                Vec3::new(side * r * 0.88, -r * 1.00, -r * 0.16),
+                Vec3::new(0.80, 1.05, 0.78)); // QUEUED side volume, behind face
             mesh.merge(&Mesh::sphere(r * 0.42, 28, 20),
                 Vec3::new(side * r * 0.62, r * 0.55, r * 0.10),
                 Vec3::new(0.55, 0.75, 0.80));
@@ -2287,6 +2287,58 @@ impl Mesh {
             Vec3::new(r * 0.10, r * 0.96, r * 0.24),
             Vec3::new(1.12, 0.38, 0.60), Vec3::new(0.25, 0.0, -0.20));
         mesh.weld(r * 0.02);
+        mesh
+    }
+
+    /// NECK FIX tapered neck: elliptical loft, flared base
+    /// blending into traps/collar, narrower under the jaw,
+    /// slight forward curve. Origin at centre, height along
+    /// Y. Ends capped (hidden inside skull / torso). Visible
+    /// skin is only the middle band; overlaps bury the rest,
+    /// so it never reads as a separate skin cylinder.
+    pub fn human_neck(top_r: f32, bottom_r: f32, height: f32) -> Mesh {
+        let rows = 18u32; let segs = 36u32;
+        let mut mesh = Mesh::default();
+        mesh.push(Vec3::new(0.0, -height * 0.52, 0.0),
+                  Vec3::new(0.0, -1.0, 0.0), [0.5, 0.0]);
+        for row in 0..=rows {
+            let t = row as f32 / rows as f32; // 0 base, 1 jaw
+            // Flare only near base, gentle taper above.
+            let flare = (1.0 - t).powf(2.2);
+            let r = top_r + (bottom_r - top_r) * flare;
+            let y = (t - 0.5) * height;
+            let zc = height * 0.06 * (t * std::f32::consts::PI).sin();
+            for seg in 0..=segs {
+                let a = if seg == segs { 0.0 }
+                    else { seg as f32 / segs as f32 * std::f32::consts::TAU };
+                let (cx, sz) = (a.cos(), a.sin());
+                // Elliptical: depth slightly less than width,
+                // front throat a touch flatter than back.
+                let zf = if sz > 0.0 { 0.84 } else { 0.92 };
+                let pos = Vec3::new(cx * r, y, zc + sz * r * zf);
+                let n = Vec3::new(cx, 0.18 * flare, sz / zf).normalize();
+                mesh.push(pos, n, [seg as f32 / segs as f32, t]);
+            }
+        }
+        let top = mesh.push(Vec3::new(0.0, height * 0.52, 0.0),
+                            Vec3::Y, [0.5, 1.0]);
+        let stride = segs + 1;
+        for seg in 0..segs {
+            mesh.indices.push([0, 1 + seg + 1, 1 + seg]);
+        }
+        for row in 0..rows {
+            let base = 1 + row * stride;
+            for seg in 0..segs {
+                let (a, b) = (base + seg, base + seg + 1);
+                let (c, d) = (a + stride, b + stride);
+                mesh.indices.push([a, b, c]);
+                mesh.indices.push([b, d, c]);
+            }
+        }
+        let last = 1 + rows * stride;
+        for seg in 0..segs {
+            mesh.indices.push([last + seg, top, last + seg + 1]);
+        }
         mesh
     }
 
@@ -2503,11 +2555,12 @@ impl Mesh {
             (Vec3::new(0.0, l * 0.72, 0.0),
              Vec3::new(w * (0.88 + m * 0.08), l * 0.25, w * 0.64)),
             // Traps sweeping into the neck.
-            (Vec3::new(0.0, l * 0.89, -w * 0.16),
-             Vec3::new(w * 0.58, l * 0.10, w * 0.42)), // FIX V4 traps low, neck visible
-            // Neck column rising into the skull volume.
-            (Vec3::new(0.0, l * 1.02, -w * 0.12),
-             Vec3::new(w * 0.21, l * 0.15, w * 0.21)), // FIX V4 neck column under skin neck
+            (Vec3::new(0.0, l * 0.925, -w * 0.16),
+             Vec3::new(w * 0.54, l * 0.075, w * 0.42)), // QUEUED traps 0.45 class, shoulders up
+            // Neck base flare rising into the skull volume:
+            // wide at traps, narrow under jaw (not a column).
+            (Vec3::new(0.0, l * 0.985, -w * 0.10),
+             Vec3::new(w * 0.30, l * 0.11, w * 0.27)), // NECK FIX tapered base flare
         ];
         for side in [-1.0f32, 1.0] {
             blobs.push((Vec3::new(side * w * 0.44, l * 0.03, 0.0),
@@ -2520,10 +2573,10 @@ impl Mesh {
             // Shoulder root ball centred on the arm pivot.
             // FIX V3 shoulders size 0.72 (was balloon): smaller
             // root ball, blend stays small (0.010 class).
-            blobs.push((Vec3::new(side * shoulder_dx, l * 0.90, 0.0),
+            blobs.push((Vec3::new(side * shoulder_dx, l * 0.92, 0.0), // QUEUED shoulder point up
                 Vec3::new(w * 0.26, w * 0.30, w * 0.26)));
             // Clavicle bridge chest -> shoulder root.
-            blobs.push((Vec3::new(side * w * 0.86, l * 0.86, w * 0.16),
+            blobs.push((Vec3::new(side * w * 0.86, l * 0.885, w * 0.16),
                 Vec3::new(w * 0.34, l * 0.10, w * 0.30)));
             // Six-pack blocks (small blend keeps gaps readable).
             for row in 0..3 {
@@ -4766,6 +4819,23 @@ mod tests {
         assert!(hi.z - lo.z > 0.18 && lo.y < -0.40);
         let tee = Mesh::curved_plane(0.22, 0.50, 0.03);
         assert!((tee.bounds().1.x - tee.bounds().0.x - 0.22).abs() < 0.01);
+    }
+
+    #[test]
+    fn neck_fix_tapered_not_cylinder() {
+        // Base flares wider than jaw end; height honoured;
+        // finite geometry (visible 0.035 / collar 0.045 are
+        // placement values in the VM human builder).
+        let neck = Mesh::human_neck(0.085, 0.126, 0.30);
+        let (lo, hi) = neck.bounds();
+        assert!((hi.y - lo.y - 0.30).abs() < 0.02, "neck h {}", hi.y - lo.y);
+        let width_at = |y0: f32, y1: f32| neck.positions.iter()
+            .filter(|p| p.y >= y0 && p.y <= y1)
+            .map(|p| p.x.abs()).fold(0.0f32, f32::max);
+        assert!(width_at(-0.15, -0.10) > width_at(0.10, 0.15) * 1.25,
+            "neck not tapered");
+        assert!(neck.positions.iter().all(|p| p.x.is_finite()
+            && p.y.is_finite() && p.z.is_finite()));
     }
 
     #[test]
