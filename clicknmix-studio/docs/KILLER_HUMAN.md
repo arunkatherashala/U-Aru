@@ -312,3 +312,14 @@ bigger and anchored on the knee. Search: `boots.height`
 in source — no config struct, values live once in the
 human builder, nothing overwrites them.
 Demo: `examples/boots_mid_demo.killer`.
+
+## Feet Fix — solid toe, dark sole, thin gauntlet rim
+
+User gave Sai 7/10 after Boots Mid. Feet: solid rounded
+toe cap (toe_roundness 0.65) + vamp + heel mass welded
+into Mesh::boot, hero shoe uses hero_armor solid material
+(no wireframe/pattern look), sole thickness 0.022 class
+dark #14141A, foot_y_offset -0.010 ground contact. Arms:
+gauntlet top forearm*1.04 class, rim_height 0.006 thin
+gold lines. Girl head 1.10, hair side/top volume up,
+neck 0.045 class. Demo: examples/feet_fix_demo.killer.

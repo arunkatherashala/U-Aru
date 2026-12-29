@@ -3520,7 +3520,7 @@ impl StudioApi for PlanBuilder {
                             &format!("{sname}Gauntlet"),
                             if cont {
                                 Mesh::gauntlet_shell(arm_len * 0.42, // HANDS gauntlet tapered to wrist, overlaps elbow
-                                    arm_r * 1.24, arm_r * 1.22, arm_r * 0.94) // covers forearm bulge, tapers to wrist
+                                    arm_r * 1.16, arm_r * 1.14, arm_r * 0.92) // FEET gauntlet top forearm*1.04, arm_blend 0.018
                             } else {
                                 Mesh::beveled_box(
                                     Vec3::new(arm_r * 1.85, arm_len * 0.32,
@@ -3543,7 +3543,7 @@ impl StudioApi for PlanBuilder {
                         if cont {
                             add(&format!("{sname}Forearm"),
                                 &format!("{sname}GauntletCuff"),
-                                Mesh::gauntlet_shell(arm_len * 0.05, arm_r * 1.28, arm_r * 1.27, arm_r * 1.26), // gold cuff band
+                                Mesh::gauntlet_shell(arm_len * 0.018, arm_r * 1.18, arm_r * 1.17, arm_r * 1.16), // FEET rim_height 0.006 thin gold line
                                 glow_mat(accent_c, 0.55), // gold trim readable (metal torus reads black)
                                 Vec3::new(side * arm_len * 0.004,
                                           arm_len * 0.025, 0.0),
@@ -3551,7 +3551,7 @@ impl StudioApi for PlanBuilder {
                                 Vec3::new(0.0, 0.0, side * 0.03));
                             add(&format!("{sname}Forearm"),
                                 &format!("{sname}GauntletWrist"),
-                                Mesh::gauntlet_shell(arm_len * 0.04, arm_r * 0.98, arm_r * 0.97, arm_r * 0.96), // gold wrist band
+                                Mesh::gauntlet_shell(arm_len * 0.016, arm_r * 0.96, arm_r * 0.95, arm_r * 0.94), // FEET wrist rim thin
                                 glow_mat(accent_c, 0.55),
                                 Vec3::new(side * arm_len * 0.004,
                                           -arm_len * 0.335, 0.0),
@@ -3780,19 +3780,21 @@ impl StudioApi for PlanBuilder {
                                 Vec3::new(leg_r * 1.85, t * 0.045,
                                           t * 0.115), 0.28)
                         },
-                        suit_mat(shoe_c),
+                        if style == "hero" || style == "armor" {
+                            Material::preset("hero_armor", suit_c.scaled(0.72)) // FEET solid boot, wireframe off
+                        } else { suit_mat(shoe_c) },
                         Vec3::new(side * leg_len * 0.018,
-                                  -leg_len * 0.44 + t * if style == "hero" || style == "armor" { 0.109 } else { 0.032 },
+                                  -leg_len * 0.44 + t * if style == "hero" || style == "armor" { 0.103 } else { 0.032 },
                                   t * 0.022),
                         one, zero);
                     add(&format!("{sname}Shin"),
                         &format!("{sname}Sole"),
                         Mesh::rounded_box(
-                            Vec3::new(leg_r * 1.55, t * 0.018,
-                                      t * 0.165), 0.5), // BOOTS V2 foot_length 0.27 FULL bigger foot
-                        suit_mat(if kid || premium { white } else { dark_c }),
+                            Vec3::new(leg_r * 1.70, t * 0.024,
+                                      t * 0.175), 0.5), // FEET sole_thickness 0.022 visible dark sole
+                        suit_mat(if kid || premium { white } else { parse_color("#14141A")? }), // FEET sole_color dark
                         Vec3::new(side * leg_len * 0.018,
-                                  -leg_len * 0.44 + t * 0.009, t * 0.024),
+                                  -leg_len * 0.44 + t * 0.004, t * 0.026), // FEET foot_y_offset -0.010 ground contact
                         one, zero);
                 }
                 // Phase 3 SKINNING: trunk skins Hips->Chest,

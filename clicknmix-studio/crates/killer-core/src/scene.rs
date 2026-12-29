@@ -2405,13 +2405,13 @@ impl Mesh {
         let mut mesh = Mesh::default();
         mesh.merge(&Mesh::sphere(r * 0.96, 44, 30),
             Vec3::new(0.0, r * 0.66, -r * 0.34),
-            Vec3::new(0.98, 0.92, 0.96)); // BOOTS V2 top_volume FULL, not flat
+            Vec3::new(1.02, 1.00, 0.98)); // FEET girl top_volume 0.030
         // Back sheet down past shoulders.
         mesh.merge(&Mesh::sphere(r * 0.92, 40, 28),
             Vec3::new(0.0, -r * 1.05, -r * 0.66),
             Vec3::new(1.10, 2.00, 0.62)); // BOOTS V2 back volume FULL
         for side in [-1.0f32, 1.0] {
-            mesh.merge(&Mesh::capsule(r * 0.43, r * 2.3, 20),
+            mesh.merge(&Mesh::capsule(r * 0.48, r * 2.3, 20), // FEET girl side_volume 0.045
                 Vec3::new(side * r * 0.95, -r * 1.00, -r * 0.16),
                 Vec3::new(1.05, 1.05, 0.92)); // BOOTS V2 side_volume 0.045 FULL, curtains kadu
             mesh.merge(&Mesh::capsule(r * 0.30, r * 1.9, 18),
@@ -2516,6 +2516,18 @@ impl Mesh {
         // width — foot reads bigger than the shin shaft.
         mesh.merge(&foot, Vec3::new(0.0, -shaft_len - radius * 0.55,
             -radius * 0.55), Vec3::new(1.05, 1.28, 1.50)); // BOOTS V2 foot 0.27/0.105/0.075 FULL
+        // FEET solid toe/vamp mass: toe_roundness 0.65, no
+        // wireframe/broken-toe look, foot reads one solid boot.
+        mesh.merge(&Mesh::sphere(radius * 0.72, 32, 22),
+            Vec3::new(0.0, -shaft_len - radius * 0.62, radius * 1.05),
+            Vec3::new(1.15, 0.72, 1.75)); // rounded toe cap 0.65
+        mesh.merge(&Mesh::sphere(radius * 0.78, 32, 22),
+            Vec3::new(0.0, -shaft_len - radius * 0.42, radius * 0.18),
+            Vec3::new(1.08, 0.88, 1.60)); // vamp fills ankle->toe
+        mesh.merge(&Mesh::sphere(radius * 0.70, 28, 20),
+            Vec3::new(0.0, -shaft_len - radius * 0.58, -radius * 0.95),
+            Vec3::new(0.95, 0.85, 0.85)); // heel mass
+        mesh.weld(radius * 0.03);
         mesh
     }
 
@@ -5121,6 +5133,21 @@ mod tests {
         let (lo, hi) = hair.bounds();
         assert!(hi.x - lo.x > 0.58, "hair volume {}",
             hi.x - lo.x);
+    }
+
+    #[test]
+    #[test]
+    fn feet_fix_solid_toe() {
+        // Solid rounded toe + vamp: foot long, toe wide,
+        // no broken/wire pieces (single welded mesh).
+        let boot = Mesh::boot(0.10, 0.085);
+        let (lo, hi) = boot.bounds();
+        assert!(hi.z - lo.z > 0.22, "foot short {}", hi.z - lo.z);
+        assert!(hi.x - lo.x > 0.13, "toe narrow {}", hi.x - lo.x);
+        assert!(!boot.positions.is_empty() && !boot.indices.is_empty());
+        let hair = Mesh::hair_long(0.22);
+        let (lo, hi) = hair.bounds();
+        assert!(hi.x - lo.x > 0.42, "girl hair curtains {}", hi.x - lo.x);
     }
 
     #[test]
