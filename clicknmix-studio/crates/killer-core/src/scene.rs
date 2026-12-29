@@ -212,6 +212,10 @@ impl Material {
             // saturated clean surface, soft subsurface body.
             "vinyl" => Self::pbr(color, 0.26, 0.0, 0.62, 0.38, 0.90),
             "curls" => Self::pbr(color, 0.78, 0.0, 0.18, 0.38, 0.0),
+            // HUMAN GENERATOR skin: SSS wrap + pore microdetail,
+            // low clearcoat so faces read skin, not vinyl toy.
+            "skin" => Self::pbr(color, 0.48, 0.0, 0.38, 0.62, 0.12),
+            "hair" => Self::pbr(color, 0.52, 0.0, 0.34, 0.18, 0.30),
             _ => Self::shiny(color),
         };
         match name {
@@ -276,6 +280,13 @@ impl Material {
             "curls" => { m.sheen=0.35; m.shininess=0.22;
                 m.normal_strength=0.25; m.noise_scale=22.0;
                 m.variation=0.20; m.detail=0.25; m.curl_shade=0.9; }
+            "skin" => { m.sss_color=Color::rgb(1.0,0.45,0.34);
+                m.normal_strength=0.16; m.noise_scale=20.0;
+                m.variation=0.05; m.detail=0.35; m.pore=0.45;
+                m.sheen=0.22; m.ao=0.32; }
+            "hair" => { m.sheen=0.55; m.shininess=0.55;
+                m.normal_strength=0.35; m.noise_scale=26.0;
+                m.variation=0.14; m.detail=0.40; m.curl_shade=0.45; }
             _ => {}
         }
         m
@@ -1915,6 +1926,274 @@ impl Mesh {
 
     /// Append another mesh transformed by offset + per-axis
     /// scale (curl cores, curl-row instancing in one part).
+    /// HUMAN GENERATOR torso: lofted V-taper trunk (pelvis ->
+    /// waist -> abs -> chest -> shoulders -> neck) with pec and
+    /// ab relief modulated into the front surface by `muscle`.
+    /// Origin at pelvis bottom, +Y up, front +Z. `width` is the
+    /// chest half-width; depth follows at 0.62x.
+    pub fn human_torso(len: f32, width: f32, muscle: f32) -> Mesh {
+        let muscle = muscle.clamp(0.0, 1.0);
+        // (t, half-width factor, depth factor)
+        let prof: [(f32, f32, f32); 10] = [
+            (0.00, 0.70, 0.62), (0.08, 0.80, 0.68),
+            (0.20, 0.68, 0.60), (0.34, 0.66, 0.58),
+            (0.48, 0.74, 0.62), (0.62, 0.88, 0.68),
+            (0.76, 1.00, 0.72), (0.88, 0.96, 0.66),
+            (0.96, 0.62, 0.52), (1.00, 0.34, 0.40),
+        ];
+        let sample = |t: f32| -> (f32, f32) {
+            for w in prof.windows(2) {
+                if t <= w[1].0 {
+                    let u = ((t - w[0].0) / (w[1].0 - w[0].0))
+                        .clamp(0.0, 1.0);
+                    let s = u * u * (3.0 - 2.0 * u);
+                    return (w[0].1 + (w[1].1 - w[0].1) * s,
+                            w[0].2 + (w[1].2 - w[0].2) * s);
+                }
+            }
+            (0.34, 0.40)
+        };
+        let rows = 44u32; let segs = 44u32;
+        let mut mesh = Mesh::default();
+        mesh.push(Vec3::new(0.0, -len * 0.06, 0.0),
+                  Vec3::new(0.0, -1.0, 0.0), [0.5, 0.0]);
+        for row in 0..=rows {
+            let t = row as f32 / rows as f32;
+            let (wf, df) = sample(t);
+            for seg in 0..=segs {
+                let a = if seg == segs { 0.0 }
+                    else { seg as f32 / segs as f32
+                           * std::f32::consts::TAU };
+                let (cx, sz) = (a.cos(), a.sin());
+                // Front relief: two pec plates + 3 ab rows,
+                // centre groove between them.
+                let front = sz.max(0.0).powf(1.6);
+                let pec = (-((t - 0.74) / 0.11).powi(2)).exp()
+                    * (0.35 + 0.65 * (cx.abs() * 2.2).min(1.0));
+                let abs = if (0.30..0.60).contains(&t) {
+                    let row_wave = ((t - 0.30) / 0.10
+                        * std::f32::consts::PI).sin().abs();
+                    row_wave * (0.3 + 0.7 * (cx.abs() * 2.6).min(1.0))
+                } else { 0.0 };
+                let relief = 1.0 + muscle * front
+                    * (0.16 * pec + 0.09 * abs);
+                let x = cx * width * wf;
+                let z = sz * width * df * relief;
+                let n = Vec3::new(cx / wf.max(0.2), 0.12,
+                                  sz / df.max(0.2)).normalize();
+                mesh.push(Vec3::new(x, t * len, z), n,
+                          [seg as f32 / segs as f32, t]);
+            }
+        }
+        let top = mesh.push(Vec3::new(0.0, len * 1.03, 0.0),
+                            Vec3::Y, [0.5, 1.0]);
+        let stride = segs + 1;
+        for seg in 0..segs {
+            mesh.indices.push([0, 1 + seg, 1 + seg + 1]);
+        }
+        for row in 0..rows {
+            let base = 1 + row * stride;
+            for seg in 0..segs {
+                let (a, b) = (base + seg, base + seg + 1);
+                let (c, d) = (a + stride, b + stride);
+                mesh.indices.push([a, c, b]);
+                mesh.indices.push([b, c, d]);
+            }
+        }
+        let last = 1 + rows * stride;
+        for seg in 0..segs {
+            mesh.indices.push([last + seg, top, last + seg + 1]);
+        }
+        mesh
+    }
+
+    /// HUMAN GENERATOR head: lofted skull with jaw taper,
+    /// cheek width and a flattened face plane (not a sphere).
+    /// Origin at head centre; `r` = half head height.
+    pub fn human_head(r: f32, jaw: f32) -> Mesh {
+        let jaw = jaw.clamp(0.0, 1.0);
+        // (y factor, width factor, depth factor, z shift)
+        let prof: [(f32, f32, f32, f32); 9] = [
+            (-1.00, 0.30, 0.34, 0.10), (-0.82, 0.58, 0.58, 0.08),
+            (-0.58, 0.72, 0.72, 0.05), (-0.30, 0.84, 0.84, 0.02),
+            (0.00, 0.90, 0.92, 0.00), (0.34, 0.92, 0.95, -0.03),
+            (0.64, 0.86, 0.90, -0.06), (0.86, 0.66, 0.72, -0.08),
+            (1.00, 0.28, 0.34, -0.08),
+        ];
+        let sample = |y: f32| -> (f32, f32, f32) {
+            for w in prof.windows(2) {
+                if y <= w[1].0 {
+                    let u = ((y - w[0].0) / (w[1].0 - w[0].0))
+                        .clamp(0.0, 1.0);
+                    let s = u * u * (3.0 - 2.0 * u);
+                    return (w[0].1 + (w[1].1 - w[0].1) * s,
+                            w[0].2 + (w[1].2 - w[0].2) * s,
+                            w[0].3 + (w[1].3 - w[0].3) * s);
+                }
+            }
+            (0.28, 0.34, -0.08)
+        };
+        let rows = 40u32; let segs = 44u32;
+        let mut mesh = Mesh::default();
+        mesh.push(Vec3::new(0.0, -r * 1.04, r * 0.10),
+                  Vec3::new(0.0, -1.0, 0.0), [0.5, 0.0]);
+        for row in 0..=rows {
+            let yf = -1.0 + 2.0 * row as f32 / rows as f32;
+            let (mut wf, df, zs) = sample(yf);
+            // Strong jaw widens the lower third.
+            if yf < -0.3 {
+                wf *= 1.0 + jaw * 0.16 * ((-yf - 0.3) / 0.7);
+            }
+            for seg in 0..=segs {
+                let a = if seg == segs { 0.0 }
+                    else { seg as f32 / segs as f32
+                           * std::f32::consts::TAU };
+                let (cx, sz) = (a.cos(), a.sin());
+                // Flatten the face plane, keep cranium round.
+                let flat = if sz > 0.0 {
+                    1.0 - 0.16 * sz * sz
+                        * (-((yf - 0.05) / 0.75).powi(2)).exp()
+                } else { 1.0 };
+                let x = cx * r * 0.80 * wf;
+                let z = sz * r * 0.86 * df * flat + zs * r;
+                let n = Vec3::new(cx / wf.max(0.25),
+                                  yf * 0.55,
+                                  sz / df.max(0.25)).normalize();
+                mesh.push(Vec3::new(x, yf * r, z), n,
+                          [seg as f32 / segs as f32,
+                           (yf + 1.0) * 0.5]);
+            }
+        }
+        let top = mesh.push(Vec3::new(0.0, r * 1.05, -r * 0.08),
+                            Vec3::Y, [0.5, 1.0]);
+        let stride = segs + 1;
+        for seg in 0..segs {
+            mesh.indices.push([0, 1 + seg, 1 + seg + 1]);
+        }
+        for row in 0..rows {
+            let base = 1 + row * stride;
+            for seg in 0..segs {
+                let (a, b) = (base + seg, base + seg + 1);
+                let (c, d) = (a + stride, b + stride);
+                mesh.indices.push([a, c, b]);
+                mesh.indices.push([b, c, d]);
+            }
+        }
+        let last = 1 + rows * stride;
+        for seg in 0..segs {
+            mesh.indices.push([last + seg, top, last + seg + 1]);
+        }
+        mesh
+    }
+
+    /// HUMAN GENERATOR hair: swept cap + sculpted strand spikes
+    /// (merged, one part). style 0 swept hero, 1 spiky kid,
+    /// 2 slick armor. Origin at head centre, `r` = head radius.
+    pub fn hair_swept(r: f32, style: f32) -> Mesh {
+        let mut mesh = Mesh::default();
+        // Cap pushed up/back so the face plane stays clear.
+        mesh.merge(&Mesh::sphere(r * 0.92, 40, 28),
+                   Vec3::new(0.0, r * 0.64, -r * 0.52),
+                   Vec3::new(0.88, 0.66, 0.88));
+        // Side panels above the ears.
+        for side in [-1.0f32, 1.0] {
+            mesh.merge(&Mesh::sphere(r * 0.52, 28, 20),
+                       Vec3::new(side * r * 0.66, r * 0.58,
+                                 -r * 0.44),
+                       Vec3::new(0.50, 0.68, 0.82));
+        }
+        // Swept strand spikes arcing back over the crown.
+        let spikes: [(f32, f32, f32, f32); 7] = [
+            (-0.58, 0.78, 0.30, 0.95), (-0.34, 0.94, 0.38, 1.15),
+            (-0.10, 1.02, 0.42, 1.30), (0.16, 1.00, 0.40, 1.22),
+            (0.40, 0.92, 0.34, 1.05), (0.60, 0.76, 0.24, 0.85),
+            (0.02, 0.88, 0.62, 1.05),
+        ];
+        let lift = if style > 0.5 && style < 1.5 { 0.35 }
+            else if style >= 1.5 { -0.18 } else { 0.0 };
+        for (sx, sy, sz, sl) in spikes {
+            mesh.merge_rot(
+                &Mesh::cone(r * 0.30, r * sl, 18),
+                Vec3::new(sx * r, (sy + 0.16) * r, sz * r - r * 0.48),
+                Vec3::new(0.85, 1.0, 0.62),
+                Vec3::new(-0.85 - lift, 0.0, -sx * 0.55));
+        }
+        // Front fringe sweep across the forehead.
+        mesh.merge_rot(&Mesh::sphere(r * 0.55, 32, 22),
+                       Vec3::new(r * 0.14, r * 0.98, r * 0.22),
+                       Vec3::new(1.15, 0.40, 0.62),
+                       Vec3::new(0.25, 0.0, -0.22));
+        mesh
+    }
+
+    /// Serpent staff/prop: S-curve tube body + head + jaw +
+    /// forked tongue, one mesh. Origin at tail, head at top
+    /// (+Y `len`), front +Z. Pair with emissive finish.
+    pub fn serpent(len: f32, radius: f32) -> Mesh {
+        let rows = 56u32; let segs = 22u32;
+        let spine = |t: f32| -> Vec3 {
+            Vec3::new((t * 4.6).sin() * len * 0.16 * (1.0 - t * 0.35),
+                      t * len,
+                      (t * 3.1).cos() * len * 0.03)
+        };
+        let mut mesh = Mesh::default();
+        let p0 = spine(0.0);
+        mesh.push(p0 + Vec3::new(0.0, -radius, 0.0),
+                  Vec3::new(0.0, -1.0, 0.0), [0.5, 0.0]);
+        for row in 0..=rows {
+            let t = row as f32 / rows as f32;
+            let c = spine(t);
+            let r = radius * (0.35 + 0.75 * (t * 2.4).min(1.0))
+                * (1.0 - 0.25 * t);
+            for seg in 0..=segs {
+                let a = if seg == segs { 0.0 }
+                    else { seg as f32 / segs as f32
+                           * std::f32::consts::TAU };
+                let dir = Vec3::new(a.cos(), 0.0, a.sin());
+                mesh.push(c + dir * r, dir,
+                          [seg as f32 / segs as f32, t]);
+            }
+        }
+        let stride = segs + 1;
+        for seg in 0..segs {
+            mesh.indices.push([0, 1 + seg, 1 + seg + 1]);
+        }
+        for row in 0..rows {
+            let base = 1 + row * stride;
+            for seg in 0..segs {
+                let (a, b) = (base + seg, base + seg + 1);
+                let (c, d) = (a + stride, b + stride);
+                mesh.indices.push([a, c, b]);
+                mesh.indices.push([b, c, d]);
+            }
+        }
+        // Head: flattened skull + open jaw + tongue + crest.
+        let hp = spine(1.0) + Vec3::new(len * 0.05, radius * 1.6, 0.0);
+        mesh.merge(&Mesh::sphere(radius * 1.65, 32, 22), hp,
+                   Vec3::new(1.25, 0.78, 0.92));
+        mesh.merge_rot(&Mesh::cone(radius * 1.15, radius * 3.4, 20),
+                       hp + Vec3::new(radius * 2.2, -radius * 0.5, 0.0),
+                       Vec3::new(1.0, 1.0, 0.72),
+                       Vec3::new(0.0, 0.0, -1.85));
+        mesh.merge_rot(&Mesh::cone(radius * 0.85, radius * 2.6, 18),
+                       hp + Vec3::new(radius * 1.9, -radius * 1.5, 0.0),
+                       Vec3::new(1.0, 1.0, 0.6),
+                       Vec3::new(0.0, 0.0, -1.25));
+        for side in [-1.0f32, 1.0] {
+            mesh.merge_rot(
+                &Mesh::capsule(radius * 0.16, radius * 1.7, 10),
+                hp + Vec3::new(radius * 3.6, -radius * 1.1,
+                               side * radius * 0.35),
+                Vec3::ONE,
+                Vec3::new(side * 0.35, 0.0, -1.35));
+            mesh.merge(&Mesh::sphere(radius * 0.42, 18, 12),
+                       hp + Vec3::new(radius * 0.9, radius * 0.75,
+                                      side * radius * 1.25),
+                       Vec3::ONE);
+        }
+        mesh
+    }
+
     pub fn merge(&mut self, other: &Mesh, offset: Vec3, scale: Vec3) {
         let base = self.positions.len() as u32;
         for i in 0..other.positions.len() {
@@ -3513,6 +3792,42 @@ mod tests {
             assert!(brow.positions.iter().all(|p| p.x.is_finite()
                 && p.y.is_finite() && p.z.is_finite()));
         }
+    }
+
+    #[test]
+    fn human_system_meshes() {
+        // Lofted torso/head/serpent: finite, outward winding
+        // (positive signed volume), sane bounds; hair finite.
+        let volume = |m: &Mesh| -> f32 { m.indices.iter().map(|t| {
+            let (a, b, c) = (m.positions[t[0] as usize],
+                m.positions[t[1] as usize], m.positions[t[2] as usize]);
+            a.dot(b.cross(c)) / 6.0 }).sum() };
+        let finite = |m: &Mesh| m.positions.iter().all(|p|
+            p.x.is_finite() && p.y.is_finite() && p.z.is_finite())
+            && m.indices.iter().all(|t| t.iter().all(|&i|
+                (i as usize) < m.positions.len()));
+        let torso = Mesh::human_torso(1.1, 0.38, 0.85);
+        assert!(finite(&torso) && volume(&torso) > 0.05,
+            "torso vol {}", volume(&torso));
+        let (lo, hi) = torso.bounds();
+        assert!(hi.y > 1.05 && hi.x > 0.34 && lo.x < -0.34);
+        // Muscle relief pushes the chest front out.
+        let soft = Mesh::human_torso(1.1, 0.38, 0.0);
+        assert!(torso.bounds().1.z > soft.bounds().1.z);
+        let head = Mesh::human_head(0.27, 0.85);
+        assert!(finite(&head) && volume(&head) > 0.005,
+            "head vol {}", volume(&head));
+        let (lo, hi) = head.bounds();
+        assert!(hi.y - lo.y > 0.5 && hi.x - lo.x > 0.36);
+        for style in [0.0, 1.0, 2.0] {
+            assert!(finite(&Mesh::hair_swept(0.28, style)));
+        }
+        let snake = Mesh::serpent(3.3, 0.15);
+        assert!(finite(&snake) && snake.bounds().1.y > 3.2);
+        // Skin preset: SSS + pores, not vinyl gloss.
+        let skin = Material::preset("skin", Color::rgb(0.72, 0.48, 0.35));
+        assert!(skin.subsurface >= 0.55 && skin.pore >= 0.4
+            && skin.clearcoat <= 0.2);
     }
 
     #[test]

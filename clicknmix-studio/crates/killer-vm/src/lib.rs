@@ -1013,6 +1013,8 @@ fn mesh_named_lod(shape: &str, size: f32, lod: u32) -> Mesh {
         "cylinder" => Mesh::cylinder(size * 0.5, size, seg),
         "orb" => Mesh::sphere(size, seg, rings),
         "ring" => Mesh::torus(size, size * 0.055, (seg * 3 / 2).max(36), 10),
+        // HUMAN GENERATOR serpent staff prop (size = length).
+        "serpent" => Mesh::serpent(size, size * 0.045),
         // Hero body spheres: budget segments, no blanket subdivision
         // (subdivision x4 faces bought no silhouette at these sizes;
         // it stays available via Mesh::subdivided for sculpt work).
@@ -2597,6 +2599,515 @@ impl StudioApi for PlanBuilder {
                 }
                 Ok(Value::None)
             }
+            (obj, "human") if obj.starts_with("hero:") => {
+                // HUMAN GENERATOR 1.0 (one lever, every human):
+                // hero.human(height, muscle, skin, suit, accent,
+                //   hair [, style [, expression]])
+                // Realistic proportions (hero ~7.5 heads, kid
+                // ~5.2), lofted V-taper torso with pec/ab relief,
+                // lofted skull/jaw, human face (almond eyes,
+                // tapered brows, nose, smile), swept hair, SSS
+                // skin, form-system limbs/fists, suit styles:
+                // hero (armor+emblem+cape) | kid (shirt+shorts)
+                // | jacket (neon trim) | armor (plates+glow).
+                // Standard part names (Hips/Torso/Head/LeftArm/
+                // LeftLeg/...) so clips, rig and costume compose.
+                let usage = "human(height,muscle,skin,suit,accent,hair[,style[,expression]])";
+                let get_s = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_str();
+                let get_n = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_f32();
+                let (height, muscle) = (get_n(0)?, get_n(1)?);
+                if !(0.8..=2.6).contains(&height) {
+                    return Err(ScriptError(format!(
+                        "human height {height} outside 0.8..=2.6")));
+                }
+                if !(0.0..=1.0).contains(&muscle) {
+                    return Err(ScriptError(format!(
+                        "human muscle {muscle} outside 0..=1")));
+                }
+                let skin_c = parse_color(&get_s(2)?)?;
+                let suit_c = parse_color(&get_s(3)?)?;
+                let accent_c = parse_color(&get_s(4)?)?;
+                let hair_c = parse_color(&get_s(5)?)?;
+                let style = match args.get(6) {
+                    Some(v) => v.as_str()?,
+                    None => "hero".to_string(),
+                };
+                if !["hero", "kid", "jacket", "armor"]
+                    .contains(&style.as_str()) {
+                    return Err(ScriptError(format!(
+                        "human style '{style}' unknown (hero|kid|jacket|armor)")));
+                }
+                let expr = match args.get(7) {
+                    Some(v) => v.as_str()?,
+                    None => "determined".to_string(),
+                };
+                if !["determined", "happy", "confident", "calm"]
+                    .contains(&expr.as_str()) {
+                    return Err(ScriptError(format!(
+                        "human expression '{expr}' unknown (determined|happy|confident|calm)")));
+                }
+                if args.len() > 8 {
+                    return Err(ScriptError(usage.into()));
+                }
+                let kid = style == "kid";
+                // Scene height: 1.9m hero -> ~3.33 units, in
+                // line with the existing cast scale.
+                let t = height * 1.75;
+                let leg_len = t * if kid { 0.42 } else { 0.46 };
+                let torso_len = t * if kid { 0.30 } else { 0.33 };
+                let head_r = t / if kid { 9.0 } else { 12.4 };
+                let width = t * if kid { 0.125 }
+                    else { 0.084 + muscle * 0.032 };
+                let shoulder_y = leg_len + torso_len * 0.90;
+                let head_cy = leg_len + torso_len + t * 0.028
+                    + head_r * 0.92;
+                let arm_len = t * if kid { 0.34 } else { 0.40 };
+                let arm_r = t * (0.025 + muscle * 0.016);
+                let leg_r = t * (0.035 + muscle * 0.015);
+                let dark_c = suit_c.scaled(0.42);
+                let pants_c = parse_color("#26262E")?;
+                let white = Color::rgb(1.0, 1.0, 1.0);
+                let black = Color::rgb(0.04, 0.03, 0.03);
+                let suit_mat = |c: Color| {
+                    let mut m = Material::preset("vinyl", c);
+                    m.roughness = 0.42; m.clearcoat = 0.38;
+                    m.shininess = 0.50; m.subsurface = 0.12;
+                    m
+                };
+                let glow_mat = |c: Color, k: f32| {
+                    let mut m = Material::preset("vinyl", c);
+                    m.emissive = c.scaled(k);
+                    m.roughness = 0.30; m.clearcoat = 0.6;
+                    m
+                };
+                // (parent, node); parent "" = character root.
+                let mut parts: Vec<(String, Node)> = Vec::new();
+                let mut add = |parent: &str, name: &str, mesh: Mesh,
+                               mat: Material, pos: Vec3,
+                               scale: Vec3, rot: Vec3| {
+                    let mut n = Node::new(name)
+                        .with_mesh(mesh, mat).at(pos);
+                    n.transform.scale = scale;
+                    n.transform.rotation =
+                        Quat::from_euler(rot.x, rot.y, rot.z);
+                    parts.push((parent.to_string(), n));
+                };
+                let one = Vec3::ONE;
+                let zero = Vec3::ZERO;
+                // Cape behind hero style (costume-system mesh).
+                if style == "hero" {
+                    add("", "Cape", Mesh::costume_cape(t * 0.50, 0.25, 0.0),
+                        Material::preset("drape", dark_c),
+                        Vec3::new(0.0, shoulder_y + t * 0.01, -width * 0.55),
+                        one, zero);
+                    add("", "CapeInner",
+                        Mesh::costume_cape(t * 0.50, 0.25, 1.0),
+                        Material::preset("drape", suit_c.scaled(0.75)),
+                        Vec3::new(0.0, shoulder_y + t * 0.01, -width * 0.55),
+                        one, zero);
+                }
+                // Hips pivot + torso trunk.
+                add("", "Hips", Mesh::sphere(0.01, 8, 6),
+                    suit_mat(suit_c), Vec3::new(0.0, leg_len, 0.0),
+                    one, zero);
+                let torso_c = if style == "armor" { dark_c }
+                    else { suit_c };
+                add("Hips", "Torso",
+                    Mesh::human_torso(torso_len, width, muscle),
+                    suit_mat(torso_c.scaled(0.72)), zero, one, zero);
+                add("Hips", "Pelvis", Mesh::sphere(width * 0.64, 36, 26),
+                    suit_mat(if kid { accent_c } else { torso_c }),
+                    Vec3::new(0.0, torso_len * 0.05, 0.0),
+                    Vec3::new(1.0, 0.60, 0.72), zero);
+                if !kid {
+                    add("Hips", "Belt",
+                        Mesh::torus(width * 0.70, t * 0.016, 44, 12),
+                        Material::preset("metal", accent_c),
+                        Vec3::new(0.0, torso_len * 0.16, 0.0),
+                        Vec3::new(1.0, 0.80, 1.0),
+                        zero);
+                    add("Hips", "BeltCore",
+                        Mesh::sphere(t * 0.026, 24, 18),
+                        glow_mat(accent_c, 1.6),
+                        Vec3::new(0.0, torso_len * 0.16, width * 0.56),
+                        Vec3::new(1.0, 1.0, 0.5), zero);
+                }
+                // Chest identity per style.
+                match style.as_str() {
+                    "hero" => {
+                        add("Hips", "Emblem",
+                            Mesh::sphere(t * 0.040, 32, 22),
+                            glow_mat(accent_c, 1.5),
+                            Vec3::new(0.0, torso_len * 0.74, width * 0.70),
+                            Vec3::new(1.0, 1.15, 0.42), zero);
+                        add("Hips", "EmblemCore",
+                            Mesh::sphere(t * 0.026, 24, 18),
+                            glow_mat(white, 2.2),
+                            Vec3::new(0.0, torso_len * 0.74, width * 0.78),
+                            Vec3::new(1.0, 1.0, 0.5), zero);
+                        for side in [-1.0f32, 1.0] {
+                            add("Hips",
+                                if side < 0.0 { "ChestTrimL" } else { "ChestTrimR" },
+                                Mesh::capsule(t * 0.008, torso_len * 0.42, 12),
+                                glow_mat(accent_c, 0.9),
+                                Vec3::new(side * width * 0.52,
+                                          torso_len * 0.66, width * 0.62),
+                                one, Vec3::new(0.0, 0.0, side * 0.55));
+                        }
+                    }
+                    "armor" => {
+                        add("Hips", "ChestArmor",
+                            Mesh::beveled_box(
+                                Vec3::new(width * 1.48, torso_len * 0.50,
+                                          width * 0.55), 0.22),
+                            Material::preset("armor", suit_c),
+                            Vec3::new(0.0, torso_len * 0.72, width * 0.38),
+                            one, zero);
+                        add("Hips", "AbsPanel",
+                            Mesh::beveled_box(
+                                Vec3::new(width * 0.92, torso_len * 0.42,
+                                          width * 0.30), 0.18),
+                            suit_mat(dark_c),
+                            Vec3::new(0.0, torso_len * 0.34, width * 0.48),
+                            one, zero);
+                        for i in 0..3 {
+                            add("Hips", &format!("AbsGlow{i}"),
+                                Mesh::capsule(t * 0.007, width * 0.62, 10),
+                                glow_mat(accent_c, 1.4),
+                                Vec3::new(0.0,
+                                    torso_len * (0.24 + i as f32 * 0.11),
+                                    width * 0.65),
+                                one,
+                                Vec3::new(0.0, 0.0,
+                                          std::f32::consts::FRAC_PI_2));
+                        }
+                        add("Hips", "Emblem",
+                            Mesh::sphere(t * 0.034, 28, 20),
+                            glow_mat(accent_c, 1.6),
+                            Vec3::new(0.0, torso_len * 0.80, width * 0.72),
+                            Vec3::new(1.0, 1.0, 0.45), zero);
+                    }
+                    "jacket" => {
+                        add("Hips", "InnerShirt",
+                            Mesh::rounded_box(
+                                Vec3::new(width * 0.86, torso_len * 0.72,
+                                          width * 0.34), 0.5),
+                            suit_mat(parse_color("#3A3F4A")?),
+                            Vec3::new(0.0, torso_len * 0.52, width * 0.50),
+                            one, zero);
+                        for side in [-1.0f32, 1.0] {
+                            add("Hips",
+                                if side < 0.0 { "ZipTrimL" } else { "ZipTrimR" },
+                                Mesh::capsule(t * 0.008, torso_len * 0.78, 12),
+                                glow_mat(accent_c, 1.3),
+                                Vec3::new(side * width * 0.50,
+                                          torso_len * 0.54, width * 0.64),
+                                one, Vec3::new(0.0, 0.0, side * 0.10));
+                            add("Hips",
+                                if side < 0.0 { "PocketTrimL" } else { "PocketTrimR" },
+                                Mesh::capsule(t * 0.008, torso_len * 0.20, 12),
+                                glow_mat(parse_color("#FF8A1E")?, 0.9),
+                                Vec3::new(side * width * 0.72,
+                                          torso_len * 0.24, width * 0.52),
+                                one, Vec3::new(0.0, 0.0, side * 0.7));
+                        }
+                    }
+                    _ => {}
+                }
+                // Neck + collar + head.
+                add("Hips", "Neck",
+                    Mesh::capsule(head_r * 0.38, torso_len * 0.05, 24),
+                    Material::preset("skin", skin_c),
+                    Vec3::new(0.0, torso_len * 0.99, -t * 0.012), one, zero);
+                add("Hips", "Collar",
+                    Mesh::torus(width * 0.30, t * 0.013, 40, 12),
+                    suit_mat(if kid { suit_c } else { accent_c }),
+                    Vec3::new(0.0, torso_len * 0.97, 0.0),
+                    Vec3::new(1.0, 0.85, 1.0),
+                    zero);
+                add("", "Head", Mesh::sphere(0.01, 8, 6),
+                    Material::preset("skin", skin_c),
+                    Vec3::new(0.0, head_cy, 0.0), one, zero);
+                add("Head", "Skull",
+                    Mesh::human_head(head_r, if kid { 0.25 } else { 0.85 }),
+                    Material::preset("skin", skin_c), zero, one, zero);
+                for side in [-1.0f32, 1.0] {
+                    let sname = if side < 0.0 { "Left" } else { "Right" };
+                    add("Head", &format!("{sname}Ear"),
+                        Mesh::sphere(head_r * 0.20, 22, 16),
+                        Material::preset("skin", skin_c),
+                        Vec3::new(side * head_r * 0.74, -head_r * 0.05, 0.0),
+                        Vec3::new(0.42, 0.85, 0.62), zero);
+                    // Almond human eye: white/iris/pupil/shine/lid.
+                    let ex = side * head_r * 0.34;
+                    let ey = head_r * 0.10;
+                    let ez = head_r * 0.72;
+                    add("Head", &format!("{sname}Eye"),
+                        Mesh::sphere(head_r * 0.165, 30, 22),
+                        Material::preset("eye_white", white),
+                        Vec3::new(ex, ey, ez),
+                        Vec3::new(1.0, 0.80, 0.48), zero);
+                    add("Head", &format!("{sname}Iris"),
+                        Mesh::sphere(head_r * 0.088, 26, 20),
+                        Material::preset("iris",
+                            parse_color("#2E7FC4")?),
+                        Vec3::new(ex, ey, ez + head_r * 0.055),
+                        Vec3::new(1.0, 1.0, 0.5), zero);
+                    add("Head", &format!("{sname}Pupil"),
+                        Mesh::sphere(head_r * 0.045, 20, 14),
+                        suit_mat(black),
+                        Vec3::new(ex, ey, ez + head_r * 0.095),
+                        Vec3::new(1.0, 1.0, 0.5), zero);
+                    add("Head", &format!("{sname}EyeShine"),
+                        Mesh::sphere(head_r * 0.028, 14, 10),
+                        glow_mat(white, 0.8),
+                        Vec3::new(ex - head_r * 0.03, ey + head_r * 0.04,
+                                  ez + head_r * 0.12),
+                        one, zero);
+                    add("Head", &format!("{sname}Lid"),
+                        Mesh::sphere(head_r * 0.175, 28, 20),
+                        Material::preset("skin", skin_c),
+                        Vec3::new(ex, ey + head_r * 0.085,
+                                  ez - head_r * 0.01),
+                        Vec3::new(1.02, 0.55, 0.5), zero);
+                    let brow_angle = match expr.as_str() {
+                        "determined" => side * 0.30,
+                        "confident" => side * 0.14,
+                        "happy" => side * -0.06,
+                        _ => side * 0.04,
+                    };
+                    add("Head", &format!("{sname}Brow"),
+                        Mesh::brow(head_r * 0.44, head_r * 0.058,
+                                   side, head_r * 0.05),
+                        Material::preset("hair", hair_c),
+                        Vec3::new(ex, head_r * 0.38, head_r * 0.74),
+                        one, Vec3::new(0.0, 0.0, brow_angle));
+                }
+                // Nose + smile (open grin for happy/kid).
+                add("Head", "Nose",
+                    Mesh::capsule(head_r * 0.085, head_r * 0.30, 18),
+                    Material::preset("skin", skin_c),
+                    Vec3::new(0.0, -head_r * 0.14, head_r * 0.78),
+                    Vec3::new(0.85, 1.0, 0.8),
+                    Vec3::new(0.35, 0.0, 0.0));
+                if expr == "happy" || kid {
+                    add("Head", "Mouth",
+                        Mesh::sphere(head_r * 0.20, 28, 20),
+                        suit_mat(parse_color("#5E1420")?),
+                        Vec3::new(0.0, -head_r * 0.52, head_r * 0.62),
+                        Vec3::new(1.25, 0.72, 0.55), zero);
+                    add("Head", "Teeth",
+                        Mesh::rounded_box(
+                            Vec3::new(head_r * 0.34, head_r * 0.11,
+                                      head_r * 0.08), 0.5),
+                        Material::preset("eye_white", white),
+                        Vec3::new(0.0, -head_r * 0.44, head_r * 0.74),
+                        one, zero);
+                    add("Head", "Tongue",
+                        Mesh::sphere(head_r * 0.11, 22, 16),
+                        suit_mat(parse_color("#E85D75")?),
+                        Vec3::new(0.0, -head_r * 0.60, head_r * 0.70),
+                        Vec3::new(1.1, 0.55, 0.6), zero);
+                } else {
+                    for (i, (mx, rz)) in [(-0.20f32, -0.55f32),
+                                          (0.0, 0.0),
+                                          (0.20, 0.55)].iter().enumerate() {
+                        add("Head", &format!("Smile{i}"),
+                            Mesh::capsule(head_r * 0.030,
+                                          head_r * 0.20, 12),
+                            suit_mat(parse_color("#8A4A3A")?),
+                            Vec3::new(mx * head_r,
+                                      -head_r * (0.50
+                                          - mx.abs() * 0.18),
+                                      head_r * 0.70),
+                            one,
+                            Vec3::new(0.0, 0.0,
+                                      std::f32::consts::FRAC_PI_2 + rz));
+                    }
+                }
+                let hair_style = match style.as_str() {
+                    "kid" => 1.0, "armor" => 2.0, _ => 0.0,
+                };
+                add("Head", "Hair",
+                    Mesh::hair_swept(head_r * 1.04, hair_style),
+                    Material::preset("hair", hair_c), zero, one, zero);
+                // Arms + legs (form-system limbs, standard pivots).
+                for side in [-1.0f32, 1.0] {
+                    let sname = if side < 0.0 { "Left" } else { "Right" };
+                    add("", &format!("{sname}Arm"),
+                        Mesh::sphere(0.01, 8, 6), suit_mat(suit_c),
+                        Vec3::new(side * width * 0.96, shoulder_y, 0.0),
+                        one, zero);
+                    add(&format!("{sname}Arm"),
+                        &format!("{sname}Deltoid"),
+                        Mesh::sphere(arm_r * 1.12, 34, 24),
+                        suit_mat(if style == "armor" { suit_c }
+                                 else if kid { suit_c }
+                                 else { suit_c }),
+                        Vec3::new(side * arm_r * 0.35, -arm_r * 0.2, 0.0),
+                        Vec3::new(1.0, 1.12, 1.0), zero);
+                    let arm_c = if kid { skin_c } else { suit_c };
+                    add(&format!("{sname}Arm"),
+                        &format!("{sname}ArmMesh"),
+                        Mesh::limb(arm_len, arm_r, muscle,
+                                   side * 0.16, 0.04),
+                        if kid { Material::preset("skin", arm_c) }
+                        else { suit_mat(arm_c) },
+                        Vec3::new(side * arm_r * 0.4, -arm_r * 0.3, 0.0),
+                        one, zero);
+                    if style == "armor" || style == "hero" {
+                        add(&format!("{sname}Arm"),
+                            &format!("{sname}Gauntlet"),
+                            Mesh::beveled_box(
+                                Vec3::new(arm_r * 1.85, arm_len * 0.32,
+                                          arm_r * 1.85), 0.20),
+                            Material::preset("armor",
+                                if style == "armor" { suit_c }
+                                else { dark_c }),
+                            Vec3::new(side * arm_len * 0.14,
+                                      -arm_len * 0.76, 0.0),
+                            one, Vec3::new(0.0, 0.0, side * 0.10));
+                        add(&format!("{sname}Arm"),
+                            &format!("{sname}GauntletGlow"),
+                            Mesh::capsule(t * 0.007, arm_len * 0.22, 10),
+                            glow_mat(accent_c, 1.3),
+                            Vec3::new(side * arm_len * 0.14,
+                                      -arm_len * 0.76, arm_r * 1.12),
+                            one, Vec3::new(0.0, 0.0, side * 0.10));
+                    }
+                    if style == "jacket" {
+                        add(&format!("{sname}Arm"),
+                            &format!("{sname}SleeveTrim"),
+                            Mesh::capsule(t * 0.007, arm_len * 0.55, 10),
+                            glow_mat(accent_c, 1.1),
+                            Vec3::new(side * arm_len * 0.10,
+                                      -arm_len * 0.45, arm_r * 0.95),
+                            one, Vec3::new(0.0, 0.0, side * 0.14));
+                    }
+                    let hand_c = if kid || style == "jacket" {
+                        skin_c
+                    } else { dark_c };
+                    add(&format!("{sname}Arm"),
+                        &format!("{sname}Fist"),
+                        Mesh::fist(arm_r * 1.45, -side),
+                        if kid || style == "jacket" {
+                            Material::preset("skin", hand_c)
+                        } else { suit_mat(hand_c) },
+                        Vec3::new(side * arm_len * 0.16,
+                                  -arm_len * 1.04, t * 0.01),
+                        one, zero);
+                    // Legs.
+                    add("", &format!("{sname}Leg"),
+                        Mesh::sphere(0.01, 8, 6), suit_mat(suit_c),
+                        Vec3::new(side * width * 0.42, leg_len, 0.0),
+                        one, zero);
+                    let leg_c = match style.as_str() {
+                        "kid" => skin_c,
+                        "jacket" => pants_c,
+                        "armor" => dark_c,
+                        _ => suit_c,
+                    };
+                    add(&format!("{sname}Leg"),
+                        &format!("{sname}LegMesh"),
+                        Mesh::limb(leg_len * 0.96, leg_r, muscle,
+                                   side * 0.07, 0.0),
+                        if kid { Material::preset("skin", leg_c) }
+                        else { suit_mat(leg_c) },
+                        Vec3::new(0.0, -leg_r * 0.2, 0.0), one, zero);
+                    if kid {
+                        add(&format!("{sname}Leg"),
+                            &format!("{sname}Shorts"),
+                            Mesh::cylinder(leg_r * 1.45, leg_len * 0.34, 28),
+                            suit_mat(accent_c),
+                            Vec3::new(side * leg_len * 0.015,
+                                      -leg_len * 0.17, 0.0),
+                            Vec3::new(1.0, 1.0, 0.88), zero);
+                    }
+                    if style == "armor" || style == "hero" {
+                        add(&format!("{sname}Leg"),
+                            &format!("{sname}ThighArmor"),
+                            Mesh::beveled_box(
+                                Vec3::new(leg_r * 1.60, leg_len * 0.28,
+                                          leg_r * 0.85), 0.20),
+                            Material::preset("armor",
+                                if style == "armor" { suit_c }
+                                else { dark_c }),
+                            Vec3::new(side * leg_len * 0.02,
+                                      -leg_len * 0.28, leg_r * 0.72),
+                            one, zero);
+                        add(&format!("{sname}Leg"),
+                            &format!("{sname}Knee"),
+                            Mesh::sphere(leg_r * 0.92, 28, 20),
+                            Material::preset("armor", accent_c),
+                            Vec3::new(side * leg_len * 0.035,
+                                      -leg_len * 0.52, leg_r * 0.55),
+                            Vec3::new(1.0, 0.9, 0.72), zero);
+                        add(&format!("{sname}Leg"),
+                            &format!("{sname}ShinArmor"),
+                            Mesh::beveled_box(
+                                Vec3::new(leg_r * 1.50, leg_len * 0.30,
+                                          leg_r * 0.80), 0.20),
+                            Material::preset("armor",
+                                if style == "armor" { suit_c }
+                                else { dark_c }),
+                            Vec3::new(side * leg_len * 0.045,
+                                      -leg_len * 0.74, leg_r * 0.66),
+                            one, zero);
+                        add(&format!("{sname}Leg"),
+                            &format!("{sname}ShinGlow"),
+                            Mesh::capsule(t * 0.007, leg_len * 0.20, 10),
+                            glow_mat(accent_c, 1.3),
+                            Vec3::new(side * leg_len * 0.045,
+                                      -leg_len * 0.74, leg_r * 1.18),
+                            one, zero);
+                    }
+                    // Boot / shoe at ground.
+                    let shoe_c = match style.as_str() {
+                        "kid" => accent_c,
+                        "jacket" => pants_c,
+                        "armor" => suit_c,
+                        _ => dark_c,
+                    };
+                    add(&format!("{sname}Leg"),
+                        &format!("{sname}Shoe"),
+                        Mesh::beveled_box(
+                            Vec3::new(leg_r * 1.85, t * 0.045,
+                                      t * 0.115), 0.28),
+                        suit_mat(shoe_c),
+                        Vec3::new(side * leg_len * 0.055,
+                                  -leg_len + t * 0.032, t * 0.022),
+                        one, zero);
+                    add(&format!("{sname}Leg"),
+                        &format!("{sname}Sole"),
+                        Mesh::rounded_box(
+                            Vec3::new(leg_r * 1.95, t * 0.018,
+                                      t * 0.125), 0.5),
+                        suit_mat(if kid { white } else { accent_c }),
+                        Vec3::new(side * leg_len * 0.055,
+                                  -leg_len + t * 0.009, t * 0.024),
+                        one, zero);
+                }
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(
+                        "call studio.character(name) before hero.human(...)"
+                            .into()))?.node;
+                if hero.find("Hips").is_some() {
+                    return Err(ScriptError(
+                        "hero.human(...) called twice on one character"
+                            .into()));
+                }
+                for (parent, node) in parts {
+                    if parent.is_empty() {
+                        hero.children.push(node);
+                    } else {
+                        attach_form_node(hero, &parent, node)?;
+                    }
+                }
+                Ok(Value::None)
+            }
             (obj, "costume") if obj.starts_with("hero:") => {
                 // COSTUME SYSTEM (one lever, every character):
                 // hero.costume(parent, name, kind, color, x, y, z,
@@ -2819,6 +3330,11 @@ impl StudioApi for PlanBuilder {
                             m.shininess = 0.38; m.clearcoat = 0.22; m.roughness = 0.52;
                             m.specular = 0.34; m.subsurface = 0.38;
                             if finish == "melon_rind" { m.normal_strength = 0.30; }
+                        }
+                        // HUMAN GENERATOR finishes: SSS skin + sheen hair.
+                        "skin" | "hair" => {
+                            let preset = Material::preset(finish.as_str(), m.color);
+                            *m = preset;
                         }
                         "glow" => { m.shininess = 0.6; m.emissive = m.color.scaled(0.35); }
                         "energy" => { m.shininess = 0.9; m.clearcoat = 1.0; m.emissive = m.color.scaled(0.85); }
@@ -5473,6 +5989,50 @@ studio.play(hero, "idle", 1.0)
             let bad_script = format!(
                 "let studio = ClickNMixStudio()\n{bad}");
             assert!(run_killer_script(&bad_script).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn human_api_styles_validate_and_name_parts() {
+        // All four styles build the standard human part names
+        // from one call; bad params are script errors.
+        for style in ["hero", "kid", "jacket", "armor"] {
+            let script = format!(
+                "let studio = ClickNMixStudio()\n\
+                 let h = studio.character(\"Hero\")\n\
+                 h.human(1.9, 0.85, \"#B87A59\", \"#102B65\", \
+                         \"#D9A72E\", \"#1A1210\", \"{style}\", \
+                         \"determined\")\n\
+                 h.clip(\"idle\", 1.0)\n\
+                 h.key(\"idle\", \"LeftArm\", 0, 0, 0, 0, 0, 0, 0)\n\
+                 studio.play(h, \"idle\", 1.0)\n");
+            let plan = run_killer_script(&script).unwrap();
+            let hero = &plan.characters[0].node;
+            for name in ["Hips", "Torso", "Pelvis", "Neck", "Head",
+                         "Skull", "Hair", "LeftEye", "RightBrow",
+                         "Nose", "LeftArm", "LeftArmMesh", "LeftFist",
+                         "RightLeg", "RightLegMesh", "RightShoe"] {
+                assert!(hero.find(name).is_some(),
+                    "{style} missing {name}");
+            }
+            if style == "hero" {
+                for name in ["Cape", "Emblem", "Belt"] {
+                    assert!(hero.find(name).is_some(), "hero {name}");
+                }
+            }
+        }
+        let base = "let studio = ClickNMixStudio()\n\
+            let h = studio.character(\"Hero\")\n";
+        for bad in [
+            "h.human(3.5, 0.5, \"#B87A59\", \"#102B65\", \"#D9A72E\", \"#1A1210\")",
+            "h.human(1.9, 1.5, \"#B87A59\", \"#102B65\", \"#D9A72E\", \"#1A1210\")",
+            "h.human(1.9, 0.5, \"neon\", \"#102B65\", \"#D9A72E\", \"#1A1210\")",
+            "h.human(1.9, 0.5, \"#B87A59\", \"#102B65\", \"#D9A72E\", \"#1A1210\", \"robot\")",
+            "h.human(1.9, 0.5, \"#B87A59\", \"#102B65\", \"#D9A72E\", \"#1A1210\", \"hero\", \"sleepy\")",
+            "h.human(1.9, 0.5, \"#B87A59\", \"#102B65\", \"#D9A72E\", \"#1A1210\")\nh.human(1.9, 0.5, \"#B87A59\", \"#102B65\", \"#D9A72E\", \"#1A1210\")",
+        ] {
+            assert!(run_killer_script(&format!("{base}{bad}")).is_err(),
+                "{bad}");
         }
     }
 
