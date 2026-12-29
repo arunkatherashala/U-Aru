@@ -1717,6 +1717,17 @@ fn carve_eval(carves: &[WorldCarve], cam_pos: Vec3, surf: Vec3,
                     k0 * (k0 - 1.0) / k1.max(1e-8)
                 }
             }
+            CarveShape::DSmile => {
+                // Ellipsoid SDF clipped by flat-top plane
+                // u_y <= 0.32 (fruit pass 2 D-smile mouth).
+                let k0 = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt();
+                let ell = if k0 < 1e-8 { -lens[0].min(lens[1]).min(lens[2]) } else {
+                    let k1 = ((u[0] / lens[0]).powi(2) + (u[1] / lens[1]).powi(2)
+                        + (u[2] / lens[2]).powi(2)).sqrt();
+                    k0 * (k0 - 1.0) / k1.max(1e-8)
+                };
+                ell.max((u[1] - 0.32) * lens[1])
+            }
             CarveShape::Box => {
                 let d = [(u[0].abs() - 1.0) * lens[0],
                          (u[1].abs() - 1.0) * lens[1],
@@ -1731,7 +1742,10 @@ fn carve_eval(carves: &[WorldCarve], cam_pos: Vec3, surf: Vec3,
         if sdf > band { continue; }
         // Outward gradient direction at the surface point.
         let grad = match carve.shape {
-            CarveShape::Ellipsoid => (carve.axes[0] * (u[0] / (lens[0] * lens[0]))
+            CarveShape::DSmile if u[1] > 0.10 => {
+                (carve.axes[1] * (1.0 / lens[1])).normalize()
+            }
+            CarveShape::Ellipsoid | CarveShape::DSmile => (carve.axes[0] * (u[0] / (lens[0] * lens[0]))
                 + carve.axes[1] * (u[1] / (lens[1] * lens[1]))
                 + carve.axes[2] * (u[2] / (lens[2] * lens[2]))).normalize(),
             CarveShape::Box => {
@@ -1751,6 +1765,28 @@ fn carve_eval(carves: &[WorldCarve], cam_pos: Vec3, surf: Vec3,
                       dir.dot(carve.axes[1]) / (lens[1] * lens[1]),
                       dir.dot(carve.axes[2]) / (lens[2] * lens[2])];
             let far = match carve.shape {
+                CarveShape::DSmile => {
+                    let a = ud[0] * ud[0] + ud[1] * ud[1] + ud[2] * ud[2];
+                    let b = 2.0 * (uo[0] * ud[0] + uo[1] * ud[1] + uo[2] * ud[2]);
+                    let c = uo[0] * uo[0] + uo[1] * uo[1] + uo[2] * uo[2] - 1.0;
+                    let disc = b * b - 4.0 * a * c;
+                    if a < 1e-12 || disc < 0.0 { None } else {
+                        let mut t_far = (-b + disc.sqrt()) / (2.0 * a);
+                        let mut axis = usize::MAX;
+                        // Flat top: ray may exit through the
+                        // clipping plane before the ellipsoid —
+                        // only when travelling upward through it
+                        // (ud[1] > 0); a downward ray crosses the
+                        // plane on entry, which is not an exit.
+                        if ud[1] > 1e-12 {
+                            let t_plane = (0.32 - uo[1]) / ud[1];
+                            if t_plane > 0.0 && t_plane < t_far {
+                                t_far = t_plane; axis = 1;
+                            }
+                        }
+                        Some((t_far, axis))
+                    }
+                }
                 CarveShape::Ellipsoid => {
                     let a = ud[0] * ud[0] + ud[1] * ud[1] + ud[2] * ud[2];
                     let b = 2.0 * (uo[0] * ud[0] + uo[1] * ud[1] + uo[2] * ud[2]);

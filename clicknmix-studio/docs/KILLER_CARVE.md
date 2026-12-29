@@ -13,8 +13,9 @@ hero.carve(target, shape, x, y, z, rx, ry, rz [, interior_color [, softness]])
 - `target` — part name. Only that part is carved; child parts
   (teeth, tongue, eyeballs) inside the cavity stay solid and
   win the depth test against the cavity wall.
-- `shape` — `"ellipsoid"` (mouths, sockets) or `"box"`
-  (vent slots, rectangular insets).
+- `shape` — `"ellipsoid"` (sockets), `"box"` (vent slots,
+  rectangular insets) or `"d_smile"` (flat-top D mouth:
+  straight top under the teeth, round bottom; fruit pass 2).
 - `x, y, z` — carve center in the **target part's local
   space**: the same coordinate space its child parts use. The
   cavity follows the part through animation keys, part_scale

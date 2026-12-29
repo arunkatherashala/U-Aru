@@ -972,6 +972,12 @@ fn mesh_named_lod(shape: &str, size: f32, lod: u32) -> Mesh {
         // (pass 3: tighter 2.75-turn ringlet); hero.curls(...)
         // instances rows of these in one part.
         "curl" => Mesh::curl(size * 0.5, 2.75),
+        // Fruit pass 2 bodies: curved tapered tube (banana,
+        // spine bends +X at tip, soft ridges) and teardrop
+        // (strawberry, round top -> soft bottom point).
+        // size = body height; part_scale x/z for width/depth.
+        "curved" => Mesh::curved(size),
+        "teardrop" => Mesh::teardrop(size),
         // Rounded box = squashed sphere: soft costume/pillow shapes.
         "rounded" => Mesh::rounded_box_lod(Vec3::new(size*1.24, size*1.24, size*1.24), 0.55, seg, rings),
         "stripe" => Mesh::capsule(0.085, 1.72, 14),
@@ -1625,8 +1631,11 @@ impl StudioApi for PlanBuilder {
                 let shape = match shape_name.as_str() {
                     "ellipsoid" | "sphere" => CarveShape::Ellipsoid,
                     "box" | "beveled" => CarveShape::Box,
+                    // Fruit pass 2: flat-top D-smile mouth
+                    // (straight top under teeth, round bottom).
+                    "d_smile" | "dsmile" => CarveShape::DSmile,
                     other => return Err(ScriptError(format!(
-                        "carve shape '{other}' unknown (ellipsoid|box)"))),
+                        "carve shape '{other}' unknown (ellipsoid|box|d_smile)"))),
                 };
                 let interior = match args.get(8) {
                     Some(v) => Some(parse_color(&v.as_str()?)?),
@@ -1764,6 +1773,167 @@ impl StudioApi for PlanBuilder {
                 }
                 Ok(Value::None)
             }
+            (obj, "cluster") if obj.starts_with("hero:") => {
+                // Fruit pass 2 natural cluster (grapes):
+                // hero.cluster(parent, name, color, count,
+                //   radius, cx, cy, cz, rx, ry [, seed])
+                // Deterministic seeded scatter, wider at top,
+                // merged into ONE part (carve/finish apply to
+                // the whole bunch). No square grid.
+                let usage = "cluster(parent,name,color,count,radius,cx,cy,cz,rx,ry[,seed])";
+                let get_s = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_str();
+                let get_n = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_f32();
+                let (parent, name, color) = (get_s(0)?, get_s(1)?, get_s(2)?);
+                let count = get_n(3)?;
+                if !(1.0..=160.0).contains(&count) || count.fract() != 0.0 {
+                    return Err(ScriptError(format!(
+                        "cluster count {count} outside integer 1..=160")));
+                }
+                let radius = get_n(4)?;
+                if !(radius > 0.0 && radius <= 1.0) {
+                    return Err(ScriptError(format!(
+                        "cluster radius {radius} outside 0..=1")));
+                }
+                let center = Vec3::new(get_n(5)?, get_n(6)?, get_n(7)?);
+                let (rx, ry) = (get_n(8)?, get_n(9)?);
+                if rx < 0.0 || ry < 0.0 {
+                    return Err(ScriptError(format!(
+                        "cluster rx/ry must be >= 0, got {rx} {ry}")));
+                }
+                let seed = match args.get(10) {
+                    Some(v) => {
+                        let sd = v.as_f32()?;
+                        if !(0.0..=1000.0).contains(&sd) {
+                            return Err(ScriptError(format!(
+                                "cluster seed {sd} outside 0..=1000")));
+                        }
+                        sd
+                    }
+                    None => 1.0,
+                };
+                let mesh = Mesh::cluster(count as u32, radius, rx, ry, seed);
+                let material = Material::preset("vinyl", parse_color(&color)?);
+                let node = Node::new(&name).with_mesh(mesh, material).at(center);
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError("call studio.character(name) before hero.cluster(... )".into()))?.node;
+                if parent == hero.name {
+                    hero.children.push(node);
+                } else {
+                    let parent_node = if hero.find(&parent).is_some() {
+                        parent.clone()
+                    } else {
+                        bone_node_name(&parent)
+                    };
+                    let p = hero.find_mut(&parent_node)
+                        .ok_or_else(|| ScriptError(format!("unknown parent part '{parent}'")))?;
+                    p.children.push(node);
+                }
+                Ok(Value::None)
+            }
+            (obj, "eyes") if obj.starts_with("hero:") => {
+                // Fruit pass 2 big inset vinyl eyes + thick
+                // angled brows in one call:
+                // hero.eyes(parent, spacing, y, z, size,
+                //           iris_color [, brow_angle])
+                // Creates Left/Right EyeRim/Eye/Iris/Pupil/
+                // EyeShine/EyeShine2/Brow under parent with
+                // the standard names blink/facial keys use.
+                let usage = "eyes(parent,spacing,y,z,size,iris_color[,brow_angle])";
+                let get_s = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_str();
+                let get_n = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError(usage.into()))?.as_f32();
+                let parent = get_s(0)?;
+                let (spacing, y, z, size) =
+                    (get_n(1)?, get_n(2)?, get_n(3)?, get_n(4)?);
+                if !(0.0..=2.0).contains(&spacing) {
+                    return Err(ScriptError(format!(
+                        "eyes spacing {spacing} outside 0..=2")));
+                }
+                if !(0.05..=0.6).contains(&size) {
+                    return Err(ScriptError(format!(
+                        "eyes size {size} outside 0.05..=0.6")));
+                }
+                let iris = parse_color(&get_s(5)?)?;
+                let brow_angle = match args.get(6) {
+                    Some(v) => {
+                        let a = v.as_f32()?;
+                        if !(0.0..=1.0).contains(&a) {
+                            return Err(ScriptError(format!(
+                                "eyes brow_angle {a} outside 0..=1")));
+                        }
+                        a
+                    }
+                    None => 0.42,
+                };
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError("call studio.character(name) before hero.eyes(...)".into()))?.node;
+                let parent_node = if parent == hero.name {
+                    hero.name.clone()
+                } else if hero.find(&parent).is_some() {
+                    parent.clone()
+                } else {
+                    bone_node_name(&parent)
+                };
+                if hero.find(&parent_node).is_none() {
+                    return Err(ScriptError(format!(
+                        "unknown parent part '{parent}'")));
+                }
+                let black = Color::rgb(0.04, 0.03, 0.03);
+                let white = Color::rgb(1.0, 1.0, 1.0);
+                let cream = Color::rgb(1.0, 0.98, 0.92);
+                for (side_name, side) in [("Left", -1.0f32), ("Right", 1.0f32)] {
+                    let cx = side * spacing;
+                    let mut parts: Vec<Node> = Vec::new();
+                    let mut add = |name: &str, mesh: Mesh, color: Color,
+                                   pos: Vec3, scale: Vec3, rot_z: f32| {
+                        let mut n = Node::new(&format!("{side_name}{name}"))
+                            .with_mesh(mesh, Material::preset("vinyl", color))
+                            .at(pos);
+                        n.transform.scale = scale;
+                        n.transform.rotation = Quat::from_euler(0.0, 0.0, rot_z);
+                        parts.push(n);
+                    };
+                    // Dark rim behind the white = cartoon inset
+                    // outline; white/iris/pupil stacked forward.
+                    add("EyeRim", Mesh::sphere(size * 1.045, 36, 26), black,
+                        Vec3::new(cx, y, z - size * 0.10),
+                        Vec3::new(1.0, 1.24, 0.50), 0.0);
+                    add("Eye", Mesh::sphere(size, 36, 26), white,
+                        Vec3::new(cx, y, z),
+                        Vec3::new(1.0, 1.24, 0.55), 0.0);
+                    add("Iris", Mesh::sphere(size * 0.66, 30, 22), iris,
+                        Vec3::new(cx - side * size * 0.06, y, z + size * 0.40),
+                        Vec3::new(1.0, 1.16, 0.45), 0.0);
+                    add("Pupil", Mesh::sphere(size * 0.34, 24, 18), black,
+                        Vec3::new(cx - side * size * 0.06, y, z + size * 0.60),
+                        Vec3::new(1.0, 1.16, 0.45), 0.0);
+                    add("EyeShine", Mesh::sphere(size * 0.13, 16, 12), cream,
+                        Vec3::new(cx - size * 0.34, y + size * 0.44,
+                                  z + size * 0.66),
+                        Vec3::ONE, 0.0);
+                    add("EyeShine2", Mesh::sphere(size * 0.08, 12, 9), cream,
+                        Vec3::new(cx + size * 0.26, y - size * 0.30,
+                                  z + size * 0.68),
+                        Vec3::ONE, 0.0);
+                    // Thick tapered brow, inner end pressed low
+                    // (determined): capsule along Y rotated so
+                    // it lies across the eye, angled by side.
+                    add("Brow", Mesh::capsule(size * 0.27, size * 1.42, 20),
+                        black,
+                        Vec3::new(cx + side * size * 0.10,
+                                  y + size * 1.40, z + size * 0.22),
+                        Vec3::new(1.0, 1.0, 0.62),
+                        -side * (std::f32::consts::FRAC_PI_2 - brow_angle));
+                    let p = hero.find_mut(&parent_node).unwrap();
+                    p.children.extend(parts);
+                }
+                Ok(Value::None)
+            }
             (obj, "part_finish") if obj.starts_with("hero:") => {
                 // part_finish(name, finish[, ior, iridescence]) —
                 // costume shine; ior/iridescence only for the
@@ -1777,6 +1947,31 @@ impl StudioApi for PlanBuilder {
                 if let Some(m) = &mut node.material {
                     match finish.as_str() {
                         "glossy" => { m.shininess = 1.0; m.clearcoat = 1.0; }
+                        // Fruit pass 2 rich vinyl toy finish:
+                        // clearcoat gloss + clean saturated
+                        // surface over whatever pattern finish
+                        // came before (melon stripes/seeds stay).
+                        // Optional gloss 0..1 (default 0.85).
+                        "vinyl" => {
+                            let mut gloss = 0.85f32;
+                            if let Some(v) = args.get(2) {
+                                gloss = v.as_f32()?;
+                                if !(0.0..=1.0).contains(&gloss) {
+                                    return Err(ScriptError(format!(
+                                        "part_finish vinyl gloss {gloss} outside 0..=1")));
+                                }
+                            }
+                            m.shininess = 0.45 + 0.50 * gloss;
+                            m.clearcoat = gloss;
+                            m.roughness = 0.48 - 0.26 * gloss;
+                            m.specular = 0.38 + 0.28 * gloss;
+                            m.subsurface = m.subsurface.max(0.34);
+                            m.sheen = 0.18 * gloss;
+                            m.variation = m.variation.min(0.06);
+                            m.normal_strength = m.normal_strength.min(0.22);
+                            m.pore = m.pore.min(0.12);
+                            m.detail = m.detail.min(0.40);
+                        }
                         // Reference range: soft satin fruit skin, not plastic.
                         "satin" => { m.shininess = 0.38; m.clearcoat = 0.22; m.roughness = 0.52; m.specular = 0.34; m.subsurface = 0.62; }
                         "matte" => { m.shininess = 0.12; m.clearcoat = 0.05; m.specular = 0.12; m.roughness = 0.85; if m.color.r > 0.95 && m.color.g > 0.95 { m.color = m.color.scaled(0.88); } }
@@ -3671,13 +3866,13 @@ mod tests {
         // Heroes push (all 4): sculpted anatomy parts on the other
         // three heroes + fruit-skin pattern finishes + glove cream
         // below bloom (white gloves blew out in posters).
-        for (hero, part) in [("StrawberryHero","CapeFold0"),("StrawberryHero","LeftForearm"),
+        for (hero, part) in [("StrawberryHero","Cape"),("StrawberryHero","LeftForearm"),
                              ("BananaNinja","LeftPalm"),("BananaNinja","WrapPanelL"),
                              ("GrapesHero","StemCurl"),("GrapesHero","RightThumbTip")] {
             assert!(plan.character(hero).unwrap().node.find(part).is_some(), "{hero} missing {part}");
         }
         let grape_mat = plan.character("GrapesHero").unwrap().node
-            .find("Grape0_0").unwrap().material.unwrap();
+            .find("Cluster").unwrap().material.unwrap();
         assert_ne!(grape_mat.pattern, 0, "grape_skin pattern");
         assert!(color_named("glove_cream").r < 0.7, "glove cream below bloom");
         // Hero clips + team finale with simultaneous poses.
@@ -3698,7 +3893,7 @@ mod tests {
         assert_eq!(finale.background, "team");
         assert_eq!(plan.posters.len(), 5);
         assert_eq!(plan.posters[0].file, "poster_grapes.png");
-        assert_eq!(plan.posters[0].background, "#8B2BE2");
+        assert_eq!(plan.posters[0].background, "#9B30FF");
         // Heroes jump: landscape reference framing.
         assert_eq!((plan.posters[0].width, plan.posters[0].height), (1440, 1080));
         // Watermelon body/arms are SDF sculpt meshes (many verts).
@@ -3712,6 +3907,41 @@ mod tests {
         let scene = plan.build_scene();
         for hero in names {
             assert!(scene.root.find(hero).is_some());
+        }
+    }
+
+    
+    #[test]
+    fn fruit_pass2_api_cluster_eyes_vinyl_dsmile() {
+        let script = r##"
+let studio = ClickNMixStudio()
+let hero = studio.character("Fruit")
+hero.part("Fruit", "Body", "teardrop", 2.4, "#E80F1E", 0, 1.9, 0)
+hero.part_finish("Body", "vinyl", 0.8)
+hero.carve("Body", "d_smile", 0, -0.3, 0.68, 0.42, 0.34, 0.36, "#5E0F1B", 0.22)
+hero.eyes("Body", 0.34, 0.36, 0.86, 0.255, "#7A3B12", 0.46)
+hero.cluster("Body", "Cluster", "#7B1FE0", 24, 0.3, 0, -0.9, -0.2, 0.7, 0.6, 3)
+hero.part("Fruit", "Tail", "curved", 1.6, "#FFB300", 1.2, 1.4, 0)
+hero.clip("idle", 1.0)
+studio.play(hero, "idle", 1.0)
+"##;
+        let plan = run_killer_script(script).unwrap();
+        let hero = &plan.character("Fruit").unwrap().node;
+        for part in ["Body", "LeftEye", "RightBrow", "Cluster", "Tail"] {
+            assert!(hero.find(part).is_some(), "missing {part}");
+        }
+        assert_eq!(hero.find("Body").unwrap().carves[0].shape,
+                   CarveShape::DSmile);
+        assert!(hero.find("Body").unwrap().material.unwrap().clearcoat > 0.7);
+        // Validation is script errors, never silent.
+        for bad in [
+            "hero.cluster(\"Body\", \"C\", \"#fff\", 0, 0.3, 0, 0, 0, 0.5, 0.5)",
+            "hero.eyes(\"Body\", 0.3, 0, 0.8, 0.9, \"#7A3B12\")",
+            "hero.part_finish(\"Body\", \"vinyl\", 1.5)",
+            "hero.carve(\"Body\", \"d_smile\", 0, 0, 0, -1, 0.3, 0.3)",
+        ] {
+            let src = format!("let studio = ClickNMixStudio()\nlet hero = studio.character(\"Fruit\")\nhero.part(\"Fruit\", \"Body\", \"sphere\", 0.8, \"red\", 0, 1.8, 0)\n{bad}\n");
+            assert!(run_killer_script(&src).is_err(), "should reject: {bad}");
         }
     }
 

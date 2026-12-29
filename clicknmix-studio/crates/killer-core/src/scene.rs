@@ -208,6 +208,9 @@ impl Material {
             "weathered" => Self::pbr(color, 0.52, 0.65, 0.55, 0.0, 0.25),
             // Roadmap step 5 cloth + hair presets.
             "drape" => Self::pbr(color, 0.86, 0.0, 0.14, 0.10, 0.0),
+            // Fruit pass 2 rich vinyl toy: clearcoat gloss +
+            // saturated clean surface, soft subsurface body.
+            "vinyl" => Self::pbr(color, 0.26, 0.0, 0.62, 0.38, 0.90),
             "curls" => Self::pbr(color, 0.78, 0.0, 0.18, 0.38, 0.0),
             _ => Self::shiny(color),
         };
@@ -265,6 +268,9 @@ impl Material {
             "drape" => { m.sheen=0.55; m.fold_shade=0.8; m.fold_freq=6.0;
                 m.shininess=0.16; m.normal_strength=0.30;
                 m.noise_scale=18.0; m.variation=0.08; m.detail=0.30; }
+            "vinyl" => { m.shininess=0.88; m.sheen=0.18;
+                m.normal_strength=0.08; m.variation=0.04;
+                m.detail=0.12; m.pore=0.05; m.ao=0.28; }
             // Hair/beard curls: strand-ish sheen, grey variation
             // so clumps do not read as one grey blob.
             "curls" => { m.sheen=0.35; m.shininess=0.22;
@@ -989,6 +995,130 @@ impl Mesh {
         mesh
     }
 
+
+    /// Fruit pass 2 lathe profile mesh: radius factor control
+    /// points (t bottom->top, factor) with smoothstep blends,
+    /// optional spine bend toward +X near the top and angular
+    /// ridge modulation (banana facets). UV u around, v top=0.
+    fn profile_lathe(height: f32, rx: f32, rz: f32,
+                     points: &[(f32, f32)], bend: f32,
+                     ridges: f32) -> Mesh {
+        let rows = 36u32; let segs = 44u32;
+        let factor = |t: f32| -> f32 {
+            if t <= points[0].0 { return points[0].1; }
+            for w in points.windows(2) {
+                if t <= w[1].0 {
+                    let u = ((t - w[0].0) / (w[1].0 - w[0].0).max(1e-6))
+                        .clamp(0.0, 1.0);
+                    let sm = u * u * (3.0 - 2.0 * u);
+                    return w[0].1 + (w[1].1 - w[0].1) * sm;
+                }
+            }
+            points[points.len() - 1].1
+        };
+        let mut mesh = Mesh::default();
+        // Bottom pole (spine at t=0).
+        mesh.push(Vec3::new(0.0, -height * 0.5, 0.0),
+                  Vec3::new(0.0, -1.0, 0.0), [0.5, 1.0]);
+        for row in 1..rows {
+            let t = row as f32 / rows as f32;
+            let f = factor(t);
+            let spine_x = bend * height * t.powf(2.4);
+            let y = (t - 0.5) * height;
+            // Profile slope for the normal's y component.
+            let slope = (factor((t + 0.02).min(1.0))
+                - factor((t - 0.02).max(0.0))) * rx / (0.04 * height);
+            for seg in 0..=segs {
+                let a = if seg == segs { 0.0 }
+                    else { seg as f32 / segs as f32 * std::f32::consts::TAU };
+                let ridge = 1.0 + ridges * (5.0 * a).cos();
+                let (ca, sa) = (a.cos(), a.sin());
+                let pos = Vec3::new(
+                    spine_x + ca * rx * f * ridge, y,
+                    sa * rz * f * ridge);
+                let n = Vec3::new(ca / rx.max(1e-6), -slope,
+                                  sa / rz.max(1e-6)).normalize();
+                mesh.push(pos, n, [seg as f32 / segs as f32, 1.0 - t]);
+            }
+        }
+        let top = mesh.push(
+            Vec3::new(bend * height, height * 0.5, 0.0),
+            Vec3::Y, [0.5, 0.0]);
+        let stride = segs + 1;
+        for seg in 0..segs {
+            mesh.indices.push([0, 1 + seg, 1 + seg + 1]);
+        }
+        for row in 0..rows - 2 {
+            let base = 1 + row * stride;
+            for seg in 0..segs {
+                let (a, b) = (base + seg, base + seg + 1);
+                let (c, d) = (a + stride, b + stride);
+                mesh.indices.push([a, c, b]);
+                mesh.indices.push([b, c, d]);
+            }
+        }
+        let last = 1 + (rows - 2) * stride;
+        for seg in 0..segs {
+            mesh.indices.push([last + seg, top, last + seg + 1]);
+        }
+        mesh
+    }
+
+    /// Curved tapered fruit body (banana): spine bends toward
+    /// +X at the tip, radius swells mid-body and tapers to a
+    /// near point at both ends, five soft longitudinal ridges.
+    /// `size` is the body height; scale x/z for width/depth.
+    pub fn curved(size: f32) -> Mesh {
+        Self::profile_lathe(size, size * 0.30, size * 0.26,
+            &[(0.0, 0.10), (0.10, 0.55), (0.28, 0.90), (0.52, 1.0),
+              (0.74, 0.92), (0.90, 0.62), (1.0, 0.06)],
+            0.20, 0.035)
+    }
+
+    /// Teardrop fruit body (strawberry): round wide top,
+    /// tapering to a soft point at the bottom. `size` is the
+    /// body height; scale x/z for width/depth.
+    pub fn teardrop(size: f32) -> Mesh {
+        Self::profile_lathe(size, size * 0.44, size * 0.40,
+            &[(0.0, 0.04), (0.08, 0.40), (0.22, 0.70), (0.42, 0.92),
+              (0.62, 1.0), (0.80, 0.97), (0.92, 0.80), (1.0, 0.30)],
+            0.0, 0.0)
+    }
+
+    /// Natural fruit cluster (grapes): `count` spheres of
+    /// varying size scattered deterministically (seeded hash,
+    /// golden-angle directions) inside a bunch volume that is
+    /// wider at the top and narrows toward the bottom — no
+    /// square grid. Merged into one part; per-fruit UV offset
+    /// so surface variation differs per grape.
+    pub fn cluster(count: u32, radius: f32, rx: f32, ry: f32,
+                   seed: f32) -> Mesh {
+        let mut mesh = Mesh::default();
+        let hash = |i: u32, k: f32| -> f32 {
+            ((i as f32 + 1.0) * (0.618_034 + k * 0.381_966)
+                + seed * 0.173).fract()
+        };
+        for i in 0..count {
+            // Stratified height (top->bottom) + golden angle.
+            let t = (i as f32 + 0.5) / count.max(1) as f32;
+            let y = ry * (1.0 - 2.0 * t);
+            let width = 0.58 + 0.42 * (1.0 - t);
+            let ang = i as f32 * 2.399_963 + seed;
+            let radial = 0.42 + 0.58 * hash(i, 1.0).sqrt();
+            let pos = Vec3::new(
+                ang.cos() * rx * width * radial
+                    + (hash(i, 2.0) - 0.5) * radius * 0.5,
+                y + (hash(i, 3.0) - 0.5) * radius * 0.6,
+                ang.sin() * rx * 0.72 * width * radial
+                    + (hash(i, 4.0) - 0.5) * radius * 0.5);
+            let r = radius * (0.80 + 0.42 * hash(i, 5.0));
+            let mut grape = Mesh::sphere(r, 22, 16);
+            for uv in grape.uvs.iter_mut() { uv[0] += i as f32 * 3.0; }
+            mesh.merge(&grape, pos, Vec3::ONE);
+        }
+        mesh
+    }
+
     /// Append another mesh transformed by offset + per-axis
     /// scale (curl cores, curl-row instancing in one part).
     pub fn merge(&mut self, other: &Mesh, offset: Vec3, scale: Vec3) {
@@ -1045,7 +1175,7 @@ impl Transform {
 /// silhouette, and the far wall is the carve shape itself, so
 /// keep carves shallower than the part is thick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CarveShape { Ellipsoid, Box }
+pub enum CarveShape { Ellipsoid, Box, DSmile }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Carve {
@@ -1087,6 +1217,15 @@ impl Carve {
                                    q.y / (self.radii.y * self.radii.y),
                                    q.z / (self.radii.z * self.radii.z)).length();
                 k0 * (k0 - 1.0) / k1.max(1e-8)
+            }
+            CarveShape::DSmile => {
+                // Flat-top D: ellipsoid clipped by the plane
+                // y <= 0.32*ry (straight top edge under the
+                // teeth, round bottom/sides). Intersection SDF
+                // is the max of the two SDFs.
+                let ell = Carve { shape: CarveShape::Ellipsoid, ..*self }
+                    .sdf_local(p);
+                ell.max(q.y - 0.32 * self.radii.y)
             }
             CarveShape::Box => {
                 let d = Vec3::new(q.x.abs() - self.radii.x,
@@ -2355,6 +2494,50 @@ mod tests {
         assert!(mesh.uvs.iter().all(|uv| uv.iter().all(|v| (0.0..=1.0).contains(v))));
         // Diagonal crown/pavilion facet normals exist.
         assert!(mesh.normals.iter().any(|n| n.y.abs() > 0.3 && n.z.abs() > 0.3));
+    }
+
+    
+    #[test]
+    fn fruit_pass2_shapes_cluster_dsmile_vinyl() {
+        // Curved banana: tip bends +X, tapered ends, outward
+        // winding (signed volume > 0), finite verts.
+        let banana = Mesh::curved(2.85);
+        let (lo, hi) = banana.bounds();
+        assert!((hi.y - lo.y - 2.85).abs() < 0.01);
+        assert!(hi.x > 0.9, "tip bend {}", hi.x);
+        assert!(banana.positions.iter().all(|p| p.x.is_finite()
+            && p.y.is_finite() && p.z.is_finite()));
+        let volume: f32 = banana.indices.iter().map(|t| {
+            let (a, b, c) = (banana.positions[t[0] as usize],
+                banana.positions[t[1] as usize],
+                banana.positions[t[2] as usize]);
+            a.dot(b.cross(c)) / 6.0
+        }).sum();
+        assert!(volume > 0.1, "curved outward volume {volume}");
+        // Teardrop: wide top half, narrow bottom point.
+        let berry = Mesh::teardrop(2.45);
+        let width_at = |y0: f32, y1: f32| berry.positions.iter()
+            .filter(|p| p.y >= y0 && p.y <= y1)
+            .map(|p| p.x.abs()).fold(0.0f32, f32::max);
+        assert!(width_at(0.2, 0.9) > width_at(-1.22, -1.0) * 1.8);
+        // Cluster: deterministic, bunch bounds, no grid.
+        let c1 = Mesh::cluster(40, 0.36, 0.86, 1.0, 7.0);
+        let c2 = Mesh::cluster(40, 0.36, 0.86, 1.0, 7.0);
+        assert_eq!(c1.positions.len(), c2.positions.len());
+        assert_eq!(c1.positions[10].x, c2.positions[10].x);
+        let (lo, hi) = c1.bounds();
+        assert!(hi.x - lo.x > 1.6 && hi.y - lo.y > 1.9);
+        // D-smile: flat top clips above 0.32*ry, round bottom in.
+        let mouth = Carve { shape: CarveShape::DSmile,
+            center: Vec3::ZERO, radii: Vec3::new(0.46, 0.36, 0.38),
+            softness: 0.22, interior: None };
+        assert!(mouth.sdf_local(Vec3::new(0.0, -0.2, 0.2)) < 0.0);
+        assert!(mouth.sdf_local(Vec3::new(0.0, 0.30, 0.0)) > 0.1);
+        assert!(mouth.sdf_local(Vec3::new(0.40, 0.05, 0.0)) < 0.05);
+        // Vinyl preset: clearcoat gloss, clean surface.
+        let v = Material::preset("vinyl", Color::rgb(0.9, 0.1, 0.15));
+        assert!(v.clearcoat > 0.8 && v.roughness < 0.35);
+        assert!(v.variation < 0.08);
     }
 
     #[test]
