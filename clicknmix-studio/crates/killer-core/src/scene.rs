@@ -294,7 +294,7 @@ impl Material {
             "skin" => { m.sss_color=Color::rgb(1.0,0.42,0.30);
                 m.pattern=PATTERN_SKIN_PORES;
                 m.normal_strength=0.17; m.noise_scale=34.0;
-                m.variation=0.06; m.detail=0.38; m.pore=0.42;
+                m.variation=0.06; m.detail=0.46; m.pore=0.50; m.subsurface=0.72;
                 m.sheen=0.18; m.ao=0.36; m.shininess=0.34; }
             "hair" => { m.sheen=0.42; m.shininess=0.42;
                 m.normal_strength=0.42; m.noise_scale=30.0;
@@ -756,6 +756,37 @@ impl Mesh {
         }
     }
 
+    /// PHASE 4 vertex welding: quantize positions to tolerance,
+    /// merge duplicates (averaged normal/uv), drop degenerate
+    /// triangles. Closes seam cracks from merged/SDF parts.
+    pub fn weld(&mut self, tol: f32) {
+        let tol = tol.max(1e-6);
+        let mut map: std::collections::HashMap<(i64,i64,i64), u32> = Default::default();
+        let (mut pos, mut nor, mut uv) = (Vec::new(), Vec::new(), Vec::new());
+        let mut remap = vec![0u32; self.positions.len()];
+        for i in 0..self.positions.len() {
+            let q = self.positions[i];
+            let key = ((q.x/tol).round() as i64,(q.y/tol).round() as i64,(q.z/tol).round() as i64);
+            if let Some(&j) = map.get(&key) {
+                remap[i]=j; nor[j as usize]=nor[j as usize]+self.normals[i];
+            } else {
+                let j=pos.len() as u32; map.insert(key,j); remap[i]=j;
+                pos.push(q); nor.push(self.normals[i]); uv.push(self.uv(i));
+            }
+        }
+        for n in &mut nor { if n.length()>1e-6 { *n=n.normalize(); } }
+        let mut idx=Vec::new();
+        for t in &self.indices { let a=[remap[t[0] as usize],remap[t[1] as usize],remap[t[2] as usize]];
+            if a[0]!=a[1]&&a[1]!=a[2]&&a[2]!=a[0] { idx.push(a); } }
+        self.positions=pos; self.normals=nor; self.uvs=uv; self.indices=idx;
+    }
+    /// Boundary edges (used by exactly 1 triangle) — topology metric.
+    pub fn boundary_edges(&self) -> usize {
+        let mut e: std::collections::HashMap<(u32,u32),u32>=Default::default();
+        for t in &self.indices { for (a,b) in [(t[0],t[1]),(t[1],t[2]),(t[2],t[0])] {
+            *e.entry(if a<b {(a,b)} else {(b,a)}).or_insert(0)+=1; } }
+        e.values().filter(|&&c| c==1).count()
+    }
     /// Sculpted smooth-union mesh (heroes quality jump): ellipsoid
     /// blobs fused with polynomial smooth-min SDF, polygonized by
     /// marching tetrahedra. Overlapping muscle masses become ONE
@@ -810,10 +841,18 @@ impl Mesh {
             None => {
                 let cell = cell.clamp(0.004, 0.25);
                 let dims = |a: f32, b: f32|
-                    (((b - a) / cell).ceil() as usize).clamp(8, 80);
+                    (((b - a) / cell).ceil() as usize).clamp(8, 110);
                 (dims(lo.x, hi.x), dims(lo.y, hi.y), dims(lo.z, hi.z))
             }
         };
+        // PHASE 4 isotropic grid: cubic cells (KHUMAN lesson —
+        // stretched cells lose fingers/face detail unevenly).
+        if cube.is_none() {
+            let cell = cell.clamp(0.004, 0.25);
+            hi = Vec3::new(lo.x + nx as f32 * cell,
+                           lo.y + ny as f32 * cell,
+                           lo.z + nz as f32 * cell);
+        }
         let step = Vec3::new((hi.x - lo.x) / nx as f32, (hi.y - lo.y) / ny as f32,
                              (hi.z - lo.z) / nz as f32);
         let gp = |i: usize, j: usize, k: usize| Vec3::new(
@@ -868,7 +907,7 @@ impl Mesh {
                                         mesh.positions[b as usize],
                                         mesh.positions[c as usize]);
                     let face = (pb - pa).cross(pc - pa);
-                    if face.length() < 1e-7 { return; }
+                    if face.length() < 1e-9 { return; }
                     if face.dot(mesh.normals[a as usize]) < 0.0 {
                         mesh.indices.push([a, c, b]);
                     } else { mesh.indices.push([a, b, c]); }
@@ -900,6 +939,7 @@ impl Mesh {
                 }
             }
         }}}
+        if cube.is_none() { mesh.weld(cell.clamp(0.004,0.25) * 0.35); }
         mesh
     }
 
@@ -2318,6 +2358,17 @@ impl Mesh {
                 Vec3::new(fx * r, r * (0.86 + lift), r * 0.48),
                 Vec3::new(0.85, 0.55, 0.62));
         }
+        // PHASE 4 hair strands: fine tapered locks over crown/
+        // fringe so hair reads as strands, not a clay cap.
+        for i in 0..36 {
+            let a = i as f32 / 36.0 * std::f32::consts::TAU;
+            let front = (a.sin()*0.5+0.5);
+            mesh.merge_rot(&Mesh::cone(r*0.075, r*(0.42+front*0.30), 8),
+                Vec3::new(a.cos()*r*0.66, r*(0.92-front*0.18), a.sin()*r*0.55-r*0.08),
+                Vec3::new(0.8,1.0,0.55),
+                Vec3::new(2.7-front*0.5, 0.0, -a.cos()*0.55));
+        }
+        mesh.weld(r*0.02);
         mesh
     }
 
@@ -4559,6 +4610,19 @@ mod tests {
         assert!(hair.positions.iter().all(|p| p.x.is_finite()
             && p.y.is_finite() && p.z.is_finite()));
         assert!(hair.indices.len() > 500);
+    }
+
+    #[test]
+    fn phase4_welding_reduces_boundary_edges() {
+        let trunk = Mesh::human_trunk(0.97, 0.38, 0.78, 0.42);
+        assert!(trunk.boundary_edges() < 400,
+            "trunk boundary {}", trunk.boundary_edges());
+        let mut dup = Mesh::sphere(0.5, 24, 16);
+        let before = dup.positions.len();
+        dup.weld(0.01);
+        assert!(dup.positions.len() < before);
+        let skin = Material::preset("skin", Color::rgb(0.8,0.55,0.4));
+        assert!(skin.subsurface >= 0.7 && skin.pore >= 0.45);
     }
 
     #[test]

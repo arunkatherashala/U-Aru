@@ -2821,7 +2821,7 @@ impl StudioApi for PlanBuilder {
                 // | jacket (neon trim) | armor (plates+glow).
                 // Standard part names (Hips/Torso/Head/LeftArm/
                 // LeftLeg/...) so clips, rig and costume compose.
-                let usage = "human(height,muscle,skin,suit,accent,hair[,style[,expression[,identity[,emblem[,mesh]]]]])";
+                let usage = "human(height,muscle,skin,suit,accent,hair[,style[,expression[,identity[,emblem[,mesh[,profile]]]]]])";
                 let get_s = |i: usize| args.get(i)
                     .ok_or_else(|| ScriptError(usage.into()))?.as_str();
                 let get_n = |i: usize| args.get(i)
@@ -2887,10 +2887,19 @@ impl StudioApi for PlanBuilder {
                         "human mesh '{mesh_mode}' unknown (continuous|classic)")));
                 }
                 let cont = mesh_mode == "continuous";
-                if args.len() > 11 {
-                    return Err(ScriptError(usage.into()));
+                // PHASE 4 male/female profiles: distinct
+                // proportions (shoulders/hips/jaw/neck/hair),
+                // not female = small male.
+                let profile = match args.get(11) {
+                    Some(v) => v.as_str()?,
+                    None => "male".to_string(),
+                };
+                if !["male", "female"].contains(&profile.as_str()) {
+                    return Err(ScriptError(format!(
+                        "human profile '{profile}' unknown (male|female)")));
                 }
-                if args.len() > 11 {
+                let female = profile == "female";
+                if args.len() > 12 {
                     return Err(ScriptError(usage.into()));
                 }
                 let kid = style == "kid";
@@ -2903,15 +2912,15 @@ impl StudioApi for PlanBuilder {
                 let leg_len = t * if kid { 0.42 } else if premium { 0.435 } else { 0.495 };
                 let torso_len = t * if kid { 0.30 } else if premium { 0.305 } else { 0.315 };
                 let head_r = t / if kid { 9.0 } else if premium { 7.55 } else { 13.9 }; // premium head_scale 1.35 full-body transform (user review)
-                let width = t * if kid { 0.125 }
+                let width = t * if female { 0.082 + muscle * 0.026 } else if kid { 0.125 }
                     else if premium { 0.118 }
                     else { 0.094 + muscle * 0.040 };
                 let shoulder_y = leg_len + torso_len * 0.90;
                 let head_cy = leg_len + torso_len + t * 0.052
                     + head_r * 0.92;
                 let arm_len = t * if kid { 0.34 } else if premium { 0.365 } else { 0.425 };
-                let arm_r = t * (0.025 + muscle * 0.016) * if premium { 1.40 } else { 1.0 }; // premium arm_thickness 1.4
-                let leg_r = t * (0.035 + muscle * 0.015);
+                let arm_r = t * (0.025 + muscle * 0.016) * if premium { 1.40 } else if female { 0.82 } else { 1.0 }; // premium arm_thickness 1.4
+                let leg_r = t * (0.035 + muscle * 0.015) * if female { 1.08 } else { 1.0 };
                 let dark_c = suit_c.scaled(0.42);
                 let pants_c = parse_color("#26262E")?;
                 let white = Color::rgb(1.0, 1.0, 1.0);
@@ -2935,8 +2944,9 @@ impl StudioApi for PlanBuilder {
                 let skin_mat = |c: Color| {
                     let mut m = Material::preset("skin", c);
                     if premium {
-                        m.detail = 0.0; m.variation = 0.0;
-                        m.normal_strength = 0.0; m.pore = 0.0;
+                        m.detail = 0.14; m.variation = 0.02;
+                        m.normal_strength = 0.08; m.pore = 0.16;
+                        m.subsurface = 0.62;
                         m.roughness = 0.52;
                     }
                     m
@@ -3087,10 +3097,10 @@ impl StudioApi for PlanBuilder {
                         // gap 0.45 of torso width between panels.
                         add("Hips", "InnerTee",
                             Mesh::box_mesh(
-                                Vec3::new(width * 0.78, torso_len * 0.98,
+                                Vec3::new(width * 0.46, torso_len * 0.98,
                                           width * 0.08)),
                             Material::preset("cape_fabric", white),
-                            Vec3::new(0.0, torso_len * 0.52, width * 0.78),
+                            Vec3::new(0.0, torso_len * 0.52, width * 0.70),
                             one, zero);
                         for side in [-1.0f32, 1.0] {
                             add("Hips",
@@ -3192,13 +3202,13 @@ impl StudioApi for PlanBuilder {
                         }).collect();
                     for (i, (x1, y1, x2, y2)) in strokes.iter().enumerate() {
                         let (dx, dy) = (x2 - x1, y2 - y1);
-                        let len = (dx * dx + dy * dy).sqrt() * t * 0.068;
+                        let len = (dx * dx + dy * dy).sqrt() * t * 0.080;
                         add("Hips", &format!("EmblemLetter{i}"),
-                            Mesh::capsule(t * 0.0085, len.max(t * 0.014), 10),
+                            Mesh::capsule(t * 0.0115, len.max(t * 0.016), 10),
                             suit_mat(parse_color("#0A1E42")?),
-                            Vec3::new((x1 + x2) / 2.0 * t * 0.068,
-                                torso_len * 0.74 + (y1 + y2) / 2.0 * t * 0.068,
-                                width * 0.86),
+                            Vec3::new((x1 + x2) / 2.0 * t * 0.080,
+                                torso_len * 0.74 + (y1 + y2) / 2.0 * t * 0.080,
+                                width * 0.92),
                             one, Vec3::new(0.0, 0.0,
                                 (-dx).atan2(dy)));
                     }
@@ -3233,7 +3243,7 @@ impl StudioApi for PlanBuilder {
                     skin_mat(skin_c),
                     Vec3::new(0.0, head_cy, 0.0), one, zero);
                 add("Head", "Skull",
-                    Mesh::human_head(head_r, if kid || premium { 0.30 } else { 0.85 }),
+                    Mesh::human_head(head_r, if kid || premium { 0.30 } else if female { 0.45 } else { 0.85 }),
                     skin_mat(skin_c), zero, one, zero);
                 // PHASE 2 FACE GENERATOR: sculpted skull relief
                 // + almond eyes with lids/lashes, SDF nose/lips/
@@ -3432,10 +3442,10 @@ impl StudioApi for PlanBuilder {
                         Vec3::new(0.0, head_r * 0.94, -head_r * 0.18),
                         Vec3::new(1.05, 0.65, 1.05), zero);
                     add("Head", "BeanieBrim",
-                        Mesh::torus(head_r * 0.94, head_r * 0.19, 44, 14),
+                        Mesh::torus(head_r * 0.98, head_r * 0.13, 44, 14),
                         Material::preset("knit", accent_c.scaled(0.82)),
                         Vec3::new(0.0, head_r * 0.68, -head_r * 0.08),
-                        Vec3::new(1.0, 0.75, 1.0), zero);
+                        Vec3::new(1.0, 0.55, 1.0), zero);
                 } else if identity == "beard" {
                     // Sai identity hair: short, defined hairline.
                     add("Head", "Hair",
@@ -3447,7 +3457,8 @@ impl StudioApi for PlanBuilder {
                     };
                     add("Head", "Hair",
                         Mesh::hair_swept(head_r * 1.04, hair_style),
-                        Material::preset("hair", hair_c), zero, one, zero);
+                        Material::preset("hair", hair_c), zero,
+                        if female { Vec3::new(1.05, 1.35, 1.05) } else { one }, zero);
                 }
 
                 if identity == "beard" {
@@ -3556,7 +3567,7 @@ impl StudioApi for PlanBuilder {
                     if premium {
                         add(&format!("{sname}Arm"),
                             &format!("{sname}RolledCuff"),
-                            Mesh::sphere(arm_r * 1.30, 28, 20),
+                            Mesh::sphere(arm_r * 1.04, 28, 20),
                             Material::preset("plaid", suit_c.scaled(0.85)),
                             Vec3::new(side * arm_len * if cont { 0.088 } else { 0.10 },
                                       -arm_len * 0.52, 0.0),
@@ -3595,7 +3606,7 @@ impl StudioApi for PlanBuilder {
                     } else { dark_c };
                     add(&format!("{sname}Forearm"),
                         &format!("{sname}Fist"),
-                        Mesh::fist(arm_r * if premium { 1.18 } else { 1.45 }, -side),
+                        Mesh::fist(arm_r * if premium { 0.92 } else { 1.45 }, -side),
                         if kid || premium || style == "jacket" {
                             skin_mat(hand_c)
                         } else { suit_mat(hand_c) },
@@ -3611,7 +3622,7 @@ impl StudioApi for PlanBuilder {
                             let fl = arm_r * (1.05 - (i as f32 - 1.5).abs() * 0.14);
                             add(&format!("{sname}Forearm"),
                                 &format!("{sname}Finger{i}"),
-                                Mesh::capsule(arm_r * 0.21, fl, 14),
+                                Mesh::capsule(arm_r * 0.17, fl * 0.9, 14),
                                 skin_mat(skin_c),
                                 Vec3::new(side * arm_len * -0.013 + fx,
                                           -arm_len * 0.50 - arm_r * 1.15,
@@ -3693,10 +3704,11 @@ impl StudioApi for PlanBuilder {
                             one, zero);
                         add(&format!("{sname}Shin"),
                             &format!("{sname}Knee"),
-                            Mesh::sphere(leg_r * if cont { 0.78 } else { 0.92 }, 28, 20),
+                            Mesh::armor_shell(leg_r * 1.15, leg_r * 0.95,
+                                leg_r * 0.88, leg_r * 0.70),
                             Material::preset("hero_armor", accent_c),
                             Vec3::new(side * leg_len * -0.002,
-                                      leg_len * if cont { 0.01 } else { 0.04 },
+                                      leg_len * if cont { 0.07 } else { 0.04 },
                                       leg_r * if cont { 0.72 } else { 0.55 }),
                             Vec3::new(1.0, 0.9, 0.72), zero);
                         add(&format!("{sname}Shin"),
@@ -6967,6 +6979,19 @@ studio.play(hero, "idle", 1.0)
                 "let studio = ClickNMixStudio()\nlet sai = studio.character(\"S\")\n{bad}");
             assert!(run_killer_script(&full).is_err(), "{bad}");
         }
+    }
+
+        #[test]
+    fn phase4_female_profile_validates() {
+        let script = "let studio = ClickNMixStudio()\n\
+            let girl = studio.character(\"Girl\")\n\
+            girl.human(1.68, 0.5, \"#C68863\", \"#7A1FA2\", \
+                      \"#D6A52A\", \"#1A120B\", \"hero\", \"confident\", \
+                      \"none\", \"\", \"continuous\", \"female\")\n\
+            girl.clip(\"idle\", 1.0)\n\
+            studio.play(girl, \"idle\", 1.0)\n";
+        assert!(run_killer_script(script).is_ok());
+        assert!(run_killer_script(&script.replace("female","alien")).is_err());
     }
 
     #[test]

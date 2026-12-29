@@ -181,3 +181,14 @@ joints per mesh (no 4-bone chains yet), head/arms do not
 follow Chest/Hips translation (flat hierarchy — key Head
 with Hips), skinning is CPU LBS in the renderer collect
 pass, no muscle/pose-space correctives beyond the bulge.
+
+## Phase 4 Skin/Hair + Welding + Profiles
+
+Vertex welding (`Mesh::weld`, boundary-edge metric) on SDF
+human surfaces, isotropic cubic SDF cells, skin SSS 0.72 +
+pores, hair strand locks, and male/female profiles:
+`hero.human(..., "continuous", "female")` — narrower
+shoulders/arms, wider legs/hips, softer jaw, longer hair.
+Red boy: narrower tee behind open plaid, slimmer sleeves,
+beanie band, smaller skin hands; SAI letters bolder; knee
+armor shells instead of gold balls.
