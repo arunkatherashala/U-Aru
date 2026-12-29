@@ -1,5 +1,6 @@
-// Killer transmission demo (roadmap step 2): crystal / glass /
-// iridescent finishes refract the scene behind them.
+// Killer transmission demo (roadmap step 2 + equal pass 3):
+// crystal / glass / iridescent finishes refract the scene
+// behind them, with internal facet reflections + caustics.
 // Run: cargo run --release -- examples/crystal_demo.killer --posters-only
 let studio = ClickNMixStudio()
 studio.title("Crystal Transmission")
@@ -30,11 +31,11 @@ demo.part_finish("Stripe5", "matte")
 
 // Faceted crystal sphere: flat shading + iridescence.
 demo.part("CrystalDemo", "GemOrb", "sphere", 1.0, "#7FB8E8", 0, 1.55, 0)
-demo.part_finish("GemOrb", "crystal")
+demo.part_finish("GemOrb", "crystal", 1.55, 0.55, 0.9)
 // Crystal block, stronger IOR.
 demo.part("CrystalDemo", "GemBlock", "box", 1.05, "#6FA8DC", -1.65, 0.95, 0.25)
 demo.part_rot("GemBlock", 0.15, 0.45, 0.1)
-demo.part_finish("GemBlock", "crystal", 1.7, 0.7)
+demo.part_finish("GemBlock", "crystal", 1.7, 0.7, 1.1)
 // Clear glass orb, water-like IOR, almost no iridescence.
 demo.part("CrystalDemo", "GlassOrb", "sphere", 0.68, "#D8EEFF", 1.65, 1.05, 0.25)
 demo.part_finish("GlassOrb", "glass", 1.33, 0.05)

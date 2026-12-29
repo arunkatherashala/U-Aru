@@ -45,20 +45,27 @@ finish; trim only sets the band, it keeps the cloth shading.
 ## Curls
 
 ```killer
-hero.curls("Phil", "Beard", "#B4BAC2", 11, 0.11,
-           0.0, 2.95, 0.10, 0.44, 0.10, 2.2)
+hero.curls("Phil", "Beard", "#B4BAC2", 9, 0.12,
+           0.0, 2.90, 0.14, 0.44, 0.10, 2.2, 2.75)
 hero.part("Phil", "Curl", "curl", 0.3, "#B4BAC2", 0, 3.4, 0)
-hero.part_finish("Curl", "curls")
+hero.part_finish("Curl", "curls", 0.9)
 ```
 
 `hero.curls(parent, name, color, count, radius, cx, cy, cz,
-rx, ry, sweep)` instances `count` spiral curl clumps along a
-front arc (0 = +Z, sweep in radians) merged into **one part** —
-beard fringe, hair cap, mane rows. Edges droop by `ry`;
-deterministic jitter keeps rows hand-sculpted, not stamped.
-Count 1..=200, radius 0..=1, sweep 0..=6.3; invalid values are
-script errors. The single `curl` shape + `curls` finish
-(strand sheen + grey variation) covers one-off clumps.
+rx, ry, sweep [, turns])` instances `count` spiral curl
+clumps along a front arc (0 = +Z, sweep in radians) merged
+into **one part** — beard fringe, hair cap, mane rows. Each
+clump is a tight ringlet facing outward (spiral disc toward
+the viewer, like sculpted Greek curls) with groove shading
+between windings and per-curl tint variation. Edges droop
+by `ry`; deterministic jitter keeps rows hand-sculpted, not
+stamped. Count 1..=200, radius 0..=1, sweep 0..=6.3,
+`turns` 0.5..=5 (default 2.75; 1.5 loose wave, 4+ tight
+corkscrew); invalid values are script errors. The single
+`curl` shape + `curls` finish covers one-off clumps — pass
+the groove-shade param (`part_finish(name, "curls", shade)`,
+0..=1.5) only on `curl` geometry; beard/hair base spheres
+with the plain `curls` finish stay unbanded.
 
 Demo: `examples/cloth_demo.killer` (drape panels with meander/
 stripe trim, checker cuff, beard + hair curl rows). The

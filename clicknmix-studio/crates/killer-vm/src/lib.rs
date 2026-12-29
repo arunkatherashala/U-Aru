@@ -912,9 +912,10 @@ fn mesh_named_lod(shape: &str, size: f32, lod: u32) -> Mesh {
         // with part_finish "drape" [, folds] and trim finishes.
         // Scale with part_scale for toga/cape/sash proportions.
         "drape" => Mesh::drape(size, size * 1.25, 6.0, 0.055),
-        // Roadmap step 5 hair/beard: one spiral curl clump;
-        // hero.curls(...) instances rows of these in one part.
-        "curl" => Mesh::curl(size * 0.5, 2.0),
+        // Roadmap step 5 hair/beard: one spiral curl clump
+        // (pass 3: tighter 2.75-turn ringlet); hero.curls(...)
+        // instances rows of these in one part.
+        "curl" => Mesh::curl(size * 0.5, 2.75),
         // Rounded box = squashed sphere: soft costume/pillow shapes.
         "rounded" => Mesh::rounded_box_lod(Vec3::new(size*1.24, size*1.24, size*1.24), 0.55, seg, rings),
         "stripe" => Mesh::capsule(0.085, 1.72, 14),
@@ -1477,7 +1478,7 @@ impl StudioApi for PlanBuilder {
             (obj, "curls") if obj.starts_with("hero:") => {
                 // Roadmap step 5 hair/beard authoring:
                 // hero.curls(parent, name, color, count, radius,
-                //            cx, cy, cz, rx, ry, sweep)
+                //            cx, cy, cz, rx, ry, sweep [, turns])
                 // Instances `count` spiral curl clumps along a
                 // front arc (beard fringe / hair cap row) merged
                 // into ONE part — no hundreds of manual parts.
@@ -1486,7 +1487,7 @@ impl StudioApi for PlanBuilder {
                 // z = cz + cos(a)*rx*0.82, y = cy - (1-cos(a))*ry
                 // (edges droop by ry). Deterministic per-index
                 // size/tilt jitter so rows look hand-sculpted.
-                let usage = "curls(parent,name,color,count,radius,cx,cy,cz,rx,ry,sweep)";
+                let usage = "curls(parent,name,color,count,radius,cx,cy,cz,rx,ry,sweep[,turns])";
                 let get_s = |i: usize| args.get(i)
                     .ok_or_else(|| ScriptError(usage.into()))?.as_str();
                 let get_n = |i: usize| args.get(i)
@@ -1508,6 +1509,20 @@ impl StudioApi for PlanBuilder {
                     return Err(ScriptError(format!(
                         "curls rx/ry must be >= 0 and sweep 0..=6.3, got {rx} {ry} {sweep}")));
                 }
+                // Pass 3: optional spiral tightness. Default
+                // 2.75 turns reads as a Greek ringlet; 1.5 is a
+                // loose wave, 4+ a tight corkscrew.
+                let turns = match args.get(11) {
+                    Some(v) => {
+                        let t = v.as_f32()?;
+                        if !(0.5..=5.0).contains(&t) {
+                            return Err(ScriptError(format!(
+                                "curls turns {t} outside 0.5..=5")));
+                        }
+                        t
+                    }
+                    None => 2.75,
+                };
                 let count = count as u32;
                 let mut mesh = Mesh::default();
                 for i in 0..count {
@@ -1517,17 +1532,32 @@ impl StudioApi for PlanBuilder {
                     // Deterministic jitter (golden-ratio hash).
                     let h = ((i as f32 + 1.0) * 0.618_034).fract();
                     let scale = 0.85 + h * 0.35;
-                    let mut curl = Mesh::curl(radius * scale, 2.0);
-                    // Face the curl outward along the arc + tilt.
+                    let mut curl = Mesh::curl(radius * scale, turns);
+                    // Per-curl tint variation: integer UV-u offset
+                    // shifts the variation noise per clump while
+                    // groove phase (fract of u) stays aligned.
+                    for uv in curl.uvs.iter_mut() {
+                        uv[0] += i as f32 * 3.0;
+                    }
+                    // Pass 3 orientation: roll each ringlet to a
+                    // different spiral phase, then face its axis
+                    // outward along the arc (spiral disc toward
+                    // the viewer, like sculpted Greek curls)
+                    // instead of the step-5 vertical rope. Small
+                    // tilt jitter keeps rows hand-sculpted.
                     let (ca, sa) = (a.cos(), a.sin());
-                    let tilt = (h - 0.5) * 0.5;
+                    let roll = h * std::f32::consts::TAU;
+                    let tilt = std::f32::consts::FRAC_PI_2
+                        + (h - 0.5) * 0.36;
                     for p in curl.positions.iter_mut()
                         .chain(curl.normals.iter_mut()) {
                         let (x, y, z) = (p.x, p.y, p.z);
-                        let y2 = y * tilt.cos() - z * tilt.sin();
-                        let z2 = y * tilt.sin() + z * tilt.cos();
-                        *p = Vec3::new(x * ca + z2 * sa, y2,
-                                       -x * sa + z2 * ca);
+                        let x1 = x * roll.cos() + z * roll.sin();
+                        let z1 = -x * roll.sin() + z * roll.cos();
+                        let y2 = y * tilt.cos() - z1 * tilt.sin();
+                        let z2 = y * tilt.sin() + z1 * tilt.cos();
+                        *p = Vec3::new(x1 * ca + z2 * sa, y2,
+                                       -x1 * sa + z2 * ca);
                     }
                     let pos = Vec3::new(
                         cx + a.sin() * rx,
@@ -1597,6 +1627,7 @@ impl StudioApi for PlanBuilder {
                             m.transmission = preset.transmission;
                             m.ior = preset.ior;
                             m.iridescence = preset.iridescence;
+                            m.internal = preset.internal;
                             m.flat_shading = preset.flat_shading;
                             m.alpha = preset.alpha;
                             m.shininess = 1.0; m.clearcoat = 1.0;
@@ -1619,6 +1650,18 @@ impl StudioApi for PlanBuilder {
                                         "part_finish iridescence {irid} outside 0..=1")));
                                 }
                                 m.iridescence = irid;
+                            }
+                            // Pass 3: optional internal facet
+                            // reflections + caustic pool strength
+                            // part_finish(name, "crystal", ior,
+                            // iridescence, internal) 0..=1.5.
+                            if let Some(v) = args.get(4) {
+                                let internal = v.as_f32()?;
+                                if !(0.0..=1.5).contains(&internal) {
+                                    return Err(ScriptError(format!(
+                                        "part_finish internal {internal} outside 0..=1.5")));
+                                }
+                                m.internal = internal;
                             }
                         }
                         // Roadmap step 3 hard-surface finishes:
@@ -1702,6 +1745,13 @@ impl StudioApi for PlanBuilder {
                         }
                         // Roadmap step 5 hair/beard finish: strand
                         // sheen + grey variation on curl clumps.
+                        // Pass 3 optional groove-shade param
+                        // part_finish(name, "curls", shade)
+                        // 0..=1.5 — only for `curl` geometry
+                        // (its UV v is the tube angle); default
+                        // 0 so beard/hair base spheres with this
+                        // finish do not band. hero.curls parts
+                        // get groove shading automatically.
                         "curls" => {
                             let preset = Material::preset("curls", m.color);
                             m.sheen = preset.sheen;
@@ -1712,6 +1762,15 @@ impl StudioApi for PlanBuilder {
                             m.noise_scale = preset.noise_scale;
                             m.variation = preset.variation;
                             m.detail = preset.detail; m.metallic = 0.0;
+                            m.curl_shade = 0.0;
+                            if let Some(v) = args.get(2) {
+                                let shade = v.as_f32()?;
+                                if !(0.0..=1.5).contains(&shade) {
+                                    return Err(ScriptError(format!(
+                                        "part_finish curls shade {shade} outside 0..=1.5")));
+                                }
+                                m.curl_shade = shade;
+                            }
                         }
                         // Roadmap step 5 woven trim bands in the
                         // UV v-edges (hem/cuff): Greek-key meander,
@@ -3666,6 +3725,28 @@ mod tests {
         assert!(beard.mesh.as_ref().unwrap().indices.len() > 5000,
             "11 curls merged into one part");
         assert!(beard.material.unwrap().sheen > 0.2);
+        // Pass 3: hero.curls groove-shades automatically;
+        // part_finish "curls" without shade stays unbanded.
+        assert!(beard.material.unwrap().curl_shade > 0.5);
+        assert_eq!(phil.find("Curl").unwrap().material.unwrap().curl_shade, 0.0);
+        // Pass 3 params parse: turns, groove shade, internal.
+        let script3 = "let studio = ClickNMixStudio()\n\
+            let h = studio.character(\"Phil\")\n\
+            h.curls(\"Phil\", \"Beard\", \"#B4BAC2\", 9, 0.12, 0, 2.9, 0.1, 0.44, 0.1, 2.2, 3.5)\n\
+            h.part(\"Phil\", \"Curl\", \"curl\", 0.3, \"#B4BAC2\", 0, 3.4, 0)\n\
+            h.part_finish(\"Curl\", \"curls\", 0.9)\n\
+            h.part(\"Phil\", \"Gem\", \"beveled\", 1.0, \"#D8ECF7\", 1.5, 1.2, 0)\n\
+            h.part_finish(\"Gem\", \"iridescent\", 1.6, 1.0, 1.15)\n\
+            h.clip(\"idle\", 1.0)\n\
+            studio.play(h, \"idle\", 1.0)";
+        let plan3 = run_killer_script(script3).unwrap();
+        let phil3 = &plan3.character("Phil").unwrap().node;
+        assert!((phil3.find("Curl").unwrap().material.unwrap()
+            .curl_shade - 0.9).abs() < 1e-6);
+        assert!((phil3.find("Gem").unwrap().material.unwrap()
+            .internal - 1.15).abs() < 1e-6);
+        assert!(phil3.find("Beard").unwrap().mesh.as_ref().unwrap()
+            .indices.len() > 4000, "3.5-turn ringlets");
         for bad in [
             "h.part_finish(\"Toga\", \"drape\", 99)",
             "h.part_finish(\"Toga\", \"trim_meander\", \"#EAD9AE\", 0)",
@@ -3674,6 +3755,10 @@ mod tests {
             "h.curls(\"Phil\", \"B\", \"#B4BAC2\", 11, -0.1, 0, 2.9, 0.1, 0.44, 0.1, 2.2)",
             "h.curls(\"Phil\", \"B\", \"#B4BAC2\", 11, 0.11, 0, 2.9, 0.1, 0.44, 0.1, 9.0)",
             "h.curls(\"Nope\", \"B\", \"#B4BAC2\", 11, 0.11, 0, 2.9, 0.1, 0.44, 0.1, 2.2)",
+            "h.curls(\"Phil\", \"B\", \"#B4BAC2\", 11, 0.11, 0, 2.9, 0.1, 0.44, 0.1, 2.2, 9.0)",
+            "h.curls(\"Phil\", \"B\", \"#B4BAC2\", 11, 0.11, 0, 2.9, 0.1, 0.44, 0.1, 2.2, 0.1)",
+            "h.part_finish(\"Toga\", \"curls\", 2.0)",
+            "h.part_finish(\"Toga\", \"crystal\", 1.6, 1.0, 2.0)",
         ] {
             let bad_script = format!("let studio = ClickNMixStudio()\n\
                 let h = studio.character(\"Phil\")\n\

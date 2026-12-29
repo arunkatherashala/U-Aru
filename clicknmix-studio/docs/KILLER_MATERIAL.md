@@ -11,6 +11,7 @@ and adds thin-film iridescence + chromatic dispersion.
 hero.part("Hero", "Body", "box", 1.2, "#BFE0F5", 0, 1.2, 0)
 hero.part_finish("Body", "crystal")                 // defaults
 hero.part_finish("Body", "crystal", 1.7, 0.7)       // ior, iridescence
+hero.part_finish("Body", "iridescent", 1.6, 1.0, 1.15) // + internal
 hero.part_finish("Orb", "glass", 1.33, 0.05)        // water-like
 hero.part_finish("Shard", "iridescent", 1.45, 1.0)  // full rainbow film
 ```
@@ -21,9 +22,18 @@ hero.part_finish("Shard", "iridescent", 1.45, 1.0)  // full rainbow film
 | `crystal`    | 0.95         | 1.55 | 0.55        | yes                   |
 | `iridescent` | 0.90         | 1.45 | 1.00        | yes                   |
 
-Optional parameters: `part_finish(name, finish, ior, iridescence)`
-— `ior` in 1.0..=2.5 (1.0 air, 1.33 water, 1.5 glass, ~1.55 gem),
-`iridescence` in 0..=1. Out-of-range values are script errors.
+Optional parameters: `part_finish(name, finish, ior, iridescence
+[, internal])` — `ior` in 1.0..=2.5 (1.0 air, 1.33 water, 1.5
+glass, ~1.55 gem), `iridescence` in 0..=1, `internal` in 0..=1.5.
+Out-of-range values are script errors.
+
+`internal` (equal pass 3, default glass 0.35 / crystal 0.75 /
+iridescent 0.90) adds the gem interior: far-side facets render
+through the front surface fresnel-weighted (rainbow interior
+structure), facet edges catch an iridescent line, dispersion
+fringes stronger, and large transmissive parts throw a tinted
+caustic light pool on the studio floor. `internal = 0` restores
+plain step-2 refraction.
 
 The part's color is the gem tint: pale colors (`"#BFE0F5"`) stay
 nearly clear with a blue cast; deeper colors absorb more through
@@ -31,8 +41,10 @@ thick parts. The same presets work through `hero.material(...)`.
 
 Honest limits: this is screen-space refraction — it bends what is
 already on screen behind the part, so it cannot show geometry
-that is off-screen or hidden behind the gem itself, and there are
-no caustics or internal multi-bounce reflections yet. Overlapping
+that is off-screen or hidden behind the gem itself. Internal
+facets are one far-side layer, not multi-bounce ray tracing, and
+the caustic pool is a deterministic focused-light approximation
+on the studio floor only, not a caustic solve. Overlapping
 transmissive parts blend back-to-front over the opaque scene.
 
 See `examples/crystal_demo.killer` (rainbow stripes refracted

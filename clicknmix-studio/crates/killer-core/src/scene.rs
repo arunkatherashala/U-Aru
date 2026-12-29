@@ -127,26 +127,39 @@ pub struct Material {
     /// Drape fold frequency (folds across u) matching the
     /// `drape` shape geometry, for fold-valley AO phase.
     pub fold_freq: f32,
+    // --- Equal pass 3: curl groove shading + crystal interior ---
+    /// Curl groove AO 0..1.5: darkens the inner/under side of
+    /// each spiral winding (curl-geometry UV v) and lightens the
+    /// outer crest, so ringlets read with depth instead of rope.
+    /// Only meaningful on `curl` geometry / hero.curls parts;
+    /// 0 = off (every pre-pass-3 material, incl. beard bases).
+    pub curl_shade: f32,
+    /// Internal facet reflections 0..1.5 for transmissive
+    /// materials: far-side (back-face) facets render through
+    /// the front surface fresnel-weighted, facet edges catch a
+    /// rainbow line, and a tinted caustic pool lands on the
+    /// studio floor. 0 = step-2 screen-space refraction only.
+    pub internal: f32,
 }
 
 impl Material {
     pub fn matte(color: Color) -> Self {
-        Self { color, shininess: 0.18, clearcoat: 0.08, subsurface: 0.25, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.72, metallic: 0.0, specular: 0.28, normal_strength: 0.15, height: 0.10, ao: 0.35, variation: 0.10, noise_scale: 6.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.25, pore: 0.15, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0 }
+        Self { color, shininess: 0.18, clearcoat: 0.08, subsurface: 0.25, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.72, metallic: 0.0, specular: 0.28, normal_strength: 0.15, height: 0.10, ao: 0.35, variation: 0.10, noise_scale: 6.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.25, pore: 0.15, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0, curl_shade: 0.0, internal: 0.0 }
     }
     pub fn shiny(color: Color) -> Self {
         // Visual Quality 2.0: was roughness 0.30 / clearcoat 0.9
         // (glossy plastic toy look, blown highlights).
-        Self { color, shininess: 0.6, clearcoat: 0.45, subsurface: 0.45, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.42, metallic: 0.0, specular: 0.42, normal_strength: 0.22, height: 0.14, ao: 0.30, variation: 0.16, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.35, pore: 0.20, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0 }
+        Self { color, shininess: 0.6, clearcoat: 0.45, subsurface: 0.45, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.42, metallic: 0.0, specular: 0.42, normal_strength: 0.22, height: 0.14, ao: 0.30, variation: 0.16, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.35, pore: 0.20, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0, curl_shade: 0.0, internal: 0.0 }
     }
     pub fn glowing(color: Color, glow: Color) -> Self {
-        Self { color, shininess: 0.4, clearcoat: 0.35, subsurface: 0.3, emissive: glow, roughness: 0.45, metallic: 0.0, specular: 0.4, normal_strength: 0.1, height: 0.05, ao: 0.2, variation: 0.08, noise_scale: 5.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.15, pore: 0.08, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0 }
+        Self { color, shininess: 0.4, clearcoat: 0.35, subsurface: 0.3, emissive: glow, roughness: 0.45, metallic: 0.0, specular: 0.4, normal_strength: 0.1, height: 0.05, ao: 0.2, variation: 0.08, noise_scale: 5.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.15, pore: 0.08, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0, curl_shade: 0.0, internal: 0.0 }
     }
     /// Killer 2.0 PBR constructor: base_color/roughness/metallic/
     /// specular/subsurface/clearcoat (Sai's material table).
     pub fn pbr(color: Color, roughness: f32, metallic: f32, specular: f32, subsurface: f32, clearcoat: f32) -> Self {
         Self { color, shininess: (1.0 - roughness).clamp(0.05, 1.0), clearcoat, subsurface,
                emissive: Color::rgb(0.0,0.0,0.0), roughness, metallic, specular,
-               normal_strength: 0.25, height: 0.15, ao: 0.35, variation: 0.15, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.4, pore: 0.25, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0 }
+               normal_strength: 0.25, height: 0.15, ao: 0.35, variation: 0.15, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.4, pore: 0.25, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0, curl_shade: 0.0, internal: 0.0 }
     }
     /// Named physical presets (fruit skins differ per fruit).
     pub fn preset(name: &str, color: Color) -> Self {
@@ -225,12 +238,12 @@ impl Material {
                 m.normal_strength=0.70; m.height=0.45; m.noise_scale=4.0; m.variation=0.34; m.ao=0.60; }
             "iris" => { m.pattern=PATTERN_IRIS_RAYS; m.detail=0.80; m.pore=0.0;
                 m.normal_strength=0.05; m.variation=0.30; }
-            "glass" => { m.transmission=0.92; m.ior=1.50; m.iridescence=0.15;
+            "glass" => { m.transmission=0.92; m.ior=1.50; m.iridescence=0.15; m.internal=0.35;
                 m.alpha=0.88; m.normal_strength=0.0; m.variation=0.0; m.detail=0.0; }
-            "crystal" => { m.transmission=0.95; m.ior=1.55; m.iridescence=0.55;
+            "crystal" => { m.transmission=0.95; m.ior=1.55; m.iridescence=0.55; m.internal=0.75;
                 m.alpha=0.92; m.flat_shading=true;
                 m.normal_strength=0.0; m.variation=0.0; m.detail=0.0; }
-            "iridescent" => { m.transmission=0.90; m.ior=1.45; m.iridescence=1.0;
+            "iridescent" => { m.transmission=0.90; m.ior=1.45; m.iridescence=1.0; m.internal=0.90;
                 m.alpha=0.90; m.flat_shading=true;
                 m.normal_strength=0.0; m.variation=0.0; m.detail=0.0; }
             // Painted metal armor: low noise (the old high-detail
@@ -249,7 +262,7 @@ impl Material {
             // so clumps do not read as one grey blob.
             "curls" => { m.sheen=0.35; m.shininess=0.22;
                 m.normal_strength=0.25; m.noise_scale=22.0;
-                m.variation=0.12; m.detail=0.25; }
+                m.variation=0.20; m.detail=0.25; m.curl_shade=0.9; }
             _ => {}
         }
         m
@@ -845,18 +858,22 @@ impl Mesh {
         mesh
     }
 
-    /// Spiral curl clump (roadmap step 5 hair/beard): a tube
-    /// wound along a helix around +Y (like a sculpted Greek
-    /// beard curl), tapering at both ends, with a small core
-    /// sphere so the clump reads solid from every angle. UV u
-    /// runs along the strand so strand shading can stripe it.
+    /// Spiral curl clump (roadmap step 5 hair/beard, tightened
+    /// in equal pass 3): a thin tube wound along a helix around
+    /// +Y like a sculpted Greek ringlet — more turns, thinner
+    /// tube and a flatter coil than the step-5 rope, so when
+    /// hero.curls faces the axis outward each clump reads as a
+    /// spiral disc with a visible groove between windings.
+    /// UV u runs 0..turns along the strand (phase for groove
+    /// shading), v around the tube (0 = outer crest, 0.5 =
+    /// inner groove side, 0.75 = underside).
     /// `radius` = clump radius, `turns` = helix windings.
     pub fn curl(radius: f32, turns: f32) -> Mesh {
-        let turns = turns.clamp(0.5, 4.0);
-        let steps = 40u32;
+        let turns = turns.clamp(0.5, 5.0);
+        let steps = (turns * 26.0).ceil() as u32;
         let sides = 10u32;
-        let coil_r = radius * 0.66;
-        let tube = radius * 0.34;
+        let coil_r = radius * 0.71;
+        let tube = radius * 0.29;
         let mut mesh = Mesh::default();
         for i in 0..=steps {
             let t = i as f32 / steps as f32;
@@ -865,11 +882,11 @@ impl Mesh {
             // max(0): sin(pi) is slightly negative in f32 and
             // powf(negative) is NaN — that NaN vertex rasterized
             // as black squares under every curl.
-            let taper = (t * std::f32::consts::PI).sin().max(0.0).powf(0.35);
+            let taper = (t * std::f32::consts::PI).sin().max(0.0).powf(0.5);
             let center = Vec3::new(
-                ang.cos() * coil_r * (0.35 + 0.65 * taper),
-                (0.5 - t) * radius * 1.3,
-                ang.sin() * coil_r * (0.35 + 0.65 * taper));
+                ang.cos() * coil_r * (0.30 + 0.70 * taper),
+                (0.5 - t) * radius * 0.92,
+                ang.sin() * coil_r * (0.30 + 0.70 * taper));
             let radial = Vec3::new(ang.cos(), 0.0, ang.sin());
             // Ends taper nearly shut (open rings read as
             // black holes; a cap fan winds wrong on the
@@ -880,7 +897,7 @@ impl Mesh {
                     else { j as f32 / sides as f32 * std::f32::consts::TAU };
                 let n = (radial * b.cos() + Vec3::Y * b.sin()).normalize();
                 mesh.push(center + n * tr, n,
-                          [t, j as f32 / sides as f32]);
+                          [t * turns, j as f32 / sides as f32]);
             }
         }
         let stride = sides + 1;
@@ -892,9 +909,10 @@ impl Mesh {
             mesh.indices.push([a, a1, b]);
             mesh.indices.push([b, a1, b1]);
         } }
-        // Core blob filling the coil interior.
-        let core = Mesh::sphere(radius * 0.45, 14, 10);
-        mesh.merge(&core, Vec3::ZERO, Vec3::new(1.0, 1.25, 1.0));
+        // Small flattened core filling the coil interior so the
+        // ringlet reads solid without plugging the groove.
+        let core = Mesh::sphere(radius * 0.40, 14, 10);
+        mesh.merge(&core, Vec3::ZERO, Vec3::new(1.0, 0.85, 1.0));
         mesh
     }
 
@@ -2291,7 +2309,8 @@ mod tests {
             n.x.is_finite() && n.y.is_finite() && n.z.is_finite()));
         let (lo, hi) = curl.bounds();
         assert!(hi.x - lo.x > 0.18 && hi.x - lo.x < 0.34);
-        assert!(hi.y - lo.y > 0.15);
+        // Pass 3 ringlet is flatter than the step-5 rope.
+        assert!(hi.y - lo.y > 0.10 && hi.y - lo.y < hi.x - lo.x);
         // Presets carry cloth/hair shading, defaults stay off.
         let d = Material::preset("drape", Color::rgb(0.3, 0.4, 0.7));
         assert!(d.sheen > 0.4 && d.fold_shade > 0.5 && d.trim == TRIM_NONE);
@@ -2301,6 +2320,37 @@ mod tests {
         assert_eq!(plain.trim, TRIM_NONE);
         assert_eq!(plain.sheen, 0.0);
         assert_eq!(plain.fold_shade, 0.0);
+        assert_eq!(plain.curl_shade, 0.0);
+        assert_eq!(plain.internal, 0.0);
+    }
+
+    #[test]
+    fn curl_ringlet_geometry_and_presets() {
+        // Pass 3: tighter ringlet — UV u spans the turn count
+        // (groove phase), coil is flatter than it is wide, and
+        // more turns add geometry without NaNs.
+        let curl = Mesh::curl(0.13, 2.75);
+        let u_max = curl.uvs.iter().map(|uv| uv[0])
+            .fold(0.0f32, f32::max);
+        assert!((u_max - 2.75).abs() < 0.01, "u_max {u_max}");
+        assert!(curl.uvs.iter().all(|uv|
+            (0.0..=1.0).contains(&uv[1])));
+        let (lo, hi) = curl.bounds();
+        assert!(hi.y - lo.y < hi.x - lo.x,
+            "ringlet flatter than wide: {:?} {:?}", lo, hi);
+        let loose = Mesh::curl(0.13, 1.0);
+        assert!(curl.indices.len() > loose.indices.len());
+        assert!(Mesh::curl(0.13, 9.0).positions.iter()
+            .all(|p| p.x.is_finite() && p.y.is_finite()));
+        // Presets: curls groove-shade on, transmissive internal
+        // reflections on (glass weakest, iridescent strongest).
+        let c = Material::preset("curls", Color::rgb(0.7, 0.7, 0.75));
+        assert!(c.curl_shade > 0.5);
+        let g = Material::preset("glass", Color::rgb(0.9, 0.95, 1.0));
+        let x = Material::preset("crystal", Color::rgb(0.9, 0.95, 1.0));
+        let i = Material::preset("iridescent", Color::rgb(0.9, 0.95, 1.0));
+        assert!(g.internal > 0.0 && g.internal < x.internal
+            && x.internal < i.internal);
     }
 
     #[test]

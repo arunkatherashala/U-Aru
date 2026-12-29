@@ -230,6 +230,20 @@ struct Tri {
     /// Carve volumes on the owning node (None for almost all
     /// triangles; Arc so per-triangle clone stays cheap).
     carves: Option<std::sync::Arc<[WorldCarve]>>,
+    /// Pass 3: far-side facet of a transmissive part, kept
+    /// through backface culling so internal reflections show
+    /// through the front surface. False for everything else.
+    backface: bool,
+}
+
+/// Pass 3 caustic caster: one transmissive part large enough
+/// to throw a tinted light pool on the studio floor.
+#[derive(Clone, Copy)]
+struct Caustic {
+    center: Vec3,
+    radius: f32,
+    tint: Color,
+    strength: f32,
 }
 
 /// Camera frustum planes (near/left/right/bottom/top) for node culling.
@@ -251,7 +265,8 @@ impl Frustum {
 /// Collects draw triangles (frustum-culled per node) and shadow
 /// triangles (everything, so off-screen casters still shadow).
 fn collect(node: &Node, parent: Mat4, frustum: &Frustum,
-           draw: &mut Vec<Tri>, shadow: &mut Vec<Tri>, stats: &mut RenderStats) {
+           draw: &mut Vec<Tri>, shadow: &mut Vec<Tri>,
+           caustics: &mut Vec<Caustic>, stats: &mut RenderStats) {
     if !node.visible { return; }
     let world = parent * node.transform.matrix();
     if let (Some(mesh), Some(material)) = (&node.mesh, &node.material) {
@@ -265,6 +280,27 @@ fn collect(node: &Node, parent: Mat4, frustum: &Frustum,
         if culled {
             stats.nodes_culled_frustum += 1;
             stats.triangles_culled_frustum += mesh.indices.len();
+        }
+        // Pass 3: large transmissive parts cast a caustic pool.
+        // Small facet chips are excluded — dozens of overlapping
+        // pools read as blotches, one pool per gem mass reads
+        // as focused light.
+        if material.transmission > 0.3 && material.internal > 0.01
+            && material.alpha < 0.99 && caustics.len() < 24 {
+            let (mut lo_w, mut hi_w) = (corners[0], corners[0]);
+            for c in &corners {
+                lo_w = Vec3::new(lo_w.x.min(c.x), lo_w.y.min(c.y), lo_w.z.min(c.z));
+                hi_w = Vec3::new(hi_w.x.max(c.x), hi_w.y.max(c.y), hi_w.z.max(c.z));
+            }
+            let radius = ((hi_w.x - lo_w.x).max(hi_w.z - lo_w.z)) * 0.5;
+            if radius >= 0.38 {
+                caustics.push(Caustic {
+                    center: (lo_w + hi_w) * 0.5,
+                    radius,
+                    tint: material.color,
+                    strength: material.transmission * material.internal,
+                });
+            }
         }
         // Carve volumes follow the node's world transform, so a
         // mouth carved into an animated body stays in the face.
@@ -294,6 +330,7 @@ fn collect(node: &Node, parent: Mat4, frustum: &Frustum,
                 uvs: [mesh.uv(tri[0] as usize), mesh.uv(tri[1] as usize), mesh.uv(tri[2] as usize)],
                 material: *material,
                 carves: carves.clone(),
+                backface: false,
             };
             // Visual Quality 2.0 root-cause fix: emissive geometry
             // (VFX particles/rings, rain streaks, glowing windows)
@@ -306,7 +343,7 @@ fn collect(node: &Node, parent: Mat4, frustum: &Frustum,
         }
     }
     for child in &node.children {
-        collect(child, world, frustum, draw, shadow, stats);
+        collect(child, world, frustum, draw, shadow, caustics, stats);
     }
 }
 
@@ -619,7 +656,9 @@ impl SoftwareRenderer {
         let frustum = Frustum { cam: cam.position, forward, right, up,
                                 half_w: half_h * aspect, half_h };
         let (mut tris, mut shadow_tris) = (Vec::new(), Vec::new());
-        collect(&scene.root, Mat4::IDENTITY, &frustum, &mut tris, &mut shadow_tris, &mut self.stats);
+        let mut caustics: Vec<Caustic> = Vec::new();
+        collect(&scene.root, Mat4::IDENTITY, &frustum, &mut tris,
+                &mut shadow_tris, &mut caustics, &mut self.stats);
         let shadow = scene.lights.first().map(|l| ShadowMap::build(&shadow_tris, l.direction));
 
         // Pre-project + near-clip triangles once, cull backfaces and
@@ -637,7 +676,14 @@ impl SoftwareRenderer {
             // Backface culling: closed primitives are outward-wound;
             // the open disc faces up. Halves raster work.
             let face_n = (tri.pts[1] - tri.pts[0]).cross(tri.pts[2] - tri.pts[0]);
-            if face_n.dot(cam.position - tri.pts[0]) <= 0.0 {
+            // Pass 3: far-side facets of transmissive parts with
+            // internal reflections survive culling — they render
+            // in the transparent pass (back-to-front sort puts
+            // them under the front surface) as the gem interior.
+            let backface = face_n.dot(cam.position - tri.pts[0]) <= 0.0;
+            if backface && !(tri.material.transmission > 0.01
+                && tri.material.internal > 0.01
+                && tri.material.alpha < 0.99) {
                 self.stats.triangles_culled_backface += 1;
                 continue;
             }
@@ -673,6 +719,7 @@ impl SoftwareRenderer {
                     uvs: [poly[0].2, poly[i].2, poly[i + 1].2],
                     material: tri.material,
                     carves: tri.carves.clone(),
+                    backface,
                 };
                 let (Some(a), Some(b), Some(c)) =
                     (project(sub.pts[0]), project(sub.pts[1]), project(sub.pts[2]))
@@ -730,6 +777,7 @@ impl SoftwareRenderer {
                 for b in b0..=b1 { band_tris[b].push(idx); }
             }
             let shadow_ref = shadow.as_ref();
+            let caustics = &caustics;
             let cam_pos = cam.position;
             let (cam_right, cam_up) = (right, up);
             let bg_ref = background.as_deref();
@@ -753,7 +801,7 @@ impl SoftwareRenderer {
                             rasterize(pixels, width, height, y_offset, zbuf, nbuf, ebuf,
                                       abuf, sbuf, exposure, tone, softbox,
                                       scene, tri, *screen, cam_pos, shadow_ref,
-                                      bg_ref, cam_right, cam_up);
+                                      bg_ref, cam_right, cam_up, &caustics);
                         }
                     });
                 }
@@ -1803,6 +1851,45 @@ fn sample_background(bg: &[u8], width: u32, height: u32,
         + (at(x0, y1) * (1.0 - fx) + at(x1, y1) * fx) * fy
 }
 
+/// Pass 3 caustic pool: deterministic tinted light patch a
+/// transmissive part throws on the studio floor — gaussian
+/// falloff, interference rings, rainbow hue rotating with
+/// angle, pool offset along the key light's travel. Returns
+/// (pastel tint, mix strength 0..~0.5). Not a caustic solve;
+/// a focused-light approximation that grounds the gem.
+fn caustic_pool(world: Vec3, caustics: &[Caustic],
+                light_dir: Vec3) -> (Color, f32) {
+    let (mut tint, mut total) = (Color::rgb(1.0, 1.0, 1.0), 0.0f32);
+    for c in caustics {
+        let cx = c.center.x + light_dir.x * c.center.y.max(0.0) * 0.30;
+        let cz = c.center.z + light_dir.z * c.center.y.max(0.0) * 0.30;
+        let (dx, dz) = (world.x - cx, world.z - cz);
+        let dist = (dx * dx + dz * dz).sqrt();
+        let r = (c.radius * 1.45).max(0.05);
+        if dist > r * 2.2 { continue; }
+        let fall = (-(dist / r) * (dist / r) * 1.55).exp();
+        let angle = dz.atan2(dx);
+        let rings = 0.60 + 0.40 * (dist * 15.0 - angle * 3.0).sin();
+        let k = fall * rings * c.strength;
+        if k <= 0.001 { continue; }
+        let rainbow = iridescence_color(
+            angle / std::f32::consts::TAU + dist * 0.20);
+        // Pastel: rainbow lifted toward white, nudged by the
+        // gem's own tint so blue gems pool blue-violet.
+        let pool_tint = Color::rgb(
+            0.52 + 0.34 * rainbow.r + 0.14 * c.tint.r,
+            0.52 + 0.34 * rainbow.g + 0.14 * c.tint.g,
+            0.52 + 0.34 * rainbow.b + 0.14 * c.tint.b);
+        let w = k / (total + k);
+        tint = Color::rgb(
+            tint.r * (1.0 - w) + pool_tint.r * w,
+            tint.g * (1.0 - w) + pool_tint.g * w,
+            tint.b * (1.0 - w) + pool_tint.b * w);
+        total += k;
+    }
+    (tint, (total * 0.50).clamp(0.0, 0.60))
+}
+
 fn rasterize(
     pixels: &mut [u8],
     frame_w: u32,
@@ -1824,6 +1911,7 @@ fn rasterize(
     background: Option<&[u8]>,
     cam_right: Vec3,
     cam_up: Vec3,
+    caustics: &[Caustic],
 ) {
     let (width, height) = (frame_w as i32, frame_h as i32);
     let min_x = screen.iter().map(|p| p.0).fold(f32::INFINITY, f32::min).floor() as i32;
@@ -1838,6 +1926,15 @@ fn rasterize(
         return;
     }
     let (a, b, c) = (screen[0], screen[1], screen[2]);
+    // Pass 3 facet-edge distance: barycentric w_i * altitude_i
+    // is the pixel distance to the opposite edge.
+    let edge_len = |p: (f32, f32, f32), q: (f32, f32, f32)|
+        ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)).sqrt().max(1e-6);
+    let area2 = ((b.0 - a.0) * (c.1 - a.1)
+        - (c.0 - a.0) * (b.1 - a.1)).abs();
+    let altitudes = [area2 / edge_len(b, c),
+                     area2 / edge_len(c, a),
+                     area2 / edge_len(a, b)];
     let denom = (b.1 - c.1) * (a.0 - c.0) + (c.0 - b.0) * (a.1 - c.1);
     if denom.abs() < 1e-9 {
         return;
@@ -1873,6 +1970,10 @@ fn rasterize(
             } else {
                 (tri.normals[0] * pw0 + tri.normals[1] * pw1 + tri.normals[2] * pw2).normalize()
             };
+            // Pass 3 interior facet: shade with the inward
+            // normal so the far wall lights like a surface seen
+            // through the gem, not a black silhouette.
+            if tri.backface { base_normal = base_normal * -1.0; }
             let mut world = tri.pts[0] * pw0 + tri.pts[1] * pw1 + tri.pts[2] * pw2;
             // Roadmap step 4 carve: fragments inside a carve
             // volume become the cavity far wall (farther z, so
@@ -1914,6 +2015,19 @@ fn rasterize(
                     .map(|s| s.sample(world, base_normal, soft))
                     .unwrap_or(1.0);
                 c = c.scaled(1.0 - (1.0 - shadow_lit) * soft * 0.30);
+                // Pass 3: crystal caustic pool on the floor.
+                if !caustics.is_empty() {
+                    let light_dir = scene.lights.first()
+                        .map(|l| l.direction)
+                        .unwrap_or(Vec3::new(0.3, -1.0, 0.2));
+                    let (tint, k) = caustic_pool(world, caustics, light_dir);
+                    if k > 0.001 {
+                        c = Color::rgb(
+                            c.r * (1.0 - k) + tint.r * k,
+                            c.g * (1.0 - k) + tint.g * k,
+                            c.b * (1.0 - k) + tint.b * k);
+                    }
+                }
                 let px = if scene.backdrop_display_exact {
                     c.to_u8()
                 } else {
@@ -2030,6 +2144,29 @@ fn rasterize(
                 let ao = 1.0 - mat.fold_shade * 0.30 * valley * valley
                     * (0.35 + 0.65 * uv[1].clamp(0.0, 1.0));
                 base_color = base_color.scaled(ao);
+            }
+            // Pass 3 curl groove AO: curl UV v is the tube
+            // angle. In ringlet orientation (axis outward) the
+            // tube front is v=0.25 (crest, lightens), the inner
+            // edge toward the coil axis is v=0.5 (groove shadow
+            // between windings), outer edge v=0 and underside
+            // v=0.75 darken — a gradient across the tube width
+            // so each winding reads round with depth.
+            if mat.curl_shade > 0.01 {
+                let v = uv[1].fract();
+                let pulse = |center: f32, width: f32| {
+                    let d = (v - center).abs();
+                    let d = d.min(1.0 - d);
+                    (-(d / width) * (d / width)).exp()
+                };
+                let groove = pulse(0.5, 0.13) * 0.48
+                    + pulse(0.0, 0.13) * 0.20
+                    + pulse(0.75, 0.16) * 0.24;
+                let crest = pulse(0.25, 0.14) * 0.16;
+                let strand = 0.05 * (uv[0] * std::f32::consts::TAU).sin();
+                let k = (1.0 + mat.curl_shade
+                    * (crest - groove + strand)).clamp(0.35, 1.25);
+                base_color = base_color.scaled(k);
             }
             // Normal-map approximation: UV-space noise gradient
             // projected onto the surface tangent frame.
@@ -2308,7 +2445,9 @@ fn rasterize(
                             mat.color, thickness, 1.05 * mat.transmission);
                         let beer_ch = [beer.r, beer.g, beer.b];
                         // Dispersion: red bends most, blue least.
-                        let disp = 0.10 * mat.iridescence;
+                        // Pass 3: stronger split so facet edges
+                        // fringe rainbow like the target gem.
+                        let disp = 0.17 * mat.iridescence;
                         let scales = [1.0 + disp, 1.0, 1.0 - disp];
                         let phase = (1.0 - ndv) * 1.4
                             + face_normal.x * 0.35 + face_normal.y * 0.55
@@ -2316,9 +2455,30 @@ fn rasterize(
                         let irid = iridescence_color(phase);
                         let irid_ch = [irid.r, irid.g, irid.b];
                         let irid_strength = mat.iridescence
-                            * (0.08 + 0.50 * fres) * mat.transmission;
+                            * (0.13 + 0.62 * fres) * mat.transmission;
                         let surface_w = ((1.0 - mat.transmission)
                             + mat.transmission * fres * 0.85).clamp(0.22, 1.0);
+                        // Pass 3 facet-edge rainbow line: large
+                        // facets catch a bright iridescent edge
+                        // (small triangles are excluded so sphere
+                        // gems do not turn into wireframe).
+                        let edge_dist = (w0 * altitudes[0])
+                            .min(w1 * altitudes[1])
+                            .min(w2 * altitudes[2]);
+                        let min_alt = altitudes[0]
+                            .min(altitudes[1]).min(altitudes[2]);
+                        // UV-border distance is the real facet
+                        // boundary on box/beveled parts (their
+                        // UVs inset the face inside a border
+                        // strip); triangle-edge distance alone
+                        // also lights quad diagonals, so it only
+                        // contributes weakly.
+                        let uv_edge = uv[0].min(1.0 - uv[0])
+                            .min(uv[1].min(1.0 - uv[1]));
+                        let edge = ((-uv_edge / 0.028).exp()
+                            + 0.15 * (-edge_dist / 1.7).exp()
+                                * ((min_alt - 16.0) / 42.0).clamp(0.0, 1.0))
+                            * mat.internal.clamp(0.0, 1.5);
                         for ch in 0..3 {
                             let refr = sample_background(
                                 bg, frame_w, frame_h,
@@ -2327,11 +2487,33 @@ fn rasterize(
                                 * beer_ch[ch];
                             out[ch] = (refr * (1.0 - surface_w)
                                 + c[ch] as f32 * surface_w
-                                + irid_ch[ch] * 255.0 * irid_strength)
+                                + irid_ch[ch] * 255.0 * irid_strength
+                                + irid_ch[ch] * 255.0 * edge * 0.26
+                                    * mat.iridescence
+                                + edge * edge * 34.0)
                                 .clamp(0.0, 255.0) as u8;
+                        }
+                        // Pass 3 interior facet: tint toward its
+                        // own iridescent hue so far-side facets
+                        // read as rainbow interior structure.
+                        if tri.backface {
+                            for ch in 0..3 {
+                                out[ch] = (out[ch] as f32 * 0.62
+                                    + irid_ch[ch] * 255.0 * 0.38
+                                        * mat.iridescence.max(0.25))
+                                    .clamp(0.0, 255.0) as u8;
+                            }
                         }
                     }
                 }
+                // Interior facets blend weaker head-on and
+                // stronger at grazing angles (fresnel), like
+                // total-internal-reflection flashes.
+                let alpha = if tri.backface {
+                    let fres_b = fresnel_schlick(ndv, mat.ior);
+                    alpha * mat.internal.clamp(0.0, 1.5)
+                        * (0.34 + 0.66 * fres_b) * 0.9
+                } else { alpha };
                 for ch in 0..3 {
                     let dst = pixels[idx * 3 + ch] as f32;
                     pixels[idx * 3 + ch] =
@@ -3018,6 +3200,93 @@ mod tests {
         }
         assert!(changed > 400, "changed {changed}");
         assert!(red_in > 40 && blue_in > 40, "red {red_in} blue {blue_in}");
+    }
+
+    #[test]
+    fn crystal_internal_facets_caustic_and_curl_groove() {
+        // Pass 3: internal=0 is step-2 refraction only;
+        // internal>0 adds far-side facets through the front,
+        // facet-edge rainbow and a caustic pool on the floor.
+        // Curl groove shading darkens winding grooves.
+        let scene_with = |internal: f32| {
+            let mut scene = Scene::studio_display_exact(
+                C::rgb(0.93, 0.93, 0.93), C::rgb(0.94, 0.95, 0.97),
+                C::rgb(0.97, 0.97, 0.98));
+            let mut gem = killer_core::scene::Material::preset(
+                "iridescent", C::rgb(0.85, 0.93, 0.98));
+            gem.internal = internal;
+            scene.root.children.push(killer_core::scene::Node::new("Gem")
+                .with_mesh(killer_core::scene::Mesh::beveled_box(
+                    killer_core::math::Vec3::new(1.5, 1.9, 1.1), 0.18), gem)
+                .at(killer_core::math::Vec3::new(0.0, 1.55, 0.0)));
+            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.0, 0.0);
+            scene.camera.orbit(0.0, 7.0, 0.55);
+            scene
+        };
+        let mut r = SoftwareRenderer::with_quality(1);
+        let plain = r.render(&scene_with(0.0), 320, 320);
+        let inner = r.render(&scene_with(1.2), 320, 320);
+        let (mut gem_changed, mut floor_tinted) = (0, 0);
+        for y in 60..300 { for x in 60..260 {
+            let a = plain.pixel(x, y);
+            let b = inner.pixel(x, y);
+            let d = (a[0] as i32 - b[0] as i32).abs()
+                + (a[1] as i32 - b[1] as i32).abs()
+                + (a[2] as i32 - b[2] as i32).abs();
+            if y < 230 && d > 24 { gem_changed += 1; }
+            // Floor pool: rainbow tint = channel spread grows.
+            let spread = |p: [u8; 3]| *p.iter().max().unwrap() as i32
+                - *p.iter().min().unwrap() as i32;
+            if y >= 225 && spread(b) > spread(a) + 10 { floor_tinted += 1; }
+        } }
+        assert!(gem_changed > 300, "internal facet px {gem_changed}");
+        assert!(floor_tinted > 25, "caustic floor px {floor_tinted}");
+        // Caustic math: strongest under the gem, zero far away,
+        // zero with no casters.
+        let casters = [Caustic { center: Vec3::new(0.0, 1.25, 0.0),
+            radius: 0.8, tint: C::rgb(0.85, 0.93, 0.98), strength: 1.0 }];
+        let (_, near) = caustic_pool(Vec3::new(0.1, 0.0, 0.1),
+            &casters, Vec3::new(0.3, -1.0, 0.2));
+        let (_, far) = caustic_pool(Vec3::new(9.0, 0.0, 9.0),
+            &casters, Vec3::new(0.3, -1.0, 0.2));
+        assert!(near > 0.08 && far == 0.0, "near {near} far {far}");
+        assert_eq!(caustic_pool(Vec3::ZERO, &[], Vec3::Y).1, 0.0);
+        // Curl groove: shade on vs off changes winding pixels
+        // and darkens the mean (grooves), no black NaN px.
+        let curl_scene = |shade: f32| {
+            let mut scene = Scene::studio_display_exact(
+                C::rgb(1.0, 1.0, 1.0), C::rgb(0.94, 0.95, 0.97),
+                C::rgb(0.97, 0.97, 0.98));
+            let mut hair = killer_core::scene::Material::preset(
+                "curls", C::rgb(0.70, 0.72, 0.76));
+            hair.curl_shade = shade;
+            // Ringlet orientation: axis toward the camera, as
+            // hero.curls instances them on a beard/hair row.
+            let mut node = killer_core::scene::Node::new("Curl")
+                .with_mesh(killer_core::scene::Mesh::curl(0.8, 2.75), hair)
+                .at(killer_core::math::Vec3::new(0.0, 1.6, 0.0));
+            node.transform.rotation = killer_core::math::Quat::from_euler(
+                std::f32::consts::FRAC_PI_2, 0.0, 0.0);
+            scene.root.children.push(node);
+            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.6, 0.0);
+            scene.camera.orbit(0.0, 5.0, 0.3);
+            scene
+        };
+        let flat = r.render(&curl_scene(0.0), 240, 240);
+        let grooved = r.render(&curl_scene(0.9), 240, 240);
+        let (mut changed, mut darkened, mut black) = (0, 0, 0);
+        for y in 40..200 { for x in 40..200 {
+            let a = flat.pixel(x, y);
+            let b = grooved.pixel(x, y);
+            let la = a[0] as i32 + a[1] as i32 + a[2] as i32;
+            let lb = b[0] as i32 + b[1] as i32 + b[2] as i32;
+            if (la - lb).abs() > 24 { changed += 1; }
+            if lb < la - 24 { darkened += 1; }
+            if b == [0, 0, 0] { black += 1; }
+        } }
+assert!(changed > 200 && darkened > 80,
+            "groove changed {changed} darkened {darkened}");
+        assert_eq!(black, 0);
     }
 
     #[test]

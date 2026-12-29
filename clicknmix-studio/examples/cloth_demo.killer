@@ -27,14 +27,14 @@ hero.part_finish("Sash", "trim_stripe", "#F2C230", 6)
 // Head with spiral beard + hair curl rows (one part each).
 hero.part("ClothDemo", "Head", "sphere", 0.52, "#F0B48C", 0.0, 0.95, 0.0)
 hero.part_finish("Head", "satin")
-hero.curls("ClothDemo", "Beard", "#B4BAC2", 11, 0.11, 0.0, 0.62, 0.02, 0.44, 0.10, 2.2)
-hero.curls("ClothDemo", "BeardLow", "#A8AFB8", 11, 0.12, 0.0, 0.44, 0.02, 0.38, 0.08, 2.0)
-hero.curls("ClothDemo", "Hair", "#B4BAC2", 11, 0.12, 0.0, 1.42, -0.04, 0.50, 0.16, 2.6)
+hero.curls("ClothDemo", "Beard", "#B4BAC2", 9, 0.12, 0.0, 0.60, 0.04, 0.44, 0.10, 2.2, 2.75)
+hero.curls("ClothDemo", "BeardLow", "#A8AFB8", 8, 0.11, 0.0, 0.42, 0.04, 0.38, 0.08, 2.0, 2.75)
+hero.curls("ClothDemo", "Hair", "#B4BAC2", 9, 0.13, 0.0, 1.42, -0.02, 0.50, 0.16, 2.6, 2.75)
 hero.part("ClothDemo", "EyeL", "sphere", 0.06, "#17171C", -0.18, 1.05, 0.46)
 hero.part("ClothDemo", "EyeR", "sphere", 0.06, "#17171C", 0.18, 1.05, 0.46)
-// Single big curl clump close-up (shape "curl").
+// Single big curl clump close-up (shape "curl", groove shade).
 hero.part("ClothDemo", "CurlBig", "curl", 0.55, "#B4BAC2", -1.55, 0.75, 0.0)
-hero.part_finish("CurlBig", "curls")
+hero.part_finish("CurlBig", "curls", 0.9)
 // Checker trim box (cuff/hem band on a plain part).
 hero.part("ClothDemo", "Cuff", "box", 0.62, "#E9D8B4", 1.55, 0.75, 0.0)
 hero.part_scale("Cuff", 1.2, 0.8, 0.7)
