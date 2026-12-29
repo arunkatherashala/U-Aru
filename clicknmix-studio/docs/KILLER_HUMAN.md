@@ -39,3 +39,27 @@ no skinning/muscle deformation yet (rigid pivots — A10
 direction: multi-bone rig with smooth skinning weights);
 hair is sculpted strands, not simulated; face is a rich
 preset, not identity morphs.
+
+## Human Finish + Sai Arun Hero
+
+Stylized premium Marvel animation direction (not photoreal):
+skin SSS + pore pattern, `hero_armor` metallic 0.85 /
+roughness 0.35 with scratches, `cape_fabric` woven threads,
+`suit_fabric` panel seams + stitch dashes, emblem glow spill
+(halo + bloom), broad shoulders / long legs / smaller head /
+heavy stance. `studio.cinematic([strength])` = hard
+45-degree key, cyan rim, low fill, deep shadow/AO.
+
+```killer
+sai.human(1.75, 0.78, "#9A6642", "#142B55", "#D6A52A",
+          "#2A1D16", "hero", "calm", "beard", "SAI")
+studio.cinematic()
+```
+
+Optional human params: identity `none|beard` (beard +
+mustache + sideburns + brown iris), emblem letters (up to 4
+of S A I N O V T X, stroke geometry on the gold disc).
+Finishes `hero_armor` / `cape_fabric` / `suit_fabric` work
+via `part_finish` on any part. Examples:
+`killer/characters/sai_arun_hero.killer` (idle/fly clips),
+`examples/sai_arun_demo.killer`.

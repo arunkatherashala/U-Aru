@@ -1,0 +1,32 @@
+// K Studios — Sai Arun Hero (100% Killer)
+// The creator himself as superhero: height 1.75, navy/gold
+// suit, SAI emblem, cape, beard identity from his face refs
+// (short black hair, beard+mustache, warm brown skin, gentle
+// smile). Stylized premium Marvel animation direction.
+// Requires: let studio = ClickNMixStudio()
+let sai = studio.character("SaiArunHero")
+sai.human(1.75, 0.78, "#9A6642", "#142B55", "#D6A52A", "#2A1D16", "hero", "calm", "beard", "SAI")
+
+sai.clip("idle", 3.0)
+sai.key("idle", "Hips", 0, 0, 0, 0, 0, 0, 0)
+sai.key("idle", "Hips", 1.5, 0, 0.03, 0, 0, 0, 0)
+sai.key("idle", "Hips", 3, 0, 0, 0, 0, 0, 0)
+sai.key("idle", "LeftArm", 0, 0, 0, 0, 0, 0, 0.06)
+sai.key("idle", "LeftArm", 1.5, 0, 0, 0, 0, 0, -0.04)
+sai.key("idle", "LeftArm", 3, 0, 0, 0, 0, 0, 0.06)
+sai.key("idle", "RightArm", 0, 0, 0, 0, 0, 0, -0.06)
+sai.key("idle", "RightArm", 1.5, 0, 0, 0, 0, 0, 0.04)
+sai.key("idle", "RightArm", 3, 0, 0, 0, 0, 0, -0.06)
+sai.key("idle", "Cape", 0, 0, 0, 0, 0, 0, 0)
+sai.key("idle", "Cape", 1.5, 0, 0, 0, 0.10, 0, 0)
+sai.key("idle", "Cape", 3, 0, 0, 0, 0, 0, 0)
+sai.clip("fly", 3.0)
+sai.key("fly", "SaiArunHero", 0, 0, 0.95, 0, 0.52, 0, 0)
+sai.key("fly", "SaiArunHero", 1.5, 0, 1.15, 0, 0.57, 0, 0)
+sai.key("fly", "SaiArunHero", 3, 0, 0.95, 0, 0.52, 0, 0)
+sai.key("fly", "RightArm", 0, 0, 0, 0, -2.95, 0, -0.15)
+sai.key("fly", "RightArm", 3, 0, 0, 0, -2.95, 0, -0.15)
+sai.key("fly", "LeftArm", 0, 0, 0, 0, 0.55, 0, 0.55)
+sai.key("fly", "LeftArm", 3, 0, 0, 0, 0.55, 0, 0.55)
+sai.key("fly", "Cape", 0, 0, 0, 0, 0.95, 0, 0)
+sai.key("fly", "Cape", 3, 0, 0, 0, 0.95, 0, 0)

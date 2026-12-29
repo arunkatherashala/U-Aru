@@ -39,6 +39,9 @@ pub const PATTERN_STONE_BLOCKS: u8 = 7;
 pub const PATTERN_ROOF_TILES: u8 = 8;
 pub const PATTERN_IRIS_RAYS: u8 = 9;
 pub const PATTERN_MELON_STRIPES: u8 = 10;
+pub const PATTERN_SKIN_PORES: u8 = 11;
+pub const PATTERN_FABRIC_WEAVE: u8 = 12;
+pub const PATTERN_SUIT_SEAMS: u8 = 13;
 
 /// Procedural trim-band kinds (roadmap step 5 cloth): woven
 /// border patterns drawn in the v-edges of UV space (hem /
@@ -214,8 +217,13 @@ impl Material {
             "curls" => Self::pbr(color, 0.78, 0.0, 0.18, 0.38, 0.0),
             // HUMAN GENERATOR skin: SSS wrap + pore microdetail,
             // low clearcoat so faces read skin, not vinyl toy.
-            "skin" => Self::pbr(color, 0.48, 0.0, 0.38, 0.62, 0.12),
-            "hair" => Self::pbr(color, 0.52, 0.0, 0.34, 0.18, 0.30),
+            "skin" => Self::pbr(color, 0.55, 0.0, 0.34, 0.72, 0.06),
+            "hair" => Self::pbr(color, 0.58, 0.0, 0.30, 0.14, 0.18),
+            // HUMAN FINISH stylized premium: metallic scratched
+            // armor, woven cape, seamed suit fabric (not vinyl).
+            "hero_armor" => Self::pbr(color, 0.35, 0.85, 0.72, 0.0, 0.32),
+            "cape_fabric" => Self::pbr(color, 0.80, 0.0, 0.16, 0.08, 0.0),
+            "suit_fabric" => Self::pbr(color, 0.62, 0.08, 0.30, 0.10, 0.12),
             _ => Self::shiny(color),
         };
         match name {
@@ -280,13 +288,27 @@ impl Material {
             "curls" => { m.sheen=0.35; m.shininess=0.22;
                 m.normal_strength=0.25; m.noise_scale=22.0;
                 m.variation=0.20; m.detail=0.25; m.curl_shade=0.9; }
-            "skin" => { m.sss_color=Color::rgb(1.0,0.45,0.34);
-                m.normal_strength=0.16; m.noise_scale=20.0;
-                m.variation=0.05; m.detail=0.35; m.pore=0.45;
-                m.sheen=0.22; m.ao=0.32; }
-            "hair" => { m.sheen=0.55; m.shininess=0.55;
-                m.normal_strength=0.35; m.noise_scale=26.0;
-                m.variation=0.14; m.detail=0.40; m.curl_shade=0.45; }
+            "skin" => { m.sss_color=Color::rgb(1.0,0.42,0.30);
+                m.pattern=PATTERN_SKIN_PORES;
+                m.normal_strength=0.17; m.noise_scale=34.0;
+                m.variation=0.06; m.detail=0.38; m.pore=0.42;
+                m.sheen=0.18; m.ao=0.36; m.shininess=0.34; }
+            "hair" => { m.sheen=0.42; m.shininess=0.42;
+                m.normal_strength=0.42; m.noise_scale=30.0;
+                m.variation=0.16; m.detail=0.52; m.curl_shade=0.55; }
+            "hero_armor" => { m.wear=0.42; m.shininess=0.68;
+                m.normal_strength=0.16; m.variation=0.07;
+                m.detail=0.48; m.pore=0.18; m.ao=0.42; }
+            "cape_fabric" => { m.pattern=PATTERN_FABRIC_WEAVE;
+                m.sheen=0.62; m.fold_shade=0.9; m.fold_freq=7.0;
+                m.shininess=0.12; m.normal_strength=0.46;
+                m.noise_scale=26.0; m.variation=0.10;
+                m.detail=0.40; m.pore=0.20; }
+            "suit_fabric" => { m.pattern=PATTERN_SUIT_SEAMS;
+                m.sheen=0.28; m.shininess=0.36;
+                m.normal_strength=0.34; m.noise_scale=24.0;
+                m.variation=0.06; m.detail=0.40; m.pore=0.22;
+                m.ao=0.40; }
             _ => {}
         }
         m
@@ -2847,6 +2869,8 @@ pub struct RichSettings {
     pub saturation: f32, pub gloss: f32, pub sss: f32,
     pub backdrop_glow: f32, pub floor_pool: f32,
     pub post: PostSettings,
+    /// Cinematic rig: hard 45-degree key, cyan rim, low fill.
+    pub cinematic: bool,
 }
 impl RichSettings {
     pub fn preset(name: &str, strength: Option<f32>) -> Result<Self, String> {
@@ -2868,8 +2892,12 @@ impl RichSettings {
             // Hero/TitanX: harder key, blue-ish rim punch, bloom.
             "hero" => (1.42, 0.46, 1.30, 0.31, 1.02, 1.13, 1.28, 1.02,
                        0.46, 0.56, (0.74, 0.52, 0.72)),
+            // HUMAN FINISH cinematic: hard key, low fill (shadow
+            // stays shadow), strong cyan rim, deep AO, bloom spill.
+            "cinematic" => (1.72, 0.38, 1.50, 0.30, 0.72, 1.09, 1.06, 1.18,
+                       0.24, 0.34, (0.34, 0.74, 0.88)),
             other => return Err(format!(
-                "unknown rich preset '{other}' (vinyl/studio/hero)")),
+                "unknown rich preset '{other}' (vinyl/studio/hero/cinematic)")),
         };
         // Legacy studio values are the strength-0 anchor.
         let legacy = (1.18, 0.52, 0.55, 0.34, 0.65, 1.0, 1.0, 1.0,
@@ -2888,6 +2916,7 @@ impl RichSettings {
                 bloom_strength: mix(legacy.10.2, v.10.2),
                 ..PostSettings::default()
             },
+            cinematic: name.trim().eq_ignore_ascii_case("cinematic"),
         })
     }
 }
@@ -2960,7 +2989,21 @@ impl Scene {
         self.post = rich.post;
         self.gi_strength = self.gi_strength.max(0.55);
         self.contact_shadow = self.contact_shadow.max(0.55);
-        self.lights = vec![
+        self.lights = if rich.cinematic {
+            vec![
+            // Hard key at ~45 degrees, small area = crisp shadow.
+            Light { direction: Vec3::new(-0.62, -0.72, -0.45).normalize(),
+                    color: Color::rgb(1.0, 0.96, 0.88),
+                    intensity: rich.key, area_radius: 0.10, position: None },
+            Light { direction: Vec3::new(0.68, -0.30, -0.72).normalize(),
+                    color: Color::rgb(0.82, 0.90, 1.0),
+                    intensity: rich.fill, area_radius: 0.40, position: None },
+            // Cyan rim from behind: silhouette separation.
+            Light { direction: Vec3::new(0.34, -0.42, 0.92).normalize(),
+                    color: Color::rgb(0.32, 0.85, 1.0),
+                    intensity: rich.rim, area_radius: 0.14, position: None },
+            ]
+        } else { vec![
             Light { direction: Vec3::new(-0.42, -0.82, -0.58).normalize(),
                     color: Color::rgb(1.0, 0.98, 0.93),
                     intensity: rich.key, area_radius: 0.42, position: None },
@@ -2970,7 +3013,7 @@ impl Scene {
             Light { direction: Vec3::new(0.30, -0.50, 0.88).normalize(),
                     color: Color::rgb(1.0, 1.0, 1.0),
                     intensity: rich.rim, area_radius: 0.26, position: None },
-        ];
+        ] };
     }
 
     /// Clean studio stage: seamless radial-gradient backdrop + floor,
@@ -3952,6 +3995,24 @@ mod tests {
         let skin = Material::preset("skin", Color::rgb(0.72, 0.48, 0.35));
         assert!(skin.subsurface >= 0.55 && skin.pore >= 0.4
             && skin.clearcoat <= 0.2);
+    }
+
+    #[test]
+    fn human_finish_materials_and_cinematic() {
+        let skin = Material::preset("skin", Color::rgb(0.6,0.4,0.26));
+        assert_eq!(skin.pattern, PATTERN_SKIN_PORES);
+        assert!(skin.subsurface >= 0.7 && skin.roughness >= 0.5);
+        let armor = Material::preset("hero_armor", Color::rgb(0.08,0.17,0.33));
+        assert!(armor.metallic >= 0.8 && armor.wear > 0.3
+            && (armor.roughness - 0.35).abs() < 0.01);
+        assert_eq!(Material::preset("cape_fabric", Color::rgb(0.1,0.1,0.3)).pattern,
+            PATTERN_FABRIC_WEAVE);
+        assert_eq!(Material::preset("suit_fabric", Color::rgb(0.1,0.1,0.3)).pattern,
+            PATTERN_SUIT_SEAMS);
+        let cine = RichSettings::preset("cinematic", None).unwrap();
+        assert!(cine.cinematic && cine.key > 1.6 && cine.rim >= 1.5
+            && cine.fill < 0.45);
+        assert!(RichSettings::preset("cinematic", Some(2.0)).is_err());
     }
 
     #[test]

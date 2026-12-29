@@ -19,7 +19,8 @@ use killer_core::scene::{CarveShape, Color, Material, Node, Scene,
     PATTERN_APPLE_SPECKLE, PATTERN_BANANA_RIDGES, PATTERN_DRAGON_SCALES,
     PATTERN_GRAPE_BLOOM, PATTERN_IRIS_RAYS, PATTERN_MELON_STRIPES,
     PATTERN_ORANGE_PORES, PATTERN_ROOF_TILES, PATTERN_STONE_BLOCKS,
-    PATTERN_STRAWBERRY_SEEDS, TRIM_CHECKER, TRIM_MEANDER,
+    PATTERN_FABRIC_WEAVE, PATTERN_SKIN_PORES, PATTERN_STRAWBERRY_SEEDS,
+    PATTERN_SUIT_SEAMS, TRIM_CHECKER, TRIM_MEANDER,
     TRIM_NONE, TRIM_STRIPE};
 
 #[derive(Clone, Debug)]
@@ -1676,6 +1677,45 @@ fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32)
             let ray = (uv[0] * std::f32::consts::TAU * 28.0).sin() * 0.5 + 0.5;
             let m = 0.78 + ray * 0.45 * d + (n3 - 0.5) * 0.15 * d;
             (Color::rgb(m, m, m * 1.06), 0.0, 0.5)
+        }
+        PATTERN_SKIN_PORES => {
+            // Fine pores + warm micro variation, stylized not gritty.
+            let dist = dots(uv[0], uv[1], 64.0, 52.0);
+            let pore = ((0.20 - dist) * 7.0).clamp(0.0, 1.0) * d;
+            let m = 1.0 - pore * 0.16 + (n3 - 0.5) * 0.07 * d
+                + (n1 - 0.5) * 0.05 * d;
+            (Color::rgb(m * (1.0 + pore * 0.05), m * 0.97,
+                        m * 0.94), pore * 0.20,
+             0.55 - pore * 0.38 + (n3 - 0.5) * 0.12 * d)
+        }
+        PATTERN_FABRIC_WEAVE => {
+            // Crossed warp/weft threads: cape reads woven cloth.
+            let warp = (uv[0] * std::f32::consts::TAU * 72.0).sin() * 0.5 + 0.5;
+            let weft = (uv[1] * std::f32::consts::TAU * 72.0).sin() * 0.5 + 0.5;
+            let weave = (warp * weft).sqrt();
+            let m = 0.88 + weave * 0.22 * d + (n3 - 0.5) * 0.06 * d;
+            (Color::rgb(m, m * 0.99, m * 1.02),
+             (1.0 - weave) * 0.18 * d, 0.30 + weave * 0.55)
+        }
+        PATTERN_SUIT_SEAMS => {
+            // Panel seams (dark grooves) + stitch dashes beside
+            // them + fine weave under: tailored superhero suit.
+            let su = frac(uv[0] * 6.0);
+            let sv = frac(uv[1] * 5.0);
+            let seam_u = (1.0 - (su.min(1.0 - su) * 18.0).clamp(0.0, 1.0)) * d;
+            let seam_v = (1.0 - (sv.min(1.0 - sv) * 18.0).clamp(0.0, 1.0)) * d;
+            let seam = seam_u.max(seam_v);
+            let dash = if frac(uv[1] * 44.0) < 0.55 { 1.0 } else { 0.0 };
+            let stitch = ((su - 0.075).abs() < 0.018) as i32 as f32
+                * dash * d;
+            let weave = ((uv[0] * std::f32::consts::TAU * 64.0).sin()
+                * (uv[1] * std::f32::consts::TAU * 64.0).sin()) * 0.5 + 0.5;
+            let m = (0.96 + weave * 0.06 * d) * (1.0 - seam * 0.26)
+                + stitch * 0.55;
+            (Color::rgb(m * (1.0 + stitch * 0.35),
+                        m * (1.0 + stitch * 0.22), m),
+             seam * 0.16 - stitch * 0.05,
+             0.55 - seam * 0.40 + stitch * 0.25)
         }
         _ => (Color::rgb(1.0, 1.0, 1.0), 0.0, 0.5),
     }

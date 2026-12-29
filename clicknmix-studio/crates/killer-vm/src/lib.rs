@@ -1567,6 +1567,16 @@ impl StudioApi for PlanBuilder {
                     &name, strength).map_err(ScriptError)?);
                 Ok(Value::None)
             }
+            ("studio", "cinematic") => {
+                // cinematic([strength]) — HUMAN FINISH preset:
+                // hard 45-degree key, cyan rim 1.5, low fill,
+                // deep shadow/AO, bloom spill. Stylized premium.
+                let strength = args.first()
+                    .map(|v| v.as_f32()).transpose()?;
+                self.plan.rich = Some(RichSettings::preset(
+                    "cinematic", strength).map_err(ScriptError)?);
+                Ok(Value::None)
+            }
             ("studio", "shot") => {
                 // shot(kind [, amount]) — cinematic camera move
                 // for the NEXT play segment (A11). Kinds: static,
@@ -2784,7 +2794,7 @@ impl StudioApi for PlanBuilder {
                 // | jacket (neon trim) | armor (plates+glow).
                 // Standard part names (Hips/Torso/Head/LeftArm/
                 // LeftLeg/...) so clips, rig and costume compose.
-                let usage = "human(height,muscle,skin,suit,accent,hair[,style[,expression]])";
+                let usage = "human(height,muscle,skin,suit,accent,hair[,style[,expression[,identity[,emblem]]]])";
                 let get_s = |i: usize| args.get(i)
                     .ok_or_else(|| ScriptError(usage.into()))?.as_str();
                 let get_n = |i: usize| args.get(i)
@@ -2820,22 +2830,41 @@ impl StudioApi for PlanBuilder {
                     return Err(ScriptError(format!(
                         "human expression '{expr}' unknown (determined|happy|confident|calm)")));
                 }
-                if args.len() > 8 {
+                let identity = match args.get(8) {
+                    Some(v) => v.as_str()?,
+                    None => "none".to_string(),
+                };
+                if !["none", "beard"].contains(&identity.as_str()) {
+                    return Err(ScriptError(format!(
+                        "human identity '{identity}' unknown (none|beard)")));
+                }
+                let emblem_text = match args.get(9) {
+                    Some(v) => v.as_str()?,
+                    None => String::new(),
+                };
+                if emblem_text.len() > 4 || !emblem_text.chars()
+                    .all(|c| "SAINOVTX".contains(c)) {
+                    return Err(ScriptError(
+                        "human emblem letters: up to 4 of S A I N O V T X".into()));
+                }
+                if args.len() > 10 {
                     return Err(ScriptError(usage.into()));
                 }
                 let kid = style == "kid";
                 // Scene height: 1.9m hero -> ~3.33 units, in
                 // line with the existing cast scale.
                 let t = height * 1.75;
-                let leg_len = t * if kid { 0.42 } else { 0.46 };
-                let torso_len = t * if kid { 0.30 } else { 0.33 };
-                let head_r = t / if kid { 9.0 } else { 12.4 };
+                // HUMAN FINISH proportions: long legs, smaller
+                // head, broad shoulders, heavy stance.
+                let leg_len = t * if kid { 0.42 } else { 0.495 };
+                let torso_len = t * if kid { 0.30 } else { 0.315 };
+                let head_r = t / if kid { 9.0 } else { 13.9 };
                 let width = t * if kid { 0.125 }
-                    else { 0.084 + muscle * 0.032 };
+                    else { 0.094 + muscle * 0.040 };
                 let shoulder_y = leg_len + torso_len * 0.90;
                 let head_cy = leg_len + torso_len + t * 0.028
                     + head_r * 0.92;
-                let arm_len = t * if kid { 0.34 } else { 0.40 };
+                let arm_len = t * if kid { 0.34 } else { 0.425 };
                 let arm_r = t * (0.025 + muscle * 0.016);
                 let leg_r = t * (0.035 + muscle * 0.015);
                 let dark_c = suit_c.scaled(0.42);
@@ -2843,10 +2872,9 @@ impl StudioApi for PlanBuilder {
                 let white = Color::rgb(1.0, 1.0, 1.0);
                 let black = Color::rgb(0.04, 0.03, 0.03);
                 let suit_mat = |c: Color| {
-                    let mut m = Material::preset("vinyl", c);
-                    m.roughness = 0.42; m.clearcoat = 0.38;
-                    m.shininess = 0.50; m.subsurface = 0.12;
-                    m
+                    if kid { let mut m = Material::preset("vinyl", c);
+                        m.roughness = 0.42; m.clearcoat = 0.38; m }
+                    else { Material::preset("suit_fabric", c) }
                 };
                 let glow_mat = |c: Color, k: f32| {
                     let mut m = Material::preset("vinyl", c);
@@ -2871,12 +2899,12 @@ impl StudioApi for PlanBuilder {
                 // Cape behind hero style (costume-system mesh).
                 if style == "hero" {
                     add("", "Cape", Mesh::costume_cape(t * 0.50, 0.25, 0.0),
-                        Material::preset("drape", dark_c),
+                        Material::preset("cape_fabric", dark_c),
                         Vec3::new(0.0, shoulder_y + t * 0.01, -width * 0.55),
                         one, zero);
                     add("", "CapeInner",
                         Mesh::costume_cape(t * 0.50, 0.25, 1.0),
-                        Material::preset("drape", suit_c.scaled(0.75)),
+                        Material::preset("cape_fabric", suit_c.scaled(0.85)),
                         Vec3::new(0.0, shoulder_y + t * 0.01, -width * 0.55),
                         one, zero);
                 }
@@ -2896,7 +2924,7 @@ impl StudioApi for PlanBuilder {
                 if !kid {
                     add("Hips", "Belt",
                         Mesh::torus(width * 0.70, t * 0.016, 44, 12),
-                        Material::preset("metal", accent_c),
+                        Material::preset("gold_metal", accent_c),
                         Vec3::new(0.0, torso_len * 0.16, 0.0),
                         Vec3::new(1.0, 0.80, 1.0),
                         zero);
@@ -2911,14 +2939,16 @@ impl StudioApi for PlanBuilder {
                     "hero" => {
                         add("Hips", "Emblem",
                             Mesh::sphere(t * 0.040, 32, 22),
-                            glow_mat(accent_c, 1.5),
+                            Material::preset("gold_metal", accent_c),
                             Vec3::new(0.0, torso_len * 0.74, width * 0.70),
                             Vec3::new(1.0, 1.15, 0.42), zero);
                         add("Hips", "EmblemCore",
                             Mesh::sphere(t * 0.026, 24, 18),
                             glow_mat(white, 2.2),
                             Vec3::new(0.0, torso_len * 0.74, width * 0.78),
-                            Vec3::new(1.0, 1.0, 0.5), zero);
+                            if emblem_text.is_empty() {
+                                Vec3::new(1.0, 1.0, 0.5)
+                            } else { Vec3::new(0.001, 0.001, 0.001) }, zero);
                         for side in [-1.0f32, 1.0] {
                             add("Hips",
                                 if side < 0.0 { "ChestTrimL" } else { "ChestTrimR" },
@@ -2934,7 +2964,7 @@ impl StudioApi for PlanBuilder {
                             Mesh::beveled_box(
                                 Vec3::new(width * 1.48, torso_len * 0.50,
                                           width * 0.55), 0.22),
-                            Material::preset("armor", suit_c),
+                            Material::preset("hero_armor", suit_c),
                             Vec3::new(0.0, torso_len * 0.72, width * 0.38),
                             one, zero);
                         add("Hips", "AbsPanel",
@@ -2988,6 +3018,68 @@ impl StudioApi for PlanBuilder {
                     }
                     _ => {}
                 }
+
+                // HUMAN FINISH: chest-core glow spill + emblem
+                // letters + stitch dashes (tailored, not toy).
+                if !kid {
+                    let mut halo = glow_mat(accent_c, 0.55);
+                    halo.alpha = 0.06; halo.layer = 1.0;
+                    add("Hips", "EmblemHalo",
+                        Mesh::sphere(t * 0.062, 36, 24), halo,
+                        Vec3::new(0.0, torso_len * 0.74, width * 0.62),
+                        Vec3::new(1.25, 1.05, 0.30), zero);
+                    // Stroke letters on the emblem disc.
+                    let strokes: Vec<(f32,f32,f32,f32)> = emblem_text.chars()
+                        .enumerate().flat_map(|(i, c)| {
+                            let ox = (i as f32
+                                - (emblem_text.len() as f32 - 1.0) / 2.0)
+                                * 0.62;
+                            let seg: &[(f32,f32,f32,f32)] = match c {
+                                'S' => &[(-0.22,0.30,0.22,0.30),(-0.22,0.30,-0.22,0.02),
+                                         (-0.22,0.02,0.22,0.02),(0.22,0.02,0.22,-0.28),
+                                         (0.22,-0.28,-0.22,-0.28)],
+                                'A' => &[(-0.24,-0.30,0.0,0.32),(0.0,0.32,0.24,-0.30),
+                                         (-0.14,-0.02,0.14,-0.02)],
+                                'I' => &[(0.0,0.32,0.0,-0.32),(-0.16,0.32,0.16,0.32),
+                                         (-0.16,-0.32,0.16,-0.32)],
+                                'N' => &[(-0.22,-0.30,-0.22,0.30),(-0.22,0.30,0.22,-0.30),
+                                         (0.22,-0.30,0.22,0.30)],
+                                'O' => &[(-0.20,0.30,0.20,0.30),(0.20,0.30,0.20,-0.30),
+                                         (0.20,-0.30,-0.20,-0.30),(-0.20,-0.30,-0.20,0.30)],
+                                'V' => &[(-0.24,0.30,0.0,-0.32),(0.0,-0.32,0.24,0.30)],
+                                'T' => &[(-0.24,0.32,0.24,0.32),(0.0,0.32,0.0,-0.32)],
+                                _ => &[(-0.22,0.30,0.22,-0.30),(0.22,0.30,-0.22,-0.30)],
+                            };
+                            seg.iter().map(move |(x1,y1,x2,y2)|
+                                (ox + x1, *y1, ox + x2, *y2))
+                                .collect::<Vec<_>>()
+                        }).collect();
+                    for (i, (x1, y1, x2, y2)) in strokes.iter().enumerate() {
+                        let (dx, dy) = (x2 - x1, y2 - y1);
+                        let len = (dx * dx + dy * dy).sqrt() * t * 0.055;
+                        add("Hips", &format!("EmblemLetter{i}"),
+                            Mesh::capsule(t * 0.0062, len.max(t * 0.012), 10),
+                            suit_mat(dark_c.scaled(0.55)),
+                            Vec3::new((x1 + x2) / 2.0 * t * 0.055,
+                                torso_len * 0.74 + (y1 + y2) / 2.0 * t * 0.055,
+                                width * 0.86),
+                            one, Vec3::new(0.0, 0.0,
+                                (-dx).atan2(dy)));
+                    }
+                    // Stitch dashes down both chest seams.
+                    for side in [-1.0f32, 1.0] {
+                        for i in 0..7 {
+                            add("Hips", &format!("Stitch{}{i}",
+                                    if side < 0.0 { "L" } else { "R" }),
+                                Mesh::capsule(t * 0.0045, t * 0.020, 8),
+                                suit_mat(accent_c.scaled(0.85)),
+                                Vec3::new(side * width * 0.78,
+                                    torso_len * (0.30 + i as f32 * 0.085),
+                                    width * 0.60),
+                                one, Vec3::new(0.0, 0.0, side * 0.18));
+                        }
+                    }
+                }
                 // Neck + collar + head.
                 add("Hips", "Neck",
                     Mesh::capsule(head_r * 0.38, torso_len * 0.05, 24),
@@ -3022,9 +3114,9 @@ impl StudioApi for PlanBuilder {
                         Vec3::new(ex, ey, ez),
                         Vec3::new(1.0, 0.80, 0.48), zero);
                     add("Head", &format!("{sname}Iris"),
-                        Mesh::sphere(head_r * 0.088, 26, 20),
+                        Mesh::sphere(head_r * 0.105, 26, 20),
                         Material::preset("iris",
-                            parse_color("#2E7FC4")?),
+                            parse_color(if identity == "beard" { "#3A2113" } else { "#2E7FC4" })?),
                         Vec3::new(ex, ey, ez + head_r * 0.055),
                         Vec3::new(1.0, 1.0, 0.5), zero);
                     add("Head", &format!("{sname}Pupil"),
@@ -3099,18 +3191,66 @@ impl StudioApi for PlanBuilder {
                                       std::f32::consts::FRAC_PI_2 + rz));
                     }
                 }
-                let hair_style = match style.as_str() {
+                let hair_style = if identity == "beard" { 2.0 }
+                    else { match style.as_str() {
                     "kid" => 1.0, "armor" => 2.0, _ => 0.0,
-                };
+                } };
                 add("Head", "Hair",
                     Mesh::hair_swept(head_r * 1.04, hair_style),
                     Material::preset("hair", hair_c), zero, one, zero);
+
+                if identity == "beard" {
+                    // Identity: short beard + mustache + chin patch
+                    // (Sai Arun refs), hair material, jaw-hugging.
+                    add("Head", "Beard",
+                        Mesh::sphere(head_r * 0.78, 40, 28),
+                        Material::preset("hair", hair_c),
+                        Vec3::new(0.0, -head_r * 0.62, head_r * 0.10),
+                        Vec3::new(0.86, 0.58, 0.78), zero);
+                    add("Head", "BeardChin",
+                        Mesh::sphere(head_r * 0.42, 30, 22),
+                        Material::preset("hair", hair_c),
+                        Vec3::new(0.0, -head_r * 0.88, head_r * 0.42),
+                        Vec3::new(0.95, 0.62, 0.72), zero);
+                    for side in [-1.0f32, 1.0] {
+                        add("Head", if side < 0.0 { "MustacheL" }
+                                else { "MustacheR" },
+                            Mesh::capsule(head_r * 0.075, head_r * 0.34, 14),
+                            Material::preset("hair", hair_c),
+                            Vec3::new(side * head_r * 0.20,
+                                -head_r * 0.40, head_r * 0.76),
+                            Vec3::new(1.0, 0.72, 0.62),
+                            Vec3::new(0.0, 0.0,
+                                std::f32::consts::FRAC_PI_2 + side * 0.28));
+                        add("Head", if side < 0.0 { "SideburnL" }
+                                else { "SideburnR" },
+                            Mesh::capsule(head_r * 0.10, head_r * 0.55, 14),
+                            Material::preset("hair", hair_c),
+                            Vec3::new(side * head_r * 0.72,
+                                -head_r * 0.18, head_r * 0.10),
+                            Vec3::new(0.55, 1.0, 0.70), zero);
+                    }
+                    // Gentle smile over the beard.
+                    for (i, (mx, rz)) in [(-0.18f32, -0.5f32),
+                                          (0.0, 0.0),
+                                          (0.18, 0.5)].iter().enumerate() {
+                        add("Head", &format!("Lip{i}"),
+                            Mesh::capsule(head_r * 0.034,
+                                          head_r * 0.18, 12),
+                            suit_mat(parse_color("#9A5A48")?),
+                            Vec3::new(mx * head_r,
+                                      -head_r * (0.50 - mx.abs() * 0.16),
+                                      head_r * 0.84),
+                            one, Vec3::new(0.0, 0.0,
+                                std::f32::consts::FRAC_PI_2 + rz));
+                    }
+                }
                 // Arms + legs (form-system limbs, standard pivots).
                 for side in [-1.0f32, 1.0] {
                     let sname = if side < 0.0 { "Left" } else { "Right" };
                     add("", &format!("{sname}Arm"),
                         Mesh::sphere(0.01, 8, 6), suit_mat(suit_c),
-                        Vec3::new(side * width * 0.96, shoulder_y, 0.0),
+                        Vec3::new(side * width * 1.10, shoulder_y, 0.0),
                         one, zero);
                     add(&format!("{sname}Arm"),
                         &format!("{sname}Deltoid"),
@@ -3135,9 +3275,9 @@ impl StudioApi for PlanBuilder {
                             Mesh::beveled_box(
                                 Vec3::new(arm_r * 1.85, arm_len * 0.32,
                                           arm_r * 1.85), 0.20),
-                            Material::preset("armor",
+                            Material::preset("hero_armor",
                                 if style == "armor" { suit_c }
-                                else { dark_c }),
+                                else { suit_c.scaled(0.82) }),
                             Vec3::new(side * arm_len * 0.14,
                                       -arm_len * 0.76, 0.0),
                             one, Vec3::new(0.0, 0.0, side * 0.10));
@@ -3173,7 +3313,7 @@ impl StudioApi for PlanBuilder {
                     // Legs.
                     add("", &format!("{sname}Leg"),
                         Mesh::sphere(0.01, 8, 6), suit_mat(suit_c),
-                        Vec3::new(side * width * 0.42, leg_len, 0.0),
+                        Vec3::new(side * width * 0.50, leg_len, 0.0),
                         one, zero);
                     let leg_c = match style.as_str() {
                         "kid" => skin_c,
@@ -3203,16 +3343,16 @@ impl StudioApi for PlanBuilder {
                             Mesh::beveled_box(
                                 Vec3::new(leg_r * 1.60, leg_len * 0.28,
                                           leg_r * 0.85), 0.20),
-                            Material::preset("armor",
+                            Material::preset("hero_armor",
                                 if style == "armor" { suit_c }
-                                else { dark_c }),
+                                else { suit_c.scaled(0.82) }),
                             Vec3::new(side * leg_len * 0.02,
                                       -leg_len * 0.28, leg_r * 0.72),
                             one, zero);
                         add(&format!("{sname}Leg"),
                             &format!("{sname}Knee"),
                             Mesh::sphere(leg_r * 0.92, 28, 20),
-                            Material::preset("armor", accent_c),
+                            Material::preset("hero_armor", accent_c),
                             Vec3::new(side * leg_len * 0.035,
                                       -leg_len * 0.52, leg_r * 0.55),
                             Vec3::new(1.0, 0.9, 0.72), zero);
@@ -3221,9 +3361,9 @@ impl StudioApi for PlanBuilder {
                             Mesh::beveled_box(
                                 Vec3::new(leg_r * 1.50, leg_len * 0.30,
                                           leg_r * 0.80), 0.20),
-                            Material::preset("armor",
+                            Material::preset("hero_armor",
                                 if style == "armor" { suit_c }
-                                else { dark_c }),
+                                else { suit_c.scaled(0.82) }),
                             Vec3::new(side * leg_len * 0.045,
                                       -leg_len * 0.74, leg_r * 0.66),
                             one, zero);
@@ -3504,7 +3644,8 @@ impl StudioApi for PlanBuilder {
                             if finish == "melon_rind" { m.normal_strength = 0.30; }
                         }
                         // HUMAN GENERATOR finishes: SSS skin + sheen hair.
-                        "skin" | "hair" => {
+                        "skin" | "hair" | "hero_armor" | "cape_fabric"
+                        | "suit_fabric" => {
                             let preset = Material::preset(finish.as_str(), m.color);
                             *m = preset;
                         }
@@ -6208,6 +6349,34 @@ studio.play(hero, "idle", 1.0)
         ] {
             assert!(run_killer_script(&format!("{base}{bad}")).is_err(),
                 "{bad}");
+        }
+    }
+
+    #[test]
+    fn sai_arun_beard_emblem_and_cinematic_validate() {
+        let script = "let studio = ClickNMixStudio()\n\
+            let sai = studio.character(\"SaiArunHero\")\n\
+            sai.human(1.75, 0.78, \"#9A6642\", \"#142B55\", \
+                      \"#D6A52A\", \"#2A1D16\", \"hero\", \
+                      \"calm\", \"beard\", \"SAI\")\n\
+            studio.cinematic()\n\
+            sai.clip(\"idle\", 1.0)\n\
+            studio.play(sai, \"idle\", 1.0)\n";
+        let plan = run_killer_script(script).unwrap();
+        let hero = &plan.characters[0].node;
+        for name in ["Beard", "MustacheL", "EmblemHalo",
+                     "EmblemLetter0", "StitchL0", "Cape"] {
+            assert!(hero.find(name).is_some(), "missing {name}");
+        }
+        assert!(plan.rich.unwrap().cinematic);
+        for bad in [
+            "sai.human(1.75,0.7,\"#9A6642\",\"#142B55\",\"#D6A52A\",\"#111111\",\"hero\",\"calm\",\"mohawk\")",
+            "sai.human(1.75,0.7,\"#9A6642\",\"#142B55\",\"#D6A52A\",\"#111111\",\"hero\",\"calm\",\"beard\",\"SAI!\")",
+            "studio.cinematic(2.0)",
+        ] {
+            let full = format!(
+                "let studio = ClickNMixStudio()\nlet sai = studio.character(\"S\")\n{bad}");
+            assert!(run_killer_script(&full).is_err(), "{bad}");
         }
     }
 
