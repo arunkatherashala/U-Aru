@@ -551,11 +551,23 @@ fn backdrop_color(scene: &Scene, u: f32, v: f32) -> Color {
     let d = (dx * dx + dy * dy).sqrt();
     let t = (d * 1.55).clamp(0.0, 1.0);
     let t = t * t * (3.0 - 2.0 * t);
-    let base = Color::rgb(
+    let mut base = Color::rgb(
         scene.backdrop_center.r + (scene.backdrop_edge.r - scene.backdrop_center.r) * t,
         scene.backdrop_center.g + (scene.backdrop_edge.g - scene.backdrop_center.g) * t,
         scene.backdrop_center.b + (scene.backdrop_edge.b - scene.backdrop_center.b) * t,
     );
+    // Rich cyclorama: bright glowing centre behind the hero,
+    // deeper saturated edges (reference posters), floor melts
+    // into the same gradient so no horizon appears.
+    if let Some(rich) = &scene.rich {
+        let glow = rich.backdrop_glow * (-(d * d) / 0.16).exp();
+        // Lift toward a lightened version of the centre hue
+        // (white stays white, green/purple glow in-hue).
+        let lift = |c: f32| c + (1.0 - c) * glow * 0.42;
+        base = Color::rgb(lift(base.r), lift(base.g), lift(base.b));
+        let edge_deep = 1.0 - rich.backdrop_glow * 0.10 * t;
+        base = base.scaled(edge_deep);
+    }
     if scene.backdrop_display_exact {
         base
     } else {
@@ -923,7 +935,9 @@ impl SoftwareRenderer {
         }
         // Gentle vignette for cinematic focus. Display-exact
         // backdrops skip it: vignette would grey the white corners.
-        let vignette = if scene.backdrop_display_exact { 0.0 } else { self.composite.vignette };
+        let vignette = if scene.backdrop_display_exact { 0.0 }
+            else if scene.rich.is_some() { self.composite.vignette * 0.4 }
+            else { self.composite.vignette };
         for y in 0..height {
             for x in 0..width {
                 let u = x as f32 / width.max(1) as f32 - 0.5;
@@ -2070,6 +2084,17 @@ fn rasterize(
                 let bd = (world.x * world.x + (world.z * 1.35) * (world.z * 1.35)).sqrt();
                 let blob = (1.0 - (bd / (1.85 + soft * 1.1)).clamp(0.0, 1.0)).powf(1.6);
                 c = c.scaled(1.0 - blob * (0.30 - soft * 0.14));
+                // Rich floor pool: soft light ellipse under the
+                // cast (reference floor glow), shadow still pools
+                // on top of it via the shadow term below.
+                if let Some(rich) = &scene.rich {
+                    let pd = ((world.x / 4.6).powi(2)
+                        + ((world.z - 0.4) / 2.4).powi(2)).sqrt();
+                    let pool = rich.floor_pool
+                        * (1.0 - pd.clamp(0.0, 1.0)).powf(1.7);
+                    let lift = |ch: f32| ch + (1.0 - ch) * pool * 0.38;
+                    c = Color::rgb(lift(c.r), lift(c.g), lift(c.b));
+                }
                 let shadow_lit = shadow
                     .map(|s| s.sample(world, base_normal, soft))
                     .unwrap_or(1.0);
@@ -2143,6 +2168,19 @@ fn rasterize(
                 (lin.g * (1.0 + (n2 - 0.5) * mat.variation * 0.8) * pat_mul.g).clamp(0.0, 1.2),
                 (lin.b * (1.0 + (n1 - 0.5) * mat.variation * 1.15) * pat_mul.b).clamp(0.0, 1.2),
             );
+            // Rich saturation: push albedo away from luma so
+            // vinyl colors read saturated, not washed (whites
+            // and greys barely move).
+            if let Some(rich) = &scene.rich {
+                if (rich.saturation - 1.0).abs() > 0.001 {
+                    let luma = 0.2126 * base_color.r
+                        + 0.7152 * base_color.g + 0.0722 * base_color.b;
+                    let sat = |c: f32| (luma + (c - luma)
+                        * rich.saturation).clamp(0.0, 1.25);
+                    base_color = Color::rgb(sat(base_color.r),
+                        sat(base_color.g), sat(base_color.b));
+                }
+            }
             // Roadmap step 3 weathering: edge wear / scratches /
             // chips reveal bare metal (albedo + metallic rise),
             // panel groove + rivets + grime shade the paint.
@@ -2266,6 +2304,12 @@ fn rasterize(
                 // Cavity walls are matte (mouth interior, socket).
                 roughness = roughness * (1.0 - hit.blend) + 0.85 * hit.blend;
             }
+            // Rich gloss: tighter specular lobe on glossy
+            // materials only (matte cloth/skin keep their read).
+            let rich_gloss = scene.rich.map(|r| r.gloss).unwrap_or(1.0);
+            if rich_gloss > 1.001 && mat.clearcoat > 0.15 {
+                roughness = (roughness / rich_gloss).clamp(0.06, 1.0);
+            }
             if scene.profile == killer_core::QualityProfile::Ultra {
                 // Native PBR roughness remap: compress toward a
                 // 0.32-centred range with a floor for dielectrics —
@@ -2355,7 +2399,8 @@ fn rasterize(
                 // fruit toward camera (backlit glow), thickness approx
                 // by fresnel (thin at silhouette edges).
                 let transmission = (view.dot(l * -1.0).max(0.0)).powf(2.5)
-                    * mat.subsurface * 1.15 * (0.35 + 0.65 * fresnel);
+                    * mat.subsurface * 1.15 * scene.rich.map(|r| r.sss).unwrap_or(1.0)
+                    * (0.35 + 0.65 * fresnel);
                 let half = (l + view).normalize();
                 let ndh = normal.dot(half).max(0.0);
                 let vdh = view.dot(half).max(0.0);
@@ -2391,7 +2436,7 @@ fn rasterize(
                      // roughness (was fixed 0.14 = hard plastic glint).
                      if i == 0 { ggx(0.22 + roughness * 0.35,
                                      Color::rgb(0.04, 0.04, 0.04)).r
-                                 * mat.clearcoat * 0.9
+                                 * mat.clearcoat * 0.9 * rich_gloss
                                  * (1.0 - roughness * 0.35) } else { 0.0 })
                 };
                 let shadowed = if i == 0 { shadow_factor } else { 1.0 };
@@ -2435,7 +2480,8 @@ fn rasterize(
                 let env = sample_env(scene, refl, roughness);
                 let env_fres = 0.04 + 0.96 * (1.0 - ndv).powf(5.0);
                 let strength = env_fres * (1.0 - roughness * 0.82)
-                    * scene.env_intensity * (0.22 + 0.78 * mat.clearcoat.max(metallic));
+                    * scene.env_intensity * rich_gloss
+                    * (0.22 + 0.78 * mat.clearcoat.max(metallic));
                 let tint = Color::rgb(
                     1.0 - metallic + metallic * base_color.r * 1.8,
                     1.0 - metallic + metallic * base_color.g * 1.8,
@@ -2448,6 +2494,7 @@ fn rasterize(
             // VQ3.6 rim tinted by subsurface color on fruit (white
             // rim read as plastic edge); metals/eyes keep neutral.
             let rim = fresnel * (0.035 + 0.09 * mat.clearcoat)
+                * scene.rich.map(|r| 0.7 + 0.45 * r.rim).unwrap_or(1.0)
                 * (1.0 - mat.subsurface * 0.35);
             let rim_tint = srgb_to_linear(mat.sss_color);
             let rk = mat.subsurface.clamp(0.0, 1.0) * 0.6;

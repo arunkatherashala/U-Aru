@@ -24,7 +24,7 @@ use killer_core::rig::{bind_part_to_bone, bone_node_name, ik_pose,
     Rig, HUMANOID_BINDS, HUMANOID_BONES};
 use killer_core::framework::{build_character, standard_clips, CharacterConfig};
 use killer_core::scene::{Carve, CarveShape, Color, Material, Mesh, Node, PosterCamera,
-    PostSettings, Scene, TRIM_CHECKER, TRIM_MEANDER, TRIM_STRIPE};
+    PostSettings, RichSettings, Scene, TRIM_CHECKER, TRIM_MEANDER, TRIM_STRIPE};
 use killer_core::vfx::{build_vfx_node_tinted, fx_duration, FxSpec};
 use killer_core::camera::{CameraKey, CameraPath, CinematicSettings,
     GradeSpec, ShotSpec, TransitionSpec};
@@ -236,6 +236,9 @@ pub struct MoviePlan {
     /// None = engine defaults (soft shadow 0.65, AO 0.55,
     /// bloom 0.55); authored values apply to posters + movie.
     pub post: Option<PostSettings>,
+    /// Material+light rich preset: studio.rich("vinyl").
+    /// None = legacy look exactly.
+    pub rich: Option<RichSettings>,
     /// Cinematic movie finish (A11): letterbox, grade, motion
     /// blur, DOF. Defaults reproduce the pre-A11 movie exactly;
     /// posters never see it.
@@ -356,6 +359,7 @@ impl Default for MoviePlan {
             cinematic_rig: false,
             sdf_pbr: false,
             post: None,
+            rich: None,
             cinematic: CinematicSettings::default(),
         }
     }
@@ -408,6 +412,10 @@ impl MoviePlan {
         if let Some(profile) = self.profile {
             scene.apply_profile(profile);
         }
+        if let Some(rich) = self.rich {
+            scene.apply_rich(rich);
+        }
+        // Authored studio.post after studio.rich still wins.
         if let Some(post) = self.post {
             scene.post = post;
         }
@@ -1384,6 +1392,23 @@ impl StudioApi for PlanBuilder {
                 if let Some(r) = args.get(4) { post.ao_radius = r.as_f32()?; }
                 post.validate().map_err(ScriptError)?;
                 self.plan.post = Some(post);
+                Ok(Value::None)
+            }
+            ("studio", "rich") => {
+                // rich(preset [, strength]) — material+light
+                // rich preset, ONE call for the whole look:
+                // key/fill/rim lights, cyclorama centre glow,
+                // floor pool, gloss, saturation, SSS rim,
+                // shadow/AO/bloom. Presets: vinyl (fruit/toy),
+                // studio (clean reference), hero (TitanX).
+                // Strength 0..=1.5 (1 = preset, 0 = legacy).
+                let name = args.first()
+                    .ok_or_else(|| ScriptError(
+                        "rich(preset [, strength])".into()))?.as_str()?;
+                let strength = args.get(1)
+                    .map(|v| v.as_f32()).transpose()?;
+                self.plan.rich = Some(RichSettings::preset(
+                    &name, strength).map_err(ScriptError)?);
                 Ok(Value::None)
             }
             ("studio", "shot") => {
@@ -5279,6 +5304,47 @@ studio.play(hero, "idle", 1.0)
             let bad_script = format!(
                 "let studio = ClickNMixStudio()\n{bad}");
             assert!(run_killer_script(&bad_script).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn rich_api_presets_validate_and_reach_scene() {
+        let base = "let studio = ClickNMixStudio()\n\
+            let h = studio.character(\"Hero\")\n\
+            h.part(\"Hero\", \"Body\", \"sphere\", 1.0, \"#3E9B4F\", 0, 1.5, 0)\n\
+            h.clip(\"idle\", 1.0)\n\
+            studio.play(h, \"idle\", 1.0)\n";
+        // Legacy default: no rich call, scene untouched.
+        let plan = run_killer_script(base).unwrap();
+        assert!(plan.rich.is_none());
+        assert!(plan.build_scene().rich.is_none());
+        // Vinyl preset lands on plan + scene light rig + post.
+        let plan = run_killer_script(
+            &format!("{base}studio.rich(\"vinyl\")")).unwrap();
+        let rich = plan.rich.expect("rich preset");
+        assert!(rich.key > 1.18 && rich.rim > 0.55);
+        assert!(rich.saturation > 1.0 && rich.gloss > 1.0);
+        assert!(rich.backdrop_glow > 0.0 && rich.floor_pool > 0.0);
+        let scene = plan.build_scene();
+        assert_eq!(scene.rich, Some(rich));
+        assert_eq!(scene.lights.len(), 3);
+        assert_eq!(scene.lights[0].intensity, rich.key);
+        assert_eq!(scene.post, rich.post);
+        // Strength 0 = legacy anchor values.
+        let plan = run_killer_script(
+            &format!("{base}studio.rich(\"studio\", 0)")).unwrap();
+        let rich = plan.rich.unwrap();
+        assert_eq!(rich.saturation, 1.0);
+        assert_eq!(rich.backdrop_glow, 0.0);
+        // Authored post after rich still wins.
+        let plan = run_killer_script(&format!(
+            "{base}studio.rich(\"hero\")\nstudio.post(0.1, 0.2, 0.3)"))
+            .unwrap();
+        assert_eq!(plan.build_scene().post.shadow_softness, 0.1);
+        for bad in ["studio.rich(\"neon\")", "studio.rich(\"vinyl\", 2)",
+                    "studio.rich(\"vinyl\", -0.5)", "studio.rich()"] {
+            assert!(run_killer_script(&format!(
+                "let studio = ClickNMixStudio()\n{bad}")).is_err(), "{bad}");
         }
     }
 

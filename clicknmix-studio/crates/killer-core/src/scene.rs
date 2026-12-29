@@ -1937,6 +1937,9 @@ pub struct Scene {
     /// values; studio.post(...) in Killer overrides per scene,
     /// all-zero strengths restore the pre-step-7 look.
     pub post: PostSettings,
+    /// Material+light rich preset (studio.rich in Killer).
+    /// None = legacy lighting/material response exactly.
+    pub rich: Option<RichSettings>,
 }
 
 /// Shadow / AO / bloom settings (roadmap step 7). Radii are in
@@ -1988,6 +1991,66 @@ impl PostSettings {
     }
 }
 
+/// Material+light rich preset: ONE Killer call
+/// (`studio.rich("vinyl" [, strength])`) tunes the whole
+/// first-impression look — key/fill/rim lights, cyclorama
+/// centre glow, floor light pool, material gloss, saturation,
+/// SSS rim and shadow/AO/bloom post — instead of fixing every
+/// character separately. Strength 1 = preset, 0 = legacy
+/// values, up to 1.5 pushes further. Defaults (no call)
+/// reproduce the legacy look exactly.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RichSettings {
+    pub key: f32, pub fill: f32, pub rim: f32,
+    pub ambient: f32, pub env: f32,
+    pub saturation: f32, pub gloss: f32, pub sss: f32,
+    pub backdrop_glow: f32, pub floor_pool: f32,
+    pub post: PostSettings,
+}
+impl RichSettings {
+    pub fn preset(name: &str, strength: Option<f32>) -> Result<Self, String> {
+        let strength = strength.unwrap_or(1.0);
+        if !(0.0..=1.5).contains(&strength) {
+            return Err(format!("rich strength {strength} outside 0..=1.5"));
+        }
+        // (key, fill, rim, ambient, env, saturation, gloss, sss,
+        //  glow, pool, post shadow/ao/bloom)
+        let v = match name.trim().to_lowercase().as_str() {
+            // Fruit heroes / vinyl toys: bright centre, saturated
+            // gloss, strong rim separation, soft pool.
+            "vinyl" => (1.27, 0.62, 0.92, 0.38, 0.48, 1.08, 1.26, 1.22,
+                        0.58, 0.52, (0.82, 0.50, 0.42)),
+            // Reference studio: clean white, gentle saturation,
+            // calm bloom (cat/philosopher/mech/crystal range).
+            "studio" => (1.16, 0.54, 0.72, 0.36, 0.66, 1.10, 1.14, 1.08,
+                         0.36, 0.42, (0.86, 0.46, 0.32)),
+            // Hero/TitanX: harder key, blue-ish rim punch, bloom.
+            "hero" => (1.42, 0.46, 1.30, 0.31, 1.02, 1.13, 1.28, 1.02,
+                       0.46, 0.56, (0.74, 0.52, 0.72)),
+            other => return Err(format!(
+                "unknown rich preset '{other}' (vinyl/studio/hero)")),
+        };
+        // Legacy studio values are the strength-0 anchor.
+        let legacy = (1.18, 0.52, 0.55, 0.34, 0.65, 1.0, 1.0, 1.0,
+                      0.0, 0.0, (0.65, 0.55, 0.55));
+        let mix = |a: f32, b: f32| a + (b - a) * strength;
+        Ok(Self {
+            key: mix(legacy.0, v.0), fill: mix(legacy.1, v.1),
+            rim: mix(legacy.2, v.2), ambient: mix(legacy.3, v.3),
+            env: mix(legacy.4, v.4), saturation: mix(legacy.5, v.5),
+            gloss: mix(legacy.6, v.6), sss: mix(legacy.7, v.7),
+            backdrop_glow: mix(legacy.8, v.8),
+            floor_pool: mix(legacy.9, v.9),
+            post: PostSettings {
+                shadow_softness: mix(legacy.10.0, v.10.0),
+                ao_strength: mix(legacy.10.1, v.10.1),
+                bloom_strength: mix(legacy.10.2, v.10.2),
+                ..PostSettings::default()
+            },
+        })
+    }
+}
+
 impl Scene {
     pub fn new() -> Self {
         Self {
@@ -2012,6 +2075,7 @@ impl Scene {
             volumetric_density: 0.12,
             volumetric_color: Color::rgb(0.55, 0.48, 0.78),
             post: PostSettings::default(),
+            rich: None,
         }
     }
 
@@ -2041,6 +2105,31 @@ impl Scene {
                 self.volumetric_density = 0.44;
             }
         }
+    }
+
+    /// Apply a material+light rich preset: replace the light
+    /// rig with tuned key/fill/rim, lift ambient/env, set post.
+    /// Renderer reads `rich` for backdrop glow, floor pool,
+    /// saturation, gloss and SSS rim. Authored studio.post
+    /// after this still wins (applied later by the plan).
+    pub fn apply_rich(&mut self, rich: RichSettings) {
+        self.rich = Some(rich);
+        self.ambient = rich.ambient;
+        self.env_intensity = rich.env;
+        self.post = rich.post;
+        self.gi_strength = self.gi_strength.max(0.55);
+        self.contact_shadow = self.contact_shadow.max(0.55);
+        self.lights = vec![
+            Light { direction: Vec3::new(-0.42, -0.82, -0.58).normalize(),
+                    color: Color::rgb(1.0, 0.98, 0.93),
+                    intensity: rich.key, area_radius: 0.42, position: None },
+            Light { direction: Vec3::new(0.68, -0.30, -0.72).normalize(),
+                    color: Color::rgb(0.90, 0.95, 1.0),
+                    intensity: rich.fill, area_radius: 0.36, position: None },
+            Light { direction: Vec3::new(0.30, -0.50, 0.88).normalize(),
+                    color: Color::rgb(1.0, 1.0, 1.0),
+                    intensity: rich.rim, area_radius: 0.26, position: None },
+        ];
     }
 
     /// Clean studio stage: seamless radial-gradient backdrop + floor,

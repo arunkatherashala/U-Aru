@@ -54,4 +54,27 @@ Glare streaks use the same emission/opaque mask.
 - `examples/post_demo.killer` — pool + AO + core bloom on white.
 - `examples/reference_scene.killer` — `studio.post(0.7, 0.6, 0.5, 16, 28)`.
 - `examples/titanx.killer` — stronger bloom for the energy core.
-- `examples/fruit_heroes.killer` — calm post for the team poster.
+- `examples/fruit_heroes.killer` — `studio.rich("vinyl")` (below).
+- `examples/rich_demo.killer` — rich preset on a violet cyclorama.
+
+## Material + light rich preset
+
+One call tunes the whole first-impression look instead of
+fixing every character separately:
+
+```killer
+studio.rich("vinyl")        // fruit heroes / vinyl toys
+studio.rich("studio")       // clean reference studio
+studio.rich("hero", 1.1)    // TitanX: rim + bloom punch
+```
+
+Each preset sets the key/fill/rim light rig, ambient and
+environment intensity, cyclorama centre glow with deeper
+edges, a soft floor light pool, material gloss (tighter
+specular + clearcoat + env reflection on glossy parts),
+albedo saturation, SSS rim strength, and shadow/AO/bloom
+post. Strength is `0..=1.5` (`1` = preset, `0` = legacy
+values); unknown presets and out-of-range strengths are
+script errors. No `studio.rich` call = legacy look exactly.
+An authored `studio.post(...)` after `studio.rich` still
+overrides the preset's post values.
