@@ -140,3 +140,44 @@ Blendshape offsets scale with eye spacing, so human and fruit
 faces share the same channels. Demo:
 `examples/face_generator_demo.killer` (Sai expressions, NOVA,
 PremiumBoy close-ups + full posters).
+
+## Phase 3 Skeleton + Skinning
+
+Every `hero.human(...)` now builds a joint hierarchy —
+`Chest` (under Hips), `LeftForearm`/`RightForearm` (elbow,
+under the arm pivots), `LeftShin`/`RightShin` (knee, under
+the leg pivots) — and skins the continuous trunk/arm/leg
+meshes across those joints with smoothstep multi-bone
+weights (linear-blend skinning + blend-band volume bulge,
+so elbows/knees/spine bend without candy-wrapper collapse).
+Attachments below a joint (gauntlet, fist, fingers, knee,
+shin armor, shoe) parent to the joint and follow rigidly.
+Rest pose is identity: existing posters/clips render
+unchanged. Breathing now expands the upper trunk through
+the Chest joint. Key joints like any part:
+
+```killer
+sai.key("bend", "RightForearm", 0, 0, 0, 0, -2.0, 0, 0) // elbow flex
+sai.key("bend", "RightShin", 0, 0, 0, 0, 1.35, 0, 0)    // knee bend
+sai.key("bend", "Chest", 0, 0, 0, 0, 0.07, -0.12, 0)    // spine
+```
+
+Authoring API (all validated, errors name the bad value):
+
+```killer
+hero.joint(parent, name, x, y, z)          // new pivot node
+hero.skin(part, joint_a, joint_b, y0, y1)  // smooth weights
+                                           // along mesh local Y
+hero.ik_plant(clip, time, limb, reach, direction)
+  // limb: left_leg|right_leg|left_arm|right_arm; reach in
+  // scene units from the limb pivot, direction radians from
+  // straight-down toward forward. Two-bone IK writes the
+  // upper+lower joint keys so foot/hand lands on target.
+```
+
+Demo: `examples/skinning_demo.killer` (Sai bend + IK foot
+plant, PremiumBoy full-body + bend). Honest limits: two
+joints per mesh (no 4-bone chains yet), head/arms do not
+follow Chest/Hips translation (flat hierarchy — key Head
+with Hips), skinning is CPU LBS in the renderer collect
+pass, no muscle/pose-space correctives beyond the bulge.

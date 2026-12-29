@@ -195,6 +195,38 @@ impl Mat4 {
             r0.cross(r1).dot(n),
         )
     }
+    /// Inverse of an affine matrix (TRS composition, last row
+    /// 0,0,0,1 — every scene transform). Phase 3 skinning needs
+    /// inverse bind matrices; singular input returns IDENTITY
+    /// instead of NaNs so a bad joint degrades to rigid.
+    pub fn inverse_affine(&self) -> Mat4 {
+        let c = &self.cols;
+        // Rows of the 3x3 part.
+        let r0 = Vec3::new(c[0][0], c[1][0], c[2][0]);
+        let r1 = Vec3::new(c[0][1], c[1][1], c[2][1]);
+        let r2 = Vec3::new(c[0][2], c[1][2], c[2][2]);
+        let det = r0.dot(r1.cross(r2));
+        if det.abs() < 1e-12 || !det.is_finite() {
+            return Mat4::IDENTITY;
+        }
+        // Inverse rows are cross products of the other two rows.
+        let i0 = r1.cross(r2) * (1.0 / det);
+        let i1 = r2.cross(r0) * (1.0 / det);
+        let i2 = r0.cross(r1) * (1.0 / det);
+        let t = Vec3::new(c[3][0], c[3][1], c[3][2]);
+        // Cofactor rows become inverse columns (adjugate).
+        let row = |a: f32, b: f32, c: f32| Vec3::new(a, b, c);
+        Mat4 {
+            cols: [
+                [i0.x, i0.y, i0.z, 0.0],
+                [i1.x, i1.y, i1.z, 0.0],
+                [i2.x, i2.y, i2.z, 0.0],
+                [-row(i0.x, i1.x, i2.x).dot(t),
+                 -row(i0.y, i1.y, i2.y).dot(t),
+                 -row(i0.z, i1.z, i2.z).dot(t), 1.0],
+            ],
+        }
+    }
     pub fn transform_dir(&self, d: Vec3) -> Vec3 {
         let c = &self.cols;
         Vec3::new(

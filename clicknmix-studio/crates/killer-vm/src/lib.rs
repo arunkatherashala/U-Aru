@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use killer_core::animation::{find_clip, Clip, Ease, Key, Track};
-use killer_core::math::{Quat, Vec3};
+use killer_core::math::{Mat4, Quat, Vec3};
 use killer_core::animation::{AnimState, StateMachine};
 use killer_core::facial::{expression_controller, FacialController};
 use killer_core::rig::{bind_part_to_bone, bone_node_name, ik_pose,
@@ -2902,7 +2902,7 @@ impl StudioApi for PlanBuilder {
                 // head, broad shoulders, heavy stance.
                 let leg_len = t * if kid { 0.42 } else if premium { 0.435 } else { 0.495 };
                 let torso_len = t * if kid { 0.30 } else if premium { 0.305 } else { 0.315 };
-                let head_r = t / if kid { 9.0 } else if premium { 8.55 } else { 13.9 }; // premium head_scale ~1.35
+                let head_r = t / if kid { 9.0 } else if premium { 7.55 } else { 13.9 }; // premium head_scale 1.35 full-body transform (user review)
                 let width = t * if kid { 0.125 }
                     else if premium { 0.118 }
                     else { 0.094 + muscle * 0.040 };
@@ -2988,6 +2988,11 @@ impl StudioApi for PlanBuilder {
                     },
                     smooth_mat(if premium { Material::preset("plaid", suit_c) }
                     else { suit_mat(torso_c.scaled(0.72)) }), zero, one, zero);
+                // Phase 3: Chest joint (spine bend + breathing
+                // expansion drive trunk skinning).
+                add("Hips", "Chest", Mesh::sphere(0.01, 8, 6),
+                    suit_mat(suit_c),
+                    Vec3::new(0.0, torso_len * 0.55, 0.0), one, zero);
                 add("Hips", "Pelvis", Mesh::sphere(width * 0.64, 36, 26),
                     if premium { Material::preset("denim", parse_color("#2F4A6B")?) } else { suit_mat(if kid { accent_c } else { torso_c }) },
                     Vec3::new(0.0, torso_len * 0.05, 0.0),
@@ -3077,12 +3082,15 @@ impl StudioApi for PlanBuilder {
                     "premium" => {
                         // White inner tee + open plaid fronts +
                         // dark buttons + backpack strap.
+                        // Flat tee BEHIND the open-shirt gap
+                        // (white oval mesh deleted, user review):
+                        // gap 0.45 of torso width between panels.
                         add("Hips", "InnerTee",
-                            Mesh::rounded_box(
-                                Vec3::new(width * 0.45, torso_len * 0.74,
-                                          width * 0.14), 0.05),
+                            Mesh::box_mesh(
+                                Vec3::new(width * 0.78, torso_len * 0.98,
+                                          width * 0.08)),
                             Material::preset("cape_fabric", white),
-                            Vec3::new(0.0, torso_len * 0.50, width * 0.62),
+                            Vec3::new(0.0, torso_len * 0.52, width * 0.78),
                             one, zero);
                         for side in [-1.0f32, 1.0] {
                             add("Hips",
@@ -3096,17 +3104,17 @@ impl StudioApi for PlanBuilder {
                                                   width * 0.22), 0.45)
                                 },
                                 Material::preset("plaid", suit_c),
-                                Vec3::new(side * width * 0.72,
-                                          torso_len * 0.52, width * 0.54),
-                                one, Vec3::new(0.0, side * 0.22, side * 0.05));
+                                Vec3::new(side * width * 0.80,
+                                          torso_len * 0.52, width * 0.72),
+                                one, Vec3::new(0.0, side * 0.38, side * 0.05));
                             for i in 0..4 {
                                 add("Hips", &format!("Button{}{i}",
                                         if side < 0.0 { "L" } else { "R" }),
                                     Mesh::sphere(t * 0.011, 14, 10),
                                     suit_mat(black),
-                                    Vec3::new(side * width * 0.50,
+                                    Vec3::new(side * width * 0.44,
                                         torso_len * (0.82 - i as f32 * 0.19),
-                                        width * 0.68),
+                                        width * 0.80),
                                     Vec3::new(1.0, 1.0, 0.5), zero);
                             }
                         }
@@ -3115,7 +3123,7 @@ impl StudioApi for PlanBuilder {
                             Material::preset("cape_fabric",
                                 parse_color("#7A4A26")?),
                             Vec3::new(width * 0.55, torso_len * 0.62,
-                                      width * 0.62),
+                                      width * 0.78),
                             Vec3::new(1.0, 1.0, 0.45),
                             Vec3::new(0.0, 0.0, 0.42));
                     }
@@ -3255,23 +3263,23 @@ impl StudioApi for PlanBuilder {
                         Vec3::new(side * head_r * 0.48, -head_r * 0.22, head_r * 0.40),
                         Vec3::new(1.0, 0.72, 0.42), zero);
                     // Almond eye: white/iris/pupil/shines/lids/lash.
-                    let ex = side * head_r * 0.34;
+                    let ex = side * head_r * if premium { 0.38 } else { 0.34 };
                     let ey = head_r * 0.10;
                     let ez = head_r * 0.70;
-                    let eye_r = head_r * if premium { 0.26 } else { 0.185 }; // premium eye_size 1.6x hero
+                    let eye_r = head_r * if premium { 0.231 } else { 0.185 }; // premium eye_size 1.25x hero (user review)
                     add("Head", &format!("{sname}Eye"),
                         Mesh::almond_eye(eye_r),
                         Material::preset("eye_white", white),
                         Vec3::new(ex, ey, ez),
                         Vec3::new(1.0, 1.0, 1.0), Vec3::new(0.0, 0.0, side * 0.07));
                     add("Head", &format!("{sname}Iris"),
-                        Mesh::sphere(head_r * if premium { 0.145 } else { 0.098 }, 28, 20),
+                        Mesh::sphere(head_r * if premium { 0.128 } else { 0.098 }, 28, 20),
                         Material::preset("iris",
                             parse_color(if identity == "beard" { "#3A2113" } else if premium { "#5A3418" } else { "#2E7FC4" })?),
                         Vec3::new(ex, ey, ez + eye_r * 0.40),
                         Vec3::new(1.0, 1.0, 0.45), zero);
                     add("Head", &format!("{sname}Pupil"),
-                        Mesh::sphere(head_r * if premium { 0.064 } else { 0.044 }, 20, 14),
+                        Mesh::sphere(head_r * if premium { 0.056 } else { 0.044 }, 20, 14),
                         suit_mat(black),
                         Vec3::new(ex, ey, ez + eye_r * 0.60),
                         Vec3::new(1.0, 1.0, 0.45), zero);
@@ -3413,18 +3421,20 @@ impl StudioApi for PlanBuilder {
                     add("Head", "Hair",
                         Mesh::human_hair_short(head_r * 1.04),
                         Material::preset("hair", hair_c),
-                        Vec3::new(0.0, -head_r * 0.26, head_r * 0.20),
-                        Vec3::new(0.94, 0.80, 0.94), zero);
+                        Vec3::new(0.0, head_r * 0.10, head_r * 0.04),
+                        Vec3::new(0.94, 0.68, 0.94), zero);
                     // Grey knit beanie: loose dome + ribbed brim.
+                    let mut knit = Material::preset("knit", accent_c);
+                    knit.noise_scale *= 3.0; knit.detail = 1.0;
                     add("Head", "Beanie",
-                        Mesh::sphere(head_r * 1.10, 40, 28),
-                        Material::preset("knit", accent_c),
-                        Vec3::new(0.0, head_r * 0.80, -head_r * 0.22),
-                        Vec3::new(1.0, 0.78, 1.0), zero);
+                        Mesh::sphere(head_r * 1.02, 40, 28),
+                        knit,
+                        Vec3::new(0.0, head_r * 0.94, -head_r * 0.18),
+                        Vec3::new(1.05, 0.65, 1.05), zero);
                     add("Head", "BeanieBrim",
                         Mesh::torus(head_r * 0.94, head_r * 0.19, 44, 14),
                         Material::preset("knit", accent_c.scaled(0.82)),
-                        Vec3::new(0.0, head_r * 0.58, -head_r * 0.08),
+                        Vec3::new(0.0, head_r * 0.68, -head_r * 0.08),
                         Vec3::new(1.0, 0.75, 1.0), zero);
                 } else if identity == "beard" {
                     // Sai identity hair: short, defined hairline.
@@ -3500,8 +3510,16 @@ impl StudioApi for PlanBuilder {
                         if cont { zero }
                         else { Vec3::new(side * arm_r * 0.4, -arm_r * 0.3, 0.0) },
                         one, zero);
+                    // Phase 3: elbow joint; attachments below
+                    // the elbow parent to it (rigid), ArmMesh
+                    // skins across it (smooth).
+                    add(&format!("{sname}Arm"),
+                        &format!("{sname}Forearm"),
+                        Mesh::sphere(0.01, 8, 6), suit_mat(suit_c),
+                        Vec3::new(side * arm_len * 0.088,
+                                  -arm_len * 0.54, 0.0), one, zero);
                     if style == "armor" || style == "hero" {
-                        add(&format!("{sname}Arm"),
+                        add(&format!("{sname}Forearm"),
                             &format!("{sname}Gauntlet"),
                             if cont {
                                 Mesh::armor_shell(arm_len * 0.40,
@@ -3515,24 +3533,23 @@ impl StudioApi for PlanBuilder {
                                 if style == "armor" { suit_c }
                                 else { suit_c.scaled(0.82) }),
                             if cont {
-                                Vec3::new(side * arm_len * 0.092,
-                                          -arm_len * 0.56, 0.0)
+                                Vec3::new(side * arm_len * 0.004,
+                                          -arm_len * 0.02, 0.0)
                             } else {
-                                Vec3::new(side * arm_len * 0.14,
-                                          -arm_len * 0.76, 0.0)
+                                Vec3::new(side * arm_len * 0.052,
+                                          -arm_len * 0.22, 0.0)
                             },
                             one, Vec3::new(0.0, 0.0,
                                 side * if cont { 0.03 } else { 0.10 }));
-                        add(&format!("{sname}Arm"),
+                        add(&format!("{sname}Forearm"),
                             &format!("{sname}GauntletGlow"),
                             Mesh::capsule(t * 0.007, arm_len * 0.22, 10),
                             glow_mat(accent_c, 1.3),
                             if cont {
-                                Vec3::new(side * arm_len * 0.088,
-                                          -arm_len * 0.76, arm_r * 1.30)
+                                Vec3::new(0.0, -arm_len * 0.22, arm_r * 1.30)
                             } else {
-                                Vec3::new(side * arm_len * 0.14,
-                                          -arm_len * 0.76, arm_r * 1.12)
+                                Vec3::new(side * arm_len * 0.052,
+                                          -arm_len * 0.22, arm_r * 1.12)
                             },
                             one, Vec3::new(0.0, 0.0, side * 0.10));
                     }
@@ -3545,8 +3562,8 @@ impl StudioApi for PlanBuilder {
                                       -arm_len * 0.52, 0.0),
                             Vec3::new(1.0, 0.55, 1.0),
                             Vec3::new(0.0, 0.0, side * 0.14));
-                        add(&format!("{sname}Arm"),
-                            &format!("{sname}Forearm"),
+                        add(&format!("{sname}Forearm"),
+                            &format!("{sname}ForearmSkin"),
                             if cont {
                                 Mesh::armor_shell(arm_len * 0.50,
                                     arm_r * 1.06, arm_r * 0.98, arm_r * 0.78)
@@ -3556,11 +3573,11 @@ impl StudioApi for PlanBuilder {
                             },
                             skin_mat(skin_c),
                             if cont {
-                                Vec3::new(side * arm_len * 0.090,
-                                          -arm_len * 0.50, 0.0)
+                                Vec3::new(side * arm_len * 0.002,
+                                          arm_len * 0.04, 0.0)
                             } else {
-                                Vec3::new(side * arm_len * 0.12,
-                                          -arm_len * 0.52, arm_r * 0.55)
+                                Vec3::new(side * arm_len * 0.032,
+                                          arm_len * 0.02, arm_r * 0.55)
                             },
                             one, zero);
                     }
@@ -3576,15 +3593,40 @@ impl StudioApi for PlanBuilder {
                     let hand_c = if kid || premium || style == "jacket" {
                         skin_c
                     } else { dark_c };
-                    add(&format!("{sname}Arm"),
+                    add(&format!("{sname}Forearm"),
                         &format!("{sname}Fist"),
-                        Mesh::fist(arm_r * 1.45, -side),
+                        Mesh::fist(arm_r * if premium { 1.18 } else { 1.45 }, -side),
                         if kid || premium || style == "jacket" {
                             skin_mat(hand_c)
                         } else { suit_mat(hand_c) },
-                        Vec3::new(side * arm_len * if cont { 0.075 } else { 0.16 },
-                                  -arm_len * 1.04, t * 0.01),
+                        Vec3::new(side * arm_len * if cont { -0.013 } else { 0.072 },
+                                  -arm_len * 0.50, t * 0.01),
                         one, zero);
+                    if premium {
+                        // Real separate finger meshes (user
+                        // review): 4 fingers + thumb hanging
+                        // relaxed below the palm, gaps between.
+                        for i in 0..4 {
+                            let fx = (i as f32 - 1.5) * arm_r * 0.52;
+                            let fl = arm_r * (1.05 - (i as f32 - 1.5).abs() * 0.14);
+                            add(&format!("{sname}Forearm"),
+                                &format!("{sname}Finger{i}"),
+                                Mesh::capsule(arm_r * 0.21, fl, 14),
+                                skin_mat(skin_c),
+                                Vec3::new(side * arm_len * -0.013 + fx,
+                                          -arm_len * 0.50 - arm_r * 1.15,
+                                          t * 0.01 + arm_r * 0.35),
+                                one, Vec3::new(0.10, 0.0, (i as f32 - 1.5) * 0.06));
+                        }
+                        add(&format!("{sname}Forearm"),
+                            &format!("{sname}Thumb"),
+                            Mesh::capsule(arm_r * 0.20, arm_r * 0.70, 14),
+                            skin_mat(skin_c),
+                            Vec3::new(side * arm_len * -0.013 - side * arm_r * 1.30,
+                                      -arm_len * 0.50 - arm_r * 0.55,
+                                      t * 0.01 + arm_r * 0.45),
+                            one, Vec3::new(0.0, 0.0, side * 0.55));
+                    }
                     // Legs.
                     add("", &format!("{sname}Leg"),
                         Mesh::sphere(0.01, 8, 6), suit_mat(suit_c),
@@ -3612,6 +3654,12 @@ impl StudioApi for PlanBuilder {
                         if cont { zero }
                         else { Vec3::new(0.0, -leg_r * 0.2, 0.0) },
                         one, zero);
+                    // Phase 3: knee joint.
+                    add(&format!("{sname}Leg"),
+                        &format!("{sname}Shin"),
+                        Mesh::sphere(0.01, 8, 6), suit_mat(suit_c),
+                        Vec3::new(side * leg_len * 0.037,
+                                  -leg_len * 0.56, 0.0), one, zero);
                     if kid {
                         add(&format!("{sname}Leg"),
                             &format!("{sname}Shorts"),
@@ -3643,15 +3691,15 @@ impl StudioApi for PlanBuilder {
                                           -leg_len * 0.28, leg_r * 0.72)
                             },
                             one, zero);
-                        add(&format!("{sname}Leg"),
+                        add(&format!("{sname}Shin"),
                             &format!("{sname}Knee"),
                             Mesh::sphere(leg_r * if cont { 0.78 } else { 0.92 }, 28, 20),
                             Material::preset("hero_armor", accent_c),
-                            Vec3::new(side * leg_len * 0.035,
-                                      -leg_len * if cont { 0.55 } else { 0.52 },
+                            Vec3::new(side * leg_len * -0.002,
+                                      leg_len * if cont { 0.01 } else { 0.04 },
                                       leg_r * if cont { 0.72 } else { 0.55 }),
                             Vec3::new(1.0, 0.9, 0.72), zero);
-                        add(&format!("{sname}Leg"),
+                        add(&format!("{sname}Shin"),
                             &format!("{sname}ShinArmor"),
                             if cont {
                                 Mesh::armor_shell(leg_len * 0.36,
@@ -3665,19 +3713,19 @@ impl StudioApi for PlanBuilder {
                                 if style == "armor" { suit_c }
                                 else { suit_c.scaled(0.82) }),
                             if cont {
-                                Vec3::new(side * leg_len * 0.040,
-                                          -leg_len * 0.58, 0.0)
+                                Vec3::new(side * leg_len * 0.003,
+                                          -leg_len * 0.02, 0.0)
                             } else {
-                                Vec3::new(side * leg_len * 0.045,
-                                          -leg_len * 0.74, leg_r * 0.66)
+                                Vec3::new(side * leg_len * 0.008,
+                                          -leg_len * 0.18, leg_r * 0.66)
                             },
                             one, zero);
-                        add(&format!("{sname}Leg"),
+                        add(&format!("{sname}Shin"),
                             &format!("{sname}ShinGlow"),
                             Mesh::capsule(t * 0.007, leg_len * 0.20, 10),
                             glow_mat(accent_c, 1.3),
-                            Vec3::new(side * leg_len * 0.045,
-                                      -leg_len * 0.74,
+                            Vec3::new(side * leg_len * 0.008,
+                                      -leg_len * 0.18,
                                       leg_r * if cont { 1.28 } else { 1.18 }),
                             one, zero);
                     }
@@ -3689,24 +3737,69 @@ impl StudioApi for PlanBuilder {
                         "armor" => suit_c,
                         _ => dark_c,
                     };
-                    add(&format!("{sname}Leg"),
+                    add(&format!("{sname}Shin"),
                         &format!("{sname}Shoe"),
                         Mesh::beveled_box(
                             Vec3::new(leg_r * 1.85, t * 0.045,
                                       t * 0.115), 0.28),
                         suit_mat(shoe_c),
-                        Vec3::new(side * leg_len * 0.055,
-                                  -leg_len + t * 0.032, t * 0.022),
+                        Vec3::new(side * leg_len * 0.018,
+                                  -leg_len * 0.44 + t * 0.032, t * 0.022),
                         one, zero);
-                    add(&format!("{sname}Leg"),
+                    add(&format!("{sname}Shin"),
                         &format!("{sname}Sole"),
                         Mesh::rounded_box(
                             Vec3::new(leg_r * 1.95, t * 0.018,
                                       t * 0.125), 0.5),
                         suit_mat(if kid { white } else { accent_c }),
-                        Vec3::new(side * leg_len * 0.055,
-                                  -leg_len + t * 0.009, t * 0.024),
+                        Vec3::new(side * leg_len * 0.018,
+                                  -leg_len * 0.44 + t * 0.009, t * 0.024),
                         one, zero);
+                }
+                // Phase 3 SKINNING: trunk skins Hips->Chest,
+                // arms LeftArm->LeftForearm (elbow), legs
+                // LeftLeg->LeftShin (knee), smoothstep weight
+                // bands across each joint. Bind-relative joint
+                // transforms captured here; rest = identity.
+                for (_, node) in parts.iter_mut() {
+                    let spec: Option<(&str, &str, Vec3, f32, f32)> =
+                        match node.name.as_str() {
+                            "Torso" => Some(("Hips", "Chest",
+                                Vec3::new(0.0, torso_len * 0.55, 0.0),
+                                torso_len * 0.35, torso_len * 0.82)),
+                            "LeftArmMesh" => Some(("LeftArm", "LeftForearm",
+                                Vec3::new(-arm_len * 0.088, -arm_len * 0.54, 0.0),
+                                -arm_len * 0.40, -arm_len * 0.68)),
+                            "RightArmMesh" => Some(("RightArm", "RightForearm",
+                                Vec3::new(arm_len * 0.088, -arm_len * 0.54, 0.0),
+                                -arm_len * 0.40, -arm_len * 0.68)),
+                            "LeftLegMesh" => Some(("LeftLeg", "LeftShin",
+                                Vec3::new(-leg_len * 0.037, -leg_len * 0.56, 0.0),
+                                -leg_len * 0.42, -leg_len * 0.70)),
+                            "RightLegMesh" => Some(("RightLeg", "RightShin",
+                                Vec3::new(leg_len * 0.037, -leg_len * 0.56, 0.0),
+                                -leg_len * 0.42, -leg_len * 0.70)),
+                            _ => None,
+                        };
+                    if let (Some((ja, jb, joint_pos, y0, y1)),
+                            Some(mesh)) = (spec, &node.mesh) {
+                        // Joint position relative to mesh node:
+                        // mesh node sits under the same parent
+                        // pivot as the joint (arm/leg/hips).
+                        let rel = joint_pos - node.transform.position;
+                        let weights = killer_core::rig::skin_weights_y(
+                            mesh, y0 - node.transform.position.y,
+                            y1 - node.transform.position.y);
+                        let skin = killer_core::rig::make_skin(
+                            [ja, jb],
+                            [Mat4::from_trs(
+                                 Vec3::ZERO - node.transform.position,
+                                 Quat::IDENTITY, Vec3::ONE),
+                             Mat4::from_trs(rel, Quat::IDENTITY, Vec3::ONE)],
+                            weights, mesh.positions.len())
+                            .map_err(ScriptError)?;
+                        node.skin = Some(std::sync::Arc::new(skin));
+                    }
                 }
                 let cname = hero_name(obj);
                 let hero = &mut self.plan.character_mut(&cname)
@@ -4499,6 +4592,155 @@ impl StudioApi for PlanBuilder {
                 }
                 Ok(Value::None)
             }
+            (obj, "joint") if obj.starts_with("hero:") => {
+                // PHASE 3: hero.joint(parent, name, x, y, z) —
+                // a named pivot node under an existing part.
+                // Key it with hero.key like any part; skin a
+                // mesh across it with hero.skin(...).
+                let usage = "joint(parent,name,x,y,z)";
+                if args.len() != 5 { return Err(ScriptError(usage.into())); }
+                let parent = args[0].as_str()?;
+                let name = args[1].as_str()?;
+                let pos = Vec3::new(args[2].as_f32()?, args[3].as_f32()?,
+                                    args[4].as_f32()?);
+                if name.is_empty() || name.contains(':')
+                    || !(pos.x.is_finite() && pos.y.is_finite()
+                         && pos.z.is_finite()) {
+                    return Err(ScriptError(format!(
+                        "joint name/position invalid: '{name}' {pos:?}")));
+                }
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!(
+                        "unknown character '{cname}'")))?;
+                if c.node.find(&name).is_some() {
+                    return Err(ScriptError(format!(
+                        "joint '{name}' already exists on {cname}")));
+                }
+                let p = c.node.find_mut(&parent).ok_or_else(|| {
+                    ScriptError(format!(
+                        "joint unknown parent '{parent}' on {cname}")) })?;
+                p.children.push(Node::new(&name).at(pos));
+                Ok(Value::None)
+            }
+            (obj, "skin") if obj.starts_with("hero:") => {
+                // PHASE 3: hero.skin(part, joint_a, joint_b,
+                // y0, y1) — smooth LBS weights along the part
+                // mesh local Y (joint_a at y0, joint_b at y1).
+                let usage = "skin(part,joint_a,joint_b,y0,y1)";
+                if args.len() != 5 { return Err(ScriptError(usage.into())); }
+                let part = args[0].as_str()?;
+                let ja = args[1].as_str()?;
+                let jb = args[2].as_str()?;
+                let (y0, y1) = (args[3].as_f32()?, args[4].as_f32()?);
+                if !y0.is_finite() || !y1.is_finite()
+                    || (y1 - y0).abs() < 1e-4 {
+                    return Err(ScriptError(format!(
+                        "skin blend band {y0}..{y1} invalid")));
+                }
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!(
+                        "unknown character '{cname}'")))?;
+                for j in [&ja, &jb] {
+                    if c.node.find(j).is_none() {
+                        return Err(ScriptError(format!(
+                            "skin unknown joint '{j}' on {cname}")));
+                    }
+                }
+                // Bind-relative transforms from rest world poses.
+                let worlds = killer_core::rig::joint_world_matrices(&c.node);
+                let mesh_world = *worlds.get(&part).ok_or_else(|| {
+                    ScriptError(format!(
+                        "skin unknown part '{part}' on {cname}")) })?;
+                let inv = mesh_world.inverse_affine();
+                let bind = |j: &str| inv * worlds[j];
+                let node = c.node.find_mut(&part).unwrap();
+                let mesh = node.mesh.as_ref().ok_or_else(|| {
+                    ScriptError(format!(
+                        "skin part '{part}' has no mesh")) })?;
+                let weights = killer_core::rig::skin_weights_y(mesh, y0, y1);
+                let skin = killer_core::rig::make_skin(
+                    [&ja, &jb], [bind(&ja), bind(&jb)],
+                    weights, mesh.positions.len())
+                    .map_err(ScriptError)?;
+                node.skin = Some(std::sync::Arc::new(skin));
+                Ok(Value::None)
+            }
+            (obj, "ik_plant") if obj.starts_with("hero:") => {
+                // PHASE 3: hero.ik_plant(clip, time, limb, reach,
+                // direction) — two-bone IK key: limb is
+                // left_leg|right_leg|left_arm|right_arm, reach
+                // in scene units from the limb pivot, direction
+                // radians from straight-down toward forward.
+                // Foot/hand lands on the target (planting);
+                // knee bends back, elbow bends forward.
+                let usage = "ik(clip,time,limb,reach,direction)";
+                if args.len() != 5 { return Err(ScriptError(usage.into())); }
+                let clip_name = args[0].as_str()?;
+                let time = args[1].as_f32()?;
+                let limb = args[2].as_str()?;
+                let reach = args[3].as_f32()?;
+                let direction = args[4].as_f32()?;
+                let (upper, lower, end, elbow_forward) = match limb.as_str() {
+                    "left_leg" => ("LeftLeg", "LeftShin", "LeftShoe", false),
+                    "right_leg" => ("RightLeg", "RightShin", "RightShoe", false),
+                    "left_arm" => ("LeftArm", "LeftForearm", "LeftFist", true),
+                    "right_arm" => ("RightArm", "RightForearm", "RightFist", true),
+                    _ => return Err(ScriptError(format!(
+                        "ik limb '{limb}' unknown (left_leg|right_leg|left_arm|right_arm)"))),
+                };
+                if !(reach > 0.05 && reach < 10.0)
+                    || !(-1.6..=1.6).contains(&direction) {
+                    return Err(ScriptError(format!(
+                        "ik reach {reach} / direction {direction} out of range")));
+                }
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!(
+                        "unknown character '{cname}'")))?;
+                let (p_upper, p_lower, p_end) = (
+                    part_world(c, upper), part_world(c, lower),
+                    part_world(c, end));
+                let (p_upper, p_lower, p_end) = match (p_upper, p_lower, p_end) {
+                    (Some(a), Some(b), Some(e)) => (a, b, e),
+                    _ => return Err(ScriptError(format!(
+                        "ik limb '{limb}' joints missing on {cname} (human() first)"))),
+                };
+                let l1 = (p_lower - p_upper).length();
+                let l2 = (p_end - p_lower).length();
+                let (upper_rx, lower_rx) =
+                    killer_core::rig::ik_pose(l1, l2, reach, direction);
+                let _ = elbow_forward; // ik_pose bend lands end on target both limbs
+                let clip_key = clip_name.to_lowercase()
+                    .replace([' ', '-'], "_");
+                let clip = c.clips.get_mut(&clip_key).ok_or_else(|| {
+                    ScriptError(format!(
+                        "define hero.clip(\"{clip_name}\", seconds) before hero.ik_plant(...)")) })?;
+                if !(0.0..=clip.duration).contains(&time) {
+                    return Err(ScriptError(format!(
+                        "ik time {time} outside 0..={} for clip '{clip_name}'",
+                        clip.duration)));
+                }
+                for (node_name, rx) in [(upper, upper_rx), (lower, lower_rx)] {
+                    let key = Key::rot(time, rx, 0.0, 0.0);
+                    if let Some(track) = clip.tracks.iter_mut()
+                        .find(|t| t.node == node_name) {
+                        if let Some(existing) = track.keys.iter_mut()
+                            .find(|k| (k.time - time).abs() < 1e-4) {
+                            existing.rotation = key.rotation;
+                        } else {
+                            track.keys.push(key);
+                            track.keys.sort_by(|a, b|
+                                a.time.partial_cmp(&b.time).unwrap());
+                        }
+                    } else {
+                        clip.tracks.push(Track {
+                            node: node_name.to_string(), keys: vec![key] });
+                    }
+                }
+                Ok(Value::None)
+            }
             (obj, "expression") if obj.starts_with("hero:") => {
                 // hero.expression("happy"|"determined"|"surprised"|"laugh"|
                 // "sad"|"angry"|"shocked"|"smirk") — blendshape preset.
@@ -4785,7 +5027,7 @@ impl StudioApi for PlanBuilder {
                 let c = self.plan.character_mut(&cname)
                     .ok_or_else(|| ScriptError(format!("unknown character '{cname}'")))?;
                 let clip = c.clips.get_mut(&clip_key)
-                    .ok_or_else(|| ScriptError(format!("define hero.clip(\"{clip_name}\", seconds) before hero.ik(...)")))?;
+                    .ok_or_else(|| ScriptError(format!("define hero.clip(\"{clip_name}\", seconds) before hero.ik_plant(...)")))?;
                 for (node, rx) in [(upper, upper_rx), (lower, lower_rx)] {
                     let key = Key::rot(time, rx, 0.0, 0.0);
                     if let Some(track) = clip.tracks.iter_mut().find(|t| t.node == node) {
@@ -7445,6 +7687,63 @@ studio.play(hero, "idle", 1.0)
                 studio.render_movie("output", 12)
             "#);
             assert!(run_killer_script(&src).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn skinning_joint_skin_ik_api_validates() {
+        let script = "let studio = ClickNMixStudio()\n\
+            let h = studio.character(\"Hero\")\n\
+            h.human(1.75, 0.8, \"#B07A52\", \"#142B55\", \"#D6A52A\", \"#14100C\", \"hero\", \"calm\", \"beard\")\n\
+            h.clip(\"bend\", 2.0)\n\
+            h.key(\"bend\", \"RightForearm\", 0, 0, 0, 0, -1.8, 0, 0)\n\
+            h.key(\"bend\", \"RightShin\", 0, 0, 0, 0, 1.2, 0, 0)\n\
+            h.ik_plant(\"bend\", 1.0, \"left_leg\", 1.1, 0.4)\n\
+            h.joint(\"Hips\", \"TailJoint\", 0, 0.2, -0.3)\n\
+            h.skin(\"Torso\", \"Hips\", \"Chest\", 0.2, 0.7)\n\
+            studio.play(h, \"bend\", 2.0)";
+        let plan = run_killer_script(script).unwrap();
+        let hero = &plan.character("Hero").unwrap().node;
+        for joint in ["Chest", "LeftForearm", "RightForearm",
+                      "LeftShin", "RightShin", "TailJoint"] {
+            assert!(hero.find(joint).is_some(), "{joint} missing");
+        }
+        for part in ["Torso", "LeftArmMesh", "RightArmMesh",
+                     "LeftLegMesh", "RightLegMesh"] {
+            let skin = hero.find(part).unwrap().skin.as_ref()
+                .unwrap_or_else(|| panic!("{part} not skinned"));
+            assert_eq!(skin.joints.len(), 2);
+            assert!(skin.weights.iter()
+                .all(|w| (w.iter().sum::<f32>() - 1.0).abs() < 1e-5));
+        }
+        // Attachments follow joints.
+        let forearm = hero.find("RightForearm").unwrap();
+        assert!(forearm.find("RightFist").is_some());
+        let shin = hero.find("LeftShin").unwrap();
+        assert!(shin.find("LeftShoe").is_some());
+        // IK wrote upper+lower keys at t=1.
+        let bend = &plan.character("Hero").unwrap().clips["bend"];
+        for node in ["LeftLeg", "LeftShin"] {
+            let track = bend.tracks.iter().find(|t| t.node == node)
+                .unwrap();
+            assert!(track.keys.iter().any(|k| (k.time - 1.0).abs() < 1e-4));
+        }
+        for bad in [
+            "h.joint(\"Nope\", \"J\", 0, 0, 0)",
+            "h.joint(\"Hips\", \"Chest\", 0, 0, 0)",
+            "h.skin(\"Torso\", \"Hips\", \"Nope\", 0.2, 0.7)",
+            "h.skin(\"Nope\", \"Hips\", \"Chest\", 0.2, 0.7)",
+            "h.skin(\"Torso\", \"Hips\", \"Chest\", 0.5, 0.5)",
+            "h.ik_plant(\"bend\", 1.0, \"middle_leg\", 1.1, 0.4)",
+            "h.ik_plant(\"bend\", 9.0, \"left_leg\", 1.1, 0.4)",
+            "h.ik_plant(\"nope\", 1.0, \"left_leg\", 1.1, 0.4)",
+            "h.ik_plant(\"bend\", 1.0, \"left_leg\", 99.0, 0.4)",
+        ] {
+            let bad_script = format!("let studio = ClickNMixStudio()\n\
+                let h = studio.character(\"Hero\")\n\
+                h.human(1.75, 0.8, \"#B07A52\", \"#142B55\", \"#D6A52A\", \"#14100C\", \"hero\", \"calm\", \"beard\")\n\
+                h.clip(\"bend\", 2.0)\n{bad}");
+            assert!(run_killer_script(&bad_script).is_err(), "{bad}");
         }
     }
 }

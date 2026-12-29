@@ -268,12 +268,18 @@ impl Frustum {
 /// triangles (everything, so off-screen casters still shadow).
 fn collect(node: &Node, parent: Mat4, frustum: &Frustum,
            draw: &mut Vec<Tri>, shadow: &mut Vec<Tri>,
-           caustics: &mut Vec<Caustic>, stats: &mut RenderStats) {
+           caustics: &mut Vec<Caustic>, stats: &mut RenderStats,
+           joints: &std::collections::HashMap<String, Mat4>) {
     if !node.visible { return; }
     let world = parent * node.transform.matrix();
     if let (Some(mesh), Some(material)) = (&node.mesh, &node.material) {
         stats.triangles_total += mesh.indices.len();
-        let (lo, hi) = mesh.bounds();
+        let (mut lo, mut hi) = mesh.bounds();
+        if node.skin.is_some() {
+            // Bent limbs leave rest bounds; don't frustum-cull.
+            let pad = (hi - lo) * 0.55;
+            lo = lo - pad; hi = hi + pad;
+        }
         let corners: Vec<Vec3> = (0..8).map(|i| world.transform_point(Vec3::new(
             if i & 1 == 0 { lo.x } else { hi.x },
             if i & 2 == 0 { lo.y } else { hi.y },
@@ -323,8 +329,16 @@ fn collect(node: &Node, parent: Mat4, frustum: &Frustum,
             }).collect::<Vec<_>>().into())
         };
         // Transform each vertex once (shared by ~6 triangles).
-        let pts: Vec<Vec3> = mesh.positions.iter().map(|p| world.transform_point(*p)).collect();
-        let normals: Vec<Vec3> = mesh.normals.iter()
+        // Phase 3: skinned meshes deform by LBS in local space
+        // first (rest pose = identity, byte-identical).
+        let (local_pts, local_normals) = match &node.skin {
+            Some(skin) => killer_core::rig::skin_deform(
+                skin, mesh, world, joints),
+            None => (mesh.positions.clone(), mesh.normals.clone()),
+        };
+        let pts: Vec<Vec3> = local_pts.iter()
+            .map(|p| world.transform_point(*p)).collect();
+        let normals: Vec<Vec3> = local_normals.iter()
             .map(|n| world.transform_normal(*n).normalize()).collect();
         for tri in &mesh.indices {
             let t = Tri {
@@ -346,7 +360,7 @@ fn collect(node: &Node, parent: Mat4, frustum: &Frustum,
         }
     }
     for child in &node.children {
-        collect(child, world, frustum, draw, shadow, caustics, stats);
+        collect(child, world, frustum, draw, shadow, caustics, stats, joints);
     }
 }
 
@@ -672,8 +686,9 @@ impl SoftwareRenderer {
                                 half_w: half_h * aspect, half_h };
         let (mut tris, mut shadow_tris) = (Vec::new(), Vec::new());
         let mut caustics: Vec<Caustic> = Vec::new();
+        let joints = killer_core::rig::joint_world_matrices(&scene.root);
         collect(&scene.root, Mat4::IDENTITY, &frustum, &mut tris,
-                &mut shadow_tris, &mut caustics, &mut self.stats);
+                &mut shadow_tris, &mut caustics, &mut self.stats, &joints);
         let shadow = scene.lights.first().map(|l| ShadowMap::build(&shadow_tris, l.direction));
 
         // Pre-project + near-clip triangles once, cull backfaces and

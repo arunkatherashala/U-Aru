@@ -2777,6 +2777,51 @@ impl Carve {
     }
 }
 
+/// Phase 3 skinning: one joint influencing a skinned mesh.
+/// `bind_rel` is the joint node's transform relative to the
+/// mesh node in bind (rest) pose; at render time the skin
+/// matrix is `posed_rel * inverse(bind_rel)`, so rest pose
+/// deforms by exactly identity.
+#[derive(Clone, Debug)]
+pub struct SkinJoint {
+    pub name: String,
+    pub bind_rel: Mat4,
+}
+
+/// Linear-blend skinning data for one mesh node: up to 4
+/// joints, per-vertex weights (rows sum to 1). Shared via Arc
+/// so posing clones of the tree stay cheap. The renderer
+/// deforms vertices/normals in collect(); unskinned nodes
+/// (skin = None, almost everything) render byte-identically.
+#[derive(Clone, Debug)]
+pub struct Skin {
+    pub joints: Vec<SkinJoint>,
+    pub weights: Vec<[f32; 4]>,
+}
+
+impl Skin {
+    pub fn validate(&self, vertex_count: usize) -> Result<(), String> {
+        if self.joints.is_empty() || self.joints.len() > 4 {
+            return Err(format!(
+                "skin joints {} outside 1..=4", self.joints.len()));
+        }
+        if self.weights.len() != vertex_count {
+            return Err(format!(
+                "skin weights {} != vertices {vertex_count}",
+                self.weights.len()));
+        }
+        for (i, w) in self.weights.iter().enumerate() {
+            let sum: f32 = w.iter().sum();
+            if !w.iter().all(|v| v.is_finite() && *v >= 0.0)
+                || (sum - 1.0).abs() > 1e-3 {
+                return Err(format!(
+                    "skin weight row {i} {w:?} must be >= 0 and sum to 1"));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Node {
     pub name: String,
@@ -2785,6 +2830,8 @@ pub struct Node {
     pub material: Option<Material>,
     pub children: Vec<Node>,
     pub visible: bool,
+    /// Phase 3 LBS skinning for this node's mesh (None = rigid).
+    pub skin: Option<std::sync::Arc<Skin>>,
     /// Carve/subtract volumes applied to this node's mesh only
     /// (children such as teeth/tongue inside a mouth cavity are
     /// not carved). Empty for almost every node.
@@ -2800,8 +2847,13 @@ impl Node {
             material: None,
             children: Vec::new(),
             visible: true,
+            skin: None,
             carves: Vec::new(),
         }
+    }
+    pub fn with_skin(mut self, skin: Skin) -> Self {
+        self.skin = Some(std::sync::Arc::new(skin));
+        self
     }
     pub fn with_carve(mut self, carve: Carve) -> Self {
         self.carves.push(carve);
@@ -2914,7 +2966,14 @@ impl Node {
             if node.name != "StudioFloor" {
                 if let Some(mesh) = &node.mesh {
                     if !mesh.positions.is_empty() {
-                        let (lo, hi) = mesh.bounds();
+                        let (mut lo, mut hi) = mesh.bounds();
+                        if node.skin.is_some() {
+                            // Bent limbs leave the rest bounds;
+                            // inflate so poster framing keeps
+                            // the posed limb in frame.
+                            let pad = (hi - lo) * 0.55;
+                            lo = lo - pad; hi = hi + pad;
+                        }
                         for cx in [lo.x, hi.x] { for cy in [lo.y, hi.y] {
                             for cz in [lo.z, hi.z] {
                                 let p = world.transform_point(Vec3::new(cx, cy, cz));

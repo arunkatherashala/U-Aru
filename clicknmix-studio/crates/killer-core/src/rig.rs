@@ -12,8 +12,9 @@
 //! records for the future skinning step (A10); they do not move the
 //! part yet. No bones authored = existing movies byte-identical.
 
-use crate::math::{Quat, Vec3};
-use crate::scene::Node;
+use crate::math::{Mat4, Quat, Vec3};
+use crate::scene::{Mesh, Node, Skin, SkinJoint};
+use std::collections::HashMap;
 
 /// Scene-node name for a bone. The `bone:` prefix keeps bones in
 /// their own namespace: clip tracks authored with `hero.key` resolve
@@ -222,6 +223,108 @@ pub fn bind_part_to_bone(root: &mut Node, part: &str, bone: &str) -> Result<(), 
     Ok(())
 }
 
+// ------------------------------------------------- Phase 3 skinning
+
+/// Smooth two-joint weights along local Y: joint 0 owns
+/// vertices at/above `y0`, joint 1 owns at/below `y1`
+/// (y1 < y0 for limbs pointing down -Y; y1 > y0 for the
+/// trunk pointing up). Smoothstep blend band between, so a
+/// bend spreads over the band instead of creasing at one ring.
+pub fn skin_weights_y(mesh: &Mesh, y0: f32, y1: f32) -> Vec<[f32; 4]> {
+    let span = y1 - y0;
+    mesh.positions.iter().map(|p| {
+        let t = if span.abs() < 1e-6 {
+            if (p.y - y0) * span.signum() > 0.0 { 1.0 } else { 0.0 }
+        } else {
+            ((p.y - y0) / span).clamp(0.0, 1.0)
+        };
+        let w = t * t * (3.0 - 2.0 * t);
+        [1.0 - w, w, 0.0, 0.0]
+    }).collect()
+}
+
+/// Build a validated 2-joint skin. `bind_rel[i]` is joint i's
+/// transform relative to the mesh node at rest.
+pub fn make_skin(names: [&str; 2], bind_rel: [Mat4; 2],
+                 weights: Vec<[f32; 4]>, vertex_count: usize)
+    -> Result<Skin, String> {
+    let skin = Skin {
+        joints: names.iter().zip(bind_rel).map(|(n, b)| SkinJoint {
+            name: n.to_string(), bind_rel: b,
+        }).collect(),
+        weights,
+    };
+    skin.validate(vertex_count)?;
+    Ok(skin)
+}
+
+/// World matrix of every named node (first occurrence wins —
+/// joint names are unique per character by construction).
+pub fn joint_world_matrices(root: &Node) -> HashMap<String, Mat4> {
+    fn walk(node: &Node, parent: Mat4, out: &mut HashMap<String, Mat4>) {
+        let world = parent * node.transform.matrix();
+        out.entry(node.name.clone()).or_insert(world);
+        for c in &node.children { walk(c, world, out); }
+    }
+    let mut out = HashMap::new();
+    walk(root, Mat4::IDENTITY, &mut out);
+    out
+}
+
+/// Linear-blend skinning in mesh-local space. Skin matrix per
+/// joint: `(mesh_world^-1 * joint_world) * inverse(bind_rel)`.
+/// At rest pose every skin matrix is identity, so unposed
+/// skinned characters render exactly as before. A joint
+/// missing from `worlds` contributes identity (rigid), never
+/// NaN. Normals blend the same way and renormalize; the
+/// caller applies the mesh world transform afterwards.
+/// Corrective volume preservation: LBS pinches at big bends,
+/// so vertices in the blend band bulge outward from the
+/// joint axis proportional to bend amount (muscle keep).
+pub fn skin_deform(skin: &Skin, mesh: &Mesh, mesh_world: Mat4,
+                   worlds: &HashMap<String, Mat4>)
+    -> (Vec<Vec3>, Vec<Vec3>) {
+    let inv_mesh = mesh_world.inverse_affine();
+    let mats: Vec<Mat4> = skin.joints.iter().map(|j| {
+        match worlds.get(&j.name) {
+            Some(jw) => (inv_mesh * *jw) * j.bind_rel.inverse_affine(),
+            None => Mat4::IDENTITY,
+        }
+    }).collect();
+    // Bend amount per joint pair for the volume corrective:
+    // how far joint 1's skin matrix rotated from identity.
+    let bend = if mats.len() > 1 {
+        let m = &mats[1];
+        let trace = m.cols[0][0] + m.cols[1][1] + m.cols[2][2];
+        ((trace - 1.0) * 0.5).clamp(-1.0, 1.0).acos()
+    } else { 0.0 };
+    let bulge_k = (bend * 0.16).min(0.22);
+    let mut pts = Vec::with_capacity(mesh.positions.len());
+    let mut normals = Vec::with_capacity(mesh.normals.len());
+    for (i, p) in mesh.positions.iter().enumerate() {
+        let w = skin.weights.get(i).copied().unwrap_or([1.0, 0.0, 0.0, 0.0]);
+        let mut out = Vec3::ZERO;
+        for (j, m) in mats.iter().enumerate() {
+            if w[j] > 0.0 { out = out + m.transform_point(*p) * w[j]; }
+        }
+        // Volume corrective in the blend band only.
+        let band = 4.0 * w[0] * w.get(1).copied().unwrap_or(0.0);
+        if band > 0.01 && bulge_k > 0.001 {
+            let n = mesh.normals.get(i).copied().unwrap_or(Vec3::Y);
+            let r = Vec3::new(p.x, 0.0, p.z).length().max(0.02);
+            out = out + n * (r * bulge_k * band);
+        }
+        pts.push(out);
+        let n = mesh.normals.get(i).copied().unwrap_or(Vec3::Y);
+        let mut no = Vec3::ZERO;
+        for (j, m) in mats.iter().enumerate() {
+            if w[j] > 0.0 { no = no + m.transform_dir(n) * w[j]; }
+        }
+        normals.push(no.normalize());
+    }
+    (pts, normals)
+}
+
 /// Two-bone IK (law of cosines): returns (shoulder_angle, elbow_angle)
 /// in radians for limb lengths l1/l2 reaching `distance` (clamped to
 /// reachable range — stable, no NaN at full extension).
@@ -301,6 +404,71 @@ mod tests {
             assert!(s.is_finite() && e.is_finite());
         }
     }
+    #[test]
+    fn skinning_rest_identity_and_bend_no_collapse() {
+        // Inverse affine sanity.
+        let m = Mat4::from_trs(Vec3::new(1.0, 2.0, 3.0),
+            Quat::from_euler(0.3, -0.2, 0.1),
+            Vec3::new(1.2, 0.9, 1.1));
+        let p = Vec3::new(0.4, -0.7, 0.2);
+        let back = m.inverse_affine().transform_point(m.transform_point(p));
+        assert!((back - p).length() < 1e-4, "{back:?}");
+        // Arm-like mesh skinned Arm->Forearm, elbow at y=-0.54.
+        let mesh = Mesh::human_arm(1.0, 0.09, 0.7, 1.0);
+        let weights = skin_weights_y(&mesh, -0.40, -0.68);
+        for w in &weights {
+            assert!((w.iter().sum::<f32>() - 1.0).abs() < 1e-5);
+        }
+        let skin = make_skin(["Arm", "Forearm"],
+            [Mat4::IDENTITY,
+             Mat4::from_trs(Vec3::new(0.088, -0.54, 0.0),
+                            Quat::IDENTITY, Vec3::ONE)],
+            weights, mesh.positions.len()).unwrap();
+        let mut root = Node::new("Hero");
+        let mut arm = Node::new("Arm");
+        let mut mesh_node = Node::new("ArmMesh").with_mesh(mesh.clone(),
+            crate::scene::Material::preset("vinyl", crate::scene::Color::rgb(0.5,0.5,0.5)));
+        mesh_node.skin = Some(std::sync::Arc::new(skin.clone()));
+        arm.children.push(mesh_node);
+        arm.children.push(Node::new("Forearm")
+            .at(Vec3::new(0.088, -0.54, 0.0)));
+        root.children.push(arm);
+        // Rest pose: deform is identity.
+        let worlds = joint_world_matrices(&root);
+        let (pts, _) = skin_deform(&skin, &mesh, Mat4::IDENTITY, &worlds);
+        for (a, b) in pts.iter().zip(&mesh.positions) {
+            assert!((*a - *b).length() < 1e-5, "rest moved {a:?} {b:?}");
+        }
+        // Bend elbow -1.8 rad: distal verts swing forward,
+        // blend band keeps radius (no candy-wrapper collapse).
+        root.find_mut("Forearm").unwrap().transform.rotation =
+            Quat::from_euler(-1.8, 0.0, 0.0);
+        let worlds = joint_world_matrices(&root);
+        let (pts, normals) = skin_deform(&skin, &mesh,
+                                         Mat4::IDENTITY, &worlds);
+        let distal: Vec<_> = pts.iter().zip(&mesh.positions)
+            .filter(|(_, o)| o.y < -0.85).collect();
+        assert!(!distal.is_empty());
+        assert!(distal.iter().all(|(p, _)| p.z > 0.25),
+            "forearm did not swing forward");
+        // Mean band radius vs rest: candy-wrapper collapse
+        // would shrink it toward the joint axis.
+        let band: Vec<_> = pts.iter().zip(&mesh.positions)
+            .filter(|(_, o)| o.y > -0.62 && o.y < -0.46).collect();
+        let mean_r = |f: &dyn Fn(&Vec3) -> f32| band.iter()
+            .map(|(p, o)| f(p) + 0.0 * f(o)).sum::<f32>()
+            / band.len() as f32;
+        let rest_r = band.iter()
+            .map(|(_, o)| (o.x * o.x + o.z * o.z).sqrt())
+            .sum::<f32>() / band.len() as f32;
+        let bent_r = mean_r(&|p: &Vec3| (p.x * p.x + p.z * p.z).sqrt());
+        assert!(bent_r > rest_r * 0.55,
+            "blend band collapsed: {bent_r} vs rest {rest_r}");
+        assert!(normals.iter().all(|n| (n.length() - 1.0).abs() < 0.05));
+        // Invalid skin rejected.
+        assert!(make_skin(["A", "B"], [Mat4::IDENTITY; 2],
+            vec![[0.5, 0.5, 0.0, 0.0]], 2).is_err());
+    }
 }
 
 /// Forward kinematics for a two-bone limb in the sagittal plane.
@@ -309,6 +477,7 @@ mod tests {
 pub fn limb_fk(l1: f32, l2: f32, upper_rx: f32, lower_rx: f32) -> Vec3 {
     let seg = |len: f32, rx: f32| Vec3::new(0.0, -len * rx.cos(), -len * rx.sin());
     seg(l1, upper_rx) + seg(l2, upper_rx + lower_rx)
+
 }
 
 /// IK pose (upper_rx, lower_rx) reaching `reach` at `direction`
@@ -317,4 +486,5 @@ pub fn limb_fk(l1: f32, l2: f32, upper_rx: f32, lower_rx: f32) -> Vec3 {
 pub fn ik_pose(l1: f32, l2: f32, reach: f32, direction: f32) -> (f32, f32) {
     let (shoulder, elbow) = two_bone_ik(l1, l2, reach);
     (-(direction + shoulder), elbow)
+
 }
