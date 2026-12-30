@@ -2328,12 +2328,13 @@ impl StudioApi for PlanBuilder {
                 // | shades (mouth only, eyes hidden).
                 // hero.face(parent, expression, spacing, y, z,
                 //   size, iris_color, skin_color
-                //   [, mouth_scale [, brow_color [, mouth_drop]]])
+                //   [, mouth_scale [, brow_color [, mouth_drop
+                //   [, teeth_scale]]]])
                 // Parent is the head/body part the mouth and
                 // sockets carve into; parts use the standard
                 // LeftEye/LeftLid/LeftBrow/Teeth/Tongue names
                 // blink + facial keys already drive.
-                let usage = "face(parent,expression,spacing,y,z,size,iris_color,skin_color[,mouth_scale[,brow_color[,mouth_drop]]])";
+                let usage = "face(parent,expression,spacing,y,z,size,iris_color,skin_color[,mouth_scale[,brow_color[,mouth_drop[,teeth_scale]]]])";
                 let get_s = |i: usize| args.get(i)
                     .ok_or_else(|| ScriptError(usage.into()))?.as_str();
                 let get_n = |i: usize| args.get(i)
@@ -2378,7 +2379,20 @@ impl StudioApi for PlanBuilder {
                     }
                     None => 3.05,
                 };
-                if args.len() > 11 {
+                // Match13 teeth_scale 0 = teeth.visible false
+                // (delete, not shrink); default 1.
+                let teeth_scale = match args.get(11) {
+                    Some(v) => {
+                        let t = v.as_f32()?;
+                        if !(0.0..=1.5).contains(&t) {
+                            return Err(ScriptError(format!(
+                                "face teeth_scale {t} outside 0..=1.5")));
+                        }
+                        t
+                    }
+                    None => 1.0,
+                };
+                if args.len() > 12 {
                     return Err(ScriptError(usage.into()));
                 }
                 // (eye_h, lid_press, brow_angle, brow_thick,
@@ -2565,16 +2579,17 @@ impl StudioApi for PlanBuilder {
                 } else {
                     add("Mouth".to_string(),
                         Mesh::sphere(rx, 30, 22),
-                        Color::rgb(0.353, 0.102, 0.102), // match12 mouth #5A1A1A
+                        Color::rgb(0.290, 0.078, 0.078), // match13 mouth #4A1414
                         Vec3::new(0.0, mouth_y, z - size * 0.58 + mouth_z),
                         Vec3::new(0.90, ry / rx * 0.82, size * 0.55 / rx),
                         0.0);
-                    add("Teeth".to_string(),
+                    if teeth_scale > 0.0 { add("Teeth".to_string(),
                         Mesh::sphere(rx * 0.62, 30, 20),
                         white,
                         Vec3::new(0.0, mouth_y + ry * 0.30,
                                   z - size * 0.02 + mouth_z),
-                        Vec3::new(0.88, 0.16, 0.30), 0.0);
+                        Vec3::new(0.88 * teeth_scale,
+                                  0.16 * teeth_scale, 0.30), 0.0); }
                     if !no_eyes { add("Tongue".to_string(),
                         Mesh::sphere(rx * 0.50, 26, 18),
                         Color::rgb(0.910, 0.416, 0.478), // match12 tongue #E86A7A
@@ -3981,10 +3996,15 @@ impl StudioApi for PlanBuilder {
                     "gi" => {
                         add("", Mesh::costume_gi(s),
                             "cloth", main_c, Vec3::ZERO);
-                        add("CollarL", Mesh::costume_collar(s, -1.0),
-                            "drape", accent_c, Vec3::ZERO);
-                        add("CollarR", Mesh::costume_collar(s, 1.0),
-                            "drape", accent_c, Vec3::ZERO);
+                        // Match13: flow 0 = v_strap.visible false.
+                        // Gi panels alone give the V; collar
+                        // straps read as crossed swords outside.
+                        if flow > 0.0 {
+                            add("CollarL", Mesh::costume_collar(s, -1.0),
+                                "drape", accent_c, Vec3::ZERO);
+                            add("CollarR", Mesh::costume_collar(s, 1.0),
+                                "drape", accent_c, Vec3::ZERO);
+                        }
                         add("Belt", Mesh::costume_band(
                             s * 0.82, s * 0.72, s * 0.16,
                             s * 0.05, s * 0.010), // match11 patta, tyre kaadhu
@@ -4560,7 +4580,7 @@ impl StudioApi for PlanBuilder {
                     .ok_or_else(|| ScriptError(format!("define hero.clip(\"{clip_name}\", seconds) before locomotion")))?;
                 let code = match style.as_str(){"walk"=>0,"run"=>1,"fly"=>2,_=>3}; let amp = [0.55,0.95,0.35,0.8][code] * speed;
                 let mut tracks: Vec<Track> = Vec::new();
-                let push = |tracks: &mut Vec<Track>, node:&str, f:&dyn Fn(f32)->(Vec3,Vec3)| {
+                let mut push = |tracks: &mut Vec<Track>, node:&str, f:&dyn Fn(f32)->(Vec3,Vec3)| {
                     let keys = (0..=8).map(|i| { let ph=i as f32/8.0; let (pos,rot)=f(ph); Key::new(ph*dur,pos,rot) }).collect();
                     tracks.push(Track{node:node.to_string(),keys});
                 };
@@ -6280,10 +6300,19 @@ mod tests {
         // three heroes + fruit-skin pattern finishes + glove cream
         // below bloom (white gloves blew out in posters).
         for (hero, part) in [("StrawberryHero","Cape"),("StrawberryHero","LeftArmMesh"),
-                             ("BananaNinja","LeftHand"),("BananaNinja","NinjaCollarL"),
+                             ("BananaNinja","LeftHand"),("BananaNinja","NinjaBelt"),
                              ("GrapesHero","LeafVeins"),("GrapesHero","RightHand")] {
             assert!(plan.character(hero).unwrap().node.find(part).is_some(), "{hero} missing {part}");
         }
+        // Match13: banana V straps + teeth deleted, both
+        // wristbands present.
+        let banana = &plan.character("BananaNinja").unwrap().node;
+        assert!(banana.find("NinjaCollarL").is_none()
+            && banana.find("NinjaCollarR").is_none()
+            && banana.find("Teeth").is_none()
+            && banana.find("LeftWristband").is_some()
+            && banana.find("RightWristband").is_some(),
+            "match13 banana straps/teeth/wristbands");
         let grape_mat = plan.character("GrapesHero").unwrap().node
             .find("Cluster").unwrap().material.unwrap();
         assert_ne!(grape_mat.pattern, 0, "grape_skin pattern");
@@ -7376,6 +7405,15 @@ studio.play(hero, "idle", 1.0)
                      "Leaf", "LeafVeins", "Shades", "ShadesShine"] {
             assert!(hero.find(name).is_some(), "missing {name}");
         }
+        // Match13: gi flow 0 omits V straps entirely.
+        let plan = run_killer_script(&format!(
+            "{base}h.costume(\"Body\", \"Ninja\", \"gi\", \"#26262E\", 0, -0.9, 0, 0.84, \"#3D3D4A\", 0)\n\
+            h.clip(\"idle\", 1.0)\nstudio.play(h, \"idle\", 1.0)\n")).unwrap();
+        let hero = &plan.characters[0].node;
+        assert!(hero.find("Ninja").is_some()
+            && hero.find("NinjaCollarL").is_none()
+            && hero.find("NinjaCollarR").is_none(),
+            "match13 v_strap visible false");
         for bad in [
             "h.costume(\"Body\", \"X\", \"hat\", \"#E8112D\", 0, 0, 0, 0.8)",
             "h.costume(\"Body\", \"X\", \"sash\", \"#E8112D\", 0, 0, 0, 4)",
@@ -7895,6 +7933,20 @@ studio.play(hero, "idle", 1.0)
                 assert!(hero.find("LeftPupil").is_some());
             }
         }
+        // Match13: teeth_scale 0 deletes teeth, tongue stays.
+        let src = r##"
+            let studio = ClickNMixStudio()
+            let hero = studio.character("FaceHero")
+            hero.part("FaceHero", "Body", "sphere", 0.9, "#F5B81E", 0, 1.8, 0)
+            hero.face("Body", "angry", 0.16, 0.04, 0.78, 0.087, "#111111", "#F5B81E", 0.85, "#17121E", 2.55, 0)
+            hero.clip("idle", 1.0)
+            studio.play(hero, "idle", 1.0)
+        "##;
+        let plan = run_killer_script(src).unwrap();
+        let hero = &plan.characters[0].node;
+        assert!(hero.find("Teeth").is_none()
+            && hero.find("Tongue").is_some(),
+            "match13 teeth visible false");
         for bad in [
             "hero.face(\"Body\", \"sleepy\", 0.3, 0.3, 0.8, 0.21, \"#7A3B12\", \"#5FBF2A\")",
             "hero.face(\"Body\", \"angry\", 0.3, 0.3, 0.8, 0.9, \"#7A3B12\", \"#5FBF2A\")",

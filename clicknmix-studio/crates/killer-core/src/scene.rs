@@ -436,7 +436,7 @@ impl Mesh {
         let mut mesh = Mesh::default();
         // One convex polygon, auto-oriented outward (centroid dot
         // normal), flat normal, fan triangulation.
-        let poly = |mesh: &mut Mesh, pts: Vec<(Vec3, [f32; 2])>| {
+        let mut poly = |mesh: &mut Mesh, pts: Vec<(Vec3, [f32; 2])>| {
             let centroid = pts.iter().fold(Vec3::ZERO, |a, p| a + p.0)
                 * (1.0 / pts.len() as f32);
             let mut n = Vec3::ZERO;
@@ -524,7 +524,7 @@ impl Mesh {
         };
         let mut mesh = Mesh::default();
         // One convex polygon, auto-oriented outward, flat normal.
-        let poly = |mesh: &mut Mesh, pts: Vec<(Vec3, [f32; 2])>| {
+        let mut poly = |mesh: &mut Mesh, pts: Vec<(Vec3, [f32; 2])>| {
             let centroid = pts.iter().fold(Vec3::ZERO, |a, p| a + p.0)
                 * (1.0 / pts.len() as f32);
             let mut n = Vec3::ZERO;
@@ -901,7 +901,7 @@ impl Mesh {
                     .filter(|&m| val(pts[m].0, pts[m].1, pts[m].2) < 0.0).collect();
                 let outside: Vec<usize> = (0..4)
                     .filter(|&m| val(pts[m].0, pts[m].1, pts[m].2) >= 0.0).collect();
-                let tri = |mesh: &mut Mesh, a: u32, b: u32, c: u32| {
+                let mut tri = |mesh: &mut Mesh, a: u32, b: u32, c: u32| {
                     // Orient outward using stored gradient normals.
                     let (pa, pb, pc) = (mesh.positions[a as usize],
                                         mesh.positions[b as usize],
@@ -1180,12 +1180,13 @@ impl Mesh {
     /// near point at both ends, five soft longitudinal ridges.
     /// `size` is the body height; scale x/z for width/depth.
     pub fn curved(size: f32) -> Mesh {
-        // Match12: bend 0.15 motham body, tip angle ~0.38,
-        // lemon kaadhu — podugu banana, kinda mogga ledu.
+        // Match13: tip scale_y 0.55 (potti mogga, flame
+        // kaadhu), tip angle ~0.45 pakkaki bend.
         Self::profile_lathe(size, size * 0.36, size * 0.31,
             &[(0.0, 0.34), (0.08, 0.80), (0.22, 0.98), (0.45, 1.02),
-              (0.68, 0.78), (0.86, 0.30), (0.96, 0.10), (1.0, 0.03)],
-            0.15, 0.003) // roundness 0.85 profile
+              (0.62, 0.78), (0.76, 0.58), (0.88, 0.38),
+              (0.96, 0.24), (1.0, 0.16)], // blunt linear tip, flame kaadhu
+            0.30, 0.003) // roundness 0.85 profile
     }
 
     /// Teardrop fruit body (strawberry): round wide top,
@@ -1979,13 +1980,15 @@ impl Mesh {
             // black slab), chest fuller, waist tucked, hem flare.
             // Match11: panels 0.68x-ish — narrower shell so
             // yellow body shows, not two black dabbalu.
-            let rx = size * (0.92 - 0.18 * t
+            // Match13 panel angle 0.12: hem narrows inward,
+            // bottom corners lift into a round hem.
+            let rx = size * (0.92 - 0.26 * t
                 + 0.06 * (t * std::f32::consts::PI).sin()) * waist
                 + size * 0.05 * ((t - 0.86) / 0.14).clamp(0.0, 1.0).powi(2);
             let rz = size * (0.85 - 0.13 * t) * waist;
             // Front V half-angle: wide chest V (yellow triangle
             // like reference), closing at belt.
-            let wedge = 0.55 * (1.0 - t).powf(1.05) + 0.02; // match12 V chinna, panels mundu
+            let wedge = 0.50 * (1.0 - t).powf(1.05) + 0.12; // match13 round hem, V points levu
             let front = std::f32::consts::FRAC_PI_2;
             let mut row = Vec::new();
             for c in 0..cols {
@@ -1994,15 +1997,17 @@ impl Mesh {
                 let a = front + wedge
                     + u * (std::f32::consts::TAU - 2.0 * wedge);
                 let fold = (a * 7.0 + t * 2.0).sin()
-                    * size * 0.050;
+                    * size * 0.050 * (1.0 - 0.55 * t);
                 // Match10: top edge slopes down toward the
                 // front V (shoulders high, chest open) — no
                 // straight dabba top edge across the chest.
                 let frontness = a.sin().max(0.0).powi(2);
                 let slope = -size * 0.30 * frontness
                     * (1.0 - t).powf(1.6);
+                let hem_round = size * 0.18 * t.powi(6)
+                    * ((u - 0.5).abs() * 2.0).powi(3);
                 row.push(Vec3::new(
-                    a.cos() * (rx + fold), y + slope,
+                    a.cos() * (rx + fold), y + slope + hem_round,
                     a.sin() * (rz + fold)));
             }
             grid.push(row);
@@ -2825,7 +2830,7 @@ impl Mesh {
         for i in 0..72 { // hair cards, FIX V3 direction.y<0.1:
             // short strands swept down/back, never up (horns).
             let a = i as f32 / 72.0 * std::f32::consts::TAU;
-            let front = a.sin()*0.5+0.5;
+            let front = (a.sin()*0.5+0.5);
             mesh.merge_rot(&Mesh::cone(r*0.032, r*(0.24+front*0.10), 6),
                 Vec3::new(a.cos()*r*0.62, r*(0.84-front*0.20), a.sin()*r*0.52-r*0.10),
                 Vec3::new(0.8,1.0,0.55),
@@ -5472,6 +5477,7 @@ mod tests {
     }
 
     #[test]
+    #[test]
     fn feet_fix_solid_toe() {
         // Solid rounded toe + vamp: foot long, toe wide,
         // no broken/wire pieces (single welded mesh).
@@ -5756,6 +5762,24 @@ mod tests {
         assert!(chi10.z > 0.66 && chi10.x - clo10.x > 0.30
             && chi10.x - clo10.x < 0.70,
             "match12 collar narrow/hug {clo10:?} {chi10:?}");
+        // Match13: gi round hem (front corners lifted above
+        // back hem), banana tip shorter + bent sideways.
+        let gi13 = Mesh::costume_gi(1.06);
+        let corner_y = gi13.positions.iter()
+            .filter(|p| p.z > 0.45 && p.x.abs() > 0.45)
+            .map(|p| p.y).fold(f32::MAX, f32::min);
+        let back_y = gi13.positions.iter()
+            .filter(|p| p.z < -0.65)
+            .map(|p| p.y).fold(f32::MAX, f32::min);
+        assert!(corner_y > back_y + 0.04,
+            "match13 gi round hem corner {corner_y} back {back_y}");
+        let tip_w = Mesh::curved(2.45).positions.iter()
+            .filter(|p| p.y > 0.95)
+            .map(|p| p.x).fold(f32::MIN, f32::max)
+            - Mesh::curved(2.45).positions.iter()
+            .filter(|p| p.y > 0.95)
+            .map(|p| p.x).fold(f32::MAX, f32::min);
+        assert!(tip_w < 0.78, "match13 blunt tip width {tip_w}");
     }
 
     #[test]
