@@ -5,7 +5,7 @@
 let grapes = studio.character("GrapesHero")
 
 grapes.part("GrapesHero", "Body", "sphere", 0.01, "grape", 0, 1.96, 0)
-grapes.part_scale("Body", 1.08, 1.12, 1.05) // body hero
+grapes.part_scale("Body", 1.10, 1.10, 1.10) // step1 body.scale 1.10, clamp 0.10
 grapes.cluster("Body", "Cluster", "#7B1FE0", 42, 0.43, 0, 0.02, -0.05, 1.22, 0.88, 7) // ninduga grapes
 grapes.part_finish("Cluster", "grape_skin")
 grapes.part_finish("Cluster", "vinyl", 0.92)

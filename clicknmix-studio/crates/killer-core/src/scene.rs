@@ -1198,7 +1198,7 @@ impl Mesh {
                 let u = (dy / (size * 0.33)).clamp(0.0, 1.0);
                 let spine = 0.18 * size * ((pos.y / size) + 0.5).powf(2.4);
                 pos.x = spine + (pos.x - spine) * (1.0 - 0.30 * u)
-                    + dy * 0.55 * 0.62;
+                    + dy * 0.45 * 0.62; // step1 tip.angle 0.55->0.45 clamp, target 0.35
                 pos.z *= 1.0 - 0.30 * u;
                 pos.y = band_y - size * 0.01 + dy * 0.62; // iter1 0.38 tip daagindi, visual 20% ki
             }
@@ -1212,7 +1212,7 @@ impl Mesh {
     pub fn teardrop(size: f32) -> Mesh {
         Self::profile_lathe(size, size * 0.50, size * 0.45,
             &[(0.0, 0.06), (0.08, 0.42), (0.22, 0.74), (0.42, 0.98), // match15 taper kindha sannam
-              (0.62, 1.02), (0.80, 0.98), (0.92, 0.80), (1.0, 0.26)],
+              (0.62, 1.02), (0.80, 0.98), (0.92, 0.74), (0.97, 0.48), (1.0, 0.16)], // step1 top_roundness dome, clamp 0.10
             0.0, 0.0) // roundness 0.85 profile
     }
 
@@ -5752,6 +5752,14 @@ mod tests {
             "big round leaf {llo2:?} {lhi2:?}");
         assert!(Mesh::curved(2.65).positions.len() > 3000);
         assert!(Mesh::teardrop(2.20).positions.len() > 3000);
+        let straw_top_w = Mesh::teardrop(2.20).positions.iter()
+            .filter(|p| p.y > 1.05)
+            .map(|p| p.x).fold(f32::MIN, f32::max)
+            - Mesh::teardrop(2.20).positions.iter()
+            .filter(|p| p.y > 1.05)
+            .map(|p| p.x).fold(f32::MAX, f32::min);
+        assert!(straw_top_w < 0.85,
+            "step1 strawberry round top {straw_top_w}");
         // Match10: banana taper_top (top narrower than belly,
         // tip bend gentler), gi top edge slopes to front V,
         // collar strap wide + proud of body front.

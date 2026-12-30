@@ -12,7 +12,7 @@ let melon = studio.character("WatermelonFighter")
 // Body: slightly taller melon (natural watermelon shape), hero mass.
 melon.sculpt("WatermelonFighter", "Body", "#3FA314", 0.85, 0, 0.08, 0, 1.05, 0.95, 1.00, 0, -0.38, 0.02, 0.96, 0.62, 0.88, -0.56, 0.10, 0, 0.50, 0.66, 0.66, 0.56, 0.10, 0, 0.50, 0.66, 0.66) // match17 sphere round, spikes levu
 melon.part_pos("Body", 0, 1.86, 0)
-melon.part_scale("Body", 1.05, 0.95, 1.15) // sphere + depth 1.25-ish
+melon.part_scale("Body", 1.00, 1.00, 1.10) // step1 sphere 1.00x1.00, clamp 0.10
 melon.part_finish("Body", "melon_rind")
 melon.part_finish("Body", "vinyl", 0.92)
 // Carved face cavities (step 4): D-smile mouth + eye sockets
