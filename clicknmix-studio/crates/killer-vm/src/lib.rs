@@ -2565,6 +2565,14 @@ impl StudioApi for PlanBuilder {
                                 0.04, 0.26, 1.50, true),
                     "determined" | "hero" => (1.14, 0.20, 0.55, 0.50,
                                 2.20, 1.08, 0.08, 0.26, 1.50, true),
+                    "gritted" => (0.92, 0.44, 0.62, 0.56, 2.3, 1.00,
+                                0.02, 0.26, 1.50, true),
+                    "grin" => (1.02, 0.18, 0.18, 0.40, 2.35, 1.25,
+                                0.16, 0.30, 1.52, true),
+                    "smirk" => (1.06, 0.24, 0.28, 0.42, 2.3, 1.18,
+                                0.12, 0.30, 1.52, true),
+                    "roar" => (0.98, 0.38, 0.58, 0.54, 2.35, 1.04,
+                                0.03, 0.28, 1.50, true),
                     "happy" => (1.08, 0.12, 0.04, 0.34, 2.4, 1.38,
                                 0.22, 0.32, 1.55, true),
                     "cute" => (1.20, 0.05, 0.02, 0.28, 2.1, 1.48,
@@ -2576,7 +2584,7 @@ impl StudioApi for PlanBuilder {
                     "shades" => (1.0, 0.0, 0.0, 0.0, 0.0, 0.0,
                                  0.0, 0.0, 0.0, false),
                     other => return Err(ScriptError(format!(
-                        "face expression '{other}' unknown (angry|determined|happy|cute|philosopher|cat|shades)"))),
+                        "face expression '{other}' unknown (angry|determined|gritted|grin|smirk|roar|happy|cute|philosopher|cat|shades)"))),
                 };
                 let dot_eyes = expr == "philosopher";
                 let cat_eyes = expr == "cat";
