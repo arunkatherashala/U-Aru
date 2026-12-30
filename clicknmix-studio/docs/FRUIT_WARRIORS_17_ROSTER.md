@@ -35,14 +35,14 @@ Status key: ✅ implemented in Killer · 🟡 partial/variant exists ·
 |---|---------------|----------------|-------------|--------|
 | 1 | Fruit Warriors poster (full team) | `1000853352_45_s9bc.png` | — | 🖼 team target |
 | 2 | Fruit Fight poster | `1000853351_46_ucos.png` | — | 🖼 series target |
-| 3 | Pineapple King | `1000853350_47_9ni5.png` | — | ⬜ |
-| 4 | Kiwi Blade | `1000853349_48_004d.jpg` | — | ⬜ |
-| 5 | Cherry warrior | `1000853348_49_l26w.jpg` | — | ⬜ |
+| 3 | Pineapple King | `1000853350_47_9ni5.png` | `pineapple_king.killer` | 🟡 first build ~60% |
+| 4 | Kiwi Blade | `1000853349_48_004d.jpg` | `kiwi_blade.killer` | 🟡 first build ~55% |
+| 5 | Cherry warrior | `1000853348_49_l26w.jpg` | `cherry_warrior.killer` | 🟡 first build ~62% |
 | 6 | Dragon Fruit warrior | `1000853347_50_nu6m.jpg` | `dark_king.killer`, `dark_king2.killer` (villain variant) | 🟡 |
-| 7 | Coconut snow warrior | `1000853346_51_kggh.jpg` | — | ⬜ |
-| 8 | Mango muscular | `1000853345_52_w89p.jpg` | — | ⬜ |
+| 7 | Coconut snow warrior | `1000853346_51_kggh.jpg` | `coconut_snow.killer` | 🟡 first build ~58% |
+| 8 | Mango muscular | `1000853345_52_w89p.jpg` | `mango_muscular.killer` | 🟡 first build ~60% |
 | 9 | Apple Knight | `1000853344_53_z68l.jpg` | `apple_king.killer`, `apple_king2.killer` | 🟡 |
-| 10 | Orange Wrestler | `1000853343_54_5c2t.jpg` | — | ⬜ |
+| 10 | Orange Wrestler | `1000853343_54_5c2t.jpg` | `orange_wrestler.killer` | 🟡 first build ~62% |
 | 11 | Banana Ninja (sword) | `1000853339_55_7nx6.jpg` | `banana_ninja.killer` (original four) | ✅ improving |
 | 12 | Pineapple Knight | `1000853342_56_232n.jpg` | — | ⬜ |
 | 13 | Grapes tech goggles | `1000853341_57_ytsi.jpg` | `grapes_hero.killer`, `grapes_hero2.killer` | ✅ improving |
@@ -54,8 +54,9 @@ Status key: ✅ implemented in Killer · 🟡 partial/variant exists ·
 Honest count: 17 reference images = 2 posters + 13 unique warrior
 subjects + 2 repeats. Implemented today: original four (watermelon,
 grapes, banana, strawberry) + Durian villain + Apple King + Dragon
-Fruit Dark King variants. Still to build: Pineapple (king/knight),
-Kiwi Blade, Cherry, Coconut, Mango, Orange Wrestler, plus warrior
+Fruit Dark King variants. First builds done 2026-12-30 for Pineapple, Kiwi, Cherry,
+Coconut, Mango, Orange (~55-65%, identity cards in-file);
+still to build: Pineapple Knight variant, plus warrior
 variants (sword/goggles/shield/cape) of the original four.
 
 ## Core team (locked roles)

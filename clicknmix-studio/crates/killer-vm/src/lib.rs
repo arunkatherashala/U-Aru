@@ -30,7 +30,8 @@ use killer_core::vfx::{build_vfx_node_tinted, fx_duration, FxSpec};
 use killer_core::camera::{CameraKey, CameraPath, CinematicSettings,
     GradeSpec, ShotSpec, TransitionSpec};
 use killer_core::watermelon_superhero;
-use killer_core::planning::{apply_step, evaluate_gate, IdentityCard, Ledger, LedgerEntry, Plan};
+use killer_core::planning::{apply_step, compare_gate, evaluate_gate, IdentityCard, Ledger, LedgerEntry, Plan};
+use killer_core::production::Episode;
 use killer_core::compositing::CompGraph;
 use killer_core::hair::HairSystem;
 use killer_core::modeling::{beveled_box, boolean_difference_box};
@@ -271,6 +272,8 @@ pub struct MoviePlan {
     pub plans: Vec<Plan>,
     /// Step ledger: values, verdicts, scores (studio.ledger).
     pub ledger: Ledger,
+    /// Episode pipeline (studio.episode/scene/voice).
+    pub episode: Option<Episode>,
 }
 
 /// A vehicle after its Killer-scripted drive (studio.vehicle).
@@ -393,6 +396,7 @@ impl Default for MoviePlan {
             identity_cards: Vec::new(),
             plans: Vec::new(),
             ledger: Ledger::default(),
+            episode: None,
         }
     }
 }
@@ -6304,6 +6308,70 @@ impl StudioApi for PlanBuilder {
                 let result = evaluate_gate(&card, &present, &card.pins, score, best);
                 Ok(Value::Num(if result.passed { 1.0 } else { 0.0 }))
             }
+            ("studio", "compare_gate") | ("studio", "gate_report") => {
+                // P1: studio.compare_gate(hero, score[, floor])
+                //   -> identity_score 0..1 (0 if gate fails);
+                // studio.gate_report(hero, score[, floor])
+                //   -> "COMPARE PASS coverage .. identity .."
+                let hero = match args.first() {
+                    Some(Value::Object(o)) => hero_name(o),
+                    Some(v) => v.as_str()?,
+                    None => return Err(ScriptError("compare_gate(hero,score)".into())),
+                };
+                let score = args.get(1).ok_or_else(|| ScriptError("compare_gate(hero,score)".into()))?.as_f32()?;
+                let floor = args.get(2).map(|v| v.as_f32()).transpose()?.unwrap_or(0.90);
+                let card = self.plan.identity_cards.iter()
+                    .find(|c| c.character == hero).cloned()
+                    .ok_or_else(|| ScriptError(format!("compare_gate: {hero} has no identity card")))?;
+                let present: Vec<&str> = card.must_haves.iter().map(|s| s.as_str()).collect();
+                let best = self.plan.ledger.best_score(&hero);
+                let report = compare_gate(&card, &present, &card.pins, score, best, floor);
+                if method == "gate_report" {
+                    Ok(Value::Str(report.summary()))
+                } else {
+                    Ok(Value::Num(if report.passed { report.identity_score as f64 } else { 0.0 }))
+                }
+            }
+            ("studio", "episode") => {
+                // studio.episode("Durian Vachadu", 45)
+                let title = args.first().ok_or_else(|| ScriptError("episode(title,seconds)".into()))?.as_str()?;
+                let dur = args.get(1).ok_or_else(|| ScriptError("episode(title,seconds)".into()))?.as_f32()?;
+                self.plan.episode = Some(Episode::new(&title, dur));
+                Ok(Value::None)
+            }
+            ("studio", "episode_scene") => {
+                // studio.episode_scene("party", 0, 5)
+                let name = args.first().ok_or_else(|| ScriptError("episode_scene(name,start,end)".into()))?.as_str()?;
+                let n = |i: usize| args.get(i).ok_or_else(|| ScriptError("episode_scene(name,start,end)".into()))?.as_f32();
+                let (start, end) = (n(1)?, n(2)?);
+                let ep = self.plan.episode.as_mut()
+                    .ok_or_else(|| ScriptError("call studio.episode first".into()))?;
+                ep.scene(&name, start, end).map_err(ScriptError)?;
+                Ok(Value::None)
+            }
+            ("studio", "voice") => {
+                // studio.voice("Durian", "line", 6.0)
+                let who = args.first().ok_or_else(|| ScriptError("voice(character,line,at)".into()))?.as_str()?;
+                let line = args.get(1).ok_or_else(|| ScriptError("voice(character,line,at)".into()))?.as_str()?;
+                let at = args.get(2).ok_or_else(|| ScriptError("voice(character,line,at)".into()))?.as_f32()?;
+                let ep = self.plan.episode.as_mut()
+                    .ok_or_else(|| ScriptError("call studio.episode first".into()))?;
+                ep.voice(&who, &line, at).map_err(ScriptError)?;
+                Ok(Value::None)
+            }
+            ("studio", "episode_manifest") => {
+                // studio.episode_manifest() -> validated manifest
+                // text (scenes, voice files, stitch command).
+                let ep = self.plan.episode.as_ref()
+                    .ok_or_else(|| ScriptError("call studio.episode first".into()))?;
+                ep.validate().map_err(ScriptError)?;
+                Ok(Value::Str(ep.manifest("output/episode_frames", 30)))
+            }
+            ("studio", "episode_srt") => {
+                let ep = self.plan.episode.as_ref()
+                    .ok_or_else(|| ScriptError("call studio.episode first".into()))?;
+                Ok(Value::Str(ep.to_srt()))
+            }
             ("studio", "ledger_text") => {
                 Ok(Value::Str(self.plan.ledger.to_text()))
             }
@@ -8446,6 +8514,14 @@ studio.play(hero, "idle", 1.0)
             let next = studio.plan_step(1.0, 0.40)\n\
             studio.ledger(banana, \"body\", \"body.scale_x\", 0.88, 0.84, \"pass\", 0.78)\n\
             let gate = studio.gate(banana, 0.80)\n\
+            let cmp = studio.compare_gate(banana, 0.80)\n\
+            let report = studio.gate_report(banana, 0.80)\n\
+            studio.episode(\"Durian Vachadu\", 45)\n\
+            studio.episode_scene(\"party\", 0, 5)\n\
+            studio.episode_scene(\"rest\", 5, 45)\n\
+            studio.voice(\"Durian\", \"party aa\", 6.0)\n\
+            let manifest = studio.episode_manifest()\n\
+            let srt = studio.episode_srt()\n\
             banana.clip(\"idle\", 1.0)\n\
             studio.play(banana, \"idle\", 1.0)";
         let plan = run_killer_script(script).unwrap();
@@ -8454,6 +8530,10 @@ studio.play(hero, "idle", 1.0)
         assert_eq!(plan.plans[0].step_names(), vec!["body", "face"]);
         assert_eq!(plan.ledger.entries.len(), 1);
         assert_eq!(plan.ledger.best_score("BananaNinja"), 0.78);
+        let ep = plan.episode.as_ref().unwrap();
+        assert_eq!(ep.scenes.len(), 2);
+        assert!(ep.validate().is_ok());
+        assert_eq!(ep.voices[0].file, "01_durian.wav");
         // Duplicate step and >0.10 delta are planner errors.
         for bad in [
             "plan.step(\"body\", \"shape\", \"compare\", 0.10)",

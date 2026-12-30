@@ -88,6 +88,75 @@ impl ReferenceBoard{
  pub fn tags(&self)->Vec<String>{let mut v:Vec<String>=vec![];
   for (_,_,t) in &self.items{for x in t{if !v.contains(x){v.push(x.clone())}}}v}
 }
+
+/// Episode pipeline: timed scenes + per-character voice lines,
+/// validated as one timeline, exported as manifest + SRT.
+/// Content (story/dialogue) in .killer; this is mechanism.
+#[derive(Clone,Debug,PartialEq)]
+pub struct EpisodeScene{pub name:String,pub start:f32,pub end:f32}
+#[derive(Clone,Debug,PartialEq)]
+pub struct VoiceLine{pub character:String,pub text:String,pub at:f32,pub file:String}
+#[derive(Clone,Debug,Default,PartialEq)]
+pub struct Episode{pub title:String,pub duration:f32,
+ pub scenes:Vec<EpisodeScene>,pub voices:Vec<VoiceLine>}
+impl Episode{
+ pub fn new(title:&str,duration:f32)->Self{
+  Self{title:title.into(),duration,..Default::default()}}
+ pub fn scene(&mut self,name:&str,start:f32,end:f32)->Result<(),String>{
+  if end<=start{return Err(format!("scene '{name}' end<=start"))}
+  if start<0.||end>self.duration+1e-6{
+   return Err(format!("scene '{name}' outside 0..{}",self.duration))}
+  if self.scenes.iter().any(|s|s.name==name){
+   return Err(format!("duplicate scene '{name}'"))}
+  self.scenes.push(EpisodeScene{name:name.into(),start,end});
+  self.scenes.sort_by(|a,b|a.start.partial_cmp(&b.start).unwrap());
+  Ok(())}
+ pub fn voice(&mut self,character:&str,text:&str,at:f32)->Result<(),String>{
+  if at<0.||at>=self.duration{
+   return Err(format!("voice at {at} outside episode"))}
+  let n=self.voices.len()+1;
+  self.voices.push(VoiceLine{character:character.into(),
+   text:text.into(),at,file:format!("{n:02}_{}.wav",character.to_lowercase())});
+  self.voices.sort_by(|a,b|a.at.partial_cmp(&b.at).unwrap());
+  Ok(())}
+ /// Timeline must cover 0..duration with no gaps/overlaps.
+ pub fn validate(&self)->Result<(),String>{
+  if self.scenes.is_empty(){return Err("episode has no scenes".into())}
+  let mut cursor=0.0f32;
+  for s in &self.scenes{
+   if (s.start-cursor).abs()>1e-4{
+    return Err(format!("timeline gap/overlap at {} (scene '{}' starts {})",
+     cursor,s.name,s.start))}
+   cursor=s.end;}
+  if (cursor-self.duration).abs()>1e-4{
+   return Err(format!("scenes end {cursor}, duration {}",self.duration))}
+  Ok(())}
+ pub fn scene_at(&self,t:f32)->Option<&EpisodeScene>{
+  self.scenes.iter().find(|s|t>=s.start&&t<s.end)}
+ fn srt_time(t:f32)->String{
+  let ms=(t*1000.).round() as u64;
+  format!("{:02}:{:02}:{:02},{:03}",ms/3600000,(ms/60000)%60,(ms/1000)%60,ms%1000)}
+ /// Subtitles from voice lines (each shown until next line/+2.5s).
+ pub fn to_srt(&self)->String{
+  let mut out=String::new();
+  for (i,v) in self.voices.iter().enumerate(){
+   let end=self.voices.get(i+1).map(|n|n.at)
+    .unwrap_or((v.at+2.5).min(self.duration)).min(v.at+4.0);
+   out.push_str(&format!("{}\n{} --> {}\n{}: {}\n\n",
+    i+1,Self::srt_time(v.at),Self::srt_time(end.max(v.at+0.5)),
+    v.character,v.text));}
+  out}
+ /// Export manifest: scenes, voice files to generate, stitch cmd.
+ pub fn manifest(&self,frames_dir:&str,fps:u32)->String{
+  let mut out=format!("# Episode: {} ({}s, {}fps)\n",self.title,self.duration,fps);
+  for s in &self.scenes{
+   out.push_str(&format!("scene {} {:.1}-{:.1}s\n",s.name,s.start,s.end));}
+  for v in &self.voices{
+   out.push_str(&format!("voice {:.1}s {} {} \"{}\"\n",v.at,v.file,v.character,v.text));}
+  out.push_str(&format!(
+   "stitch: ffmpeg -framerate {fps} -i {frames_dir}/frame_%04d.png -c:v libx264 -pix_fmt yuv420p -r {fps} episode.mp4\n"));
+  out}
+}
 #[cfg(test)]mod tests{use super::*;
  const SCRIPT:&str="TITLE: Fruit Wars\n\nINT. CASTLE - NIGHT\nApple King enters.\nAPPLE KING\nWe fight at dawn.\nCUT TO:\nEXT. BATTLEFIELD - DAWN\nDark King waits.\nDARK KING\nCome, little king.\nAPPLE KING\nFor the kingdom!\n";
  #[test]fn parse_script(){let sp=parse_screenplay(SCRIPT);
@@ -108,4 +177,25 @@ impl ReferenceBoard{
   b.add("Apple King sheet","refs/apple.png",&["character"]);
   assert_eq!(b.by_tag("character"),vec!["Apple King sheet"]);
   assert_eq!(b.tags().len(),3)}
+ #[test]fn episode_timeline_voice_srt(){
+  let mut ep=Episode::new("Durian Vachadu",45.);
+  ep.scene("party",0.,5.).unwrap();
+  ep.scene("entry",5.,10.).unwrap();
+  ep.scene("fight",10.,20.).unwrap();
+  ep.scene("heart",20.,28.).unwrap();
+  ep.scene("team",28.,38.).unwrap();
+  ep.scene("dance",38.,45.).unwrap();
+  ep.voice("Durian","Nannu pilavakunda party aa?!",6.).unwrap();
+  ep.voice("Grapes","Cool ga undu mama!",30.).unwrap();
+  assert!(ep.validate().is_ok());
+  assert_eq!(ep.scene_at(24.).unwrap().name,"heart");
+  assert!(ep.to_srt().contains("00:00:06,000"));
+  assert!(ep.manifest("output/ep1_frames",30).contains("frame_%04d.png"));
+  assert_eq!(ep.voices[0].file,"01_durian.wav");
+  let mut bad=Episode::new("bad",10.);
+  bad.scene("a",0.,4.).unwrap();
+  assert!(bad.validate().is_err()); // gap 4..10
+  assert!(bad.scene("a",4.,10.).is_err()); // duplicate
+  assert!(ep.voice("X","late",99.).is_err());
+ }
 }

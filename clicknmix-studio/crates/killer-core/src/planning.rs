@@ -208,6 +208,55 @@ pub fn evaluate_gate(
     GateResult { passed: reasons.is_empty(), reasons }
 }
 
+/// P1 compare-sheet report: identity coverage + pin drift in
+/// one number the compare gate can reject on. Coverage is the
+/// share of must-haves present (forbidden present counts
+/// against it); pin_score falls with mean drift.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompareReport {
+    pub coverage: f32,
+    pub pin_drift_max: f32,
+    pub pin_score: f32,
+    pub identity_score: f32,
+    pub passed: bool,
+    pub reasons: Vec<String>,
+}
+impl CompareReport {
+    pub fn summary(&self) -> String {
+        format!("COMPARE {} coverage {:.2} pin_drift {:.2} identity {:.2}{}",
+            if self.passed {"PASS"} else {"FAIL"}, self.coverage,
+            self.pin_drift_max, self.identity_score,
+            if self.reasons.is_empty() { String::new() }
+            else { format!(": {}", self.reasons.join("; ")) })
+    }
+}
+/// Compare gate (P1): evaluate_gate plus coverage floor, so a
+/// render missing identity parts fails even at a good score.
+pub fn compare_gate(card:&IdentityCard, present:&[&str], measured:&[Pin],
+    score:f32, previous_best:f32, min_coverage:f32) -> CompareReport {
+    let base = evaluate_gate(card, present, measured, score, previous_best);
+    let mut reasons = base.reasons;
+    let have = card.must_haves.iter().filter(|n| present.iter().any(|p| p==*n)).count();
+    let banned = card.must_nots.iter().filter(|n| present.iter().any(|p| p==*n)).count();
+    let denom = (card.must_haves.len()+card.must_nots.len()).max(1) as f32;
+    let coverage = ((have as f32 + (card.must_nots.len()-banned) as f32)/denom).clamp(0.0,1.0);
+    if coverage < min_coverage {
+        reasons.push(format!("coverage {coverage:.2} below floor {min_coverage:.2}"));
+    }
+    let mut drift_max=0.0f32; let mut drift_sum=0.0f32; let mut n=0usize;
+    for pin in &card.pins {
+        if let Some(m)=measured.iter().find(|m| m.part==pin.part) {
+            let d=((m.x-pin.x).powi(2)+(m.y-pin.y).powi(2)+(m.z-pin.z).powi(2)).sqrt();
+            drift_max=drift_max.max(d); drift_sum+=d; n+=1;
+        }
+    }
+    let mean = if n>0 { drift_sum/n as f32 } else { 1.0 };
+    let pin_score = (1.0-mean/PIN_TOLERANCE).clamp(0.0,1.0);
+    let identity_score = (coverage*0.6+pin_score*0.4).clamp(0.0,1.0);
+    CompareReport{ coverage, pin_drift_max:drift_max, pin_score,
+        identity_score, passed: reasons.is_empty(), reasons }
+}
+
 /// One recorded step in the ledger.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LedgerEntry {
@@ -350,5 +399,24 @@ mod tests {
         assert!(!l.was_failed("GrapesHero", "hand.scale", 0.95));
         assert_eq!(l.best_score("GrapesHero"), 0.80);
         assert!(l.to_text().contains("hand.scale"));
+    }
+    #[test]
+    fn compare_gate_coverage_floor_and_drift() {
+        let card = banana_card();
+        let good = compare_gate(&card,
+            &["ninja_gi","black_pant","headband_tails"],
+            &card.pins, 0.80, 0.78, 0.90);
+        assert!(good.passed && good.coverage==1.0, "{}", good.summary());
+        assert!(good.identity_score > 0.95);
+        // Missing identity parts fail coverage even at high score.
+        let thin = compare_gate(&card, &["ninja_gi"],
+            &card.pins, 0.95, 0.78, 0.90);
+        assert!(!thin.passed && thin.coverage < 0.90);
+        // Drifted pins lower pin_score and fail.
+        let mut drifted = card.pins.clone(); drifted[0].y -= 0.30;
+        let drift = compare_gate(&card,
+            &["ninja_gi","black_pant","headband_tails"],
+            &drifted, 0.80, 0.78, 0.90);
+        assert!(!drift.passed && drift.pin_drift_max > PIN_TOLERANCE);
     }
 }
