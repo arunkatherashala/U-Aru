@@ -1284,11 +1284,12 @@ fn rig_humanoid(c: &mut CharacterDef) -> Result<()> {
     let mut derived: HashMap<&str, Vec3> = HashMap::new();
     if let Some(body) = part_world(c, "Body") {
         // Grapes pins (hero space): hip 1.02, chest 2.08,
-        // neck 2.28, head 2.42 with Body at y 1.96 — head bone
-        // at the sunglasses line, not above the cluster.
+        // neck dy 0.40, head dy 0.55 with Body at y 1.96 —
+        // head bone mid-sunglasses (rig lock), not at the
+        // mouth line and not above the cluster.
         for (bone, dy) in [("pelvis", -0.94), ("spine", -0.41),
-                           ("chest", 0.12), ("neck", 0.32),
-                           ("head", 0.46)] {
+                           ("chest", 0.12), ("neck", 0.40),
+                           ("head", 0.55)] {
             // Spine has no pivot part; only derive it for
             // Body-cluster characters without a Hips part, so
             // humanoid part hierarchies keep their spine chain.
@@ -1312,13 +1313,17 @@ fn rig_humanoid(c: &mut CharacterDef) -> Result<()> {
             part_world(c, arm_part),
             hand_parts.iter().find_map(|p| part_world(c, p)),
         ) {
-            // Hand tip stops in the middle of the glove/fist.
-            derived.insert(hand_bone, hand);
+            // Wrist bone stops inside the glove (lower-middle,
+            // thumb above it), not under the hand.
+            derived.insert(hand_bone,
+                hand + Vec3::new(0.0, -0.10, 0.0));
             // Elbow: flexed arms (hand at/above shoulder, e.g.
-            // grapes thumbs-up) bow out and down to the hand's x;
+            // grapes thumbs-up) bow out to the hand's x at
+            // elbow.y pin height (rig lock: raised into the
+            // arm tube, not hanging below it);
             // hanging arms take the span midpoint.
             let elbow = if hand.y >= shoulder.y - 0.20 {
-                Vec3::new(hand.x, shoulder.y - 0.48, hand.z * 0.5)
+                Vec3::new(hand.x, shoulder.y - 0.36, hand.z * 0.5)
             } else {
                 shoulder + (hand - shoulder) * 0.5
             };
@@ -1354,6 +1359,23 @@ fn rig_humanoid(c: &mut CharacterDef) -> Result<()> {
             bind_part_to_bone(&mut c.node, part, bone)
                 .map_err(ScriptError)?;
             c.rig.bind(part, bone, 1.0).map_err(ScriptError)?;
+        }
+    }
+    // Rig lock: Body-cluster heroes have no Head part, so the
+    // headgear authored on Body (leaf + stem + veins,
+    // sunglasses + shine) binds to the head bone — turning
+    // the head carries leaf and shades together instead of
+    // leaving the leaf behind on the body.
+    if part_world(c, "Body").is_some()
+        && part_world(c, "Head").is_none() {
+        for part in ["Leaf", "LeafVeins", "LeafStem",
+                     "Shades", "ShadesShine"] {
+            if c.node.find(part).is_some() {
+                bind_part_to_bone(&mut c.node, part, "head")
+                    .map_err(ScriptError)?;
+                c.rig.bind(part, "head", 1.0)
+                    .map_err(ScriptError)?;
+            }
         }
     }
     Ok(())
@@ -2691,25 +2713,34 @@ impl StudioApi for PlanBuilder {
                         Vec3::new(0.0, mouth_y, z + size * 0.30),
                         Vec3::new(0.55, 0.85, 0.40), 0.0);
                 } else {
+                    // Clay fix: ONE cavity layer. The dark
+                    // mass sits deep/flat inside the carve and
+                    // teeth/tongue tuck inside it, so clay
+                    // shows a single mouth hollow, not three
+                    // stacked lips (mouth.layers = 1).
+                    let tuck = if no_eyes { size * 0.50 } else { 0.0 };
                     add("Mouth".to_string(),
                         Mesh::sphere(rx, 30, 22),
                         Color::rgb(0.290, 0.078, 0.078), // match13 mouth #4A1414
-                        Vec3::new(0.0, mouth_y, z - size * 0.58 + mouth_z),
-                        Vec3::new(0.90, ry / rx * 0.82, size * 0.55 / rx),
+                        Vec3::new(0.0, mouth_y,
+                                  z - size * 0.58 + mouth_z - tuck),
+                        Vec3::new(0.90, ry / rx * 0.55,
+                                  size * 0.40 / rx),
                         0.0);
                     if teeth_scale > 0.0 { add("Teeth".to_string(),
                         Mesh::sphere(rx * 0.62, 30, 20),
                         white,
-                        Vec3::new(0.0, mouth_y + ry * 0.30,
-                                  z - size * 0.02 + mouth_z),
+                        Vec3::new(0.0, mouth_y + ry * 0.42,
+                                  z - size * 0.02 + mouth_z - tuck),
                         Vec3::new(0.88 * teeth_scale,
                                   0.16 * teeth_scale, 0.30), 0.0); }
                     { add("Tongue".to_string(), // Step4 tongue.visible shades ki kuda
                         Mesh::sphere(rx * 0.50, 26, 18),
                         Color::rgb(0.910, 0.416, 0.478), // match12 tongue #E86A7A
-                        Vec3::new(0.0, mouth_y - ry * 0.62,
-                                  z - size * 0.02 + mouth_z),
-                        Vec3::new(1.0, ry * 0.30 / (rx * 0.50), size * 0.38 / (rx * 0.50)),
+                        Vec3::new(0.0, mouth_y - ry * 0.42,
+                                  z - size * 0.02 + mouth_z - tuck
+                                      - if no_eyes { size * 0.35 } else { 0.0 }),
+                        Vec3::new(0.82, ry * 0.30 / (rx * 0.50), size * 0.38 / (rx * 0.50)),
                         0.0); }
                 }
                 let cname = hero_name(obj);
@@ -6724,6 +6755,8 @@ studio.play(hero, "idle", 1.0)
             hero.shoe("LeftLeg", "LeftShoe", "#7B1FE0", "#FFFFFF", -0.42, -0.86, 0.04, 0.42, -0.45)
             hero.part("GrapesHero", "RightLeg", "sphere", 0.01, "#6A1BB8", 0.44, 0.95, 0)
             hero.shoe("RightLeg", "RightShoe", "#7B1FE0", "#FFFFFF", 0.42, -0.86, 0.04, 0.42, 0.45)
+            hero.costume("Body", "Leaf", "leaf", "#2FA84F", -0.30, 0.90, 0.05, 0.85, "#3F9E2E")
+            hero.costume("Body", "Shades", "sunglasses", "#111111", 0, 0.46, 1.08, 0.78, "#D8D8E8")
             hero.rig_humanoid()
             studio.play(hero, "idle", 0.1)
             studio.render_movie("output", 12)
@@ -6731,7 +6764,8 @@ studio.play(hero, "idle", 1.0)
         let plan = run_killer_script(script).unwrap();
         let hero = plan.character("GrapesHero").unwrap();
         assert!(hero.rig.is_humanoid());
-        assert_eq!(hero.rig.bindings.len(), 4, "arms+legs bound");
+        assert_eq!(hero.rig.bindings.len(), 9,
+            "arms+legs+leaf/shades headgear bound");
         let pos = |name: &str| {
             killer_core::animation::world_position(&hero.node, name)
                 .unwrap_or_else(|| panic!("missing node {name}"))
@@ -6741,16 +6775,25 @@ studio.play(hero, "idle", 1.0)
             assert!((p.x - x).abs() < 0.02 && (p.y - y).abs() < 0.02,
                     "{name} at {p:?}, expected ({x}, {y})");
         };
-        // Spine chain from Body: head at sunglasses line.
+        // Spine chain from Body: head mid-sunglasses (rig
+        // lock head.y 0.55), neck below it.
         near("bone:pelvis", 0.0, 1.02);
         near("bone:chest", 0.0, 2.08);
-        near("bone:head", 0.0, 2.42);
+        near("bone:neck", 0.0, 2.36);
+        near("bone:head", 0.0, 2.51);
         // Shoulder at arm pivot (inside cluster edge), elbow
-        // bowed out/down, hand tip in the middle of the glove.
+        // raised into the arm tube, wrist inside the glove.
         near("bone:left_arm", -0.88, 2.32);
-        near("bone:left_forearm", -1.43, 1.84);
-        near("bone:left_hand", -1.43, 2.50);
-        near("bone:right_hand", 1.43, 2.50);
+        near("bone:left_forearm", -1.43, 1.96);
+        near("bone:left_hand", -1.43, 2.40);
+        near("bone:right_hand", 1.43, 2.40);
+        // Leaf + shades bound to head bone, rest pose exact.
+        near("Leaf", -0.30, 2.86);
+        near("Shades", 0.0, 2.42);
+        assert!(hero.rig.bindings.iter().any(|b|
+            b.part == "Leaf" && b.bone == "head"));
+        assert!(hero.rig.bindings.iter().any(|b|
+            b.part == "Shades" && b.bone == "head"));
         // Hip at leg pivot, knee midpoint, foot tip inside shoe
         // (above ground, never below the sole).
         near("bone:left_leg", -0.44, 0.95);
