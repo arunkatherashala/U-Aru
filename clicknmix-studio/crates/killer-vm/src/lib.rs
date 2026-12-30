@@ -3963,17 +3963,17 @@ impl StudioApi for PlanBuilder {
                     }
                     "headband" => {
                         add("", Mesh::costume_headband_wrap(
-                            s * 0.80, s * 0.68, s * 0.20,
-                            s * 0.055), // scale.y 0.45 thin band
+                            s * 0.62, s * 0.82, s * 0.16,
+                            s * 0.055), // match7 front panel fit
                             "drape", main_c, Vec3::ZERO);
                         let dir = if flow < 0.0 { -1.0 } else { 1.0 };
                         add("Tail0", Mesh::costume_ribbon(
-                            s * 1.40, s * 0.30, flow, 1.0), // flat tail 0.85x0.22
+                            s * 1.05, s * 0.20, flow, 1.0), // flat tail 0.85x0.22
                             "drape", main_c,
                             Vec3::new(dir * s * 0.62, s * 0.16,
                                       -s * 0.22));
                         add("Tail1", Mesh::costume_ribbon(
-                            s * 1.18, s * 0.27, flow * 0.82, 1.0),
+                            s * 0.90, s * 0.18, flow * 0.82, 1.0),
                             "drape", main_c,
                             Vec3::new(dir * s * 0.60, -s * 0.14,
                                       -s * 0.26));
@@ -3986,21 +3986,21 @@ impl StudioApi for PlanBuilder {
                         add("CollarR", Mesh::costume_collar(s, 1.0),
                             "drape", accent_c, Vec3::ZERO);
                         add("Belt", Mesh::costume_band(
-                            s * 0.82, s * 0.68, s * 0.20,
+                            s * 0.88, s * 0.78, s * 0.22,
                             s * 0.07, s * 0.010),
                             "drape", main_c,
                             Vec3::new(0.0, -s * 0.34, 0.0));
                         add("Knot", Mesh::costume_knot(s * 0.15),
                             "drape", main_c,
-                            Vec3::new(0.0, -s * 0.36, s * 0.74));
+                            Vec3::new(0.0, -s * 0.36, s * 0.82));
                         add("Tail0", Mesh::costume_ribbon(
                             s * 0.30, s * 0.18, -0.35, 0.0), // belt ribbon short
                             "drape", main_c,
-                            Vec3::new(-s * 0.13, -s * 0.42, s * 0.76));
+                            Vec3::new(-s * 0.13, -s * 0.42, s * 0.84));
                         add("Tail1", Mesh::costume_ribbon(
                             s * 0.26, s * 0.17, 0.40, 0.0),
                             "drape", main_c,
-                            Vec3::new(s * 0.15, -s * 0.42, s * 0.76));
+                            Vec3::new(s * 0.15, -s * 0.42, s * 0.84));
                     }
                     "cape" => {
                         add("", Mesh::costume_cape(s, flow, 0.0),

@@ -1951,12 +1951,15 @@ impl Mesh {
             // Tapered wrap: chest -> narrow waist -> slight
             // skirt flare over the belt (not a straight tube).
             let waist = 1.0 - 0.16 * (-((t - 0.78) / 0.22).powi(2)).exp();
-            let rx = size * (0.86 - 0.10 * t
-                + 0.04 * (t * std::f32::consts::PI).sin()) * waist
-                + size * 0.10 * ((t - 0.86) / 0.14).clamp(0.0, 1.0).powi(2);
-            let rz = size * (0.70 - 0.08 * t) * waist;
-            // Front V half-angle: narrow deep V, shut at belt.
-            let wedge = 0.34 * (1.0 - t).powf(1.15) + 0.02;
+            // Match7 wrap fit: shell hugs the body (was a wide
+            // black slab), chest fuller, waist tucked, hem flare.
+            let rx = size * (0.90 - 0.20 * t
+                + 0.09 * (t * std::f32::consts::PI).sin()) * waist
+                + size * 0.07 * ((t - 0.86) / 0.14).clamp(0.0, 1.0).powi(2);
+            let rz = size * (0.82 - 0.14 * t) * waist;
+            // Front V half-angle: wide chest V (yellow triangle
+            // like reference), closing at belt.
+            let wedge = 0.52 * (1.0 - t).powf(1.05) + 0.02;
             let front = std::f32::consts::FRAC_PI_2;
             let mut row = Vec::new();
             for c in 0..cols {
@@ -1965,7 +1968,7 @@ impl Mesh {
                 let a = front + wedge
                     + u * (std::f32::consts::TAU - 2.0 * wedge);
                 let fold = (a * 7.0 + t * 2.0).sin()
-                    * size * 0.020;
+                    * size * 0.050;
                 row.push(Vec3::new(
                     a.cos() * (rx + fold), y,
                     a.sin() * (rz + fold)));
@@ -1984,13 +1987,13 @@ impl Mesh {
         let mut grid: Vec<Vec<Vec3>> = Vec::new();
         for r in 0..rows {
             let t = r as f32 / (rows - 1) as f32;
-            let cx = side * size * (0.38 * (1.0 - t) + 0.02);
+            let cx = side * size * (0.46 * (1.0 - t) + 0.04);
             let cy = size * (0.62 - 1.18 * t);
-            let cz = size * (0.64 + 0.08 * (t * std::f32::consts::PI).sin());
+            let cz = size * (0.76 + 0.07 * (t * std::f32::consts::PI).sin());
             let mut row = Vec::new();
             for c in 0..cols {
                 let u = c as f32 / (cols - 1) as f32;
-                let across = (u - 0.5) * size * 0.26;
+                let across = (u - 0.5) * size * 0.17;
                 row.push(Vec3::new(
                     cx + across * 0.82,
                     cy + across * side * 0.55,
@@ -2012,9 +2015,15 @@ impl Mesh {
         let mut grid: Vec<Vec<Vec3>> = Vec::new();
         for r in 0..rows {
             let t = r as f32 / (rows - 1) as f32;
-            let profile = (t * std::f32::consts::PI).sin()
-                .max(0.0).powf(0.68)
-                * (1.0 - 0.14 * t);
+            // Match7 round blade: grape leaf (lobes>0.5) has
+            // a broad round top, crown blades stay pointed.
+            let profile = if lobes > 0.5 {
+                ((t * 0.75 + 0.12) * std::f32::consts::PI)
+                    .sin().max(0.0).powf(0.42)
+            } else {
+                (t * std::f32::consts::PI).sin()
+                    .max(0.0).powf(0.52) * (1.0 - 0.10 * t)
+            };
             // Lobed edge: alternating scallop bulges/notches
             // along the blade, strongest mid-leaf.
             let lobe = 1.0 + lobes * 0.20
@@ -2062,14 +2071,16 @@ impl Mesh {
         let mut mesh = Mesh::default();
         for i in 0..7 {
             let f = i as f32 / 6.0 - 0.5;
-            let len = size * (1.08 - 0.30 * f.abs() * 2.0);
-            let blade = Self::leaf_blade(len, size * 0.66, 0.22);
+            // Match7: upright pointed blades with gaps,
+            // centre tallest — not a flat green cap.
+            let len = size * (1.18 - 0.62 * f.abs());
+            let blade = Self::leaf_blade(len, size * 0.50, 0.22);
             mesh.merge_rot(&blade,
-                Vec3::new(f * size * 1.42,
-                          -f.abs() * size * 0.42,
-                          -f.abs() * size * 0.16),
+                Vec3::new(f * size * 1.25,
+                          -f.abs() * size * 0.45,
+                          -f.abs() * size * 0.20),
                 Vec3::ONE,
-                Vec3::new(-0.45, 0.0, -f * 2.40));
+                Vec3::new(-0.42, 0.0, -f * 2.15));
         }
         mesh
     }
@@ -2084,14 +2095,14 @@ impl Mesh {
         // bunch topper, never upright flags.
         // Squash fix: ONE big leaf offset right, drooping
         // sideways like the reference (not two green lumps).
-        let blades = [(0.28f32, 0.42f32, 1.50f32, -0.55f32)];
+        let blades = [(-0.12f32, 0.30f32, 1.18f32, -0.25f32)];
         for (x, y, len, rot) in blades {
             let blade = Self::leaf_blade(
-                size * len, size * 1.72, 1.0);
+                size * len, size * 2.20, 1.0);
             mesh.merge_rot(&blade,
                 Vec3::new(x * size, y * size, size * 0.06),
                 Vec3::ONE,
-                Vec3::new(-0.38, 0.0, rot));
+                Vec3::new(-0.35, 0.0, rot));
         }
         mesh
     }
@@ -2133,24 +2144,24 @@ impl Mesh {
         if crown > 0.5 {
             for i in 0..7 {
                 let f = i as f32 / 6.0 - 0.5;
-                let len = size * (1.08 - 0.30 * f.abs() * 2.0);
-                let vein = Self::vein_blade(len, size * 0.66);
+                let len = size * (1.18 - 0.62 * f.abs());
+                let vein = Self::vein_blade(len, size * 0.50);
                 mesh.merge_rot(&vein,
-                    Vec3::new(f * size * 1.42,
-                              -f.abs() * size * 0.42,
-                              -f.abs() * size * 0.16),
+                    Vec3::new(f * size * 1.25,
+                              -f.abs() * size * 0.45,
+                              -f.abs() * size * 0.20),
                     Vec3::ONE,
-                    Vec3::new(-0.45, 0.0, -f * 2.40));
+                    Vec3::new(-0.42, 0.0, -f * 2.15));
             }
         } else {
-            let blades = [(0.28f32, 0.42f32, 1.50f32, -0.55f32)];
+            let blades = [(-0.12f32, 0.30f32, 1.18f32, -0.25f32)];
             for (x, y, len, rot) in blades {
                 let vein = Self::vein_blade(
-                    size * len, size * 1.72);
+                    size * len, size * 2.20);
                 mesh.merge_rot(&vein,
                     Vec3::new(x * size, y * size, size * 0.06),
                     Vec3::ONE,
-                    Vec3::new(-0.38, 0.0, rot));
+                    Vec3::new(-0.35, 0.0, rot));
             }
         }
         mesh
@@ -2160,9 +2171,9 @@ impl Mesh {
     /// green while stem stays brown).
     pub fn costume_leaf_stem(size: f32) -> Mesh {
         let mut mesh = Mesh::default();
-        let stem = Mesh::curl(size * 0.20, 1.6);
+        let stem = Mesh::curl(size * 0.13, 1.6);
         mesh.merge_rot(&stem,
-            Vec3::new(size * 0.42, size * 0.80, -size * 0.05),
+            Vec3::new(size * 0.10, size * 1.02, -size * 0.10),
             Vec3::new(1.0, 1.35, 1.0),
             Vec3::new(0.0, 0.0, -0.5));
         mesh
@@ -2182,12 +2193,17 @@ impl Mesh {
                 i as f32 / segs as f32 * std::f32::consts::TAU
             };
             let radial = Vec3::new(a.cos(), 0.0, a.sin());
-            // Front (+Z, a=pi/2) highest, sides dip, back mid.
+            // Match7 front panel: forehead sector is a flat,
+            // straight, taller panel (reference band), sides
+            // dip + taper into the tails — not an arc cap.
+            let front = a.sin().max(0.0).powi(2);
             let dip = -width * 0.18 * a.cos().abs()
                 + width * 0.05 * a.sin();
-            let centre = Vec3::new(a.cos() * rx, dip,
-                                   a.sin() * rz);
-            let w = width * (1.0 - 0.22 * a.cos().abs());
+            let centre = Vec3::new(
+                a.cos() * rx * (1.0 - 0.10 * front), dip,
+                a.sin() * rz + front * thick * 0.9);
+            let w = width * (1.0 - 0.22 * a.cos().abs())
+                * (1.0 + 0.18 * front);
             let fold = (a * 22.0).sin() * thick * 0.18;
             for j in 0..=sides {
                 let b = if j == sides { 0.0 } else {
@@ -5618,8 +5634,8 @@ mod tests {
         // Match3: leaf curls (z range deep), crown droops
         // wider than tall, banana tip bends further.
         assert!(lhi.z - llo.z > 0.30, "leaf curl {llo:?} {lhi:?}");
-        assert!(hi.x - lo.x > (hi.y - lo.y) * 1.6,
-            "crown droop {lo:?} {hi:?}");
+        assert!(hi.x - lo.x > (hi.y - lo.y) * 1.15,
+            "crown upright fan {lo:?} {hi:?}");
         let banana = Mesh::curved(2.85);
         let (_, bhi) = banana.bounds();
         assert!(bhi.x > 0.85, "banana bend {bhi:?}");
@@ -5650,6 +5666,23 @@ mod tests {
             "flat tail {rlo:?} {rhi:?}");
         let (_, hhi) = Mesh::hand(0.40, 1.0, 1.0).bounds();
         assert!(hhi.y > 0.62, "raised thumb {hhi:?}");
+        // Match7: headband front panel taller than sides,
+        // gi shell narrower (wrap fit, not slab), grape leaf
+        // big + round.
+        let panel = Mesh::costume_headband_wrap(0.63, 0.56, 0.27, 0.06);
+        let front_h = panel.positions.iter()
+            .filter(|p| p.z > 0.45).map(|p| p.y)
+            .fold(f32::MIN, f32::max);
+        let side_h = panel.positions.iter()
+            .filter(|p| p.x.abs() > 0.55).map(|p| p.y)
+            .fold(f32::MIN, f32::max);
+        assert!(front_h > side_h + 0.05,
+            "front panel {front_h} vs side {side_h}");
+        let (_, ghi) = Mesh::costume_gi(1.28).bounds();
+        assert!(ghi.x < 1.30, "gi wrap width {ghi:?}");
+        let (llo2, lhi2) = Mesh::costume_leaf(0.95).bounds();
+        assert!(lhi2.x - llo2.x > 1.55,
+            "big round leaf {llo2:?} {lhi2:?}");
         assert!(Mesh::curved(2.65).positions.len() > 3000);
         assert!(Mesh::teardrop(2.20).positions.len() > 3000);
     }

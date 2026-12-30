@@ -11,7 +11,7 @@ grapes.part_finish("Cluster", "grape_skin")
 grapes.part_finish("Cluster", "vinyl", 0.92)
 // COSTUME SYSTEM grape leaves: broad lobed blades + veins +
 // curled stem tendril (accent).
-grapes.costume("Body", "Leaf", "leaf", "#357A14", 0.02, 0.48, 0.38, 0.80, "#6FBF3F")
+grapes.costume("Body", "Leaf", "leaf", "#2E7D1E", -0.04, 0.46, 0.30, 0.95, "#3F9E2E")
 // FACE SYSTEM shades variant: mouth only (eyes behind lenses),
 // carved D-smile into the cluster + teeth/tongue.
 grapes.face("Cluster", "shades", 0.32, 0.38, 0.82, 0.164, "#17121E", "#7B1FE0", 0.55, "#17121E", 2.6)

@@ -69,7 +69,7 @@ strawberry.part_scale("SeedPit6", 0.8, 1.25, 0.45)
 strawberry.part("Body", "SeedPit7", "sphere", 0.04, "#EFC65C", 0, -1.0, 0.79)
 strawberry.part_scale("SeedPit7", 0.8, 1.25, 0.45)
 // COSTUME SYSTEM leaf crown: seven pointed blades + veins.
-strawberry.costume("Body", "Crown", "leaf_crown", "#1F8A3D", 0, 1.04, -0.02, 0.80, "#4CAF50")
+strawberry.costume("Body", "Crown", "leaf_crown", "#1F8A3D", 0, 1.02, -0.02, 0.82, "#4CAF50")
 // FACE SYSTEM angry preset (superhero glare, carved D-smile).
 strawberry.face("Body", "determined", 0.29, 0.44, 1.02, 0.172, "#7A3B12", "#E80F1E", 0.70)
 // FORM SYSTEM limbs: smooth arm tubes, white glove fist
