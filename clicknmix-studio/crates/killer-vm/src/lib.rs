@@ -3963,8 +3963,8 @@ impl StudioApi for PlanBuilder {
                     }
                     "headband" => {
                         add("", Mesh::costume_headband_wrap(
-                            s * 0.62, s * 0.82, s * 0.20,
-                            s * 0.055), // match7 front panel fit
+                            s * 0.88, s * 0.76, s * 0.15,
+                            s * 0.055), // match10 sannaga band, cap kaadhu
                             "drape", main_c, Vec3::ZERO);
                         let dir = if flow < 0.0 { -1.0 } else { 1.0 };
                         add("Tail0", Mesh::costume_ribbon(

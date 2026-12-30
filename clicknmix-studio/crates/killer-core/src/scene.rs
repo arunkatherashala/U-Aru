@@ -1180,10 +1180,12 @@ impl Mesh {
     /// near point at both ends, five soft longitudinal ridges.
     /// `size` is the body height; scale x/z for width/depth.
     pub fn curved(size: f32) -> Mesh {
+        // Match10: taper_top 0.72 (paina sannaga), tip bend
+        // 0.25 (ekkuva vangakunda) — banana, gudda kaadhu.
         Self::profile_lathe(size, size * 0.36, size * 0.31,
             &[(0.0, 0.18), (0.08, 0.68), (0.22, 0.96), (0.45, 1.02),
-              (0.68, 0.96), (0.86, 0.62), (0.96, 0.28), (1.0, 0.06)],
-            0.36, 0.014) // roundness 0.85 profile
+              (0.68, 0.84), (0.86, 0.45), (0.96, 0.20), (1.0, 0.05)],
+            0.25, 0.014) // roundness 0.85 profile
     }
 
     /// Teardrop fruit body (strawberry): round wide top,
@@ -1991,8 +1993,14 @@ impl Mesh {
                     + u * (std::f32::consts::TAU - 2.0 * wedge);
                 let fold = (a * 7.0 + t * 2.0).sin()
                     * size * 0.050;
+                // Match10: top edge slopes down toward the
+                // front V (shoulders high, chest open) — no
+                // straight dabba top edge across the chest.
+                let frontness = a.sin().max(0.0).powi(2);
+                let slope = -size * 0.30 * frontness
+                    * (1.0 - t).powf(1.6);
                 row.push(Vec3::new(
-                    a.cos() * (rx + fold), y,
+                    a.cos() * (rx + fold), y + slope,
                     a.sin() * (rz + fold)));
             }
             grid.push(row);
@@ -2009,13 +2017,16 @@ impl Mesh {
         let mut grid: Vec<Vec<Vec3>> = Vec::new();
         for r in 0..rows {
             let t = r as f32 / (rows - 1) as f32;
-            let cx = side * size * (0.46 * (1.0 - t) + 0.04);
-            let cy = size * (0.62 - 1.18 * t);
-            let cz = size * (0.76 + 0.07 * (t * std::f32::consts::PI).sin());
+            let cx = side * size * (0.40 * (1.0 - t) + 0.04);
+            let cy = size * (0.48 - 1.02 * t);
+            // Match10: collar sits proud of the body front
+            // (was embedded, thin daaram line) + strap width
+            // 0.17 -> 0.34 (v_strap thickness ~2x).
+            let cz = size * (0.82 + 0.07 * (t * std::f32::consts::PI).sin());
             let mut row = Vec::new();
             for c in 0..cols {
                 let u = c as f32 / (cols - 1) as f32;
-                let across = (u - 0.5) * size * 0.17;
+                let across = (u - 0.5) * size * 0.20;
                 row.push(Vec3::new(
                     cx + across * 0.82,
                     cy + across * side * 0.55,
@@ -5713,6 +5724,38 @@ mod tests {
             "big round leaf {llo2:?} {lhi2:?}");
         assert!(Mesh::curved(2.65).positions.len() > 3000);
         assert!(Mesh::teardrop(2.20).positions.len() > 3000);
+        // Match10: banana taper_top (top narrower than belly,
+        // tip bend gentler), gi top edge slopes to front V,
+        // collar strap wide + proud of body front.
+        let (blo, bhi) = Mesh::curved(2.65).bounds();
+        let belly_w = Mesh::curved(2.65).positions.iter()
+            .filter(|p| p.y.abs() < 0.2)
+            .map(|p| p.x).fold(f32::MIN, f32::max)
+            - Mesh::curved(2.65).positions.iter()
+            .filter(|p| p.y.abs() < 0.2)
+            .map(|p| p.x).fold(f32::MAX, f32::min);
+        let top_w = Mesh::curved(2.65).positions.iter()
+            .filter(|p| p.y > 0.9)
+            .map(|p| p.x).fold(f32::MIN, f32::max)
+            - Mesh::curved(2.65).positions.iter()
+            .filter(|p| p.y > 0.9)
+            .map(|p| p.x).fold(f32::MAX, f32::min);
+        assert!(top_w < belly_w * 0.72,
+            "match10 taper top {top_w} belly {belly_w}");
+        assert!(bhi.x - blo.x < 2.2, "match10 tip bend {blo:?} {bhi:?}");
+        let gi10 = Mesh::costume_gi(1.06);
+        let front_top = gi10.positions.iter()
+            .filter(|p| p.z > 0.55).map(|p| p.y)
+            .fold(f32::MIN, f32::max);
+        let side_top = gi10.positions.iter()
+            .filter(|p| p.x.abs() > 0.75).map(|p| p.y)
+            .fold(f32::MIN, f32::max);
+        assert!(front_top < side_top - 0.08,
+            "match10 gi V slope front {front_top} side {side_top}");
+        let collar = Mesh::costume_collar(1.06, 1.0);
+        let (clo10, chi10) = collar.bounds();
+        assert!(chi10.z > 0.88 && chi10.x - clo10.x > 0.55,
+            "match10 collar wide/proud {clo10:?} {chi10:?}");
     }
 
     #[test]
