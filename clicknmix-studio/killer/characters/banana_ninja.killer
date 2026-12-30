@@ -5,17 +5,18 @@
 let banana = studio.character("BananaNinja")
 
 banana.part("BananaNinja", "Body", "curved", 2.85, "#F5B81E", -0.10, 1.92, 0)
-banana.part_scale("Body", 0.88, 1.04, 0.88)
+banana.part_scale("Body", 0.82, 1.04, 0.84)
 banana.part_finish("Body", "banana_skin")
 banana.part_finish("Body", "vinyl", 0.65)
-banana.part("Body", "TipCap", "sphere", 0.09, "#8A5A2B", 0.57, 1.42, 0)
+banana.part("Body", "TipCap", "sphere", 0.09, "#8A5A2B", 0.82, 1.44, 0)
 banana.part_scale("TipCap", 1.0, 0.7, 1.0)
 // COSTUME SYSTEM gi (V-wrap shell + collar strips + belt +
 // knot + tails) and headband (band + streaming ribbon tails).
 banana.costume("Body", "Ninja", "gi", "#26262E", 0, -0.85, 0, 0.95, "#3D3D4A")
-banana.costume("Body", "Headband", "headband", "#1A1A22", 0.08, 0.72, 0.08, 0.92, "#1A1A22", 0.65)
+banana.costume("Body", "Headband", "headband", "#1A1A22", 0.16, 0.74, 0.08, 0.88, "#1A1A22", 0.65)
+banana.part_rot("Headband", 0, 0, -0.14)
 // FACE SYSTEM angry preset (ninja glare, carved D-smile).
-banana.face("Body", "angry", 0.25, 0.30, 0.62, 0.185, "#7A3B12", "#F5B81E", 0.92, "#17121E", 2.65)
+banana.face("Body", "angry", 0.25, 0.30, 0.62, 0.185, "#7A3B12", "#F5B81E", 1.04, "#17121E", 2.65)
 // FORM SYSTEM limbs: smooth arm tubes, open palm + fist
 // helpers, gi legs + sneaker helper. No segments.
 banana.part("BananaNinja", "LeftArm", "sphere", 0.01, "#F5B81E", -0.78, 2.12, 0)

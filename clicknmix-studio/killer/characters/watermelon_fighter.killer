@@ -10,7 +10,7 @@
 let melon = studio.character("WatermelonFighter")
 
 // Body: slightly taller melon (natural watermelon shape), hero mass.
-melon.sculpt("WatermelonFighter", "Body", "#4FB81E", 0.30, 0, 0.04, 0, 1.24, 1.02, 0.98, 0, -0.48, 0.03, 1.06, 0.66, 0.90)
+melon.sculpt("WatermelonFighter", "Body", "#4FB81E", 0.38, 0, 0.06, 0, 1.22, 1.06, 0.98, 0, -0.40, 0.03, 0.98, 0.62, 0.88)
 melon.part_pos("Body", 0, 1.72, 0)
 melon.part_finish("Body", "melon_rind")
 melon.part_finish("Body", "vinyl", 0.75)
@@ -36,7 +36,7 @@ melon.costume("Body", "Sash", "sash", "#E8112D", 0, -0.82, -0.02, 1.06)
 // Brows: steep thick inner segment + flatter tapered tail segment.
 // FACE SYSTEM: inset eyes under pressing lids, tapered brows,
 // nose, carved D-smile + teeth/tongue in one rich preset.
-melon.face("Body", "determined", 0.34, 0.36, 0.92, 0.21, "#7A3B12", "#54B42E", 0.90)
+melon.face("Body", "determined", 0.34, 0.36, 0.92, 0.21, "#7A3B12", "#54B42E", 1.02)
 
 
 // FORM SYSTEM limbs: one smooth tapered muscle tube per arm

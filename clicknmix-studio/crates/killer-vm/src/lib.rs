@@ -1944,7 +1944,7 @@ impl StudioApi for PlanBuilder {
                     Vec3::new(c[0], c[1], c[2]), Vec3::new(c[3], c[4], c[5]))).collect();
                 let material = Material::shiny(parse_color(&color)?);
                 let node = Node::new(&name)
-                    .with_mesh(Mesh::sdf_blobs(&blobs, smooth, 40), material);
+                    .with_mesh(Mesh::sdf_blobs(&blobs, smooth, 48), material);
                 let cname = hero_name(obj);
                 let hero = &mut self.plan.character_mut(&cname)
                     .ok_or_else(|| ScriptError("call studio.character(name) before hero.sculpt(...)".into()))?.node;
@@ -2553,8 +2553,8 @@ impl StudioApi for PlanBuilder {
                 // Philosopher smile must clear the mustache.
                 let mouth_z = if dot_eyes { size * 0.8 }
                     else if no_eyes { size * 0.12 } else { 0.0 };
-                let rx = size * 1.78 * mouth_scale;
-                let ry = size * 1.38 * mouth_scale;
+                let rx = size * 1.95 * mouth_scale;
+                let ry = size * 1.52 * mouth_scale;
                 if cat_eyes {
                     // Tiny dark mouth line under the nose.
                     add("Mouth".to_string(),
@@ -2570,11 +2570,11 @@ impl StudioApi for PlanBuilder {
                         Vec3::new(0.90, ry / rx * 0.82, size * 0.55 / rx),
                         0.0);
                     add("Teeth".to_string(),
-                        Mesh::sphere(rx * 0.72, 30, 20),
+                        Mesh::sphere(rx * 0.62, 30, 20),
                         white,
                         Vec3::new(0.0, mouth_y + ry * 0.30,
                                   z - size * 0.02 + mouth_z),
-                        Vec3::new(1.0, 0.24, 0.34), 0.0);
+                        Vec3::new(1.0, 0.15, 0.30), 0.0);
                     add("Tongue".to_string(),
                         Mesh::sphere(rx * 0.50, 26, 18),
                         Color::rgb(0.94, 0.24, 0.22),

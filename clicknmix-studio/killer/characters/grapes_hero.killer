@@ -5,15 +5,15 @@
 let grapes = studio.character("GrapesHero")
 
 grapes.part("GrapesHero", "Body", "sphere", 0.01, "grape", 0, 1.82, 0)
-grapes.cluster("Body", "Cluster", "#7B1FE0", 46, 0.37, 0, 0.02, -0.05, 0.94, 1.02, 7)
+grapes.cluster("Body", "Cluster", "#7B1FE0", 48, 0.38, 0, 0.02, -0.05, 1.00, 1.00, 7)
 grapes.part_finish("Cluster", "grape_skin")
 grapes.part_finish("Cluster", "vinyl", 0.85)
 // COSTUME SYSTEM grape leaves: broad lobed blades + veins +
 // curled stem tendril (accent).
-grapes.costume("Body", "Leaf", "leaf", "#3E9418", 0, 0.86, 0.45, 0.90, "#7A4A21")
+grapes.costume("Body", "Leaf", "leaf", "#357A14", 0, 0.80, 0.42, 0.94, "#7A4A21")
 // FACE SYSTEM shades variant: mouth only (eyes behind lenses),
 // carved D-smile into the cluster + teeth/tongue.
-grapes.face("Cluster", "shades", 0.37, 0.30, 0.88, 0.20, "#17121E", "#7B1FE0", 0.95, "#17121E", 2.6)
+grapes.face("Cluster", "shades", 0.37, 0.30, 0.88, 0.20, "#17121E", "#7B1FE0", 1.08, "#17121E", 2.6)
 // COSTUME SYSTEM sunglasses: bulged lenses + frame/temples
 // + diagonal shine streaks.
 grapes.costume("Body", "Shades", "sunglasses", "#17121E", 0, 0.42, 0.86, 0.62, "#D8D8E8")

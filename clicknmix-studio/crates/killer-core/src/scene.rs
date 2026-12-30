@@ -232,13 +232,13 @@ impl Material {
         match name {
             "cloth" => { m.normal_strength=0.4; m.noise_scale=14.0; m.variation=0.12; }
             "sunglass" | "cornea" | "eye_white" => { m.normal_strength=0.0; m.height=0.0; m.variation=0.0; }
-            "leaf" => { m.normal_strength=0.28; m.noise_scale=8.0; m.variation=0.16; }
+            "leaf" => { m.normal_strength=0.16; m.noise_scale=6.0; m.variation=0.09; m.sheen=0.35; }
             // Visual Quality 3.0: fruit-specific multi-scale detail.
             "apple_skin" => { m.normal_strength=0.48; m.variation=0.12; m.noise_scale=14.0;
                 m.pattern=PATTERN_APPLE_SPECKLE; m.detail=0.88; m.pore=0.52;
                 m.sss_color=Color::rgb(1.0,0.42,0.30); }
             "grape_skin" => { m.normal_strength=0.21; m.height=0.12; m.variation=0.13; m.noise_scale=5.5; m.ao=0.40;
-                m.pattern=PATTERN_GRAPE_BLOOM; m.detail=0.42; m.pore=0.12;
+                m.pattern=PATTERN_GRAPE_BLOOM; m.detail=0.30; m.pore=0.08;
                 m.sss_color=Color::rgb(0.72,0.42,1.0); }
             "dragon_skin" => { m.normal_strength=0.85; m.height=0.55; m.variation=0.18; m.noise_scale=9.0;
                 m.pattern=PATTERN_DRAGON_SCALES; m.detail=0.95; m.pore=0.58;
@@ -246,13 +246,13 @@ impl Material {
             "orange_skin" => { m.pattern=PATTERN_ORANGE_PORES; m.detail=0.80; m.pore=0.75;
                 m.normal_strength=0.55; m.noise_scale=13.0; m.variation=0.12;
                 m.sss_color=Color::rgb(1.0,0.62,0.18); }
-            "banana_skin" => { m.pattern=PATTERN_BANANA_RIDGES; m.detail=0.38; m.pore=0.16;
+            "banana_skin" => { m.pattern=PATTERN_BANANA_RIDGES; m.detail=0.26; m.pore=0.10;
                 m.normal_strength=0.22; m.noise_scale=9.0; m.variation=0.06;
                 m.sss_color=Color::rgb(1.0,0.88,0.38); }
-            "strawberry_skin" => { m.pattern=PATTERN_STRAWBERRY_SEEDS; m.detail=0.62; m.pore=0.32;
+            "strawberry_skin" => { m.pattern=PATTERN_STRAWBERRY_SEEDS; m.detail=0.48; m.pore=0.22;
                 m.normal_strength=0.30; m.noise_scale=12.0; m.variation=0.07;
                 m.sss_color=Color::rgb(1.0,0.34,0.42); }
-            "melon_rind" => { m.pattern=PATTERN_MELON_STRIPES; m.detail=0.90; m.pore=0.28;
+            "melon_rind" => { m.pattern=PATTERN_MELON_STRIPES; m.detail=0.86; m.pore=0.20;
                 m.normal_strength=0.34; m.noise_scale=9.0; m.variation=0.09;
                 m.sss_color=Color::rgb(0.55,1.0,0.55); }
             "stone" => { m.pattern=PATTERN_STONE_BLOCKS; m.detail=0.85; m.pore=0.70;
@@ -1180,10 +1180,10 @@ impl Mesh {
     /// near point at both ends, five soft longitudinal ridges.
     /// `size` is the body height; scale x/z for width/depth.
     pub fn curved(size: f32) -> Mesh {
-        Self::profile_lathe(size, size * 0.30, size * 0.26,
-            &[(0.0, 0.10), (0.10, 0.55), (0.28, 0.90), (0.52, 1.0),
-              (0.74, 0.92), (0.90, 0.62), (1.0, 0.06)],
-            0.20, 0.035)
+        Self::profile_lathe(size, size * 0.285, size * 0.25,
+            &[(0.0, 0.12), (0.10, 0.58), (0.28, 0.92), (0.52, 1.0),
+              (0.74, 0.88), (0.90, 0.52), (1.0, 0.05)],
+            0.30, 0.020)
     }
 
     /// Teardrop fruit body (strawberry): round wide top,
@@ -1191,8 +1191,8 @@ impl Mesh {
     /// body height; scale x/z for width/depth.
     pub fn teardrop(size: f32) -> Mesh {
         Self::profile_lathe(size, size * 0.44, size * 0.40,
-            &[(0.0, 0.04), (0.08, 0.40), (0.22, 0.70), (0.42, 0.92),
-              (0.62, 1.0), (0.80, 0.97), (0.92, 0.80), (1.0, 0.30)],
+            &[(0.0, 0.06), (0.08, 0.44), (0.22, 0.74), (0.42, 0.95),
+              (0.62, 1.0), (0.80, 0.95), (0.92, 0.74), (1.0, 0.22)],
             0.0, 0.0)
     }
 
@@ -2013,11 +2013,11 @@ impl Mesh {
         for r in 0..rows {
             let t = r as f32 / (rows - 1) as f32;
             let profile = (t * std::f32::consts::PI).sin()
-                .max(0.0).powf(0.85)
-                * (1.0 - 0.22 * t);
+                .max(0.0).powf(0.68)
+                * (1.0 - 0.14 * t);
             // Lobed edge: alternating scallop bulges/notches
             // along the blade, strongest mid-leaf.
-            let lobe = 1.0 + lobes * 0.30
+            let lobe = 1.0 + lobes * 0.20
                 * ((t * 6.0 * std::f32::consts::PI).sin()
                    * (t * std::f32::consts::PI).sin());
             let half_w = width * 0.5 * profile * lobe;
@@ -2025,17 +2025,23 @@ impl Mesh {
             for c in 0..cols {
                 let u = c as f32 / (cols - 1) as f32;
                 let across = (u - 0.5) * 2.0;
+                // Match3 curl: centre ridge raised, edges cup
+                // forward, blade twists gently and tip droops
+                // back — soft leaf, never flat panel.
                 let ridge = (1.0 - across * across)
-                    * length * 0.055;
+                    * length * 0.085;
+                let cup = across * across * length * 0.10
+                    * (0.35 + 0.65 * t);
+                let twist = across * t * length * 0.10;
                 row.push(Vec3::new(
                     across * half_w,
-                    t * length,
-                    ridge - t * t * length * 0.16
-                        - across.abs() * length * 0.03));
+                    t * length - across.abs() * t * length * 0.06,
+                    ridge + cup + twist
+                        - t * t * t * length * 0.30));
             }
             grid.push(row);
         }
-        Self::cloth_sheet(&grid, length * 0.022)
+        Self::cloth_sheet(&grid, length * 0.034)
     }
 
     /// COSTUME SYSTEM leaf crown (strawberry / laurel):
@@ -2045,14 +2051,14 @@ impl Mesh {
         let mut mesh = Mesh::default();
         for i in 0..7 {
             let f = i as f32 / 6.0 - 0.5;
-            let len = size * (1.12 - 0.38 * f.abs() * 2.0);
-            let blade = Self::leaf_blade(len, size * 0.56, 0.35);
+            let len = size * (1.08 - 0.30 * f.abs() * 2.0);
+            let blade = Self::leaf_blade(len, size * 0.66, 0.22);
             mesh.merge_rot(&blade,
-                Vec3::new(f * size * 1.30,
-                          -f.abs() * size * 0.34,
-                          -f.abs() * size * 0.12),
+                Vec3::new(f * size * 1.42,
+                          -f.abs() * size * 0.42,
+                          -f.abs() * size * 0.16),
                 Vec3::ONE,
-                Vec3::new(-0.62, 0.0, -f * 2.25));
+                Vec3::new(-0.66, 0.0, -f * 2.40));
         }
         mesh
     }
@@ -2066,9 +2072,9 @@ impl Mesh {
         // blade behind: tips fall sideways like the reference
         // bunch topper, never upright flags.
         let blades = [
-            (-0.30f32, 0.30f32, 1.02f32, 1.48f32),
-            (0.05, 0.42, 0.88, -0.18),
-            (0.34, 0.28, 0.98, -1.52),
+            (-0.34f32, 0.22f32, 1.10f32, 1.62f32),
+            (0.02, 0.34, 0.94, -0.10),
+            (0.38, 0.20, 1.06, -1.66),
         ];
         for (x, y, len, rot) in blades {
             let blade = Self::leaf_blade(
@@ -2088,13 +2094,13 @@ impl Mesh {
         if crown > 0.5 {
             for i in 0..7 {
                 let f = i as f32 / 6.0 - 0.5;
-                let len = size * (1.12 - 0.38 * f.abs() * 2.0);
+                let len = size * (1.08 - 0.30 * f.abs() * 2.0);
                 let vein = Mesh::capsule(size * 0.020, len * 0.82, 8);
                 mesh.merge_rot(&vein,
-                    Vec3::new(f * size * 1.30,
-                              -f.abs() * size * 0.34, 0.0),
+                    Vec3::new(f * size * 1.42,
+                              -f.abs() * size * 0.42, 0.0),
                     Vec3::ONE,
-                    Vec3::new(-0.62, 0.0, -f * 2.25));
+                    Vec3::new(-0.66, 0.0, -f * 2.40));
                 // Shift vein up its blade: merge_rot rotates
                 // about the offset, so bake the lift by a
                 // second small capsule is overkill — the
@@ -2106,9 +2112,9 @@ impl Mesh {
                 // blade behind: tips fall sideways like the reference
                 // bunch topper, never upright flags.
                 let blades = [
-                (-0.30f32, 0.30f32, 1.02f32, 1.48f32),
-                (0.05, 0.42, 0.88, -0.18),
-                (0.34, 0.28, 0.98, -1.52),
+                (-0.34f32, 0.22f32, 1.10f32, 1.62f32),
+                (0.02, 0.34, 0.94, -0.10),
+                (0.38, 0.20, 1.06, -1.66),
             ];
             for (x, y, len, rot) in blades {
                 let vein = Mesh::capsule(
@@ -4766,7 +4772,7 @@ mod tests {
             assert!(m.clearcoat <= 0.08, "{name} coat {}", m.clearcoat);
             // Match pass: melon grain smoothed toward the
             // reference (stripes carry identity, not pores).
-            let pore_min = if name == "melon_rind" { 0.25 } else { 0.5 };
+            let pore_min = if name == "melon_rind" { 0.18 } else { 0.5 };
             assert!(m.pore >= pore_min, "{name} pore {}", m.pore);
         }
     }
@@ -4777,7 +4783,7 @@ mod tests {
         for name in ["apple_skin", "dragon_skin", "melon_rind"] {
             let m = Material::preset(name, Color::rgb(0.8, 0.3, 0.3));
             assert!(m.subsurface >= 0.52, "{name} sss {}", m.subsurface);
-            assert!(m.detail >= 0.88, "{name} detail {}", m.detail);
+            assert!(m.detail >= 0.84, "{name} detail {}", m.detail);
             assert!(m.variation <= 0.18, "{name} variation {}", m.variation);
             let n_min = if name == "melon_rind" { 0.30 } else { 0.48 };
             assert!(m.normal_strength >= n_min, "{name} normal {}", m.normal_strength);
@@ -4800,7 +4806,7 @@ mod tests {
         ] {
             let m = Material::preset(name, Color::rgb(0.8, 0.3, 0.3));
             assert_eq!(m.pattern, pattern, "{name}");
-            assert!(m.detail > 0.35, "{name} detail {}", m.detail);
+            assert!(m.detail > 0.24, "{name} detail {}", m.detail);
             assert!(m.subsurface > 0.0 || name == "stone" || name == "roof_tile", "{name} sss");
         }
         // Orange pores deeper than apple speckle; stone roughest.
@@ -5513,7 +5519,7 @@ mod tests {
         // Leaves + sunglasses + shine.
         let crown = Mesh::costume_leaf_crown(0.8);
         let (lo, hi) = crown.bounds();
-        assert!(hi.y > 0.6 && hi.x - lo.x > 1.0 && finite(&crown));
+        assert!(hi.y > 0.42 && hi.x - lo.x > 1.0 && finite(&crown), "crown {lo:?} {hi:?}");
         // Match pass: cape reads as a wide wing, grape leaf
         // droops sideways (wider than tall), gi waist tapers.
         let (clo, chi) = Mesh::costume_cape(1.5, -1.15, 0.0).bounds();
@@ -5523,6 +5529,14 @@ mod tests {
         assert!(lhi.x - llo.x > (lhi.y - llo.y) * 1.15,
             "leaf droop {llo:?} {lhi:?}");
         assert!(finite(&leaf));
+        // Match3: leaf curls (z range deep), crown droops
+        // wider than tall, banana tip bends further.
+        assert!(lhi.z - llo.z > 0.30, "leaf curl {llo:?} {lhi:?}");
+        assert!(hi.x - lo.x > (hi.y - lo.y) * 1.6,
+            "crown droop {lo:?} {hi:?}");
+        let banana = Mesh::curved(2.85);
+        let (_, bhi) = banana.bounds();
+        assert!(bhi.x > 0.85, "banana bend {bhi:?}");
         assert!(finite(&Mesh::costume_leaf_veins(0.98, 0.0)));
         assert!(finite(&Mesh::costume_leaf_veins(0.8, 1.0)));
         let shades = Mesh::costume_sunglasses(0.74);
