@@ -1,0 +1,49 @@
+// Planning Engine P0 demo — identity card + clamp + gate + ledger.
+// Sai's rule in software: scale_clamp [0.80, 1.30],
+// change_per_step <= 0.10, one lever per step, gate before next,
+// ledger remembers failed values. Content in Killer, mechanism
+// in Rust (killer-core::planning).
+// Run: cargo run --release -- examples/planning_demo.killer --posters-only
+let studio = ClickNMixStudio()
+studio.title("Planning Engine P0")
+include("../killer/characters/banana_ninja.killer")
+include("../killer/characters/grapes_hero.killer")
+
+// Identity cards: what makes each hero itself (pin-to-pin).
+banana.identity("ninja_gi", "black_pant", "headband_tails", "angry_brows")
+banana.forbid("tongue_out", "yellow_legs")
+banana.pin("Tip", 0.18, 0.92, 0, 0.92)
+banana.pin("Headband", 0, 0.62, -0.06, 0.92)
+banana.pin("ShoeL", -0.48, -0.95, 0.08, 1.25)
+
+grapes.identity("leaf_on_top", "sunglasses", "thumbs_up", "white_gloves")
+grapes.forbid("green_hands", "tongue_out")
+grapes.pin("Leaf", -0.12, 0.88, 0.05, 1.30)
+grapes.pin("Sunglasses", 0, 0.48, 0.30, 0.92)
+
+// Ordered plan: body -> face -> limbs -> dress, one lever each.
+let plan = studio.plan("banana_identity_lock")
+plan.step("body", "shape", "compare", 0.10)
+plan.step("face", "expression", "identity", 0.10)
+plan.step("limbs", "pose", "compare", 0.10)
+plan.step("dress", "gi_cover", "clay", 0.10)
+
+// Clamp in action: a 1.0 -> 0.40 jump becomes one 0.10 step.
+let hand_next = studio.plan_step(1.0, 0.40)
+
+// Ledger: record the step + verdict; failed values remembered.
+studio.ledger(banana, "body", "body.scale_x", 0.88, 0.84, "pass", 0.78)
+studio.ledger(grapes, "hands", "hand.scale", 1.0, 0.40, "bad", 0.60)
+studio.ledger(grapes, "hands", "hand.scale", 0.40, 0.95, "pass", 0.80)
+
+// Gate: score at/above ledger best passes; regression rejects.
+let banana_gate = studio.gate(banana, 0.80)
+let grapes_gate = studio.gate(grapes, 0.80)
+
+studio.rich("vinyl", 1.25)
+studio.poster_size(540, 675)
+studio.poster_camera(0, 2.1, 8.2, 34)
+studio.poster_target(0, 1.90, 0)
+studio.breakdown("planning_banana_breakdown.png", banana, "ninja_kick", "#FFC400")
+studio.focus(banana)
+studio.play(banana, "ninja_kick", 0.1, "planning p0")

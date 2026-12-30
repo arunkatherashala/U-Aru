@@ -47,6 +47,7 @@ pub mod quality;
 pub mod sdf;
 pub mod sculpt_mesh;
 pub mod validate;
+pub mod planning;
 
 pub use animation::{capture_rest, clip_library, find_clip, foot_slide_metric, world_position, AnimState, Clip, StateMachine};
 pub use character::watermelon_superhero;
@@ -110,3 +111,5 @@ pub use editor::{count_faces, hit_test, layout, panel_definitions, Control, Cont
 pub use benchmark::{build_benchmark01, build_benchmark02, Benchmark02Report, BenchmarkReport, BENCHMARK01_COMMANDS};
 
 pub use core_engine::{checksum, deserialize_scene, grid_mesh, parallel_map, project_manifest, schedule_levels, serialize_scene, DependencyManager, Ecs, Entity, MemoryManager, NodeGraph, SceneGraph, KSTUDIO_FOLDERS};
+
+pub use planning::{apply_step, clamp_scale, delta_ok, evaluate_gate, half_step, scale_in_clamp, GateResult, IdentityCard, Ledger, LedgerEntry, Pin, Plan, PlanStep, MAX_DELTA, SCALE_MAX, SCALE_MIN};

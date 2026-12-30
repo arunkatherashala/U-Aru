@@ -30,6 +30,7 @@ use killer_core::vfx::{build_vfx_node_tinted, fx_duration, FxSpec};
 use killer_core::camera::{CameraKey, CameraPath, CinematicSettings,
     GradeSpec, ShotSpec, TransitionSpec};
 use killer_core::watermelon_superhero;
+use killer_core::planning::{apply_step, evaluate_gate, IdentityCard, Ledger, LedgerEntry, Plan};
 use killer_core::compositing::CompGraph;
 use killer_core::hair::HairSystem;
 use killer_core::modeling::{beveled_box, boolean_difference_box};
@@ -263,6 +264,13 @@ pub struct MoviePlan {
     /// blur, DOF. Defaults reproduce the pre-A11 movie exactly;
     /// posters never see it.
     pub cinematic: CinematicSettings,
+    /// Planning Engine P0: identity cards authored in Killer
+    /// (hero.identity / hero.pin / hero.forbid).
+    pub identity_cards: Vec<IdentityCard>,
+    /// Ordered plans (studio.plan + plan.step), one lever/step.
+    pub plans: Vec<Plan>,
+    /// Step ledger: values, verdicts, scores (studio.ledger).
+    pub ledger: Ledger,
 }
 
 /// A vehicle after its Killer-scripted drive (studio.vehicle).
@@ -382,6 +390,9 @@ impl Default for MoviePlan {
             post: None,
             rich: None,
             cinematic: CinematicSettings::default(),
+            identity_cards: Vec::new(),
+            plans: Vec::new(),
+            ledger: Ledger::default(),
         }
     }
 }
@@ -463,6 +474,15 @@ impl MoviePlan {
     pub fn character(&self, name: &str) -> Option<&CharacterDef> {
         self.characters.iter().find(|c| c.name == name)
     }
+    pub fn identity_card_mut(&mut self, name: &str) -> &mut IdentityCard {
+        if let Some(i) = self.identity_cards.iter().position(|c| c.character == name) {
+            &mut self.identity_cards[i]
+        } else {
+            self.identity_cards.push(IdentityCard::new(name));
+            self.identity_cards.last_mut().unwrap()
+        }
+    }
+
     pub fn character_mut(&mut self, name: &str) -> Option<&mut CharacterDef> {
         self.characters.iter_mut().find(|c| c.name == name)
     }
@@ -6197,6 +6217,96 @@ impl StudioApi for PlanBuilder {
                 self.plan.batch_results.push(("core_manifest".into(), if manifest.contains("kstudio") {1.} else {0.}));
                 Ok(Value::Num(back.nodes.len() as f64))
             }
+
+            // ---- Planning Engine P0 (identity/clamp/gate/ledger)
+            (obj, "identity") if obj.starts_with("hero:") => {
+                // hero.identity("ninja_gi", "black_pant", ...)
+                let name = hero_name(obj);
+                if self.plan.character(&name).is_none() {
+                    return Err(ScriptError(format!("unknown character '{name}'")));
+                }
+                let card = self.plan.identity_card_mut(&name);
+                for a in args { card.require(&a.as_str()?); }
+                Ok(Value::None)
+            }
+            (obj, "forbid") if obj.starts_with("hero:") => {
+                let name = hero_name(obj);
+                let card = self.plan.identity_card_mut(&name);
+                for a in args { card.forbid(&a.as_str()?); }
+                Ok(Value::None)
+            }
+            (obj, "pin") if obj.starts_with("hero:") => {
+                // hero.pin("Tip", x, y, z, scale)
+                let name = hero_name(obj);
+                let part = args.first().ok_or_else(|| ScriptError("pin(part,x,y,z,scale)".into()))?.as_str()?;
+                let n = |i: usize| args.get(i).ok_or_else(|| ScriptError("pin(part,x,y,z,scale)".into()))?.as_f32();
+                let (x, y, z, scale) = (n(1)?, n(2)?, n(3)?, n(4)?);
+                self.plan.identity_card_mut(&name).pin(&part, x, y, z, scale);
+                Ok(Value::None)
+            }
+            ("studio", "plan") => {
+                // let plan = studio.plan("banana_identity_lock")
+                let goal = args.first().ok_or_else(|| ScriptError("plan(goal)".into()))?.as_str()?;
+                if !self.plan.plans.iter().any(|p| p.goal == goal) {
+                    self.plan.plans.push(Plan::new(&goal));
+                }
+                Ok(Value::Object(format!("plan:{goal}")))
+            }
+            (obj, "step") if obj.starts_with("plan:") => {
+                // plan.step("body", "shape", "compare", 0.10)
+                let goal = obj.trim_start_matches("plan:").to_string();
+                let g = |i: usize| args.get(i).ok_or_else(|| ScriptError("step(name,lever,gate,max_delta)".into()))?.as_str();
+                let (name, lever, gate) = (g(0)?, g(1)?, g(2)?);
+                let max_delta = args.get(3).map(|v| v.as_f32()).transpose()?.unwrap_or(0.10);
+                let plan = self.plan.plans.iter_mut().find(|p| p.goal == goal)
+                    .ok_or_else(|| ScriptError(format!("unknown plan '{goal}'")))?;
+                plan.step(&name, &lever, &gate, max_delta).map_err(ScriptError)?;
+                Ok(Value::None)
+            }
+            ("studio", "plan_step") => {
+                // studio.plan_step(old, target) -> clamped next value
+                // (<=0.10 move, inside [0.80, 1.30]).
+                let old = args.first().ok_or_else(|| ScriptError("plan_step(old,target)".into()))?.as_f32()?;
+                let target = args.get(1).ok_or_else(|| ScriptError("plan_step(old,target)".into()))?.as_f32()?;
+                Ok(Value::Num(apply_step(old, target) as f64))
+            }
+            ("studio", "ledger") => {
+                // studio.ledger(hero, "body", "body.scale_x",
+                //   old, new, "pass"|"bad", score)
+                let hero = match args.first() {
+                    Some(Value::Object(o)) => hero_name(o),
+                    Some(v) => v.as_str()?,
+                    None => return Err(ScriptError("ledger(hero,step,field,old,new,verdict,score)".into())),
+                };
+                let g = |i: usize| args.get(i).ok_or_else(|| ScriptError("ledger(hero,step,field,old,new,verdict,score)".into()))?.as_str();
+                let n = |i: usize| args.get(i).ok_or_else(|| ScriptError("ledger(hero,step,field,old,new,verdict,score)".into()))?.as_f32();
+                self.plan.ledger.record(LedgerEntry {
+                    character: hero, step: g(1)?, field: g(2)?,
+                    old: n(3)?, new: n(4)?, verdict: g(5)?, score: n(6)?,
+                });
+                Ok(Value::None)
+            }
+            ("studio", "gate") => {
+                // studio.gate(hero, score) -> 1 pass / 0 fail.
+                // Identity must-haves + pins from the card;
+                // regression vs ledger best score rejects.
+                let hero = match args.first() {
+                    Some(Value::Object(o)) => hero_name(o),
+                    Some(v) => v.as_str()?,
+                    None => return Err(ScriptError("gate(hero,score)".into())),
+                };
+                let score = args.get(1).ok_or_else(|| ScriptError("gate(hero,score)".into()))?.as_f32()?;
+                let card = self.plan.identity_cards.iter()
+                    .find(|c| c.character == hero).cloned()
+                    .ok_or_else(|| ScriptError(format!("gate: {hero} has no identity card")))?;
+                let present: Vec<&str> = card.must_haves.iter().map(|s| s.as_str()).collect();
+                let best = self.plan.ledger.best_score(&hero);
+                let result = evaluate_gate(&card, &present, &card.pins, score, best);
+                Ok(Value::Num(if result.passed { 1.0 } else { 0.0 }))
+            }
+            ("studio", "ledger_text") => {
+                Ok(Value::Str(self.plan.ledger.to_text()))
+            }
             (obj, "cape") if obj.starts_with("hero:") => Ok(Value::None),
             (obj, m) => Err(ScriptError(format!("unknown Studio call {obj}.{m}()"))),
         }
@@ -8320,6 +8430,39 @@ studio.play(hero, "idle", 1.0)
                 let h = studio.character(\"Hero\")\n\
                 h.human(1.75, 0.8, \"#B07A52\", \"#142B55\", \"#D6A52A\", \"#14100C\", \"hero\", \"calm\", \"beard\")\n\
                 h.clip(\"bend\", 2.0)\n{bad}");
+            assert!(run_killer_script(&bad_script).is_err(), "{bad}");
+        }
+    }
+    #[test]
+    fn planning_p0_identity_clamp_gate_ledger_api() {
+        let script = "let studio = ClickNMixStudio()\n\
+            let banana = studio.character(\"BananaNinja\")\n\
+            banana.identity(\"ninja_gi\", \"black_pant\")\n\
+            banana.forbid(\"tongue_out\")\n\
+            banana.pin(\"Tip\", 0.18, 0.92, 0, 0.92)\n\
+            let plan = studio.plan(\"banana_identity_lock\")\n\
+            plan.step(\"body\", \"shape\", \"compare\", 0.10)\n\
+            plan.step(\"face\", \"expression\", \"identity\", 0.10)\n\
+            let next = studio.plan_step(1.0, 0.40)\n\
+            studio.ledger(banana, \"body\", \"body.scale_x\", 0.88, 0.84, \"pass\", 0.78)\n\
+            let gate = studio.gate(banana, 0.80)\n\
+            banana.clip(\"idle\", 1.0)\n\
+            studio.play(banana, \"idle\", 1.0)";
+        let plan = run_killer_script(script).unwrap();
+        assert_eq!(plan.identity_cards.len(), 1);
+        assert_eq!(plan.identity_cards[0].must_haves.len(), 2);
+        assert_eq!(plan.plans[0].step_names(), vec!["body", "face"]);
+        assert_eq!(plan.ledger.entries.len(), 1);
+        assert_eq!(plan.ledger.best_score("BananaNinja"), 0.78);
+        // Duplicate step and >0.10 delta are planner errors.
+        for bad in [
+            "plan.step(\"body\", \"shape\", \"compare\", 0.10)",
+            "plan.step(\"limbs\", \"pose\", \"compare\", 0.25)",
+        ] {
+            let bad_script = format!("let studio = ClickNMixStudio()\n\
+                let banana = studio.character(\"BananaNinja\")\n\
+                let plan = studio.plan(\"p\")\n\
+                plan.step(\"body\", \"shape\", \"compare\", 0.10)\n{bad}");
             assert!(run_killer_script(&bad_script).is_err(), "{bad}");
         }
     }
