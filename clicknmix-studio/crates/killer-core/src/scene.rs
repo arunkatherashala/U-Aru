@@ -45,6 +45,10 @@ pub const PATTERN_SUIT_SEAMS: u8 = 13;
 pub const PATTERN_PLAID: u8 = 14;
 pub const PATTERN_KNIT: u8 = 15;
 pub const PATTERN_DENIM: u8 = 16;
+pub const PATTERN_PINEAPPLE_DIAMOND: u8 = 17;
+pub const PATTERN_CITRUS_SLICE: u8 = 18;
+pub const PATTERN_FIBER_FUZZ: u8 = 19;
+pub const PATTERN_MANGO_BLUSH: u8 = 20;
 
 /// Procedural trim-band kinds (roadmap step 5 cloth): woven
 /// border patterns drawn in the v-edges of UV space (hem /
@@ -255,6 +259,23 @@ impl Material {
             "melon_rind" => { m.pattern=PATTERN_MELON_STRIPES; m.detail=0.86; m.pore=0.20;
                 m.normal_strength=0.34; m.noise_scale=9.0; m.variation=0.09;
                 m.sss_color=Color::rgb(0.55,1.0,0.55); }
+            // 17-warrior identity skins: diamond pineapple,
+            // citrus slice face, kiwi/coconut fiber, mango blush.
+            "pineapple_skin" => { m.pattern=PATTERN_PINEAPPLE_DIAMOND; m.detail=0.95; m.pore=0.45;
+                m.normal_strength=0.75; m.height=0.45; m.noise_scale=10.0; m.variation=0.14;
+                m.sss_color=Color::rgb(1.0,0.78,0.25); }
+            "citrus_slice" => { m.pattern=PATTERN_CITRUS_SLICE; m.detail=0.95; m.pore=0.25;
+                m.normal_strength=0.35; m.noise_scale=10.0; m.variation=0.08;
+                m.sss_color=Color::rgb(1.0,0.66,0.22); }
+            "fiber_skin" => { m.pattern=PATTERN_FIBER_FUZZ; m.detail=0.85; m.pore=0.55;
+                m.normal_strength=0.65; m.height=0.35; m.noise_scale=16.0; m.variation=0.20;
+                m.roughness=0.72; m.clearcoat=0.12; }
+            "mango_skin" => { m.pattern=PATTERN_MANGO_BLUSH; m.detail=0.85; m.pore=0.18;
+                m.normal_strength=0.30; m.noise_scale=8.0; m.variation=0.10;
+                m.sss_color=Color::rgb(1.0,0.55,0.20); }
+            "cherry_skin" => { m.pattern=PATTERN_APPLE_SPECKLE; m.detail=0.35; m.pore=0.15;
+                m.normal_strength=0.18; m.noise_scale=12.0; m.variation=0.05; m.clearcoat=0.85;
+                m.sss_color=Color::rgb(1.0,0.25,0.35); }
             "stone" => { m.pattern=PATTERN_STONE_BLOCKS; m.detail=0.85; m.pore=0.70;
                 m.normal_strength=0.80; m.height=0.55; m.noise_scale=6.0; m.variation=0.30; m.ao=0.55; }
             "roof_tile" => { m.pattern=PATTERN_ROOF_TILES; m.detail=0.70; m.pore=0.40;
@@ -2326,8 +2347,13 @@ impl Mesh {
     /// Origin between lenses, front +Z.
     pub fn costume_sunglasses(size: f32) -> Mesh {
         let mut mesh = Mesh::default();
-        let (rx, ry) = (size * 0.16, size * 0.115); // lens 0.32 x 0.23
         for side in [-1.0f32, 1.0] {
+          // Frame behind lens first (0.35x0.26, z-0.03),
+          // then lens (0.32x0.23): frame rim sticks out.
+          for (fw, fh, fz, thick) in [
+              (0.35f32, 0.26f32, -0.03f32, 0.04f32),
+              (0.32, 0.23, 0.0, 0.045)] {
+            let (rx, ry) = (size * fw * 0.5, size * fh * 0.5);
             let cx = side * size * 0.21; // lens_x +/-0.21
             // Curved lens sheet over a rounded-rect domain:
             // rows pinch x near top/bottom (corner radius),
@@ -2355,14 +2381,15 @@ impl Mesh {
                         * (1.0 - v * v).max(0.0);
                     let outer = (side * (x / size) - 0.03).max(0.0);
                     let wrap = size * 0.55 * outer * outer; // curve 0.55
-                    row.push(Vec3::new(x, y, dome - wrap));
+                    row.push(Vec3::new(x, y, size * fz + dome - wrap));
                 }
                 grid.push(row);
             }
             // Frame thickness 0.045: sheet depth, total
             // lens depth inside the 0.06 spec with dome.
-            let lens = Self::cloth_sheet(&grid, size * 0.045);
+            let lens = Self::cloth_sheet(&grid, size * thick);
             mesh.merge(&lens, Vec3::ZERO, Vec3::ONE);
+          }
         }
         // Bridge only: 0.16 wide, frame thickness, raised
         // toward the top inner corners (bridge.y +0.04).
@@ -5801,8 +5828,8 @@ mod tests {
         let shades = Mesh::costume_sunglasses(1.35);
         let (lo, hi) = shades.bounds();
         assert!(hi.x - lo.x < 1.10 && hi.x - lo.x > 0.85 // lens_x 0.21 + 0.32 lens
-            && hi.y - lo.y < 0.38 && hi.z - lo.z < 0.20
-            && lo.z > -0.12 && finite(&shades),
+            && hi.y - lo.y < 0.40 && hi.z - lo.z < 0.22 // frame 0.35x0.26 behind lens
+            && lo.z > -0.15 && finite(&shades),
             "rebuilt shades {lo:?} {hi:?}");
         assert!(finite(&Mesh::costume_shine(1.35)));
         // Mouth bowl: concave half-sphere, rim at z~0,

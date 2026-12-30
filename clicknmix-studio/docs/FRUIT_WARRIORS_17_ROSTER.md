@@ -35,16 +35,16 @@ Status key: ✅ implemented in Killer · 🟡 partial/variant exists ·
 |---|---------------|----------------|-------------|--------|
 | 1 | Fruit Warriors poster (full team) | `1000853352_45_s9bc.png` | — | 🖼 team target |
 | 2 | Fruit Fight poster | `1000853351_46_ucos.png` | — | 🖼 series target |
-| 3 | Pineapple King | `1000853350_47_9ni5.png` | `pineapple_king.killer` | 🟡 first build ~60% |
-| 4 | Kiwi Blade | `1000853349_48_004d.jpg` | `kiwi_blade.killer` | 🟡 first build ~55% |
-| 5 | Cherry warrior | `1000853348_49_l26w.jpg` | `cherry_warrior.killer` | 🟡 first build ~62% |
+| 3 | Pineapple King | `1000853350_47_9ni5.png` | `pineapple_king.killer` | 🟡 identity-skin pass ~65% |
+| 4 | Kiwi Blade | `1000853349_48_004d.jpg` | `kiwi_blade.killer` | 🟡 identity-skin pass ~60% |
+| 5 | Cherry warrior | `1000853348_49_l26w.jpg` | `cherry_warrior.killer` | 🟡 identity-skin pass ~68% |
 | 6 | Dragon Fruit warrior | `1000853347_50_nu6m.jpg` | `dark_king.killer`, `dark_king2.killer` (villain variant) | 🟡 |
-| 7 | Coconut snow warrior | `1000853346_51_kggh.jpg` | `coconut_snow.killer` | 🟡 first build ~58% |
-| 8 | Mango muscular | `1000853345_52_w89p.jpg` | `mango_muscular.killer` | 🟡 first build ~60% |
+| 7 | Coconut snow warrior | `1000853346_51_kggh.jpg` | `coconut_snow.killer` | 🟡 identity-skin pass ~62% |
+| 8 | Mango muscular | `1000853345_52_w89p.jpg` | `mango_muscular.killer` | 🟡 identity-skin pass ~65% |
 | 9 | Apple Knight | `1000853344_53_z68l.jpg` | `apple_king.killer`, `apple_king2.killer` | 🟡 |
-| 10 | Orange Wrestler | `1000853343_54_5c2t.jpg` | `orange_wrestler.killer` | 🟡 first build ~62% |
+| 10 | Orange Wrestler | `1000853343_54_5c2t.jpg` | `orange_wrestler.killer` | 🟡 identity-skin pass ~68% |
 | 11 | Banana Ninja (sword) | `1000853339_55_7nx6.jpg` | `banana_ninja.killer` (original four) | ✅ improving |
-| 12 | Pineapple Knight | `1000853342_56_232n.jpg` | — | ⬜ |
+| 12 | Pineapple Knight | `1000853342_56_232n.jpg` | `pineapple_knight.killer` | 🟡 first build ~62% |
 | 13 | Grapes tech goggles | `1000853341_57_ytsi.jpg` | `grapes_hero.killer`, `grapes_hero2.killer` | ✅ improving |
 | 14 | Strawberry warrior (sword/shield) | `1000853340_58_8heg.jpg` | `strawberry_hero.killer` (cape captain) | ✅ improving |
 | 15 | Watermelon cape | `1000853338_59_b5db.jpg` | `watermelon_fighter.killer`, `watermelon_hero.killer` | ✅ improving |
@@ -54,10 +54,14 @@ Status key: ✅ implemented in Killer · 🟡 partial/variant exists ·
 Honest count: 17 reference images = 2 posters + 13 unique warrior
 subjects + 2 repeats. Implemented today: original four (watermelon,
 grapes, banana, strawberry) + Durian villain + Apple King + Dragon
-Fruit Dark King variants. First builds done 2026-12-30 for Pineapple, Kiwi, Cherry,
-Coconut, Mango, Orange (~55-65%, identity cards in-file);
-still to build: Pineapple Knight variant, plus warrior
-variants (sword/goggles/shield/cape) of the original four.
+Fruit Dark King variants. Identity-skin pass 2026-12-30: engine patterns pineapple
+diamond / citrus slice / fiber fuzz / mango blush / cherry
+gloss + costume identity parts for Pineapple, Kiwi, Cherry,
+Coconut, Mango, Orange and new Pineapple Knight (sword+shield)
+(~60-68% reference, clay+final compare sheets in output/).
+Still to build: warrior variants (sword/goggles/shield/cape)
+of the original four. Equal-to-reference is NOT reached yet:
+bodies are still sphere-based, faces generic, poses stiff.
 
 ## Core team (locked roles)
 

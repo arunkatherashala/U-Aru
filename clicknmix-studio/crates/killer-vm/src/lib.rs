@@ -4342,7 +4342,9 @@ impl StudioApi for PlanBuilder {
                         // surface pattern in the material (stripes/
                         // seeds/ridges follow UVs), color preserved.
                         "melon_rind" | "strawberry_skin" | "banana_skin" | "apple_skin"
-                        | "grape_skin" | "orange_skin" | "dragon_skin" | "leaf" => {
+                        | "grape_skin" | "orange_skin" | "dragon_skin" | "leaf"
+                        | "pineapple_skin" | "citrus_slice" | "fiber_skin"
+                        | "mango_skin" | "cherry_skin" => {
                             let preset = Material::preset(finish.as_str(), m.color);
                             m.pattern = preset.pattern; m.detail = preset.detail;
                             m.pore = preset.pore; m.normal_strength = preset.normal_strength;

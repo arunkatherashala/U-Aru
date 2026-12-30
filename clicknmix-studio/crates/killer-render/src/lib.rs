@@ -21,7 +21,8 @@ use killer_core::scene::{CarveShape, Color, Material, Node, Scene,
     PATTERN_ORANGE_PORES, PATTERN_ROOF_TILES, PATTERN_STONE_BLOCKS,
     PATTERN_FABRIC_WEAVE, PATTERN_SKIN_PORES, PATTERN_STRAWBERRY_SEEDS,
     PATTERN_SUIT_SEAMS, PATTERN_PLAID, PATTERN_KNIT,
-    PATTERN_DENIM, TRIM_CHECKER, TRIM_MEANDER,
+    PATTERN_DENIM, PATTERN_PINEAPPLE_DIAMOND, PATTERN_CITRUS_SLICE,
+    PATTERN_FIBER_FUZZ, PATTERN_MANGO_BLUSH, TRIM_CHECKER, TRIM_MEANDER,
     TRIM_NONE, TRIM_STRIPE};
 
 #[derive(Clone, Debug)]
@@ -2000,6 +2001,50 @@ fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32, base
                         m * (1.05 + fade * 0.18)),
              twill * 0.10, 0.40 + twill * 0.3)
         }
+        PATTERN_PINEAPPLE_DIAMOND => {
+            // Crossed diagonal grooves = diamond scales, raised
+            // golden centre with a darker eye dot per cell.
+            let a = frac((uv[0] * 14.0 + uv[1] * 9.0));
+            let b = frac((uv[0] * 14.0 - uv[1] * 9.0));
+            let groove = (1.0 - (a.min(1.0-a).min(b.min(1.0-b)) * 7.0).clamp(0.0,1.0)) * d;
+            let eye = dots(uv[0], uv[1], 14.0, 9.0);
+            let dot = ((0.16 - eye) * 6.0).clamp(0.0,1.0) * d;
+            let m = (1.02 - groove * 0.48 - dot * 0.30 + (n3-0.5)*0.10*d).max(0.2);
+            (Color::rgb(m, m*(0.92-groove*0.25), m*(0.72-groove*0.35)),
+             groove*0.30+dot*0.15, 0.85-groove*0.65-dot*0.2)
+        }
+        PATTERN_CITRUS_SLICE => {
+            // Slice face in disc UV: pale membranes radiating
+            // from centre, juicy vesicles between, rind ring.
+            let dx = uv[0]-0.5; let dy = uv[1]-0.5;
+            let r = (dx*dx+dy*dy).sqrt()*2.0;
+            let ang = dy.atan2(dx);
+            let seg = frac(ang / std::f32::consts::TAU * 10.0 + 0.5);
+            let membrane = (1.0-(seg.min(1.0-seg)*10.0).clamp(0.0,1.0))*d;
+            let rind = ((r-0.86)*8.0).clamp(0.0,1.0)*d;
+            let pith = ((0.14-r)*8.0).clamp(0.0,1.0)*d;
+            let juice = ((n3-0.55)*1.4).clamp(0.0,1.0)*d;
+            let pale = membrane.max(rind).max(pith);
+            let m = 1.0 + pale*0.55 + juice*0.12;
+            (Color::rgb(m, m*(0.82+pale*0.55), m*(0.55+pale*1.05)),
+             pale*0.18-juice*0.06, 0.55+pale*0.25-juice*0.15)
+        }
+        PATTERN_FIBER_FUZZ => {
+            // Short directional fibres (kiwi fuzz / coconut husk):
+            // streak noise, matte, broken highlight.
+            let streak = (uv[0]*std::f32::consts::TAU*90.0 + (n1-0.5)*9.0).sin()*0.5+0.5;
+            let m = 0.78 + streak*0.38*d + (n3-0.5)*0.22*d;
+            (Color::rgb(m, m*0.96, m*0.88), 0.25*d+(1.0-streak)*0.18*d, 0.35+streak*0.5)
+        }
+        PATTERN_MANGO_BLUSH => {
+            // Yellow belly to orange-red blush gradient + pores.
+            let blush = ((uv[1]-0.35)*1.6).clamp(0.0,1.0)*d;
+            let dist = dots(uv[0], uv[1], 36.0, 28.0);
+            let pore = ((0.18-dist)*6.0).clamp(0.0,1.0)*d;
+            let m = 1.02 - pore*0.18 + (n3-0.5)*0.06*d;
+            (Color::rgb(m, m*(1.0-blush*0.38), m*(0.82-blush*0.55)),
+             pore*0.15, 0.55-pore*0.3)
+        }
         _ => (Color::rgb(1.0, 1.0, 1.0), 0.0, 0.5),
     }
 }
@@ -3170,6 +3215,18 @@ mod tests {
         let (seed, _, _) = pattern_sample(
             PATTERN_STRAWBERRY_SEEDS, [0.5 / 14.0, 0.5 / 12.0], 0.5, 0.5, 1.0, Color::rgb(1.0,1.0,1.0));
         assert!(seed.g > 1.2, "seed {seed:?}");
+        // 17-warrior identity skins: pineapple groove darker
+        // than cell centre; citrus membrane paler than vesicle.
+        let (groove, _, _) = pattern_sample(
+            PATTERN_PINEAPPLE_DIAMOND, [0.0, 0.0], 0.5, 0.5, 1.0, Color::rgb(1.0,1.0,1.0));
+        let (cell, _, _) = pattern_sample(
+            PATTERN_PINEAPPLE_DIAMOND, [0.5/14.0, 0.0], 0.5, 0.5, 1.0, Color::rgb(1.0,1.0,1.0));
+        assert!(groove.r < cell.r, "groove {} cell {}", groove.r, cell.r);
+        let (membrane, _, _) = pattern_sample(
+            PATTERN_CITRUS_SLICE, [0.75, 0.419], 0.5, 0.5, 1.0, Color::rgb(1.0,1.0,1.0));
+        let (vesicle, _, _) = pattern_sample(
+            PATTERN_CITRUS_SLICE, [0.75, 0.5], 0.5, 0.5, 1.0, Color::rgb(1.0,1.0,1.0));
+        assert!(membrane.b > vesicle.b, "membrane {membrane:?} vesicle {vesicle:?}");
         let (neutral, _, _) = pattern_sample(
             PATTERN_ORANGE_PORES, [0.5 / 18.0, 0.5 / 14.0], 0.5, 0.5, 0.0, Color::rgb(1.0,1.0,1.0));
         assert!((neutral.r - 1.0).abs() < 0.01);
