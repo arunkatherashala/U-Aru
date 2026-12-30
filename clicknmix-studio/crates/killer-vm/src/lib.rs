@@ -2703,8 +2703,13 @@ impl StudioApi for PlanBuilder {
                 // Philosopher smile must clear the mustache.
                 let mouth_z = if dot_eyes { size * 0.8 }
                     else if no_eyes { size * 0.12 } else { 0.0 };
-                let rx = size * 2.05 * mouth_scale * if no_eyes { 1.05 } else { 1.0 };
-                let ry = size * 1.50 * mouth_scale * if no_eyes { 0.60 } else { 1.0 };
+                // Shades mouth REBUILD spec: half-sphere
+                // 0.42 x 0.28 (x1.35 face scale = rx 0.284,
+                // ry 0.189 at size 0.20), plate deleted.
+                let rx = size * mouth_scale
+                    * if no_eyes { 1.42 } else { 2.05 };
+                let ry = size * mouth_scale
+                    * if no_eyes { 0.945 } else { 1.50 };
                 if cat_eyes {
                     // Tiny dark mouth line under the nose.
                     add("Mouth".to_string(),
@@ -2718,39 +2723,59 @@ impl StudioApi for PlanBuilder {
                     // teeth/tongue tuck inside it, so clay
                     // shows a single mouth hollow, not three
                     // stacked lips (mouth.layers = 1).
-                    let tuck = if no_eyes { size * 0.85 } else { 0.0 }; // mouth.cavity_depth 0.40
-                    // PushA shades: mouth mass DELETE (shrink
-                    // kaadhu) — convex ellipsoid cavity ni
-                    // lip slab ga moodestundi clay lo. Carve
-                    // hollow + teeth/tongue matrame miguluthayi
-                    // (mouth.cavity true, upper_lip false).
-                    if !no_eyes { add("Mouth".to_string(),
+                    if no_eyes {
+                        // REBUILD: concave half-sphere bowl
+                        // (depth 0.22 x1.35), rim at face z,
+                        // back wall deep inside. No plate,
+                        // no lip layers. Teeth 0.34 wide at
+                        // top inside, tongue 0.24 x 0.10 low
+                        // inside — both behind the rim.
+                        let depth = size * 1.485 * mouth_scale;
+                        add("MouthBowl".to_string(),
+                            Mesh::mouth_bowl(rx, ry, depth),
+                            Color::rgb(0.30, 0.05, 0.09),
+                            Vec3::new(0.0, mouth_y,
+                                      z - size * 0.55),
+                            Vec3::ONE, 0.0);
+                        if teeth_scale > 0.0 { add("Teeth".to_string(),
+                            Mesh::sphere(size * 0.85, 30, 20),
+                            white,
+                            Vec3::new(0.0, mouth_y + size * 0.10,
+                                      z - size * 0.85),
+                            Vec3::new(teeth_scale * 0.85, 0.13, 0.18),
+                            0.0); } // teeth 0.34 wide, y +0.08
+                        add("Tongue".to_string(),
+                            Mesh::sphere(size * 0.60, 26, 18),
+                            Color::rgb(0.910, 0.416, 0.478),
+                            Vec3::new(0.0, mouth_y - size * 0.40,
+                                      z - size * 1.05),
+                            Vec3::new(0.92, 0.38, 0.30),
+                            0.0); // tongue 0.24x0.10, y -0.08
+                    } else {
+                    let tuck = 0.0;
+                    add("Mouth".to_string(),
                         Mesh::sphere(rx, 30, 22),
-                        Color::rgb(0.290, 0.078, 0.078), // match13 mouth #4A1414
+                        Color::rgb(0.290, 0.078, 0.078),
                         Vec3::new(0.0, mouth_y,
                                   z - size * 0.75 + mouth_z - tuck),
-                        // upper_lip.visible false +
-                        // lower_lip.scale_y 0.40: flat deep
-                        // cavity floor, lip pottu kaadhu.
                         Vec3::new(0.90, ry / rx * 0.34,
                                   size * 0.28 / rx),
-                        0.0); }
+                        0.0);
                     if teeth_scale > 0.0 { add("Teeth".to_string(),
                         Mesh::sphere(rx * 0.62, 30, 20),
                         white,
                         Vec3::new(0.0, mouth_y + ry * 0.48,
-                                  z - size * 0.02 + mouth_z - tuck
-                                      - if no_eyes { size * 0.18 } else { 0.0 }),
+                                  z - size * 0.02 + mouth_z - tuck),
                         Vec3::new(0.55 * teeth_scale,
-                                  0.09 * teeth_scale, 0.30), 0.0); } // teeth.y 0.18 paina, slab kaadhu
-                    { add("Tongue".to_string(), // Step4 tongue.visible shades ki kuda
-                        Mesh::sphere(rx * 0.32, 26, 18), // tongue.scale 0.75, guddu kaadhu
-                        Color::rgb(0.910, 0.416, 0.478), // match12 tongue #E86A7A
+                                  0.09 * teeth_scale, 0.30), 0.0); }
+                    add("Tongue".to_string(),
+                        Mesh::sphere(rx * 0.32, 26, 18),
+                        Color::rgb(0.910, 0.416, 0.478),
                         Vec3::new(0.0, mouth_y - ry * 0.55,
-                                  z - size * 0.02 + mouth_z - tuck
-                                      - if no_eyes { size * 0.58 } else { 0.0 }),
+                                  z - size * 0.02 + mouth_z - tuck),
                         Vec3::new(0.70, ry * 0.20 / (rx * 0.32), size * 0.30 / (rx * 0.32)),
-                        0.0); }
+                        0.0);
+                    }
                 }
                 let cname = hero_name(obj);
                 let hero = &mut self.plan.character_mut(&cname)
@@ -2783,15 +2808,23 @@ impl StudioApi for PlanBuilder {
                         }
                     }
                     if !cat_eyes {
+                        // Shades: ellipsoid half-sphere opening
+                        // matching the bowl (rim rx/ry, depth
+                        // behind face z) so cluster grapes do
+                        // not fill the cavity. Others keep the
+                        // carved D-smile.
                         p.carves.push(Carve {
-                            shape: CarveShape::DSmile,
-                            center: Vec3::new(0.0, mouth_y,
-                                              z - size * if no_eyes { 0.75 } else { 0.62 }),
-                            // mouth.cavity true depth 0.40
-                            // (shades): deep hollow, soft rim.
-                            radii: Vec3::new(rx, ry,
-                                size * if no_eyes { 2.1 } else { 1.7 }),
-                            softness: if no_eyes { 0.30 } else { 0.22 },
+                            shape: if no_eyes {
+                                CarveShape::Ellipsoid
+                            } else { CarveShape::DSmile },
+                            center: Vec3::new(0.0,
+                                mouth_y - if no_eyes { ry * 0.18 } else { 0.0 },
+                                z - size * if no_eyes { 0.74 } else { 0.62 }),
+                            radii: Vec3::new(
+                                rx * if no_eyes { 1.04 } else { 1.0 },
+                                ry * if no_eyes { 0.82 } else { 1.0 },
+                                size * if no_eyes { 1.55 } else { 1.7 }),
+                            softness: if no_eyes { 0.18 } else { 0.22 },
                             interior: Some(Color::rgb(0.30, 0.05, 0.09)),
                         });
                     }
@@ -8162,8 +8195,9 @@ studio.play(hero, "idle", 1.0)
                 .unwrap_or_else(|e| panic!("{expr}: {e:?}"));
             let hero = &plan.characters[0].node;
             if expr == "shades" {
-                // PushA: cavity hollow, mouth mass slab ledu.
-                assert!(hero.find("Mouth").is_none(), "shades cavity");
+                // Rebuild: half-sphere bowl, plate ledu.
+                assert!(hero.find("Mouth").is_none(), "shades plate deleted");
+                assert!(hero.find("MouthBowl").is_some(), "mouth bowl");
                 assert!(hero.find("LeftEye").is_none());
                 assert!(hero.find("Teeth").is_some());
                 assert!(hero.find("Tongue").is_some());

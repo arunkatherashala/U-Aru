@@ -2310,81 +2310,126 @@ impl Mesh {
         mesh
     }
 
-    /// COSTUME SYSTEM sunglasses: two bulged superellipse
-    /// lenses in a frame rim, bridge + temple arms sweeping
-    /// back. Origin between the lenses, front +Z.
+    /// COSTUME SYSTEM sunglasses REBUILD: two small curved
+    /// rounded-rect lenses + tiny bridge only. Old temple
+    /// sticks, top bar and bridge stick are deleted, not
+    /// shrunk. Unit spec (size = overall scale): lens centres
+    /// x +/-0.20, lens 0.34 x 0.24, depth 0.08, corner radius
+    /// 0.10, curve 0.50, bridge 0.16, frame thickness 0.03.
+    /// Origin between lenses, front +Z.
     pub fn costume_sunglasses(size: f32) -> Mesh {
         let mut mesh = Mesh::default();
+        let (rx, ry) = (size * 0.17, size * 0.12);
         for side in [-1.0f32, 1.0] {
-            // Lens: ring loft from rim to bulged centre.
-            let cx = side * size * 0.52;
-            let rings = 5usize;
-            let segs = 36usize;
+            let cx = side * size * 0.20;
+            // Curved lens sheet over a rounded-rect domain:
+            // rows pinch x near top/bottom (corner radius),
+            // centre domes forward, outer edge wraps back
+            // (curve 0.50) so it hugs the face, plate kaadhu.
+            let (rows, cols) = (13usize, 17usize);
             let mut grid: Vec<Vec<Vec3>> = Vec::new();
-            for r in 0..rings {
-                let t = r as f32 / (rings - 1) as f32;
-                let scale = 1.0 - t * 0.96;
+            for r in 0..rows {
+                let v = r as f32 / (rows - 1) as f32 * 2.0 - 1.0;
+                // Rounded-rect half-width at this height:
+                // corner radius 0.10 of unit spec.
+                let corner = (0.10 / 0.17f32).min(1.0);
+                let over = ((v.abs() - (1.0 - corner * ry / rx.max(1e-5)))
+                    / corner.max(1e-5)).clamp(0.0, 1.0);
+                let pinch = (1.0 - over * over * 0.55).sqrt();
                 let mut row = Vec::new();
-                for c in 0..=segs {
-                    let a = c as f32 / segs as f32
-                        * std::f32::consts::TAU;
-                    // lens.shape rounded_rect: superellipse
-                    // exponent <1 squares the corners softly,
-                    // gundram plate kaadhu.
-                    let sup = |v: f32| v.signum()
-                        * v.abs().powf(0.74);
-                    // sunglasses.curve 0.55: wrap grows with
-                    // distance from face centre, outer rim
-                    // bends back around the face.
-                    let gx = (cx + sup(a.cos()) * size * 0.44
-                        * scale) / size;
-                    let wrap = gx * gx * size * 0.22;
-                    row.push(Vec3::new(
-                        cx + sup(a.cos()) * size * 0.44 * scale,
-                        sup(a.sin()) * size * 0.38 * scale
-                            - size * 0.03 * scale,
-                        size * (0.04 + 0.13 * t) - wrap)); // depth 0.25, chapathi kaadhu
+                for c in 0..cols {
+                    let u = c as f32 / (cols - 1) as f32 * 2.0 - 1.0;
+                    let x = cx + u * rx * pinch;
+                    let y = v * ry;
+                    // Dome: centre +0.035, rim 0; wrap: outer
+                    // side bends back by curve 0.50.
+                    let dome = size * 0.035
+                        * (1.0 - u * u).max(0.0)
+                        * (1.0 - v * v).max(0.0);
+                    let outer = (side * (x / size) - 0.03).max(0.0);
+                    let wrap = size * 0.50 * outer * outer;
+                    row.push(Vec3::new(x, y, dome - wrap));
                 }
                 grid.push(row);
             }
-            let lens = Self::cloth_sheet(&grid, size * 0.032); // depth 0.25
+            // Frame thickness 0.03: sheet depth, total lens
+            // depth stays inside the 0.08 spec with dome+wrap.
+            let lens = Self::cloth_sheet(&grid, size * 0.03);
             mesh.merge(&lens, Vec3::ZERO, Vec3::ONE);
-            // Temple arm sweeping back from the outer rim.
-            let temple = Mesh::capsule(size * 0.055, size * 0.95, 10);
-            mesh.merge_rot(&temple,
-                Vec3::new(side * size * 1.00, size * 0.16,
-                          -size * 0.42),
-                Vec3::ONE,
-                Vec3::new(1.35, 0.0, side * 0.10));
         }
-        // Bridge + top bar joining the lenses.
-        let bridge = Mesh::capsule(size * 0.06, size * 0.34, 10); // bridge.visible
-        mesh.merge_rot(&bridge, Vec3::new(0.0, size * 0.14, size * 0.04),
-                       Vec3::ONE,
-                       Vec3::new(0.0, 0.0, std::f32::consts::FRAC_PI_2));
-        let bar = Mesh::capsule(size * 0.028, size * 1.42, 10); // top bar stick kaadhu
-        mesh.merge_rot(&bar, Vec3::new(0.0, size * 0.36, size * 0.02),
-                       Vec3::ONE,
-                       Vec3::new(0.0, 0.0, std::f32::consts::FRAC_PI_2));
+        // Bridge only: 0.16 wide, frame thickness, raised
+        // toward the top inner corners (bridge.y +0.04).
+        let bridge = Mesh::capsule(size * 0.015, size * 0.13, 10);
+        mesh.merge_rot(&bridge,
+            Vec3::new(0.0, size * 0.04, size * 0.02),
+            Vec3::ONE,
+            Vec3::new(0.0, 0.0, std::f32::consts::FRAC_PI_2));
         mesh
     }
 
-    /// COSTUME SYSTEM sunglasses shine (accent): two diagonal
-    /// gloss streaks floating on the lens fronts.
+    /// COSTUME SYSTEM sunglasses shine (accent): two short
+    /// diagonal gloss streaks flush on the rebuilt lenses.
     pub fn costume_shine(size: f32) -> Mesh {
         let mut mesh = Mesh::default();
         for side in [-1.0f32, 1.0] {
-            for (off, len) in [(-0.18f32, 0.34f32), (0.08, 0.20)] {
-                // Shine flush + thin: clay lo bone geethalu
-                // la kanipinchakudadhu (rig.visible_in_clay
-                // false — clay pass lo bones levu, ivi shine).
+            for (off, len) in [(-0.045f32, 0.10f32), (0.035, 0.06)] {
                 let streak = Mesh::capsule(
-                    size * 0.010, size * len * 0.85, 8);
+                    size * 0.004, size * len, 8);
                 mesh.merge_rot(&streak,
-                    Vec3::new(side * size * 0.52 + off * size,
-                              size * 0.06, size * 0.145),
+                    Vec3::new(side * size * 0.20 + off * size,
+                              size * 0.015, size * 0.045),
                     Vec3::new(1.0, 1.0, 0.35),
                     Vec3::new(0.0, 0.0, 0.72));
+            }
+        }
+        mesh
+    }
+
+    /// FACE SYSTEM mouth bowl REBUILD: concave half-sphere
+    /// cavity (guha), rim ellipse rx x ry at z=0, back wall
+    /// `depth` behind the rim, tilted by rotation_x 0.20.
+    /// Replaces the flat mouth plate: the visible surface
+    /// curves away from the viewer on every side.
+    pub fn mouth_bowl(rx: f32, ry: f32, depth: f32) -> Mesh {
+        let (rings, segs) = (10usize, 36usize);
+        let mut mesh = Mesh::default();
+        for r in 0..=rings {
+            let t = r as f32 / rings as f32;
+            for c in 0..=segs {
+                let a = c as f32 / segs as f32
+                    * std::f32::consts::TAU;
+                let x = rx * t * a.cos();
+                // D-smile bowl: top flattened (teeth line),
+                // round bottom — full ellipse read as plate.
+                let y_raw = ry * t * a.sin();
+                let y = if y_raw > 0.0 { y_raw * 0.45 } else { y_raw };
+                // Half-sphere profile + rim follows face
+                // curvature back, so rim never floats in
+                // front of the cluster grapes.
+                let z = -depth * (1.0 - t * t).sqrt()
+                    - depth * 0.45 * t * t
+                    + y * 0.20; // rotation_x 0.20
+                // True concave normals from the half-sphere
+                // slope: walls turn toward the centre, so
+                // clay shading falls off into the cavity
+                // instead of reading as a flat plate.
+                let denom = (1.0 - t * t).max(0.04).sqrt();
+                let n = Vec3::new(
+                    -depth * x / (rx * rx * denom),
+                    -depth * y / (ry * ry * denom),
+                    1.0).normalize();
+                mesh.push(Vec3::new(x, y, z), n,
+                    [0.5 + 0.5 * t * a.cos(),
+                     0.5 + 0.5 * t * a.sin()]);
+            }
+        }
+        let stride = (segs + 1) as u32;
+        for r in 0..rings as u32 {
+            for c in 0..segs as u32 {
+                let a = r * stride + c;
+                let (a1, b, b1) = (a + 1, a + stride, a + stride + 1);
+                mesh.indices.push([a, b, a1]);
+                mesh.indices.push([b, b1, a1]);
             }
         }
         mesh
@@ -5740,11 +5785,23 @@ mod tests {
         let (wlo, whi) = wrap.bounds();
         assert!(whi.y - wlo.y > 0.24, "wrap dip {wlo:?} {whi:?}");
         assert!(finite(&wrap));
-        let shades = Mesh::costume_sunglasses(0.74);
+        // Rebuild: small lenses, no temple/top sticks —
+        // width 0.74x size, height 0.24x, depth inside 0.12x,
+        // nothing sweeping back like the old side sticks.
+        let shades = Mesh::costume_sunglasses(1.35);
         let (lo, hi) = shades.bounds();
-        assert!(hi.x - lo.x > 1.3 && lo.z < -0.6 && finite(&shades),
-            "shades {lo:?} {hi:?}");
-        assert!(finite(&Mesh::costume_shine(0.74)));
+        assert!(hi.x - lo.x < 1.05 && hi.x - lo.x > 0.85
+            && hi.y - lo.y < 0.38 && hi.z - lo.z < 0.20
+            && lo.z > -0.12 && finite(&shades),
+            "rebuilt shades {lo:?} {hi:?}");
+        assert!(finite(&Mesh::costume_shine(1.35)));
+        // Mouth bowl: concave half-sphere, rim at z~0,
+        // back wall a full depth behind, never a plate.
+        let bowl = Mesh::mouth_bowl(0.284, 0.189, 0.297);
+        let (blo, bhi) = bowl.bounds();
+        assert!(bhi.x - blo.x > 0.54 && bhi.y - blo.y > 0.25
+            && blo.z < -0.28 && bhi.z < 0.06 && finite(&bowl),
+            "mouth bowl {blo:?} {bhi:?}");
         // Match6: thin headband, flat short tails, big thumb,
         // smooth subdivided round bodies.
         let thin = Mesh::costume_headband_wrap(0.53, 0.46, 0.10, 0.04);

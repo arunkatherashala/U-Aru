@@ -17,14 +17,10 @@ grapes.part_rot("LeafStem", -0.25, -0.05, 0.30)
 grapes.part_scale("Leaf", 0.90, 0.90, 0.70) // thickness 0.05 range, board kaadhu
 // FACE SYSTEM shades variant: mouth only (eyes behind lenses),
 // carved D-smile into the cluster + teeth/tongue.
-grapes.face("Cluster", "shades", 0.32, 0.36, 0.90, 0.20, "#17121E", "#7B2DCE", 1.35, "#17121E", 1.85, 1.0) // PushA mouth cavity 1.35x1.20 y0.12, upper lip ledu
+grapes.face("Cluster", "shades", 0.32, 0.36, 0.90, 0.20, "#17121E", "#7B2DCE", 1.0, "#17121E", 1.65, 1.0) // REBUILD mouth half-sphere 0.42x0.28 y0.10, plate DELETE
 // COSTUME SYSTEM sunglasses: bulged lenses + frame/temples
 // + diagonal shine streaks.
-grapes.costume("Body", "Shades", "sunglasses", "#111111", 0, 0.48, 1.12, 0.70, "#D8D8E8") // PushA shades scale0.82 y0.48 z munduki curve0.55 rounded_rect
-grapes.part_scale("Shades", 1.0, 0.86, 0.25) // PushA depth 0.25
-grapes.part_scale("ShadesShine", 1.0, 0.86, 0.35) // shine flush, clay geethalu kaadhu
-grapes.part_rot("Shades", 0, 0, 0.12)
-grapes.part_rot("ShadesShine", 0, 0, 0.12)
+grapes.costume("Body", "Shades", "sunglasses", "#111111", 0, 0.48, 1.00, 1.35, "#D8D8E8") // REBUILD lens 0.34x0.24 depth0.08 curve0.50, old sticks DELETE, gap mouth ki
 // FORM SYSTEM limbs: slim purple arm tubes, white thumbs-up
 // hand helpers, slim legs + sneaker helper. No segments.
 grapes.part("GrapesHero", "LeftArm", "sphere", 0.01, "#6A1BB8", -0.82, 2.32, 0.05) // PushC arm attach body lopala
