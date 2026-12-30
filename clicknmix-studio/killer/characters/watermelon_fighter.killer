@@ -12,7 +12,7 @@ let melon = studio.character("WatermelonFighter")
 // Body: slightly taller melon (natural watermelon shape), hero mass.
 melon.sculpt("WatermelonFighter", "Body", "#3FA314", 0.55, 0, 0.10, 0, 1.20, 1.10, 1.00, 0, -0.42, 0.03, 1.02, 0.60, 0.88, -0.68, 0.14, 0, 0.62, 0.82, 0.82, 0.68, 0.14, 0, 0.62, 0.82, 0.82)
 melon.part_pos("Body", 0, 1.86, 0)
-melon.part_scale("Body", 0.86, 1.28, 0.98)
+melon.part_scale("Body", 0.95, 1.13, 1.0)
 melon.part_finish("Body", "melon_rind")
 melon.part_finish("Body", "vinyl", 0.92)
 // Carved face cavities (step 4): D-smile mouth + eye sockets
@@ -37,7 +37,7 @@ melon.costume("Body", "Sash", "sash", "#E8112D", 0, -0.78, -0.02, 0.98)
 // Brows: steep thick inner segment + flatter tapered tail segment.
 // FACE SYSTEM: inset eyes under pressing lids, tapered brows,
 // nose, carved D-smile + teeth/tongue in one rich preset.
-melon.face("Body", "determined", 0.30, 0.44, 0.94, 0.172, "#7A3B12", "#54B42E", 0.92)
+melon.face("Body", "determined", 0.34, 0.42, 0.96, 0.205, "#5A2A0A", "#54B42E", 0.88)
 
 
 // FORM SYSTEM limbs: one smooth tapered muscle tube per arm
@@ -107,8 +107,8 @@ melon.key("flex", "RightLeg", 0.9, 0, 0, 0, 0, 0, 0.42)
 melon.key("flex", "RightLeg", 1.8, 0, 0, 0, 0, 0, -0.04)
 
 melon.clip("poster", 1.6)
-melon.key("poster", "Body", 0.0, 0, 0.04, 0, -0.03, 0, 0)
-melon.key("poster", "Body", 1.6, 0, 0.04, 0, -0.03, 0, 0)
+melon.key("poster", "Body", 0.0, 0, 0.04, 0, -0.03, 0.16, -0.03)
+melon.key("poster", "Body", 1.6, 0, 0.04, 0, -0.03, 0.16, -0.03)
 melon.key("poster", "LeftArm", 0.0, 0, 0, 0, 0, 0, 0.42)
 melon.key("poster", "LeftArm", 1.6, 0, 0, 0, 0, 0, 0.42)
 melon.key("poster", "RightArm", 0.0, 0, 0, 0, 0, 0, -0.42)

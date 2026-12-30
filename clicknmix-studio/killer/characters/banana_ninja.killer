@@ -5,7 +5,7 @@
 let banana = studio.character("BananaNinja")
 
 banana.part("BananaNinja", "Body", "curved", 2.65, "#F5B81E", -0.10, 2.06, 0)
-banana.part_scale("Body", 0.78, 1.30, 0.88)
+banana.part_scale("Body", 0.86, 1.17, 0.92)
 banana.part_finish("Body", "banana_skin")
 banana.part_finish("Body", "vinyl", 0.92)
 banana.part("Body", "TipCap", "sphere", 0.09, "#8A5A2B", 0.93, 1.30, 0)
@@ -18,7 +18,7 @@ banana.part_rot("Headband", 0, 0, -0.14)
 banana.part_rot("HeadbandTail0", 0, 0, 0.02)
 banana.part_rot("HeadbandTail1", 0, 0, -0.20)
 // FACE SYSTEM angry preset (ninja glare, carved D-smile).
-banana.face("Body", "angry", 0.22, 0.38, 0.78, 0.152, "#7A3B12", "#F5B81E", 0.95, "#17121E", 2.65)
+banana.face("Body", "angry", 0.25, 0.36, 0.82, 0.178, "#5A2A0A", "#F5B81E", 0.88, "#17121E", 2.55)
 // FORM SYSTEM limbs: smooth arm tubes, open palm + fist
 // helpers, gi legs + sneaker helper. No segments.
 banana.part("BananaNinja", "LeftArm", "sphere", 0.01, "#F5B81E", -0.70, 2.36, 0)
@@ -40,12 +40,12 @@ banana.part_finish("RightFist", "vinyl", 0.85)
 
 // Gi legs: wide stance cloth limbs + sneaker helper.
 banana.part("BananaNinja", "LeftLeg", "sphere", 0.01, "#F5B81E", -0.42, 0.95, 0)
-banana.limb("LeftLeg", "LeftLegMesh", "#F5B81E", 0, 0, 0, 1.05, 0.30, 0.35, -0.78, 0.05)
+banana.limb("LeftLeg", "LeftLegMesh", "#26262E", 0, 0, 0, 1.05, 0.36, 0.35, -0.78, 0.05)
 banana.part_finish("LeftLegMesh", "vinyl", 0.85)
 banana.shoe("LeftLeg", "LeftShoe", "#0D0D12", "#FFFFFF", -0.48, -0.95, 0.02, 0.37, -0.45)
 
 banana.part("BananaNinja", "RightLeg", "sphere", 0.01, "#F5B81E", 0.42, 0.95, 0)
-banana.limb("RightLeg", "RightLegMesh", "#F5B81E", 0, 0, 0, 1.05, 0.30, 0.35, 0.78, 0.05)
+banana.limb("RightLeg", "RightLegMesh", "#26262E", 0, 0, 0, 1.05, 0.36, 0.35, 0.78, 0.05)
 banana.part_finish("RightLegMesh", "vinyl", 0.85)
 banana.shoe("RightLeg", "RightShoe", "#0D0D12", "#FFFFFF", 0.48, -0.95, 0.02, 0.37, 0.45)
 
@@ -94,9 +94,9 @@ banana.key("ninja_kick", "RightArm", 0, 0, 0, 0, 0, 0, 0)
 banana.key("ninja_kick", "RightArm", 0.6, 0, -0.1, 0, 0.9, 0, -0.6)
 banana.key("ninja_kick", "RightArm", 1.2, 0, 0, 0, 0, 0, 0)
 banana.clip("poster", 1.6)
-banana.key("poster", "Body", 0, 0, -0.04, 0, 0, 0.08, 0)
+banana.key("poster", "Body", 0, 0, -0.04, 0, 0, 0.20, 0.03)
 banana.key("poster", "Body", 0.8, 0, 0.02, 0, 0, 0.08, 0)
-banana.key("poster", "Body", 1.6, 0, -0.04, 0, 0, 0.08, 0)
+banana.key("poster", "Body", 1.6, 0, -0.04, 0, 0, 0.20, 0.03)
 banana.key("poster", "LeftArm", 0, 0, 0, 0.05, 0, 0, 0.04)
 banana.key("poster", "LeftArm", 1.6, 0, 0.03, 0.05, 0, 0, 0.04)
 banana.key("poster", "RightArm", 0, 0, 0, 0, 0, 0, -0.04)

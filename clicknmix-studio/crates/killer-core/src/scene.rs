@@ -216,7 +216,7 @@ impl Material {
             "drape" => Self::pbr(color, 0.86, 0.0, 0.14, 0.10, 0.0),
             // Fruit pass 2 rich vinyl toy: clearcoat gloss +
             // saturated clean surface, soft subsurface body.
-            "vinyl" => Self::pbr(color, 0.38, 0.0, 0.46, 0.42, 0.55),
+            "vinyl" => Self::pbr(color, 0.27, 0.0, 0.66, 0.42, 0.74),
             "curls" => Self::pbr(color, 0.78, 0.0, 0.18, 0.38, 0.0),
             // HUMAN GENERATOR skin: SSS wrap + pore microdetail,
             // low clearcoat so faces read skin, not vinyl toy.
@@ -283,7 +283,7 @@ impl Material {
             "drape" => { m.sheen=0.55; m.fold_shade=0.8; m.fold_freq=6.0;
                 m.shininess=0.16; m.normal_strength=0.30;
                 m.noise_scale=18.0; m.variation=0.08; m.detail=0.30; }
-            "vinyl" => { m.shininess=0.68; m.sheen=0.14;
+            "vinyl" => { m.shininess=0.84; m.sheen=0.14;
                 m.normal_strength=0.08; m.variation=0.04;
                 m.detail=0.12; m.pore=0.05; m.ao=0.28; }
             // Hair/beard curls: strand-ish sheen, grey variation
@@ -1457,12 +1457,33 @@ impl Mesh {
         let s = size;
         let side = if thumb_side < 0.0 { -1.0 } else { 1.0 };
         if pose > 0.5 {
-            let mut mesh = Mesh::fist(s, side);
-            let thumb = Mesh::capsule(s * 0.45, s * 0.85, 20);
+            // Match8 thumbs-up: curled fingers read as a
+            // horizontal knuckle row (not vertical sticks),
+            // thumb thick/short angled over the fist top so
+            // it never reads as a raised middle finger.
+            let mut mesh = Mesh::default();
+            mesh.merge(&Mesh::sphere(s, 30, 22),
+                       Vec3::new(0.0, -s * 0.08, -s * 0.10),
+                       Vec3::new(1.04, 0.98, 0.92));
+            for i in 0..4 {
+                let fx = (i as f32 - 1.5) * s * 0.46;
+                let arc = 1.0 - (i as f32 - 1.5).abs() * 0.08;
+                mesh.merge_rot(&Mesh::capsule(s * 0.27, s * 0.42 * arc, 18),
+                               Vec3::new(fx, s * 0.30, s * 0.66),
+                               Vec3::ONE,
+                               Vec3::new(0.0, 0.0, std::f32::consts::FRAC_PI_2));
+                mesh.merge(&Mesh::sphere(s * 0.28, 18, 13),
+                           Vec3::new(fx, s * 0.02, s * 0.72),
+                           Vec3::new(1.0, 0.9, 0.9));
+            }
+            let thumb = Mesh::capsule(s * 0.42, s * 0.62, 20);
             mesh.merge_rot(&thumb,
-                           Vec3::new(side * s * 0.58, s * 0.92, s * 0.42),
-                           Vec3::new(0.92, 1.18, 0.92),
-                           Vec3::new(0.0, 0.0, -side * 0.10));
+                           Vec3::new(-side * s * 0.18, s * 0.82, s * 0.38),
+                           Vec3::new(0.95, 1.05, 0.95),
+                           Vec3::new(0.0, 0.0, side * 0.12));
+            mesh.merge(&Mesh::sphere(s * 0.40, 20, 15),
+                       Vec3::new(-side * s * 0.26, s * 1.28, s * 0.38),
+                       Vec3::ONE);
             return mesh;
         }
         let mut mesh = Mesh::default();
@@ -3927,7 +3948,7 @@ impl RichSettings {
         let v = match name.trim().to_lowercase().as_str() {
             // Fruit heroes / vinyl toys: bright centre, saturated
             // gloss, strong rim separation, soft pool.
-            "vinyl" => (1.27, 0.62, 0.92, 0.38, 0.48, 1.08, 1.26, 1.22,
+            "vinyl" => (1.36, 0.58, 1.08, 0.36, 0.52, 1.10, 1.40, 1.24,
                         0.58, 0.52, (0.82, 0.50, 0.42)),
             // Reference studio: clean white, gentle saturation,
             // calm bloom (cat/philosopher/mech/crystal range).
@@ -5064,8 +5085,8 @@ mod tests {
         // Vinyl preset: soft gloss (reference fruit, not neon
         // plastic), clean surface.
         let v = Material::preset("vinyl", Color::rgb(0.9, 0.1, 0.15));
-        assert!(v.clearcoat > 0.4 && v.clearcoat < 0.7
-            && v.roughness > 0.32 && v.roughness < 0.45);
+        assert!(v.clearcoat > 0.6 && v.clearcoat < 0.85
+            && v.roughness > 0.20 && v.roughness < 0.35);
         assert!(v.variation < 0.08);
     }
 
@@ -5666,6 +5687,12 @@ mod tests {
             "flat tail {rlo:?} {rhi:?}");
         let (_, hhi) = Mesh::hand(0.40, 1.0, 1.0).bounds();
         assert!(hhi.y > 0.62, "raised thumb {hhi:?}");
+        // Match8: thumbs-up wide knuckle row + vinyl gloss.
+        let (ulo, uhi) = Mesh::hand(0.40, 1.0, 1.0).bounds();
+        assert!(uhi.x - ulo.x > 0.72, "thumbs-up knuckle row wide {ulo:?} {uhi:?}");
+        let vm = Material::preset("vinyl", Color::rgb(0.9, 0.1, 0.15));
+        assert!(vm.roughness < 0.32 && vm.specular > 0.60 && vm.clearcoat > 0.65,
+            "match8 vinyl gloss {vm:?}");
         // Match7: headband front panel taller than sides,
         // gi shell narrower (wrap fit, not slab), grape leaf
         // big + round.

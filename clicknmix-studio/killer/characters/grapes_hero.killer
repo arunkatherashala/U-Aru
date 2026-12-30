@@ -5,7 +5,7 @@
 let grapes = studio.character("GrapesHero")
 
 grapes.part("GrapesHero", "Body", "sphere", 0.01, "grape", 0, 1.96, 0)
-grapes.part_scale("Body", 0.90, 1.16, 0.92)
+grapes.part_scale("Body", 0.97, 1.07, 0.95)
 grapes.cluster("Body", "Cluster", "#7B1FE0", 56, 0.33, 0, 0.02, -0.05, 1.18, 0.84, 7)
 grapes.part_finish("Cluster", "grape_skin")
 grapes.part_finish("Cluster", "vinyl", 0.92)
@@ -14,7 +14,7 @@ grapes.part_finish("Cluster", "vinyl", 0.92)
 grapes.costume("Body", "Leaf", "leaf", "#2E7D1E", -0.04, 0.46, 0.30, 0.95, "#3F9E2E")
 // FACE SYSTEM shades variant: mouth only (eyes behind lenses),
 // carved D-smile into the cluster + teeth/tongue.
-grapes.face("Cluster", "shades", 0.32, 0.38, 0.82, 0.164, "#17121E", "#7B1FE0", 0.55, "#17121E", 2.6)
+grapes.face("Cluster", "shades", 0.32, 0.34, 0.86, 0.19, "#17121E", "#7B1FE0", 0.92, "#17121E", 2.5)
 // COSTUME SYSTEM sunglasses: bulged lenses + frame/temples
 // + diagonal shine streaks.
 grapes.costume("Body", "Shades", "sunglasses", "#17121E", 0, 0.50, 0.80, 0.56, "#D8D8E8")
@@ -37,13 +37,13 @@ grapes.hand("RightArm", "RightHand", "#FFFFFF", 0.56, 0.22, 0.40, 0.40, "thumbs_
 grapes.part_finish("RightHand", "vinyl", 0.8)
 
 grapes.part("GrapesHero", "LeftLeg", "sphere", 0.01, "#6A1BB8", -0.44, 0.95, 0)
-grapes.limb("LeftLeg", "LeftLegMesh", "#6A1BB8", 0, 0, 0, 1.00, 0.18, 0.35, -0.70, 0.05)
+grapes.limb("LeftLeg", "LeftLegMesh", "#6A1BB8", 0, 0, 0, 1.00, 0.23, 0.35, -0.70, 0.05)
 grapes.part_finish("LeftLegMesh", "grape_skin")
 grapes.part_finish("LeftLegMesh", "vinyl", 0.8)
 grapes.shoe("LeftLeg", "LeftShoe", "#7B1FE0", "#FFFFFF", -0.36, -0.95, 0.02, 0.40, -0.45)
 
 grapes.part("GrapesHero", "RightLeg", "sphere", 0.01, "#6A1BB8", 0.44, 0.95, 0)
-grapes.limb("RightLeg", "RightLegMesh", "#6A1BB8", 0, 0, 0, 1.00, 0.18, 0.35, 0.70, 0.05)
+grapes.limb("RightLeg", "RightLegMesh", "#6A1BB8", 0, 0, 0, 1.00, 0.23, 0.35, 0.70, 0.05)
 grapes.part_finish("RightLegMesh", "grape_skin")
 grapes.part_finish("RightLegMesh", "vinyl", 0.8)
 grapes.shoe("RightLeg", "RightShoe", "#7B1FE0", "#FFFFFF", 0.36, -0.95, 0.02, 0.40, 0.45)
@@ -71,9 +71,9 @@ grapes.key("thumbs_up", "RightArm", 0, 0, -0.15, 0, 0, 0, -0.35)
 grapes.key("thumbs_up", "RightArm", 0.8, 0, 0.22, 0.1, 0, 0, 0.15)
 grapes.key("thumbs_up", "RightArm", 1.6, 0, 0.08, 0.05, 0, 0, 0)
 grapes.clip("poster", 1.6)
-grapes.key("poster", "Body", 0, 0, 0.04, 0, 0, 0, -0.03)
+grapes.key("poster", "Body", 0, 0, 0.04, 0, 0, -0.14, -0.04)
 grapes.key("poster", "Body", 0.8, 0, 0.1, 0, 0, 0, 0.02)
-grapes.key("poster", "Body", 1.6, 0, 0.04, 0, 0, 0, -0.03)
+grapes.key("poster", "Body", 1.6, 0, 0.04, 0, 0, -0.14, -0.04)
 grapes.key("poster", "LeftArm", 0, 0, 0.05, 0, 0, 0, 0.05)
 grapes.key("poster", "LeftArm", 1.6, 0, 0.1, 0, 0, 0, 0.05)
 grapes.key("poster", "RightArm", 0, 0, 0.05, 0, 0, 0, -0.05)

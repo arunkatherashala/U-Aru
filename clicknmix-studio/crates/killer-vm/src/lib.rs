@@ -2387,10 +2387,10 @@ impl StudioApi for PlanBuilder {
                 let (eye_h, lid_press, brow_angle, brow_thick,
                      brow_len, brow_y, arch, nose_r, nose_y,
                      socket) = match expr.as_str() {
-                    "angry" => (0.80, 0.74, 0.56, 0.34, 2.10, 0.94,
+                    "angry" => (1.04, 0.36, 0.48, 0.44, 2.25, 1.12,
                                 0.04, 0.26, 1.50, true),
-                    "determined" | "hero" => (0.92, 0.45, 0.28, 0.30,
-                                2.05, 1.02, 0.08, 0.26, 1.50, true),
+                    "determined" | "hero" => (1.14, 0.20, 0.38, 0.42,
+                                2.20, 1.20, 0.08, 0.26, 1.50, true),
                     "happy" => (1.08, 0.12, 0.04, 0.34, 2.4, 1.38,
                                 0.22, 0.32, 1.55, true),
                     "cute" => (1.20, 0.05, 0.02, 0.28, 2.1, 1.48,
@@ -2477,19 +2477,19 @@ impl StudioApi for PlanBuilder {
                                 Vec3::new(cx, y, z),
                                 Vec3::new(1.06, eye_h, 0.48), 0.0);
                             add(format!("{side_name}Iris"),
-                                Mesh::sphere(size * 0.63, 30, 22), iris,
+                                Mesh::sphere(size * 0.70, 30, 22), iris,
                                 Vec3::new(cx - side * size * 0.14,
                                           y + size * 0.02,
                                           z + size * 0.34),
                                 Vec3::new(1.0, 1.08, 0.45), 0.0);
                             add(format!("{side_name}Pupil"),
-                                Mesh::sphere(size * 0.30, 24, 18), black,
+                                Mesh::sphere(size * 0.37, 24, 18), black,
                                 Vec3::new(cx - side * size * 0.14,
                                           y + size * 0.02,
                                           z + size * 0.52),
                                 Vec3::new(1.0, 1.08, 0.45), 0.0);
                             add(format!("{side_name}EyeShine"),
-                                Mesh::sphere(size * 0.10, 14, 10), cream,
+                                Mesh::sphere(size * 0.14, 14, 10), cream,
                                 Vec3::new(cx - size * 0.30,
                                           y + size * 0.34,
                                           z + size * 0.60),
@@ -2553,8 +2553,8 @@ impl StudioApi for PlanBuilder {
                 // Philosopher smile must clear the mustache.
                 let mouth_z = if dot_eyes { size * 0.8 }
                     else if no_eyes { size * 0.12 } else { 0.0 };
-                let rx = size * 1.95 * mouth_scale * if no_eyes { 1.45 } else { 1.0 };
-                let ry = size * 1.52 * mouth_scale * if no_eyes { 0.62 } else { 1.0 };
+                let rx = size * 2.05 * mouth_scale * if no_eyes { 1.05 } else { 1.0 };
+                let ry = size * 1.50 * mouth_scale * if no_eyes { 0.95 } else { 1.0 };
                 if cat_eyes {
                     // Tiny dark mouth line under the nose.
                     add("Mouth".to_string(),
@@ -2574,7 +2574,7 @@ impl StudioApi for PlanBuilder {
                         white,
                         Vec3::new(0.0, mouth_y + ry * 0.30,
                                   z - size * 0.02 + mouth_z),
-                        Vec3::new(1.0, 0.15, 0.30), 0.0);
+                        Vec3::new(0.88, 0.16, 0.30), 0.0);
                     add("Tongue".to_string(),
                         Mesh::sphere(rx * 0.50, 26, 18),
                         Color::rgb(0.94, 0.24, 0.22),
