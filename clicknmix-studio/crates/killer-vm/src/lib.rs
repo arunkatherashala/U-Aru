@@ -2703,13 +2703,13 @@ impl StudioApi for PlanBuilder {
                 // Philosopher smile must clear the mustache.
                 let mouth_z = if dot_eyes { size * 0.8 }
                     else if no_eyes { size * 0.12 } else { 0.0 };
-                // Shades mouth REBUILD spec: half-sphere
-                // 0.42 x 0.28 (x1.35 face scale = rx 0.284,
-                // ry 0.189 at size 0.20), plate deleted.
+                // Shades mouth spec: half-sphere 0.40 x
+                // 0.30 (x1.35 face scale = rx 0.270,
+                // ry 0.203 at size 0.20), plate deleted.
                 let rx = size * mouth_scale
-                    * if no_eyes { 1.42 } else { 2.05 };
+                    * if no_eyes { 1.35 } else { 2.05 };
                 let ry = size * mouth_scale
-                    * if no_eyes { 0.945 } else { 1.50 };
+                    * if no_eyes { 1.0125 } else { 1.50 };
                 if cat_eyes {
                     // Tiny dark mouth line under the nose.
                     add("Mouth".to_string(),
@@ -2730,7 +2730,7 @@ impl StudioApi for PlanBuilder {
                         // no lip layers. Teeth 0.34 wide at
                         // top inside, tongue 0.24 x 0.10 low
                         // inside — both behind the rim.
-                        let depth = size * 1.485 * mouth_scale;
+                        let depth = size * 1.62 * mouth_scale; // mouth.depth 0.24 x1.35
                         add("MouthBowl".to_string(),
                             Mesh::mouth_bowl(rx, ry, depth),
                             Color::rgb(0.30, 0.05, 0.09),
@@ -2740,15 +2740,15 @@ impl StudioApi for PlanBuilder {
                         if teeth_scale > 0.0 { add("Teeth".to_string(),
                             Mesh::sphere(size * 0.85, 30, 20),
                             white,
-                            Vec3::new(0.0, mouth_y + size * 0.10,
-                                      z - size * 0.85),
-                            Vec3::new(teeth_scale * 0.85, 0.13, 0.18),
-                            0.0); } // teeth 0.34 wide, y +0.08
+                            Vec3::new(0.0, mouth_y + size * 0.17,
+                                      z - size * 0.65),
+                            Vec3::new(teeth_scale * 0.88, 0.16, 0.18),
+                            0.0); } // teeth scale_x 0.30, y 0.17
                         add("Tongue".to_string(),
                             Mesh::sphere(size * 0.60, 26, 18),
                             Color::rgb(0.910, 0.416, 0.478),
                             Vec3::new(0.0, mouth_y - size * 0.40,
-                                      z - size * 1.05),
+                                      z - size * 0.85), // tongue.z 0.20 munduki
                             Vec3::new(0.92, 0.38, 0.30),
                             0.0); // tongue 0.24x0.10, y -0.08
                     } else {

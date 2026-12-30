@@ -1238,7 +1238,7 @@ impl Mesh {
             let width = 0.60 + 0.32 * (1.0 - t); // bottom_width 0.60
             let ang = i as f32 * 2.399_963 + seed;
             let row = [0.50f32, 0.78, 1.0][(i % 3) as usize];
-            let radial = row * (0.80 + 0.28 * hash(i, 1.0));
+            let radial = row * (0.76 + 0.24 * hash(i, 1.0)); // grape.spacing 0.70
             let pos = Vec3::new(
                 ang.cos() * rx * width * radial
                     + (hash(i, 2.0) - 0.5) * radius * 0.5,
@@ -1249,9 +1249,9 @@ impl Mesh {
             // the belly row, not bigger.
             // grape_top 0.90 / mid 0.95 / bottom 0.82:
             // kindha ball lu potta la undakudadhu.
-            let row_scale = if t < 0.5 { 0.90 + 0.10 * t }
-                else { 0.95 - 0.26 * (t - 0.5) };
-            let r = radius * (0.88 + 0.28 * hash(i, 5.0)) * row_scale; // spacing 0.72 tight
+            let row_scale = if t < 0.5 { 0.90 + 0.04 * t }
+                else { 0.92 - 0.36 * (t - 0.5) }; // bottom 0.78 visual (hash valla 0.74), mid 0.92
+            let r = radius * (0.88 + 0.28 * hash(i, 5.0)) * row_scale; // spacing 0.70 tight
             let mut grape = Mesh::sphere(r, 30, 22); // Step2 grape.roundness 1.0
             for uv in grape.uvs.iter_mut() { uv[0] += i as f32 * 3.0; }
             mesh.merge(&grape, pos, Vec3::ONE);
@@ -1498,22 +1498,27 @@ impl Mesh {
             mesh.merge(&Mesh::sphere(s, 30, 22),
                        Vec3::new(0.0, -s * 0.08, -s * 0.10),
                        Vec3::new(1.04, 0.98, 0.92));
-            mesh.merge_rot(&Mesh::capsule(s * 0.30, s * 1.18, 20),
-                           Vec3::new(0.0, s * 0.34, s * 0.62),
-                           Vec3::new(1.0, 1.0, 0.88),
-                           Vec3::new(0.0, 0.0, std::f32::consts::FRAC_PI_2));
+            // finger_grooves = 3: four merged knuckle
+            // bumps, three valleys between them (mudda
+            // meeda geethalu, poosalu kaadhu).
+            for i in 0..4 {
+                let fx = (i as f32 - 1.5) * s * 0.46;
+                mesh.merge(&Mesh::sphere(s * 0.34, 22, 16),
+                           Vec3::new(fx, s * 0.34, s * 0.60),
+                           Vec3::new(0.92, 0.88, 0.82));
+            }
             mesh.merge(&Mesh::sphere(s * 0.62, 24, 18),
                        Vec3::new(0.0, s * 0.02, s * 0.58),
                        Vec3::new(1.18, 0.62, 0.72));
-            // thumb.scale 1.35 length 1.40: pedda thumb,
-            // chinna dhi kaadhu.
-            let thumb = Mesh::capsule(s * 0.40, s * 0.74, 20);
+            // thumb.scale 1.20, thumb.y 0.52: clear thumb,
+            // fist kanna peddadi kaadhu.
+            let thumb = Mesh::capsule(s * 0.36, s * 0.66, 20);
             mesh.merge_rot(&thumb,
-                           Vec3::new(-side * s * 0.18, s * 0.78, s * 0.38),
+                           Vec3::new(-side * s * 0.18, s * 0.74, s * 0.38),
                            Vec3::new(0.95, 1.05, 0.95),
                            Vec3::new(0.0, 0.0, side * 0.10));
-            mesh.merge(&Mesh::sphere(s * 0.40, 20, 15),
-                       Vec3::new(-side * s * 0.25, s * 1.28, s * 0.38),
+            mesh.merge(&Mesh::sphere(s * 0.36, 20, 15),
+                       Vec3::new(-side * s * 0.24, s * 1.18, s * 0.38),
                        Vec3::ONE);
             return mesh;
         }
@@ -2085,8 +2090,10 @@ impl Mesh {
             // Match7 round blade: grape leaf (lobes>0.5) has
             // a broad round top, crown blades stay pointed.
             let profile = if lobes > 0.5 {
-                ((t * 0.85 + 0.08) * std::f32::consts::PI)
-                    .sin().max(0.0).powf(0.42) // PushB round leaf, board kaadhu
+                // leaf.shape leaf: pointed tip, wide low
+                // third — apple/round board kaadhu.
+                ((t * 0.92 + 0.04) * std::f32::consts::PI)
+                    .sin().max(0.0).powf(0.78) * (1.0 - 0.30 * t)
             } else {
                 (t * std::f32::consts::PI).sin()
                     .max(0.0).powf(0.52) * (1.0 - 0.10 * t)
@@ -2134,7 +2141,7 @@ impl Mesh {
             }
             grid.push(row);
         }
-        Self::cloth_sheet(&grid, length * 0.016)
+        Self::cloth_sheet(&grid, length * 0.012) // leaf.thickness 0.04 range
     }
 
     /// COSTUME SYSTEM leaf crown (strawberry / laurel):
@@ -2168,10 +2175,10 @@ impl Mesh {
         // bunch topper, never upright flags.
         // Squash fix: ONE big leaf offset right, drooping
         // sideways like the reference (not two green lumps).
-        let blades = [(-0.12f32, 0.30f32, 1.18f32, -0.25f32)];
+        let blades = [(-0.12f32, 0.30f32, 0.92f32, -0.25f32)];
         for (x, y, len, rot) in blades {
             let blade = Self::leaf_blade(
-                size * len, size * 1.45, 1.0); // PushB round_leaf scale 1.30 range
+                size * len, size * 1.16, 1.0); // leaf scale_x 0.58 x2, scale_y 0.30 range
             mesh.merge_rot(&blade,
                 Vec3::new(x * size, y * size, size * 0.06),
                 Vec3::ONE,
@@ -2246,11 +2253,11 @@ impl Mesh {
         let mut mesh = Mesh::default();
         // PushB stem.visible x0.08 y0.98: clear stem tube
         // paiki, chinna curl knob kaadhu.
-        let stem = Mesh::capsule(size * 0.055, size * 0.30, 12);
+        let stem = Mesh::capsule(size * 0.045, size * 0.26, 12);
         mesh.merge_rot(&stem,
-            Vec3::new(size * 0.20, size * 1.08, size * 0.02),
+            Vec3::new(size * 0.22, size * 0.78, size * 0.02), // stem leaf base ki attach
             Vec3::ONE,
-            Vec3::new(0.0, 0.0, -0.55));
+            Vec3::new(0.0, 0.0, -0.35)); // stem.x 0.12 pakkana, angle 0.35
         mesh
     }
 
@@ -2314,14 +2321,14 @@ impl Mesh {
     /// rounded-rect lenses + tiny bridge only. Old temple
     /// sticks, top bar and bridge stick are deleted, not
     /// shrunk. Unit spec (size = overall scale): lens centres
-    /// x +/-0.20, lens 0.34 x 0.24, depth 0.08, corner radius
-    /// 0.10, curve 0.50, bridge 0.16, frame thickness 0.03.
+    /// x +/-0.21, lens 0.32 x 0.23, depth 0.06, curve
+    /// 0.55, bridge.y +0.04, frame thickness 0.045.
     /// Origin between lenses, front +Z.
     pub fn costume_sunglasses(size: f32) -> Mesh {
         let mut mesh = Mesh::default();
-        let (rx, ry) = (size * 0.17, size * 0.12);
+        let (rx, ry) = (size * 0.16, size * 0.115); // lens 0.32 x 0.23
         for side in [-1.0f32, 1.0] {
-            let cx = side * size * 0.20;
+            let cx = side * size * 0.21; // lens_x +/-0.21
             // Curved lens sheet over a rounded-rect domain:
             // rows pinch x near top/bottom (corner radius),
             // centre domes forward, outer edge wraps back
@@ -2343,23 +2350,23 @@ impl Mesh {
                     let y = v * ry;
                     // Dome: centre +0.035, rim 0; wrap: outer
                     // side bends back by curve 0.50.
-                    let dome = size * 0.035
+                    let dome = size * 0.015 // lens_depth 0.06 total
                         * (1.0 - u * u).max(0.0)
                         * (1.0 - v * v).max(0.0);
                     let outer = (side * (x / size) - 0.03).max(0.0);
-                    let wrap = size * 0.50 * outer * outer;
+                    let wrap = size * 0.55 * outer * outer; // curve 0.55
                     row.push(Vec3::new(x, y, dome - wrap));
                 }
                 grid.push(row);
             }
-            // Frame thickness 0.03: sheet depth, total lens
-            // depth stays inside the 0.08 spec with dome+wrap.
-            let lens = Self::cloth_sheet(&grid, size * 0.03);
+            // Frame thickness 0.045: sheet depth, total
+            // lens depth inside the 0.06 spec with dome.
+            let lens = Self::cloth_sheet(&grid, size * 0.045);
             mesh.merge(&lens, Vec3::ZERO, Vec3::ONE);
         }
         // Bridge only: 0.16 wide, frame thickness, raised
         // toward the top inner corners (bridge.y +0.04).
-        let bridge = Mesh::capsule(size * 0.015, size * 0.13, 10);
+        let bridge = Mesh::capsule(size * 0.018, size * 0.08, 10); // frame 0.045, pulla kaadhu
         mesh.merge_rot(&bridge,
             Vec3::new(0.0, size * 0.04, size * 0.02),
             Vec3::ONE,
@@ -2376,7 +2383,7 @@ impl Mesh {
                 let streak = Mesh::capsule(
                     size * 0.004, size * len, 8);
                 mesh.merge_rot(&streak,
-                    Vec3::new(side * size * 0.20 + off * size,
+                    Vec3::new(side * size * 0.21 + off * size,
                               size * 0.015, size * 0.045),
                     Vec3::new(1.0, 1.0, 0.35),
                     Vec3::new(0.0, 0.0, 0.72));
@@ -5764,8 +5771,11 @@ mod tests {
         assert!(chi.x - clo.x > 2.6, "cape wing width {}", chi.x - clo.x);
         let leaf = Mesh::costume_leaf(0.94);
         let (llo, lhi) = leaf.bounds();
-        assert!(lhi.x - llo.x > (lhi.y - llo.y) * 1.15,
-            "leaf droop {llo:?} {lhi:?}");
+        // leaf.shape leaf: pointed blade scale_x 0.58,
+        // scale_y 0.30 — taller than wide, apple kaadhu.
+        assert!(lhi.y - llo.y > (lhi.x - llo.x) * 0.80
+            && lhi.x - llo.x < 1.05,
+            "leaf pointed {llo:?} {lhi:?}");
         assert!(finite(&leaf));
         // Match3: leaf curls (z range deep), crown droops
         // wider than tall, banana tip bends further.
@@ -5790,17 +5800,17 @@ mod tests {
         // nothing sweeping back like the old side sticks.
         let shades = Mesh::costume_sunglasses(1.35);
         let (lo, hi) = shades.bounds();
-        assert!(hi.x - lo.x < 1.05 && hi.x - lo.x > 0.85
+        assert!(hi.x - lo.x < 1.10 && hi.x - lo.x > 0.85 // lens_x 0.21 + 0.32 lens
             && hi.y - lo.y < 0.38 && hi.z - lo.z < 0.20
             && lo.z > -0.12 && finite(&shades),
             "rebuilt shades {lo:?} {hi:?}");
         assert!(finite(&Mesh::costume_shine(1.35)));
         // Mouth bowl: concave half-sphere, rim at z~0,
         // back wall a full depth behind, never a plate.
-        let bowl = Mesh::mouth_bowl(0.284, 0.189, 0.297);
+        let bowl = Mesh::mouth_bowl(0.270, 0.203, 0.324); // mouth 0.40x0.30 depth 0.24
         let (blo, bhi) = bowl.bounds();
-        assert!(bhi.x - blo.x > 0.54 && bhi.y - blo.y > 0.25
-            && blo.z < -0.28 && bhi.z < 0.06 && finite(&bowl),
+        assert!(bhi.x - blo.x > 0.52 && bhi.y - blo.y > 0.27
+            && blo.z < -0.30 && bhi.z < 0.06 && finite(&bowl),
             "mouth bowl {blo:?} {bhi:?}");
         // Match6: thin headband, flat short tails, big thumb,
         // smooth subdivided round bodies.
@@ -5835,8 +5845,8 @@ mod tests {
         let (_, ghi) = Mesh::costume_gi(1.28).bounds();
         assert!(ghi.x < 1.30, "gi wrap width {ghi:?}");
         let (llo2, lhi2) = Mesh::costume_leaf(0.95).bounds();
-        assert!(lhi2.x - llo2.x > 1.25, // Step3 round_leaf width~length, flag kaadhu
-            "big round leaf {llo2:?} {lhi2:?}");
+        assert!(lhi2.x - llo2.x > 0.85 && lhi2.x - llo2.x < 1.05, // pointed leaf scale_x 0.58
+            "pointed leaf {llo2:?} {lhi2:?}");
         assert!(Mesh::curved(2.65).positions.len() > 3000);
         assert!(Mesh::teardrop(2.20).positions.len() > 3000);
         let straw_top_w = Mesh::teardrop(2.20).positions.iter()
