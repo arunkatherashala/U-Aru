@@ -6304,15 +6304,15 @@ mod tests {
                              ("GrapesHero","LeafVeins"),("GrapesHero","RightHand")] {
             assert!(plan.character(hero).unwrap().node.find(part).is_some(), "{hero} missing {part}");
         }
-        // Match13: banana V straps + teeth deleted, both
-        // wristbands present.
+        // Match17: banana V straps deleted, grin teeth back,
+        // both wristbands present.
         let banana = &plan.character("BananaNinja").unwrap().node;
         assert!(banana.find("NinjaCollarL").is_none()
             && banana.find("NinjaCollarR").is_none()
-            && banana.find("Teeth").is_none()
+            && banana.find("Teeth").is_some()
             && banana.find("LeftWristband").is_some()
             && banana.find("RightWristband").is_some(),
-            "match13 banana straps/teeth/wristbands");
+            "match17 banana straps/grin/wristbands");
         let grape_mat = plan.character("GrapesHero").unwrap().node
             .find("Cluster").unwrap().material.unwrap();
         assert_ne!(grape_mat.pattern, 0, "grape_skin pattern");

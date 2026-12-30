@@ -2005,7 +2005,7 @@ impl Mesh {
             let rz = size * (0.85 - 0.13 * t) * waist;
             // Front V half-angle: wide chest V (yellow triangle
             // like reference), closing at belt.
-            let wedge = 0.50 * (1.0 - t).powf(1.05) + 0.12; // match13 round hem, V points levu
+            let wedge = 0.16 * (1.0 - t).powf(1.05) + 0.05; // match17 gi close, chest 15%
             let front = std::f32::consts::FRAC_PI_2;
             let mut row = Vec::new();
             for c in 0..cols {
@@ -2126,18 +2126,18 @@ impl Mesh {
     /// Origin at crown base centre.
     pub fn costume_leaf_crown(size: f32) -> Mesh {
         let mut mesh = Mesh::default();
-        for i in 0..7 {
-            let f = i as f32 / 6.0 - 0.5;
+        for i in 0..6 { // match17 leaf.count 6, gaddi kaadhu
+            let f = i as f32 / 5.0 - 0.5;
             // Match7: upright pointed blades with gaps,
             // centre tallest — not a flat green cap.
             let len = size * (0.95 - 0.45 * f.abs());
-            let blade = Self::leaf_blade(len, size * 0.50, 0.22);
+            let blade = Self::leaf_blade(len, size * 0.70, 0.22); // leaf.width 1.40
             mesh.merge_rot(&blade,
-                Vec3::new(f * size * 1.25,
+                Vec3::new(f * size * 1.05,
                           -f.abs() * size * 0.45,
                           -f.abs() * size * 0.20),
                 Vec3::ONE,
-                Vec3::new(-0.95, 0.0, -f * 2.6));
+                Vec3::new(-0.80, 0.0, -f * 2.0)); // leaf.angle paiki
         }
         mesh
     }
@@ -2199,16 +2199,16 @@ impl Mesh {
     pub fn costume_leaf_veins(size: f32, crown: f32) -> Mesh {
         let mut mesh = Mesh::default();
         if crown > 0.5 {
-            for i in 0..7 {
-                let f = i as f32 / 6.0 - 0.5;
+            for i in 0..6 {
+                let f = i as f32 / 5.0 - 0.5;
                 let len = size * (0.95 - 0.45 * f.abs());
-                let vein = Self::vein_blade(len, size * 0.50);
+                let vein = Self::vein_blade(len, size * 0.70);
                 mesh.merge_rot(&vein,
-                    Vec3::new(f * size * 1.25,
+                    Vec3::new(f * size * 1.05,
                               -f.abs() * size * 0.45,
                               -f.abs() * size * 0.20),
                     Vec3::ONE,
-                    Vec3::new(-0.95, 0.0, -f * 2.6));
+                    Vec3::new(-0.80, 0.0, -f * 2.0));
             }
         } else {
             let blades = [(-0.12f32, 0.30f32, 1.18f32, -0.25f32)];
@@ -5674,6 +5674,11 @@ mod tests {
             p.y > 0.35 && p.x.abs() < 0.15 && p.z > 0.3),
             "gi V opening");
         assert!(finite(&Mesh::costume_collar(0.84, -1.0)));
+        // Match17: gi closes to chest 15% (front edge near
+        // centre), crown six wide blades not grass.
+        assert!(gi.positions.iter().any(|p|
+            p.y > 0.25 && p.x.abs() < 0.34 && p.z > 0.55),
+            "match17 gi close");
         // Leaves + sunglasses + shine.
         let crown = Mesh::costume_leaf_crown(0.8);
         let (lo, hi) = crown.bounds();

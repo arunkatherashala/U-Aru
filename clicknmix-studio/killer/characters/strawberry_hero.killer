@@ -7,13 +7,13 @@ let strawberry = studio.character("StrawberryHero")
 // COSTUME SYSTEM cape: folded sculpt drape sweeping left
 // (flow -1.15) + darker inner lining + clasps. Name Cape
 // keeps the idle/cape_landing/poster clip keys working.
-strawberry.costume("StrawberryHero", "Cape", "cape", "#B01020", -0.25, 2.85, -0.42, 2.35, "#8F0A16", -1.25)
-strawberry.part_scale("Cape", 1.25, 1.05, 1.0)
-strawberry.part_scale("CapeInner", 1.25, 1.05, 1.0)
+strawberry.costume("StrawberryHero", "Cape", "cape", "#B01020", -0.20, 2.82, -0.42, 2.05, "#8F0A16", -1.05) // cape 1.15
+strawberry.part_scale("Cape", 1.05, 0.95, 1.0)
+strawberry.part_scale("CapeInner", 1.05, 0.95, 1.0)
 strawberry.part_rot("Cape", 0.15, -0.35, -0.35)
 strawberry.part_rot("CapeInner", 0.15, -0.35, -0.35)
 strawberry.part("StrawberryHero", "Body", "teardrop", 2.20, "#E80F1E", 0, 2.09, 0)
-strawberry.part_scale("Body", 0.97, 1.14, 0.98) // top lavu mogga kindha
+strawberry.part_scale("Body", 0.95, 1.12, 1.08) // taper + depth
 strawberry.part_finish("Body", "strawberry_skin")
 strawberry.part_finish("Body", "vinyl", 0.92)
 strawberry.part("Body", "Seed0_0", "sphere", 0.020, "#F7D774", -0.72, 0.62, 0.91)
@@ -69,9 +69,9 @@ strawberry.part_scale("SeedPit6", 0.8, 1.25, 0.45)
 strawberry.part("Body", "SeedPit7", "sphere", 0.024, "#EFC65C", 0, -1.0, 0.79)
 strawberry.part_scale("SeedPit7", 0.8, 1.25, 0.45)
 // COSTUME SYSTEM leaf crown: seven pointed blades + veins.
-strawberry.costume("Body", "Crown", "leaf_crown", "#2FA84F", 0, 1.05, -0.02, 1.18, "#4CAF50")
+strawberry.costume("Body", "Crown", "leaf_crown", "#2FA84F", 0, 0.98, -0.02, 0.98, "#4CAF50") // leaf.count 6 engine
 // FACE SYSTEM angry preset (superhero glare, carved D-smile).
-strawberry.face("Body", "determined", 0.27, 0.42, 1.04, 0.165, "#111111", "#E80F1E", 0.86)
+strawberry.face("Body", "determined", 0.26, 0.40, 1.06, 0.165, "#111111", "#E80F1E", 1.05) // mouth peddadi
 // FORM SYSTEM limbs: smooth arm tubes, white glove fist
 // helpers, slim legs + sneaker helper. No segments.
 strawberry.part("StrawberryHero", "LeftArm", "sphere", 0.01, "#E80F1E", -0.84, 2.52, 0)
@@ -80,7 +80,7 @@ strawberry.part_rot("LeftArmMesh", -0.25, 0, 0)
 strawberry.part_finish("LeftArmMesh", "vinyl", 0.85)
 strawberry.costume("LeftArm", "LeftCuff", "wristband", "#FFFFFF", -0.4, -0.36, 0.38, 0.22)
 strawberry.part_rot("LeftCuff", 1.0, 0, 0)
-strawberry.fist("LeftArm", "LeftFist", "#FFFFFF", -0.46, 0.05, 0.66, 0.33, 1)
+strawberry.fist("LeftArm", "LeftFist", "#FFFFFF", -0.42, -0.08, 0.62, 0.32, 1) // fist thala pakkana kaadhu
 strawberry.part_finish("LeftFist", "vinyl", 0.8)
 
 strawberry.part("StrawberryHero", "RightArm", "sphere", 0.01, "#E80F1E", 0.84, 2.52, 0)

@@ -14,7 +14,7 @@ banana.part_finish("Body", "vinyl", 0.92)
 // 2 GI: scale_y 0.70, y-0.04, angle 0.12 + round hem engine lo.
 banana.costume("Body", "Ninja", "gi", "#26262E", 0, -0.38, 0.06, 1.06, "#3D3D4A", 0)
 banana.part_pos("Ninja", 0, -0.42, 0.09)
-banana.part_scale("Ninja", 1.04, 0.78, 1.08) // gi cover 0.80 // gi curve, panel scale_y 0.66 z+0.03
+banana.part_scale("Ninja", 0.98, 0.88, 1.12) // match17 gi_panel x ±0.18 close, cover
 // 3 BELT: y+0.12, z+0.08, scale_y 0.65, knot belt meede
 // 0.85, ribbon length 0.22.
 banana.part_pos("NinjaBelt", 0, -0.74, 0.12) // belt z+0.04
@@ -36,14 +36,14 @@ banana.part_rot("HeadbandTail1", 0, 0, -0.52)
 // 3/4 FACE: eye scale 0.72, eye.x 0.16, pupil 0.55,
 // mouth #4A1414 scale (0.85,0.60), teeth.visible false
 // (teeth_scale 0), tongue y+0.04 scale 0.45 lopala.
-banana.face("Body", "angry", 0.15, 0.04, 0.78, 0.098, "#111111", "#F5B81E", 0.85, "#17121E", 2.55, 0)
+banana.face("Body", "angry", 0.16, 0.06, 0.80, 0.125, "#111111", "#F5B81E", 1.0, "#17121E", 2.35, 1) // eye 1.45 grin teeth
 banana.part_scale("LeftPupil", 0.55, 0.60, 0.45)
 banana.part_scale("RightPupil", 0.55, 0.60, 0.45)
 banana.part_scale("LeftBrow", 0.80, 0.80, 0.80)
 banana.part_pos("LeftBrow", -0.15, 0.18, 0.84) // brow y+0.02
 banana.part_scale("RightBrow", 0.80, 0.80, 0.80)
 banana.part_pos("RightBrow", 0.15, 0.18, 0.84)
-banana.part_scale("Mouth", 0.98, 0.42, 0.30) // mouth 0.80x0.50-ish
+banana.part_scale("Mouth", 1.30, 0.42, 0.30) // grin, O kaadhu
 banana.part_pos("Tongue", 0, -0.30, 0.54) // iter1 red ball, lopala
 banana.part_scale("Tongue", 0.26, 0.05, 0.12)
 banana.part_finish("Mouth", "cloth") // lipstick gloss kaadhu
@@ -59,8 +59,8 @@ banana.part_finish("LeftArmMesh", "vinyl", 0.85)
 banana.costume("LeftArm", "LeftWristband", "wristband", "#26262E", -0.47, -0.16, 0.60, 0.16) // hand_l.wrist_pos // wrist_pos, visible cuff
 banana.part_scale("LeftWristband", 0.82, 0.82, 0.82) // scale 0.82 thickness 0.10
 banana.part_rot("LeftWristband", 0.35, 0, -0.45)
-banana.hand("LeftArm", "LeftHand", "#F5B81E", -0.52, -0.02, 0.72, 0.20, "open", 1)
-banana.part_scale("LeftHand", 1.35, 1.20, 1.35) // hand 0.82 finger 0.75
+banana.hand("LeftArm", "LeftHand", "#F5B81E", -0.56, 0.06, 0.74, 0.20, "open", 1)
+banana.part_scale("LeftHand", 1.15, 1.05, 1.15)
 banana.part_finish("LeftHand", "vinyl", 0.85)
 
 banana.part("BananaNinja", "RightArm", "sphere", 0.01, "#F5B81E", 0.70, 2.36, 0)
@@ -69,7 +69,7 @@ banana.part_finish("RightArmMesh", "vinyl", 0.85)
 banana.costume("RightArm", "RightWristband", "wristband", "#26262E", 0.44, -0.92, 0.36, 0.18) // fist_r.wrist_pos // wrist_pos cuff
 banana.part_scale("RightWristband", 0.82, 0.82, 0.82)
 banana.part_rot("RightWristband", 0.25, 0, 0.35)
-banana.fist("RightArm", "RightFist", "#F5B81E", 0.42, -1.00, 0.38, 0.22, -1) // fist 0.70
+banana.fist("RightArm", "RightFist", "#F5B81E", 0.42, -0.96, 0.40, 0.26, -1)
 banana.part_finish("RightFist", "vinyl", 0.85)
 
 // Gi legs: wide stance cloth limbs + sneaker helper.
