@@ -6,19 +6,15 @@ let banana = studio.character("BananaNinja")
 
 banana.part("BananaNinja", "Body", "curved", 2.65, "#F5B81E", -0.10, 2.06, 0)
 banana.part_scale("Body", 0.86, 1.17, 0.92)
-banana.part_finish("Body", "banana_skin")
 banana.part_finish("Body", "vinyl", 0.92)
-banana.part("Body", "TipCap", "sphere", 0.09, "#8A5A2B", 0.93, 1.30, 0)
-banana.part_scale("TipCap", 1.0, 0.7, 1.0)
 // COSTUME SYSTEM gi (V-wrap shell + collar strips + belt +
 // knot + tails) and headband (band + streaming ribbon tails).
 banana.costume("Body", "Ninja", "gi", "#26262E", 0, -0.62, 0, 1.06, "#3D3D4A")
-banana.costume("Body", "Headband", "headband", "#1A1A22", 0.20, 0.68, 0.12, 1.02, "#1A1A22", 0.65)
-banana.part_rot("Headband", 0, 0, -0.14)
-banana.part_rot("HeadbandTail0", 0, 0, 0.02)
-banana.part_rot("HeadbandTail1", 0, 0, -0.20)
+banana.costume("Body", "Headband", "headband", "#1A1A22", 0.14, 0.42, 0.02, 1.06, "#1A1A22", 0.65)
+banana.part_rot("HeadbandTail0", 0, 0, -0.12)
+banana.part_rot("HeadbandTail1", 0, 0, -0.42)
 // FACE SYSTEM angry preset (ninja glare, carved D-smile).
-banana.face("Body", "angry", 0.25, 0.36, 0.82, 0.178, "#5A2A0A", "#F5B81E", 0.88, "#17121E", 2.55)
+banana.face("Body", "angry", 0.22, 0.10, 0.82, 0.139, "#2A1508", "#F5B81E", 0.88, "#17121E", 2.55)
 // FORM SYSTEM limbs: smooth arm tubes, open palm + fist
 // helpers, gi legs + sneaker helper. No segments.
 banana.part("BananaNinja", "LeftArm", "sphere", 0.01, "#F5B81E", -0.70, 2.36, 0)
@@ -27,7 +23,7 @@ banana.part_rot("LeftArmMesh", -0.30, 0, 0)
 banana.part_finish("LeftArmMesh", "vinyl", 0.85)
 banana.costume("LeftArm", "LeftWristband", "wristband", "#26262E", -0.44, -0.34, 0.42, 0.20)
 banana.part_rot("LeftWristband", 1.0, 0, 0)
-banana.hand("LeftArm", "LeftHand", "#F5B81E", -0.46, -0.10, 0.62, 0.28, "open", 1)
+banana.hand("LeftArm", "LeftHand", "#F5B81E", -0.46, -0.10, 0.62, 0.19, "open", 1)
 banana.part_finish("LeftHand", "vinyl", 0.85)
 
 banana.part("BananaNinja", "RightArm", "sphere", 0.01, "#F5B81E", 0.70, 2.36, 0)
@@ -40,14 +36,14 @@ banana.part_finish("RightFist", "vinyl", 0.85)
 
 // Gi legs: wide stance cloth limbs + sneaker helper.
 banana.part("BananaNinja", "LeftLeg", "sphere", 0.01, "#F5B81E", -0.42, 0.95, 0)
-banana.limb("LeftLeg", "LeftLegMesh", "#26262E", 0, 0, 0, 1.05, 0.36, 0.35, -0.78, 0.05)
+banana.limb("LeftLeg", "LeftLegMesh", "#F5B81E", 0, 0, 0, 1.05, 0.26, 0.35, -0.78, 0.05)
 banana.part_finish("LeftLegMesh", "vinyl", 0.85)
-banana.shoe("LeftLeg", "LeftShoe", "#0D0D12", "#FFFFFF", -0.48, -0.95, 0.02, 0.37, -0.45)
+banana.shoe("LeftLeg", "LeftShoe", "#0D0D12", "#FFFFFF", -0.48, -0.95, 0.02, 0.30, -0.45)
 
 banana.part("BananaNinja", "RightLeg", "sphere", 0.01, "#F5B81E", 0.42, 0.95, 0)
-banana.limb("RightLeg", "RightLegMesh", "#26262E", 0, 0, 0, 1.05, 0.36, 0.35, 0.78, 0.05)
+banana.limb("RightLeg", "RightLegMesh", "#F5B81E", 0, 0, 0, 1.05, 0.26, 0.35, 0.78, 0.05)
 banana.part_finish("RightLegMesh", "vinyl", 0.85)
-banana.shoe("RightLeg", "RightShoe", "#0D0D12", "#FFFFFF", 0.48, -0.95, 0.02, 0.37, 0.45)
+banana.shoe("RightLeg", "RightShoe", "#0D0D12", "#FFFFFF", 0.48, -0.95, 0.02, 0.30, 0.45)
 
 banana.clip("idle", 2)
 banana.key("idle", "Body", 0, 0, 0, 0, 0, 0, 0)

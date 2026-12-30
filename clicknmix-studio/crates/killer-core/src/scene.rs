@@ -216,7 +216,7 @@ impl Material {
             "drape" => Self::pbr(color, 0.86, 0.0, 0.14, 0.10, 0.0),
             // Fruit pass 2 rich vinyl toy: clearcoat gloss +
             // saturated clean surface, soft subsurface body.
-            "vinyl" => Self::pbr(color, 0.27, 0.0, 0.66, 0.42, 0.74),
+            "vinyl" => Self::pbr(color, 0.25, 0.0, 0.66, 0.42, 0.74),
             "curls" => Self::pbr(color, 0.78, 0.0, 0.18, 0.38, 0.0),
             // HUMAN GENERATOR skin: SSS wrap + pore microdetail,
             // low clearcoat so faces read skin, not vinyl toy.
@@ -1215,12 +1215,13 @@ impl Mesh {
             let y = ry * (1.0 - 2.0 * t);
             let width = 0.42 + 0.58 * (1.0 - t);
             let ang = i as f32 * 2.399_963 + seed;
-            let radial = 0.42 + 0.58 * hash(i, 1.0).sqrt();
+            let row = [0.50f32, 0.78, 1.0][(i % 3) as usize];
+            let radial = row * (0.80 + 0.28 * hash(i, 1.0));
             let pos = Vec3::new(
                 ang.cos() * rx * width * radial
                     + (hash(i, 2.0) - 0.5) * radius * 0.5,
                 y + (hash(i, 3.0) - 0.5) * radius * 0.6,
-                ang.sin() * rx * 0.72 * width * radial
+                ang.sin() * rx * 0.80 * width * radial
                     + (hash(i, 4.0) - 0.5) * radius * 0.5);
             let r = radius * (0.80 + 0.42 * hash(i, 5.0)) * (1.08 - 0.38 * t);
             let mut grape = Mesh::sphere(r, 22, 16);
@@ -1476,13 +1477,13 @@ impl Mesh {
                            Vec3::new(fx, s * 0.02, s * 0.72),
                            Vec3::new(1.0, 0.9, 0.9));
             }
-            let thumb = Mesh::capsule(s * 0.42, s * 0.62, 20);
+            let thumb = Mesh::capsule(s * 0.34, s * 0.52, 20);
             mesh.merge_rot(&thumb,
-                           Vec3::new(-side * s * 0.18, s * 0.82, s * 0.38),
+                           Vec3::new(-side * s * 0.18, s * 0.68, s * 0.38),
                            Vec3::new(0.95, 1.05, 0.95),
                            Vec3::new(0.0, 0.0, side * 0.12));
-            mesh.merge(&Mesh::sphere(s * 0.40, 20, 15),
-                       Vec3::new(-side * s * 0.26, s * 1.28, s * 0.38),
+            mesh.merge(&Mesh::sphere(s * 0.33, 20, 15),
+                       Vec3::new(-side * s * 0.24, s * 1.08, s * 0.38),
                        Vec3::ONE);
             return mesh;
         }
@@ -2094,14 +2095,14 @@ impl Mesh {
             let f = i as f32 / 6.0 - 0.5;
             // Match7: upright pointed blades with gaps,
             // centre tallest — not a flat green cap.
-            let len = size * (1.18 - 0.62 * f.abs());
+            let len = size * (0.95 - 0.45 * f.abs());
             let blade = Self::leaf_blade(len, size * 0.50, 0.22);
             mesh.merge_rot(&blade,
                 Vec3::new(f * size * 1.25,
                           -f.abs() * size * 0.45,
                           -f.abs() * size * 0.20),
                 Vec3::ONE,
-                Vec3::new(-0.42, 0.0, -f * 2.15));
+                Vec3::new(-0.95, 0.0, -f * 2.6));
         }
         mesh
     }
@@ -2165,14 +2166,14 @@ impl Mesh {
         if crown > 0.5 {
             for i in 0..7 {
                 let f = i as f32 / 6.0 - 0.5;
-                let len = size * (1.18 - 0.62 * f.abs());
+                let len = size * (0.95 - 0.45 * f.abs());
                 let vein = Self::vein_blade(len, size * 0.50);
                 mesh.merge_rot(&vein,
                     Vec3::new(f * size * 1.25,
                               -f.abs() * size * 0.45,
                               -f.abs() * size * 0.20),
                     Vec3::ONE,
-                    Vec3::new(-0.42, 0.0, -f * 2.15));
+                    Vec3::new(-0.95, 0.0, -f * 2.6));
             }
         } else {
             let blades = [(-0.12f32, 0.30f32, 1.18f32, -0.25f32)];
@@ -5642,7 +5643,7 @@ mod tests {
         // Leaves + sunglasses + shine.
         let crown = Mesh::costume_leaf_crown(0.8);
         let (lo, hi) = crown.bounds();
-        assert!(hi.y > 0.42 && hi.x - lo.x > 1.0 && finite(&crown), "crown {lo:?} {hi:?}");
+        assert!(hi.y > 0.30 && hi.x - lo.x > 1.0 && finite(&crown), "crown droop {lo:?} {hi:?}");
         // Match pass: cape reads as a wide wing, grape leaf
         // droops sideways (wider than tall), gi waist tapers.
         let (clo, chi) = Mesh::costume_cape(1.5, -1.15, 0.0).bounds();
@@ -5686,12 +5687,12 @@ mod tests {
         assert!(rhi.x - rlo.x < 1.05 && rhi.y - rlo.y < 0.55,
             "flat tail {rlo:?} {rhi:?}");
         let (_, hhi) = Mesh::hand(0.40, 1.0, 1.0).bounds();
-        assert!(hhi.y > 0.62, "raised thumb {hhi:?}");
+        assert!(hhi.y > 0.52, "raised thumb shorter match9 {hhi:?}");
         // Match8: thumbs-up wide knuckle row + vinyl gloss.
         let (ulo, uhi) = Mesh::hand(0.40, 1.0, 1.0).bounds();
         assert!(uhi.x - ulo.x > 0.72, "thumbs-up knuckle row wide {ulo:?} {uhi:?}");
         let vm = Material::preset("vinyl", Color::rgb(0.9, 0.1, 0.15));
-        assert!(vm.roughness < 0.32 && vm.specular > 0.60 && vm.clearcoat > 0.65,
+        assert!(vm.roughness <= 0.25 && vm.specular > 0.60 && vm.clearcoat > 0.65,
             "match8 vinyl gloss {vm:?}");
         // Match7: headband front panel taller than sides,
         // gi shell narrower (wrap fit, not slab), grape leaf

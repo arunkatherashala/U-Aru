@@ -2387,10 +2387,10 @@ impl StudioApi for PlanBuilder {
                 let (eye_h, lid_press, brow_angle, brow_thick,
                      brow_len, brow_y, arch, nose_r, nose_y,
                      socket) = match expr.as_str() {
-                    "angry" => (1.04, 0.36, 0.48, 0.44, 2.25, 1.12,
+                    "angry" => (1.04, 0.36, 0.55, 0.50, 2.25, 1.02,
                                 0.04, 0.26, 1.50, true),
-                    "determined" | "hero" => (1.14, 0.20, 0.38, 0.42,
-                                2.20, 1.20, 0.08, 0.26, 1.50, true),
+                    "determined" | "hero" => (1.14, 0.20, 0.55, 0.50,
+                                2.20, 1.08, 0.08, 0.26, 1.50, true),
                     "happy" => (1.08, 0.12, 0.04, 0.34, 2.4, 1.38,
                                 0.22, 0.32, 1.55, true),
                     "cute" => (1.20, 0.05, 0.02, 0.28, 2.1, 1.48,
@@ -2554,7 +2554,7 @@ impl StudioApi for PlanBuilder {
                 let mouth_z = if dot_eyes { size * 0.8 }
                     else if no_eyes { size * 0.12 } else { 0.0 };
                 let rx = size * 2.05 * mouth_scale * if no_eyes { 1.05 } else { 1.0 };
-                let ry = size * 1.50 * mouth_scale * if no_eyes { 0.95 } else { 1.0 };
+                let ry = size * 1.50 * mouth_scale * if no_eyes { 0.60 } else { 1.0 };
                 if cat_eyes {
                     // Tiny dark mouth line under the nose.
                     add("Mouth".to_string(),
@@ -2575,13 +2575,13 @@ impl StudioApi for PlanBuilder {
                         Vec3::new(0.0, mouth_y + ry * 0.30,
                                   z - size * 0.02 + mouth_z),
                         Vec3::new(0.88, 0.16, 0.30), 0.0);
-                    add("Tongue".to_string(),
+                    if !no_eyes { add("Tongue".to_string(),
                         Mesh::sphere(rx * 0.50, 26, 18),
                         Color::rgb(0.94, 0.24, 0.22),
                         Vec3::new(0.0, mouth_y - ry * 0.62,
                                   z - size * 0.02 + mouth_z),
                         Vec3::new(1.0, ry * 0.30 / (rx * 0.50), size * 0.38 / (rx * 0.50)),
-                        0.0);
+                        0.0); }
                 }
                 let cname = hero_name(obj);
                 let hero = &mut self.plan.character_mut(&cname)
@@ -3951,32 +3951,32 @@ impl StudioApi for PlanBuilder {
                             "drape", main_c, Vec3::ZERO);
                         add("Knot", Mesh::costume_knot(s * 0.17),
                             "drape", main_c,
-                            Vec3::new(s * 0.28, -s * 0.02, s * 0.86));
+                            Vec3::new(s * 0.24, -s * 0.02, s * 0.86));
                         add("Tail0", Mesh::costume_ribbon(
-                            s * 0.42, s * 0.20, 0.30, 0.0),
+                            s * 0.16, s * 0.20, 0.30, 0.0),
                             "drape", main_c,
-                            Vec3::new(s * 0.36, -s * 0.10, s * 0.88));
+                            Vec3::new(s * 0.30, -s * 0.10, s * 0.88));
                         add("Tail1", Mesh::costume_ribbon(
-                            s * 0.34, s * 0.18, -0.25, 0.0),
+                            s * 0.13, s * 0.18, -0.25, 0.0),
                             "drape", main_c,
                             Vec3::new(s * 0.16, -s * 0.08, s * 0.90));
                     }
                     "headband" => {
                         add("", Mesh::costume_headband_wrap(
-                            s * 0.62, s * 0.82, s * 0.16,
+                            s * 0.62, s * 0.82, s * 0.20,
                             s * 0.055), // match7 front panel fit
                             "drape", main_c, Vec3::ZERO);
                         let dir = if flow < 0.0 { -1.0 } else { 1.0 };
                         add("Tail0", Mesh::costume_ribbon(
-                            s * 1.05, s * 0.20, flow, 1.0), // flat tail 0.85x0.22
+                            s * 0.85, s * 0.22, flow, 1.0), // flat tail 0.85x0.22
                             "drape", main_c,
-                            Vec3::new(dir * s * 0.62, s * 0.16,
-                                      -s * 0.22));
+                            Vec3::new(dir * s * 0.68, s * 0.02,
+                                      -s * 0.05));
                         add("Tail1", Mesh::costume_ribbon(
-                            s * 0.90, s * 0.18, flow * 0.82, 1.0),
+                            s * 0.70, s * 0.20, flow * 0.82, 1.0),
                             "drape", main_c,
-                            Vec3::new(dir * s * 0.60, -s * 0.14,
-                                      -s * 0.26));
+                            Vec3::new(dir * s * 0.66, -s * 0.18,
+                                      -s * 0.08));
                     }
                     "gi" => {
                         add("", Mesh::costume_gi(s),
@@ -3994,11 +3994,11 @@ impl StudioApi for PlanBuilder {
                             "drape", main_c,
                             Vec3::new(0.0, -s * 0.36, s * 0.82));
                         add("Tail0", Mesh::costume_ribbon(
-                            s * 0.30, s * 0.18, -0.35, 0.0), // belt ribbon short
+                            s * 0.18, s * 0.18, -0.35, 0.0), // belt ribbon short
                             "drape", main_c,
                             Vec3::new(-s * 0.13, -s * 0.42, s * 0.84));
                         add("Tail1", Mesh::costume_ribbon(
-                            s * 0.26, s * 0.17, 0.40, 0.0),
+                            s * 0.15, s * 0.17, 0.40, 0.0),
                             "drape", main_c,
                             Vec3::new(s * 0.15, -s * 0.42, s * 0.84));
                     }

@@ -1628,15 +1628,15 @@ fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32, base
             // Iter3: irregular rind — per-stripe width/phase jitter
             // (hash by stripe index), stronger edge wobble, pale
             // groove highlight beside each dark band, fine pores.
-            let su = uv[0] * 9.0 + 0.19;
+            let su = uv[0] * 11.0 + 0.19;
             let idx = su.floor();
             let jitter = hash3(idx as i32, 7, 3, 1.3) - 0.5;
             let wobble = (uv[1] * std::f32::consts::TAU * 2.0
-                    + jitter * 2.4).sin() * 0.48
+                    + jitter * 2.4).sin() * 0.75
                 + (n1 - 0.5) * 0.85;
             let raw = ((su + jitter * 0.55) * std::f32::consts::TAU
                 + wobble).sin() * 0.5 + 0.5;
-            let width = 0.30 + jitter * 0.16;
+            let width = 0.42 + jitter * 0.08; // 0.55x stripe width
             let t = ((raw - width) / 0.34).clamp(0.0, 1.0);
             let stripe = t * t * (3.0 - 2.0 * t);
             let groove = ((raw - width + 0.16) / 0.16).clamp(0.0, 1.0)
