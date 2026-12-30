@@ -6258,6 +6258,26 @@ impl StudioApi for PlanBuilder {
                 self.plan.identity_card_mut(&name).pin(&part, x, y, z, scale);
                 Ok(Value::None)
             }
+            (obj, "finish") if obj.starts_with("hero:") => {
+                // hero.finish(amount[, crease_deg]) — mesh finish
+                // pass over the whole character: weld + Taubin
+                // smoothing + crease-aware normals. Call AFTER all
+                // parts/costume are authored, before poster/play.
+                // Returns parts finished.
+                let amount = args.first().map(|v| v.as_f32()).transpose()?
+                    .unwrap_or(0.6);
+                if !(0.0..=1.0).contains(&amount) {
+                    return Err(ScriptError(format!(
+                        "finish amount {amount} outside 0..=1")));
+                }
+                let crease = args.get(1).map(|v| v.as_f32()).transpose()?
+                    .unwrap_or(55.0);
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError("no character defined".into()))?.node;
+                let (parts, _moved) = hero.finish_recursive(amount, crease);
+                Ok(Value::Num(parts as f64))
+            }
             ("studio", "plan") => {
                 // let plan = studio.plan("banana_identity_lock")
                 let goal = args.first().ok_or_else(|| ScriptError("plan(goal)".into()))?.as_str()?;
@@ -8555,5 +8575,19 @@ studio.play(hero, "idle", 1.0)
                 plan.step(\"body\", \"shape\", \"compare\", 0.10)\n{bad}");
             assert!(run_killer_script(&bad_script).is_err(), "{bad}");
         }
+    }
+    #[test]
+    fn hero_finish_api_runs_mesh_finish_pass() {
+        let script = "let studio = ClickNMixStudio()\n\
+            let banana = studio.character(\"BananaNinja\")\n\
+            banana.part(\"BananaNinja\", \"Body\", \"sphere\", 1.0, \"#F5B81E\", 0, 1.2, 0)\n\
+            let parts = banana.finish(0.6)\n\
+            banana.clip(\"idle\", 1.0)\n\
+            studio.play(banana, \"idle\", 1.0)";
+        assert!(run_killer_script(script).is_ok());
+        let bad = "let studio = ClickNMixStudio()\n\
+            let banana = studio.character(\"BananaNinja\")\n\
+            banana.finish(1.5)";
+        assert!(run_killer_script(bad).is_err());
     }
 }

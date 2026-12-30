@@ -808,6 +808,137 @@ impl Mesh {
             *e.entry(if a<b {(a,b)} else {(b,a)}).or_insert(0)+=1; } }
         e.values().filter(|&&c| c==1).count()
     }
+
+    /// MESH FINISH PASS (next lever vs other engines): the gap was
+    /// never missing systems, it was finish — procedural meshes read
+    /// faceted/lumpy because raw vertices + fully-smoothed normals
+    /// blur creases and keep noise. One reusable pass for EVERY
+    /// character: weld seams, Taubin lambda/mu smoothing (volume
+    /// preserving, no shrink like plain Laplacian), then
+    /// crease-aware normals — faces meeting sharper than
+    /// `crease_deg` keep a hard edge (armor/gi/sunglasses stay
+    /// crisp) while curved skin shades smooth. amount 0..1.
+    /// Returns mean vertex movement (proof it did something).
+    pub fn finish(&mut self, amount: f32, crease_deg: f32) -> f32 {
+        let amount = amount.clamp(0.0, 1.0);
+        if amount <= 0.0 || self.indices.is_empty() { return 0.0; }
+        // Skip micro parts (eyes/teeth/pupils): smoothing them
+        // destroys the feature instead of finishing it.
+        let (mut lo, mut hi) = (Vec3::new(f32::MAX, f32::MAX, f32::MAX),
+            Vec3::new(f32::MIN, f32::MIN, f32::MIN));
+        for p in &self.positions {
+            lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+            hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+        }
+        let diag = (hi - lo).length();
+        if diag < 0.09 { return 0.0; }
+        // Thin/spiky parts (leaf spikes, cape, gi panels, shades)
+        // must not be smoothed away: skip when the smallest axis
+        // is a sliver of the largest.
+        let ext = hi - lo;
+        let (mn, mx) = (ext.x.min(ext.y).min(ext.z),
+            ext.x.max(ext.y).max(ext.z));
+        if mn < mx * 0.32 { return 0.0; }
+        self.weld(diag * 0.0015);
+        let before = self.positions.clone();
+        // Adjacency from triangles.
+        let n = self.positions.len();
+        let mut adj: Vec<Vec<u32>> = vec![Vec::new(); n];
+        for t in &self.indices {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                if !adj[a as usize].contains(&b) { adj[a as usize].push(b); }
+                if !adj[b as usize].contains(&a) { adj[b as usize].push(a); }
+            }
+        }
+        // Boundary vertices move less: open rims (cape/leaf/gi hem)
+        // must not curl inward.
+        let mut edge_count: std::collections::HashMap<(u32, u32), u32> = Default::default();
+        for t in &self.indices {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                *edge_count.entry(if a < b { (a, b) } else { (b, a) }).or_insert(0) += 1;
+            }
+        }
+        let mut boundary = vec![false; n];
+        for ((a, b), c) in &edge_count {
+            if *c == 1 { boundary[*a as usize] = true; boundary[*b as usize] = true; }
+        }
+        let iters = (2.0 + amount * 4.0).round() as usize;
+        let (lambda, mu) = (0.38 * amount, -0.40 * amount);
+        for _ in 0..iters {
+            for factor in [lambda, mu] {
+                let src = self.positions.clone();
+                for i in 0..n {
+                    if adj[i].is_empty() { continue; }
+                    let mut avg = Vec3::ZERO;
+                    for &j in &adj[i] { avg = avg + src[j as usize]; }
+                    avg = avg * (1.0 / adj[i].len() as f32);
+                    let w = if boundary[i] { factor * 0.25 } else { factor };
+                    self.positions[i] = src[i] + (avg - src[i]) * w;
+                }
+            }
+        }
+        self.crease_normals(crease_deg);
+        let moved: f32 = before.iter().zip(&self.positions)
+            .map(|(a, b)| (*b - *a).length()).sum::<f32>()
+            / n.max(1) as f32;
+        moved
+    }
+
+    /// Smooth normals that respect creases: corners at one position
+    /// are split into groups whose face normals agree within
+    /// `crease_deg`; each group gets its own averaged normal.
+    pub fn crease_normals(&mut self, crease_deg: f32) {
+        let cos_limit = crease_deg.clamp(1.0, 179.0).to_radians().cos();
+        // Face normals (area weighted).
+        let face_n: Vec<Vec3> = self.indices.iter().map(|t| {
+            let (a, b, c) = (self.positions[t[0] as usize],
+                self.positions[t[1] as usize], self.positions[t[2] as usize]);
+            (b - a).cross(c - a)
+        }).collect();
+        // Group corners per vertex.
+        let mut groups: Vec<Vec<(Vec3, u32)>> = vec![Vec::new(); self.positions.len()];
+        let mut corner_group = vec![[0u32; 3]; self.indices.len()];
+        for (fi, t) in self.indices.iter().enumerate() {
+            for (ci, &vi) in t.iter().enumerate() {
+                let fnorm = face_n[fi].normalize();
+                let g = &mut groups[vi as usize];
+                let found = g.iter().position(|(acc, _)| {
+                    acc.normalize().dot(fnorm) >= cos_limit
+                });
+                corner_group[fi][ci] = match found {
+                    Some(gi) => { g[gi].0 = g[gi].0 + face_n[fi]; gi as u32 }
+                    None => { g.push((face_n[fi], 0)); (g.len() - 1) as u32 }
+                };
+            }
+        }
+        // Emit split vertices: one per (vertex, group).
+        let (mut pos, mut nor, mut uv) = (Vec::new(), Vec::new(), Vec::new());
+        let mut remap: Vec<Vec<u32>> = vec![Vec::new(); self.positions.len()];
+        for (vi, g) in groups.iter().enumerate() {
+            if g.is_empty() {
+                remap[vi].push(pos.len() as u32);
+                pos.push(self.positions[vi]);
+                nor.push(self.normals.get(vi).copied().unwrap_or(Vec3::Y));
+                uv.push(self.uv(vi));
+                continue;
+            }
+            for (acc, _) in g {
+                remap[vi].push(pos.len() as u32);
+                pos.push(self.positions[vi]);
+                nor.push(if acc.length() > 1e-6 { acc.normalize() } else { Vec3::Y });
+                uv.push(self.uv(vi));
+            }
+        }
+        let mut idx = Vec::with_capacity(self.indices.len());
+        for (fi, t) in self.indices.iter().enumerate() {
+            idx.push([
+                remap[t[0] as usize][corner_group[fi][0] as usize],
+                remap[t[1] as usize][corner_group[fi][1] as usize],
+                remap[t[2] as usize][corner_group[fi][2] as usize],
+            ]);
+        }
+        self.positions = pos; self.normals = nor; self.uvs = uv; self.indices = idx;
+    }
     /// Sculpted smooth-union mesh (heroes quality jump): ellipsoid
     /// blobs fused with polynomial smooth-min SDF, polygonized by
     /// marching tetrahedra. Overlapping muscle masses become ONE
@@ -3575,6 +3706,28 @@ impl Node {
         }
         self.children.iter().find_map(|c| c.find(name))
     }
+    /// Mesh finish pass over this whole character subtree.
+    /// Skinned meshes are left alone (finish before skinning).
+    /// Returns (parts finished, mean movement).
+    pub fn finish_recursive(&mut self, amount: f32, crease_deg: f32) -> (usize, f32) {
+        let (mut parts, mut moved) = (0usize, 0.0f32);
+        // Identity spikes stay sharp: leaf crowns/hair/headband
+        // tails are authored silhouettes, not noise to smooth.
+        let lower = self.name.to_lowercase();
+        let identity_spike = ["leaf", "crown", "spike", "hair", "tail"]
+            .iter().any(|k| lower.contains(k));
+        if self.skin.is_none() && !identity_spike {
+            if let Some(mesh) = &mut self.mesh {
+                let m = mesh.finish(amount, crease_deg);
+                if m > 0.0 { parts += 1; moved += m; }
+            }
+        }
+        for child in &mut self.children {
+            let (p, m) = child.finish_recursive(amount, crease_deg);
+            parts += p; moved += m;
+        }
+        (parts, if parts > 0 { moved / parts as f32 } else { 0.0 })
+    }
     /// Wavefront OBJ export of this subtree in world space:
     /// one `o <part>` group per visible mesh node, v/vt/vn/f
     /// with the part's material color as a comment. Proof
@@ -4941,6 +5094,41 @@ impl Default for Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mesh_finish_smooths_noise_keeps_volume_and_creases() {
+        // Noisy sphere: finish must reduce radial variance without
+        // shrinking the ball (Taubin, not plain Laplacian).
+        let mut mesh = Mesh::sphere(1.0, 24, 18);
+        for (i, p) in mesh.positions.iter_mut().enumerate() {
+            let n = p.normalize();
+            *p = *p + n * (((i * 37) % 11) as f32 - 5.0) * 0.012;
+        }
+        let radii = |m: &Mesh| m.positions.iter().map(|p| p.length()).collect::<Vec<_>>();
+        let var = |v: &[f32]| {
+            let mean = v.iter().sum::<f32>() / v.len() as f32;
+            v.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / v.len() as f32
+        };
+        let (v0, r0) = (var(&radii(&mesh)),
+            radii(&mesh).iter().sum::<f32>() / mesh.positions.len() as f32);
+        let moved = mesh.finish(0.7, 55.0);
+        let r1 = radii(&mesh).iter().sum::<f32>() / mesh.positions.len() as f32;
+        assert!(moved > 0.001, "finish moved {moved}");
+        assert!(var(&radii(&mesh)) < v0 * 0.6, "noise not smoothed");
+        assert!((r1 - r0).abs() < 0.03, "volume shrank {r0}->{r1}");
+        // Box: crease normals keep hard edges (split corners,
+        // axis-aligned normals survive), amount 0 is a no-op.
+        let mut b = Mesh::box_mesh(Vec3::new(1.0, 1.0, 1.0));
+        let before = b.positions.len();
+        assert_eq!(b.finish(0.0, 55.0), 0.0);
+        assert_eq!(b.positions.len(), before);
+        b.finish(0.5, 55.0);
+        assert!(b.positions.len() > 8, "crease corners not split");
+        assert!(b.normals.iter().all(|n| {
+            let a = [n.x.abs(), n.y.abs(), n.z.abs()];
+            a.iter().filter(|&&c| c > 0.9).count() == 1
+        }), "box normals blurred across crease");
+    }
 
     #[test]
     fn party_town_fills_frame_with_environment() {
