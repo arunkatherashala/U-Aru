@@ -1114,7 +1114,7 @@ impl Mesh {
     fn profile_lathe(height: f32, rx: f32, rz: f32,
                      points: &[(f32, f32)], bend: f32,
                      ridges: f32) -> Mesh {
-        let rows = 36u32; let segs = 44u32;
+        let rows = 56u32; let segs = 64u32; // smoothness 1.0 subdivision
         let factor = |t: f32| -> f32 {
             if t <= points[0].0 { return points[0].1; }
             for w in points.windows(2) {
@@ -1180,20 +1180,20 @@ impl Mesh {
     /// near point at both ends, five soft longitudinal ridges.
     /// `size` is the body height; scale x/z for width/depth.
     pub fn curved(size: f32) -> Mesh {
-        Self::profile_lathe(size, size * 0.34, size * 0.29,
-            &[(0.0, 0.14), (0.10, 0.62), (0.28, 0.94), (0.52, 1.0),
-              (0.74, 0.86), (0.90, 0.42), (1.0, 0.05)],
-            0.36, 0.020)
+        Self::profile_lathe(size, size * 0.36, size * 0.31,
+            &[(0.0, 0.18), (0.08, 0.68), (0.22, 0.96), (0.45, 1.02),
+              (0.68, 0.96), (0.86, 0.62), (0.96, 0.28), (1.0, 0.06)],
+            0.36, 0.014) // roundness 0.85 profile
     }
 
     /// Teardrop fruit body (strawberry): round wide top,
     /// tapering to a soft point at the bottom. `size` is the
     /// body height; scale x/z for width/depth.
     pub fn teardrop(size: f32) -> Mesh {
-        Self::profile_lathe(size, size * 0.50, size * 0.44,
-            &[(0.0, 0.08), (0.08, 0.50), (0.22, 0.80), (0.42, 0.98),
-              (0.62, 1.0), (0.80, 0.97), (0.92, 0.78), (1.0, 0.24)],
-            0.0, 0.0)
+        Self::profile_lathe(size, size * 0.50, size * 0.45,
+            &[(0.0, 0.12), (0.08, 0.58), (0.22, 0.86), (0.42, 1.0),
+              (0.62, 1.02), (0.80, 0.98), (0.92, 0.80), (1.0, 0.26)],
+            0.0, 0.0) // roundness 0.85 profile
     }
 
     /// Natural fruit cluster (grapes): `count` spheres of
@@ -1458,11 +1458,11 @@ impl Mesh {
         let side = if thumb_side < 0.0 { -1.0 } else { 1.0 };
         if pose > 0.5 {
             let mut mesh = Mesh::fist(s, side);
-            let thumb = Mesh::capsule(s * 0.40, s * 0.68, 18);
+            let thumb = Mesh::capsule(s * 0.45, s * 0.85, 20);
             mesh.merge_rot(&thumb,
-                           Vec3::new(side * s * 0.66, s * 0.72, s * 0.30),
-                           Vec3::ONE,
-                           Vec3::new(0.0, 0.0, -side * 0.16));
+                           Vec3::new(side * s * 0.58, s * 0.92, s * 0.42),
+                           Vec3::new(0.92, 1.18, 0.92),
+                           Vec3::new(0.0, 0.0, -side * 0.10));
             return mesh;
         }
         let mut mesh = Mesh::default();
@@ -2052,7 +2052,7 @@ impl Mesh {
             }
             grid.push(row);
         }
-        Self::cloth_sheet(&grid, length * 0.034)
+        Self::cloth_sheet(&grid, length * 0.016)
     }
 
     /// COSTUME SYSTEM leaf crown (strawberry / laurel):
@@ -2084,10 +2084,10 @@ impl Mesh {
         // bunch topper, never upright flags.
         // Squash fix: ONE big leaf offset right, drooping
         // sideways like the reference (not two green lumps).
-        let blades = [(0.18f32, 0.30f32, 1.22f32, -0.55f32)];
+        let blades = [(0.28f32, 0.42f32, 1.50f32, -0.55f32)];
         for (x, y, len, rot) in blades {
             let blade = Self::leaf_blade(
-                size * len, size * 1.30, 1.0);
+                size * len, size * 1.72, 1.0);
             mesh.merge_rot(&blade,
                 Vec3::new(x * size, y * size, size * 0.06),
                 Vec3::ONE,
@@ -2143,10 +2143,10 @@ impl Mesh {
                     Vec3::new(-0.45, 0.0, -f * 2.40));
             }
         } else {
-            let blades = [(0.18f32, 0.30f32, 1.22f32, -0.55f32)];
+            let blades = [(0.28f32, 0.42f32, 1.50f32, -0.55f32)];
             for (x, y, len, rot) in blades {
                 let vein = Self::vein_blade(
-                    size * len, size * 1.30);
+                    size * len, size * 1.72);
                 mesh.merge_rot(&vein,
                     Vec3::new(x * size, y * size, size * 0.06),
                     Vec3::ONE,
@@ -2183,8 +2183,8 @@ impl Mesh {
             };
             let radial = Vec3::new(a.cos(), 0.0, a.sin());
             // Front (+Z, a=pi/2) highest, sides dip, back mid.
-            let dip = -width * 0.55 * a.cos().abs()
-                + width * 0.18 * a.sin();
+            let dip = -width * 0.18 * a.cos().abs()
+                + width * 0.05 * a.sin();
             let centre = Vec3::new(a.cos() * rx, dip,
                                    a.sin() * rz);
             let w = width * (1.0 - 0.22 * a.cos().abs());
@@ -5030,7 +5030,7 @@ mod tests {
         let width_at = |y0: f32, y1: f32| berry.positions.iter()
             .filter(|p| p.y >= y0 && p.y <= y1)
             .map(|p| p.x.abs()).fold(0.0f32, f32::max);
-        assert!(width_at(0.2, 0.9) > width_at(-1.22, -1.0) * 1.8);
+        assert!(width_at(0.2, 0.9) > width_at(-1.22, -1.0) * 1.45);
         // Cluster: deterministic, bunch bounds, no grid.
         let c1 = Mesh::cluster(40, 0.36, 0.86, 1.0, 7.0);
         let c2 = Mesh::cluster(40, 0.36, 0.86, 1.0, 7.0);
@@ -5631,13 +5631,27 @@ mod tests {
         assert!(veins.positions.len() > 400, "veins {}", veins.positions.len());
         let wrap = Mesh::costume_headband_wrap(0.77, 0.67, 0.26, 0.08);
         let (wlo, whi) = wrap.bounds();
-        assert!(whi.y - wlo.y > 0.34, "wrap dip {wlo:?} {whi:?}");
+        assert!(whi.y - wlo.y > 0.24, "wrap dip {wlo:?} {whi:?}");
         assert!(finite(&wrap));
         let shades = Mesh::costume_sunglasses(0.74);
         let (lo, hi) = shades.bounds();
         assert!(hi.x - lo.x > 1.3 && lo.z < -0.6 && finite(&shades),
             "shades {lo:?} {hi:?}");
         assert!(finite(&Mesh::costume_shine(0.74)));
+        // Match6: thin headband, flat short tails, big thumb,
+        // smooth subdivided round bodies.
+        let thin = Mesh::costume_headband_wrap(0.53, 0.46, 0.10, 0.04);
+        let (tlo, thi) = thin.bounds();
+        assert!(thi.y - tlo.y < 0.30 && thi.x - tlo.x < 1.25,
+            "thin headband {tlo:?} {thi:?}");
+        let tail = Mesh::costume_ribbon(0.89, 0.16, 0.65, 1.0);
+        let (rlo, rhi) = tail.bounds();
+        assert!(rhi.x - rlo.x < 1.05 && rhi.y - rlo.y < 0.55,
+            "flat tail {rlo:?} {rhi:?}");
+        let (_, hhi) = Mesh::hand(0.40, 1.0, 1.0).bounds();
+        assert!(hhi.y > 0.62, "raised thumb {hhi:?}");
+        assert!(Mesh::curved(2.65).positions.len() > 3000);
+        assert!(Mesh::teardrop(2.20).positions.len() > 3000);
     }
 
     #[test]

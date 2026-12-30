@@ -5,16 +5,16 @@
 let grapes = studio.character("GrapesHero")
 
 grapes.part("GrapesHero", "Body", "sphere", 0.01, "grape", 0, 1.96, 0)
-grapes.part_scale("Body", 0.92, 1.12, 0.92)
+grapes.part_scale("Body", 0.90, 1.16, 0.92)
 grapes.cluster("Body", "Cluster", "#7B1FE0", 56, 0.33, 0, 0.02, -0.05, 1.18, 0.84, 7)
 grapes.part_finish("Cluster", "grape_skin")
 grapes.part_finish("Cluster", "vinyl", 0.92)
 // COSTUME SYSTEM grape leaves: broad lobed blades + veins +
 // curled stem tendril (accent).
-grapes.costume("Body", "Leaf", "leaf", "#357A14", 0.10, 0.60, 0.30, 1.00, "#6FBF3F")
+grapes.costume("Body", "Leaf", "leaf", "#357A14", 0.02, 0.48, 0.38, 0.80, "#6FBF3F")
 // FACE SYSTEM shades variant: mouth only (eyes behind lenses),
 // carved D-smile into the cluster + teeth/tongue.
-grapes.face("Cluster", "shades", 0.32, 0.38, 0.82, 0.164, "#17121E", "#7B1FE0", 0.62, "#17121E", 2.6)
+grapes.face("Cluster", "shades", 0.32, 0.38, 0.82, 0.164, "#17121E", "#7B1FE0", 0.55, "#17121E", 2.6)
 // COSTUME SYSTEM sunglasses: bulged lenses + frame/temples
 // + diagonal shine streaks.
 grapes.costume("Body", "Shades", "sunglasses", "#17121E", 0, 0.50, 0.80, 0.56, "#D8D8E8")
@@ -26,14 +26,14 @@ grapes.part("GrapesHero", "LeftArm", "sphere", 0.01, "#6A1BB8", -0.88, 2.32, 0)
 grapes.limb("LeftArm", "LeftArmMesh", "#6A1BB8", 0, 0, 0, 1.28, 0.20, 0.35, -0.85, 0.88)
 grapes.part_finish("LeftArmMesh", "grape_skin")
 grapes.part_finish("LeftArmMesh", "vinyl", 0.8)
-grapes.hand("LeftArm", "LeftHand", "#FFFFFF", -0.50, 0.16, 0.36, 0.32, "thumbs_up", 1)
+grapes.hand("LeftArm", "LeftHand", "#FFFFFF", -0.56, 0.22, 0.40, 0.40, "thumbs_up", 1)
 grapes.part_finish("LeftHand", "vinyl", 0.8)
 
 grapes.part("GrapesHero", "RightArm", "sphere", 0.01, "#6A1BB8", 0.88, 2.32, 0)
 grapes.limb("RightArm", "RightArmMesh", "#6A1BB8", 0, 0, 0, 1.28, 0.20, 0.35, 0.85, 0.88)
 grapes.part_finish("RightArmMesh", "grape_skin")
 grapes.part_finish("RightArmMesh", "vinyl", 0.8)
-grapes.hand("RightArm", "RightHand", "#FFFFFF", 0.50, 0.16, 0.36, 0.32, "thumbs_up", -1)
+grapes.hand("RightArm", "RightHand", "#FFFFFF", 0.56, 0.22, 0.40, 0.40, "thumbs_up", -1)
 grapes.part_finish("RightHand", "vinyl", 0.8)
 
 grapes.part("GrapesHero", "LeftLeg", "sphere", 0.01, "#6A1BB8", -0.44, 0.95, 0)

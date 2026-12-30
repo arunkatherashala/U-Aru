@@ -7,9 +7,13 @@ let strawberry = studio.character("StrawberryHero")
 // COSTUME SYSTEM cape: folded sculpt drape sweeping left
 // (flow -1.15) + darker inner lining + clasps. Name Cape
 // keeps the idle/cape_landing/poster clip keys working.
-strawberry.costume("StrawberryHero", "Cape", "cape", "#D8112A", -0.52, 2.80, -0.30, 2.20, "#8F0A16", -1.85)
+strawberry.costume("StrawberryHero", "Cape", "cape", "#D8112A", 0.18, 2.85, -0.38, 1.95, "#8F0A16", -0.85)
+strawberry.part_scale("Cape", 0.85, 1.05, 1.0)
+strawberry.part_scale("CapeInner", 0.85, 1.05, 1.0)
+strawberry.part_rot("Cape", 0, -0.35, 0)
+strawberry.part_rot("CapeInner", 0, -0.35, 0)
 strawberry.part("StrawberryHero", "Body", "teardrop", 2.20, "#E80F1E", 0, 2.09, 0)
-strawberry.part_scale("Body", 0.88, 1.16, 0.92)
+strawberry.part_scale("Body", 0.84, 1.22, 0.94)
 strawberry.part_finish("Body", "strawberry_skin")
 strawberry.part_finish("Body", "vinyl", 0.92)
 strawberry.part("Body", "Seed0_0", "sphere", 0.034, "#F7D774", -0.72, 0.62, 0.91)
@@ -67,7 +71,7 @@ strawberry.part_scale("SeedPit7", 0.8, 1.25, 0.45)
 // COSTUME SYSTEM leaf crown: seven pointed blades + veins.
 strawberry.costume("Body", "Crown", "leaf_crown", "#1F8A3D", 0, 1.04, -0.02, 0.80, "#4CAF50")
 // FACE SYSTEM angry preset (superhero glare, carved D-smile).
-strawberry.face("Body", "determined", 0.29, 0.44, 1.02, 0.172, "#7A3B12", "#E80F1E", 0.95)
+strawberry.face("Body", "determined", 0.29, 0.44, 1.02, 0.172, "#7A3B12", "#E80F1E", 0.70)
 // FORM SYSTEM limbs: smooth arm tubes, white glove fist
 // helpers, slim legs + sneaker helper. No segments.
 strawberry.part("StrawberryHero", "LeftArm", "sphere", 0.01, "#E80F1E", -0.84, 2.52, 0)
