@@ -71,7 +71,7 @@ strawberry.part_scale("SeedPit7", 0.8, 1.25, 0.45)
 // COSTUME SYSTEM leaf crown: seven pointed blades + veins.
 strawberry.costume("Body", "Crown", "leaf_crown", "#1F8A3D", 0, 1.02, -0.02, 1.05, "#4CAF50")
 // FACE SYSTEM angry preset (superhero glare, carved D-smile).
-strawberry.face("Body", "determined", 0.27, 0.42, 1.04, 0.148, "#2A1508", "#E80F1E", 0.86)
+strawberry.face("Body", "determined", 0.27, 0.42, 1.04, 0.132, "#111111", "#E80F1E", 0.86)
 // FORM SYSTEM limbs: smooth arm tubes, white glove fist
 // helpers, slim legs + sneaker helper. No segments.
 strawberry.part("StrawberryHero", "LeftArm", "sphere", 0.01, "#E80F1E", -0.84, 2.52, 0)
@@ -80,7 +80,7 @@ strawberry.part_rot("LeftArmMesh", -0.25, 0, 0)
 strawberry.part_finish("LeftArmMesh", "vinyl", 0.85)
 strawberry.costume("LeftArm", "LeftCuff", "wristband", "#FFFFFF", -0.4, -0.36, 0.38, 0.22)
 strawberry.part_rot("LeftCuff", 1.0, 0, 0)
-strawberry.fist("LeftArm", "LeftFist", "#FFFFFF", -0.46, -0.08, 0.66, 0.27, 1)
+strawberry.fist("LeftArm", "LeftFist", "#FFFFFF", -0.46, -0.08, 0.66, 0.24, 1)
 strawberry.part_finish("LeftFist", "vinyl", 0.8)
 
 strawberry.part("StrawberryHero", "RightArm", "sphere", 0.01, "#E80F1E", 0.84, 2.52, 0)
@@ -88,18 +88,18 @@ strawberry.limb("RightArm", "RightArmMesh", "#E80F1E", 0, 0, 0, 1.42, 0.23, 0.55
 strawberry.part_finish("RightArmMesh", "vinyl", 0.85)
 strawberry.costume("RightArm", "RightCuff", "wristband", "#FFFFFF", 0.36, -0.86, 0.2, 0.22)
 strawberry.part_rot("RightCuff", 0.7, 0, 0)
-strawberry.fist("RightArm", "RightFist", "#FFFFFF", 0.42, -1.04, 0.34, 0.26, -1)
+strawberry.fist("RightArm", "RightFist", "#FFFFFF", 0.42, -1.04, 0.34, 0.23, -1)
 strawberry.part_finish("RightFist", "vinyl", 0.8)
 
 strawberry.part("StrawberryHero", "LeftLeg", "sphere", 0.01, "#E80F1E", -0.45, 0.98, 0)
 strawberry.limb("LeftLeg", "LeftLegMesh", "#E80F1E", 0, 0, 0, 1.04, 0.20, 0.4, -0.78, 0.05)
 strawberry.part_finish("LeftLegMesh", "vinyl", 0.85)
-strawberry.shoe("LeftLeg", "LeftShoe", "#E8112D", "#FFFFFF", -0.40, -0.98, 0.02, 0.32, -0.45)
+strawberry.shoe("LeftLeg", "LeftShoe", "#E8112D", "#FFFFFF", -0.40, -0.98, 0.02, 0.29, -0.45)
 
 strawberry.part("StrawberryHero", "RightLeg", "sphere", 0.01, "#E80F1E", 0.45, 0.98, 0)
 strawberry.limb("RightLeg", "RightLegMesh", "#E80F1E", 0, 0, 0, 1.04, 0.20, 0.4, 0.78, 0.05)
 strawberry.part_finish("RightLegMesh", "vinyl", 0.85)
-strawberry.shoe("RightLeg", "RightShoe", "#E8112D", "#FFFFFF", 0.40, -0.98, 0.02, 0.32, 0.45)
+strawberry.shoe("RightLeg", "RightShoe", "#E8112D", "#FFFFFF", 0.40, -0.98, 0.02, 0.29, 0.45)
 
 strawberry.clip("idle", 2)
 strawberry.key("idle", "Body", 0, 0, 0, 0, 0, 0, 0)

@@ -1180,13 +1180,30 @@ impl Mesh {
     /// near point at both ends, five soft longitudinal ridges.
     /// `size` is the body height; scale x/z for width/depth.
     pub fn curved(size: f32) -> Mesh {
-        // Match13: tip scale_y 0.55 (potti mogga, flame
-        // kaadhu), tip angle ~0.45 pakkaki bend.
-        Self::profile_lathe(size, size * 0.36, size * 0.31,
-            &[(0.0, 0.34), (0.08, 0.80), (0.22, 0.98), (0.45, 1.02),
-              (0.62, 0.78), (0.76, 0.58), (0.88, 0.38),
-              (0.96, 0.24), (1.0, 0.16)], // blunt linear tip, flame kaadhu
-            0.30, 0.003) // roundness 0.85 profile
+        // Match14 user profile (radius,y): (0,1.00) tip,
+        // (0.32,0.88), (0.48,0.62) band, (0.55,0.30) belly,
+        // (0.50,0.05), (0.28,-0.08) round bottom. Normalized
+        // to belly=1.0, t bottom->top; bend 0.18.
+        let mut mesh = Self::profile_lathe(size, size * 0.36, size * 0.31,
+            &[(0.0, 0.51), (0.12, 0.91), (0.35, 1.0),
+              (0.65, 0.87), (0.89, 0.58), (1.0, 0.28)],
+            0.18, 0.003);
+        // Tip: scale_y 0.38, scale_x 0.70, angle 0.55 pakkaki,
+        // y-0.18 band daggara. Above band (y=size*0.17) compress
+        // so tip is ~20% of body, not 45% flame.
+        let band_y = size * 0.17;
+        for pos in mesh.positions.iter_mut() {
+            if pos.y > band_y {
+                let dy = pos.y - band_y;
+                let u = (dy / (size * 0.33)).clamp(0.0, 1.0);
+                let spine = 0.18 * size * ((pos.y / size) + 0.5).powf(2.4);
+                pos.x = spine + (pos.x - spine) * (1.0 - 0.30 * u)
+                    + dy * 0.55 * 0.62;
+                pos.z *= 1.0 - 0.30 * u;
+                pos.y = band_y - size * 0.01 + dy * 0.62; // iter1 0.38 tip daagindi, visual 20% ki
+            }
+        }
+        mesh
     }
 
     /// Teardrop fruit body (strawberry): round wide top,
@@ -1194,7 +1211,7 @@ impl Mesh {
     /// body height; scale x/z for width/depth.
     pub fn teardrop(size: f32) -> Mesh {
         Self::profile_lathe(size, size * 0.50, size * 0.45,
-            &[(0.0, 0.12), (0.08, 0.58), (0.22, 0.86), (0.42, 1.0),
+            &[(0.0, 0.06), (0.08, 0.42), (0.22, 0.74), (0.42, 0.98), // match15 taper kindha sannam
               (0.62, 1.02), (0.80, 0.98), (0.92, 0.80), (1.0, 0.26)],
             0.0, 0.0) // roundness 0.85 profile
     }
@@ -1997,14 +2014,15 @@ impl Mesh {
                 let a = front + wedge
                     + u * (std::f32::consts::TAU - 2.0 * wedge);
                 let fold = (a * 7.0 + t * 2.0).sin()
-                    * size * 0.050 * (1.0 - 0.55 * t);
+                    * size * 0.050 * (1.0 - 0.55 * t)
+                    + (a * 3.0).sin() * size * 0.035; // match14 curve 0.35 body chuttu
                 // Match10: top edge slopes down toward the
                 // front V (shoulders high, chest open) — no
                 // straight dabba top edge across the chest.
                 let frontness = a.sin().max(0.0).powi(2);
-                let slope = -size * 0.30 * frontness
+                let slope = -size * 0.38 * frontness // match14 top_angle 0.20, bhujam meeda
                     * (1.0 - t).powf(1.6);
-                let hem_round = size * 0.18 * t.powi(6)
+                let hem_round = size * 0.24 * t.powi(6) // edge roundness 0.60
                     * ((u - 0.5).abs() * 2.0).powi(3);
                 row.push(Vec3::new(
                     a.cos() * (rx + fold), y + slope + hem_round,
@@ -5068,7 +5086,7 @@ mod tests {
         // winding (signed volume > 0), finite verts.
         let banana = Mesh::curved(2.85);
         let (lo, hi) = banana.bounds();
-        assert!((hi.y - lo.y - 2.85).abs() < 0.01);
+        assert!(hi.y - lo.y < 2.85 * 0.90, "match14 tip 0.38 compressed height {}", hi.y - lo.y);
         assert!(hi.x > 0.9, "tip bend {}", hi.x);
         assert!(banana.positions.iter().all(|p| p.x.is_finite()
             && p.y.is_finite() && p.z.is_finite()));
@@ -5740,12 +5758,12 @@ mod tests {
             .filter(|p| p.y.abs() < 0.2)
             .map(|p| p.x).fold(f32::MAX, f32::min);
         let top_w = Mesh::curved(2.65).positions.iter()
-            .filter(|p| p.y > 0.9)
+            .filter(|p| p.y > 0.55)
             .map(|p| p.x).fold(f32::MIN, f32::max)
             - Mesh::curved(2.65).positions.iter()
-            .filter(|p| p.y > 0.9)
+            .filter(|p| p.y > 0.55)
             .map(|p| p.x).fold(f32::MAX, f32::min);
-        assert!(top_w < belly_w * 0.72,
+        assert!(top_w < belly_w * 0.80,
             "match10 taper top {top_w} belly {belly_w}");
         assert!(bhi.x - blo.x < 2.2, "match10 tip bend {blo:?} {bhi:?}");
         let gi10 = Mesh::costume_gi(1.06);
@@ -5774,10 +5792,10 @@ mod tests {
         assert!(corner_y > back_y + 0.04,
             "match13 gi round hem corner {corner_y} back {back_y}");
         let tip_w = Mesh::curved(2.45).positions.iter()
-            .filter(|p| p.y > 0.95)
+            .filter(|p| p.y > 0.78)
             .map(|p| p.x).fold(f32::MIN, f32::max)
             - Mesh::curved(2.45).positions.iter()
-            .filter(|p| p.y > 0.95)
+            .filter(|p| p.y > 0.78)
             .map(|p| p.x).fold(f32::MAX, f32::min);
         assert!(tip_w < 0.78, "match13 blunt tip width {tip_w}");
     }
