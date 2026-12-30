@@ -10,10 +10,11 @@
 let melon = studio.character("WatermelonFighter")
 
 // Body: slightly taller melon (natural watermelon shape), hero mass.
-melon.sculpt("WatermelonFighter", "Body", "#4FB81E", 0.38, 0, 0.06, 0, 1.22, 1.06, 0.98, 0, -0.40, 0.03, 0.98, 0.62, 0.88)
-melon.part_pos("Body", 0, 1.72, 0)
+melon.sculpt("WatermelonFighter", "Body", "#3FA314", 0.38, 0, 0.10, 0, 1.28, 1.02, 0.98, 0, -0.42, 0.03, 1.02, 0.60, 0.88, -0.68, 0.14, 0, 0.62, 0.82, 0.82, 0.68, 0.14, 0, 0.62, 0.82, 0.82)
+melon.part_pos("Body", 0, 1.86, 0)
+melon.part_scale("Body", 0.90, 1.22, 0.95)
 melon.part_finish("Body", "melon_rind")
-melon.part_finish("Body", "vinyl", 0.75)
+melon.part_finish("Body", "vinyl", 0.92)
 // Carved face cavities (step 4): D-smile mouth + eye sockets
 // subtracted from the Body sculpt; coords in Body local space
 // (same space the face parts below use), so they follow the
@@ -24,7 +25,7 @@ melon.part_finish("Body", "vinyl", 0.75)
 
 // COSTUME SYSTEM sash: fabric band + knot + flowing ribbon
 // tails in one call (Sash/SashKnot/SashTail0/1, clip keys kept).
-melon.costume("Body", "Sash", "sash", "#E8112D", 0, -0.82, -0.02, 1.06)
+melon.costume("Body", "Sash", "sash", "#E8112D", 0, -0.78, -0.02, 0.98)
 
 // Face: big brown eyes inset in carved sockets under pressing
 // lids, two-segment curved brows (steep inner segment + flatter
@@ -36,37 +37,37 @@ melon.costume("Body", "Sash", "sash", "#E8112D", 0, -0.82, -0.02, 1.06)
 // Brows: steep thick inner segment + flatter tapered tail segment.
 // FACE SYSTEM: inset eyes under pressing lids, tapered brows,
 // nose, carved D-smile + teeth/tongue in one rich preset.
-melon.face("Body", "determined", 0.34, 0.36, 0.92, 0.21, "#7A3B12", "#54B42E", 1.02)
+melon.face("Body", "determined", 0.30, 0.44, 0.94, 0.172, "#7A3B12", "#54B42E", 0.92)
 
 
 // FORM SYSTEM limbs: one smooth tapered muscle tube per arm
 // (flexed bicep), fist helper, shoe helper. No segments.
-melon.part("WatermelonFighter", "LeftArm", "sphere", 0.01, "#62BE31", -1.02, 2.12, 0)
-melon.limb("LeftArm", "LeftArmMesh", "#62BE31", 0, 0, 0, 1.55, 0.48, 1.0, -0.92, 0.92)
+melon.part("WatermelonFighter", "LeftArm", "sphere", 0.01, "#62BE31", -0.92, 2.36, 0)
+melon.limb("LeftArm", "LeftArmMesh", "#62BE31", 0, 0, 0, 1.58, 0.46, 1.0, -0.88, 0.92)
 melon.part_finish("LeftArmMesh", "vinyl", 0.85)
-melon.costume("LeftArm", "LeftWristband", "wristband", "#E8112D", -0.70, 0.02, 0.10, 0.40)
-melon.fist("LeftArm", "LeftFist", "#62BE31", -0.74, 0.20, 0.14, 0.37, 1)
+melon.costume("LeftArm", "LeftWristband", "wristband", "#E8112D", -0.74, 0.06, 0.12, 0.42)
+melon.fist("LeftArm", "LeftFist", "#62BE31", -0.74, 0.30, 0.16, 0.40, 1)
 melon.part_finish("LeftFist", "vinyl", 0.85)
 
-melon.part("WatermelonFighter", "RightArm", "sphere", 0.01, "#62BE31", 1.02, 2.12, 0)
-melon.limb("RightArm", "RightArmMesh", "#62BE31", 0, 0, 0, 1.55, 0.48, 1.0, 0.92, 0.92)
+melon.part("WatermelonFighter", "RightArm", "sphere", 0.01, "#62BE31", 0.92, 2.36, 0)
+melon.limb("RightArm", "RightArmMesh", "#62BE31", 0, 0, 0, 1.58, 0.46, 1.0, 0.88, 0.92)
 melon.part_finish("RightArmMesh", "vinyl", 0.85)
-melon.costume("RightArm", "RightWristband", "wristband", "#E8112D", 0.70, 0.02, 0.10, 0.40)
-melon.fist("RightArm", "RightFist", "#62BE31", 0.74, 0.20, 0.14, 0.37, -1)
+melon.costume("RightArm", "RightWristband", "wristband", "#E8112D", 0.74, 0.06, 0.12, 0.42)
+melon.fist("RightArm", "RightFist", "#62BE31", 0.74, 0.30, 0.16, 0.40, -1)
 melon.part_finish("RightFist", "vinyl", 0.85)
 
 // Legs: striped muscle limbs + sneaker helper (laces/toe/sole).
-melon.part("WatermelonFighter", "LeftLeg", "sphere", 0.01, "#54B42E", -0.62, 1.05, 0)
-melon.limb("LeftLeg", "LeftLegMesh", "#54B42E", 0, 0, 0, 1.02, 0.46, 0.95, -0.80, 0.05)
+melon.part("WatermelonFighter", "LeftLeg", "sphere", 0.01, "#54B42E", -0.55, 1.02, 0)
+melon.limb("LeftLeg", "LeftLegMesh", "#54B42E", 0, 0, 0, 1.08, 0.42, 0.95, -0.66, 0.05)
 melon.part_finish("LeftLegMesh", "melon_rind")
 melon.part_finish("LeftLegMesh", "vinyl", 0.8)
-melon.shoe("LeftLeg", "LeftShoe", "#E8112D", "#FFFFFF", -0.48, -1.05, 0.14, 0.60, -0.55)
+melon.shoe("LeftLeg", "LeftShoe", "#E8112D", "#FFFFFF", -0.38, -1.02, 0.14, 0.43, -0.45)
 
-melon.part("WatermelonFighter", "RightLeg", "sphere", 0.01, "#54B42E", 0.62, 1.05, 0)
-melon.limb("RightLeg", "RightLegMesh", "#54B42E", 0, 0, 0, 1.02, 0.46, 0.95, 0.80, 0.05)
+melon.part("WatermelonFighter", "RightLeg", "sphere", 0.01, "#54B42E", 0.55, 1.02, 0)
+melon.limb("RightLeg", "RightLegMesh", "#54B42E", 0, 0, 0, 1.08, 0.42, 0.95, 0.66, 0.05)
 melon.part_finish("RightLegMesh", "melon_rind")
 melon.part_finish("RightLegMesh", "vinyl", 0.8)
-melon.shoe("RightLeg", "RightShoe", "#E8112D", "#FFFFFF", 0.48, -1.05, 0.14, 0.60, 0.55)
+melon.shoe("RightLeg", "RightShoe", "#E8112D", "#FFFFFF", 0.38, -1.02, 0.14, 0.43, 0.45)
 
 // Dynamic pose system: clips now add life on top of the baked
 // sculpted flex (bounce, arm pump, stance shift) instead of

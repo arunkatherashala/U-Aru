@@ -1632,7 +1632,7 @@ fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32, base
             let idx = su.floor();
             let jitter = hash3(idx as i32, 7, 3, 1.3) - 0.5;
             let wobble = (uv[1] * std::f32::consts::TAU * 2.0
-                    + jitter * 2.4).sin() * 0.34
+                    + jitter * 2.4).sin() * 0.48
                 + (n1 - 0.5) * 0.85;
             let raw = ((su + jitter * 0.55) * std::f32::consts::TAU
                 + wobble).sin() * 0.5 + 0.5;
@@ -1645,9 +1645,9 @@ fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32, base
             let pore = ((0.15 - pore_dist) * 7.0).clamp(0.0, 1.0) * d;
             let m = 1.0 - stripe * 0.80 * d + groove * 0.10 * d
                 - pore * 0.08 + (n3 - 0.5) * 0.07 * d;
-            (Color::rgb(m * (1.08 - stripe * 0.72),
-                        m * (1.02 - stripe * 0.38),
-                        m * (0.78 - stripe * 0.42)),
+            (Color::rgb(m * (0.92 - stripe * 0.80),
+                        m * (0.98 - stripe * 0.55),
+                        m * (0.72 - stripe * 0.48)),
              stripe * 0.05 * d + pore * 0.14,
              0.45 + stripe * 0.15 + groove * 0.10 - pore * 0.22)
         }

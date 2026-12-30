@@ -1180,19 +1180,19 @@ impl Mesh {
     /// near point at both ends, five soft longitudinal ridges.
     /// `size` is the body height; scale x/z for width/depth.
     pub fn curved(size: f32) -> Mesh {
-        Self::profile_lathe(size, size * 0.285, size * 0.25,
-            &[(0.0, 0.12), (0.10, 0.58), (0.28, 0.92), (0.52, 1.0),
-              (0.74, 0.88), (0.90, 0.52), (1.0, 0.05)],
-            0.30, 0.020)
+        Self::profile_lathe(size, size * 0.34, size * 0.29,
+            &[(0.0, 0.14), (0.10, 0.62), (0.28, 0.94), (0.52, 1.0),
+              (0.74, 0.86), (0.90, 0.42), (1.0, 0.05)],
+            0.36, 0.020)
     }
 
     /// Teardrop fruit body (strawberry): round wide top,
     /// tapering to a soft point at the bottom. `size` is the
     /// body height; scale x/z for width/depth.
     pub fn teardrop(size: f32) -> Mesh {
-        Self::profile_lathe(size, size * 0.44, size * 0.40,
-            &[(0.0, 0.06), (0.08, 0.44), (0.22, 0.74), (0.42, 0.95),
-              (0.62, 1.0), (0.80, 0.95), (0.92, 0.74), (1.0, 0.22)],
+        Self::profile_lathe(size, size * 0.50, size * 0.44,
+            &[(0.0, 0.08), (0.08, 0.50), (0.22, 0.80), (0.42, 0.98),
+              (0.62, 1.0), (0.80, 0.97), (0.92, 0.78), (1.0, 0.24)],
             0.0, 0.0)
     }
 
@@ -1213,7 +1213,7 @@ impl Mesh {
             // Stratified height (top->bottom) + golden angle.
             let t = (i as f32 + 0.5) / count.max(1) as f32;
             let y = ry * (1.0 - 2.0 * t);
-            let width = 0.58 + 0.42 * (1.0 - t);
+            let width = 0.42 + 0.58 * (1.0 - t);
             let ang = i as f32 * 2.399_963 + seed;
             let radial = 0.42 + 0.58 * hash(i, 1.0).sqrt();
             let pos = Vec3::new(
@@ -1222,7 +1222,7 @@ impl Mesh {
                 y + (hash(i, 3.0) - 0.5) * radius * 0.6,
                 ang.sin() * rx * 0.72 * width * radial
                     + (hash(i, 4.0) - 0.5) * radius * 0.5);
-            let r = radius * (0.80 + 0.42 * hash(i, 5.0));
+            let r = radius * (0.80 + 0.42 * hash(i, 5.0)) * (1.08 - 0.38 * t);
             let mut grape = Mesh::sphere(r, 22, 16);
             for uv in grape.uvs.iter_mut() { uv[0] += i as f32 * 3.0; }
             mesh.merge(&grape, pos, Vec3::ONE);
@@ -2033,10 +2033,21 @@ impl Mesh {
                 let cup = across * across * length * 0.10
                     * (0.35 + 0.65 * t);
                 let twist = across * t * length * 0.10;
+                // Match4 vein relief: raised centre vein +
+                // diagonal side veins branching toward edges,
+                // fading at base/tip (two-tone shading reads
+                // from the relief, not a flat panel).
+                let vein_fade = (t * std::f32::consts::PI).sin();
+                let centre_vein = (-across * across * 22.0).exp()
+                    * length * 0.045 * vein_fade;
+                let side_vein = ((across.abs() * 3.2 - t * 5.0)
+                    * std::f32::consts::PI).sin().max(0.0).powf(6.0)
+                    * length * 0.020 * vein_fade
+                    * (1.0 - across.abs());
                 row.push(Vec3::new(
                     across * half_w,
                     t * length - across.abs() * t * length * 0.06,
-                    ridge + cup + twist
+                    ridge + cup + twist + centre_vein + side_vein
                         - t * t * t * length * 0.30));
             }
             grid.push(row);
@@ -2058,7 +2069,7 @@ impl Mesh {
                           -f.abs() * size * 0.42,
                           -f.abs() * size * 0.16),
                 Vec3::ONE,
-                Vec3::new(-0.66, 0.0, -f * 2.40));
+                Vec3::new(-0.45, 0.0, -f * 2.40));
         }
         mesh
     }
@@ -2071,14 +2082,12 @@ impl Mesh {
         // Drooping pair over the cluster + smaller centre
         // blade behind: tips fall sideways like the reference
         // bunch topper, never upright flags.
-        let blades = [
-            (-0.34f32, 0.22f32, 1.10f32, 1.62f32),
-            (0.02, 0.34, 0.94, -0.10),
-            (0.38, 0.20, 1.06, -1.66),
-        ];
+        // Squash fix: ONE big leaf offset right, drooping
+        // sideways like the reference (not two green lumps).
+        let blades = [(0.18f32, 0.30f32, 1.22f32, -0.55f32)];
         for (x, y, len, rot) in blades {
             let blade = Self::leaf_blade(
-                size * len, size * 1.18, 1.0);
+                size * len, size * 1.30, 1.0);
             mesh.merge_rot(&blade,
                 Vec3::new(x * size, y * size, size * 0.06),
                 Vec3::ONE,
@@ -2087,49 +2096,126 @@ impl Mesh {
         mesh
     }
 
-    /// COSTUME SYSTEM leaf veins (accent): centre vein
-    /// capsule per blade, transformed with its blade.
+    /// COSTUME SYSTEM leaf veins (accent): raised centre vein
+    /// tube following the blade ridge curve + diagonal side
+    /// veins, transformed with each blade (Match4 relief).
+    fn vein_blade(length: f32, width: f32) -> Mesh {
+        let mut mesh = Mesh::default();
+        // Centre vein: short capsules along ridge z curve.
+        for i in 0..9 {
+            let t = 0.08 + i as f32 / 9.0 * 0.84;
+            let z = length * 0.085 + length * 0.045
+                * (t * std::f32::consts::PI).sin()
+                - t * t * t * length * 0.30 + length * 0.012;
+            let seg = Mesh::capsule(length * 0.016,
+                length * 0.11, 8);
+            mesh.merge_rot(&seg,
+                Vec3::new(0.0, t * length, z), Vec3::ONE,
+                Vec3::new(-0.30 * t, 0.0, 0.0));
+            // Side veins branching diagonally to edges.
+            if i % 2 == 0 && t > 0.15 && t < 0.85 {
+                for side in [-1.0f32, 1.0] {
+                    let branch = Mesh::capsule(
+                        length * 0.008, width * 0.30, 6);
+                    mesh.merge_rot(&branch,
+                        Vec3::new(side * width * 0.14,
+                            t * length + width * 0.10, z),
+                        Vec3::ONE,
+                        Vec3::new(0.0, 0.0, side * 1.05));
+                }
+            }
+        }
+        mesh
+    }
+
     pub fn costume_leaf_veins(size: f32, crown: f32) -> Mesh {
         let mut mesh = Mesh::default();
         if crown > 0.5 {
             for i in 0..7 {
                 let f = i as f32 / 6.0 - 0.5;
                 let len = size * (1.08 - 0.30 * f.abs() * 2.0);
-                let vein = Mesh::capsule(size * 0.020, len * 0.82, 8);
+                let vein = Self::vein_blade(len, size * 0.66);
                 mesh.merge_rot(&vein,
                     Vec3::new(f * size * 1.42,
-                              -f.abs() * size * 0.42, 0.0),
+                              -f.abs() * size * 0.42,
+                              -f.abs() * size * 0.16),
                     Vec3::ONE,
-                    Vec3::new(-0.66, 0.0, -f * 2.40));
-                // Shift vein up its blade: merge_rot rotates
-                // about the offset, so bake the lift by a
-                // second small capsule is overkill — the
-                // capsule is centred on the base and reads
-                // as the vein root; length covers the blade.
+                    Vec3::new(-0.45, 0.0, -f * 2.40));
             }
         } else {
-            // Drooping pair over the cluster + smaller centre
-                // blade behind: tips fall sideways like the reference
-                // bunch topper, never upright flags.
-                let blades = [
-                (-0.34f32, 0.22f32, 1.10f32, 1.62f32),
-                (0.02, 0.34, 0.94, -0.10),
-                (0.38, 0.20, 1.06, -1.66),
-            ];
+            let blades = [(0.18f32, 0.30f32, 1.22f32, -0.55f32)];
             for (x, y, len, rot) in blades {
-                let vein = Mesh::capsule(
-                    size * 0.024, size * len * 0.85, 8);
+                let vein = Self::vein_blade(
+                    size * len, size * 1.30);
                 mesh.merge_rot(&vein,
-                    Vec3::new(x * size, y * size, size * 0.10),
+                    Vec3::new(x * size, y * size, size * 0.06),
                     Vec3::ONE,
                     Vec3::new(-0.38, 0.0, rot));
             }
-            // Curled stem tendril rising from the cluster.
-            let stem = Mesh::curl(size * 0.30, 1.6);
-            mesh.merge_rot(&stem,
-                Vec3::new(size * 0.42, size * 0.95, -size * 0.05),
-                Vec3::new(1.0, 1.35, 1.0),
-                Vec3::new(0.0, 0.0, -0.5));
+        }
+        mesh
+    }
+
+    /// Curled stem tendril (separate so veins can be light
+    /// green while stem stays brown).
+    pub fn costume_leaf_stem(size: f32) -> Mesh {
+        let mut mesh = Mesh::default();
+        let stem = Mesh::curl(size * 0.20, 1.6);
+        mesh.merge_rot(&stem,
+            Vec3::new(size * 0.42, size * 0.80, -size * 0.05),
+            Vec3::new(1.0, 1.35, 1.0),
+            Vec3::new(0.0, 0.0, -0.5));
+        mesh
+    }
+
+    /// COSTUME SYSTEM headband wrap: elliptical band whose
+    /// centreline dips at the sides and rises at front/back,
+    /// width tapering at sides — cloth wrapped around a
+    /// curved head, never a straight bar (Match4).
+    pub fn costume_headband_wrap(rx: f32, rz: f32,
+                                 width: f32, thick: f32) -> Mesh {
+        let segs = 72u32;
+        let sides = 18u32;
+        let mut mesh = Mesh::default();
+        for i in 0..=segs {
+            let a = if i == segs { 0.0 } else {
+                i as f32 / segs as f32 * std::f32::consts::TAU
+            };
+            let radial = Vec3::new(a.cos(), 0.0, a.sin());
+            // Front (+Z, a=pi/2) highest, sides dip, back mid.
+            let dip = -width * 0.55 * a.cos().abs()
+                + width * 0.18 * a.sin();
+            let centre = Vec3::new(a.cos() * rx, dip,
+                                   a.sin() * rz);
+            let w = width * (1.0 - 0.22 * a.cos().abs());
+            let fold = (a * 22.0).sin() * thick * 0.18;
+            for j in 0..=sides {
+                let b = if j == sides { 0.0 } else {
+                    j as f32 / sides as f32
+                        * std::f32::consts::TAU
+                };
+                let sup = |v: f32| v.signum()
+                    * v.abs().powf(0.62);
+                let ro = sup(b.cos()) * thick
+                    + fold * b.cos().max(0.0);
+                let yo = sup(b.sin()) * w * 0.5;
+                let n = (radial * b.cos()
+                    + Vec3::Y * b.sin()).normalize();
+                mesh.push(centre + radial * ro
+                    + Vec3::Y * yo, n,
+                    [i as f32 / segs as f32,
+                     j as f32 / sides as f32]);
+            }
+        }
+        let stride = sides + 1;
+        for i in 0..segs {
+            for j in 0..sides {
+                let a = i * stride + j;
+                let (a1, b, b1) =
+                    (a + 1, a + stride, a + stride + 1);
+                mesh.indices.push([a, a1, b]);
+                mesh.indices.push([b, a1, b1]);
+            }
         }
         mesh
     }
@@ -5539,6 +5625,14 @@ mod tests {
         assert!(bhi.x > 0.85, "banana bend {bhi:?}");
         assert!(finite(&Mesh::costume_leaf_veins(0.98, 0.0)));
         assert!(finite(&Mesh::costume_leaf_veins(0.8, 1.0)));
+        // Match4: vein relief mesh has real volume, headband
+        // wrap dips at sides (y range > width).
+        let veins = Mesh::costume_leaf_veins(0.94, 0.0);
+        assert!(veins.positions.len() > 400, "veins {}", veins.positions.len());
+        let wrap = Mesh::costume_headband_wrap(0.77, 0.67, 0.26, 0.08);
+        let (wlo, whi) = wrap.bounds();
+        assert!(whi.y - wlo.y > 0.34, "wrap dip {wlo:?} {whi:?}");
+        assert!(finite(&wrap));
         let shades = Mesh::costume_sunglasses(0.74);
         let (lo, hi) = shades.bounds();
         assert!(hi.x - lo.x > 1.3 && lo.z < -0.6 && finite(&shades),

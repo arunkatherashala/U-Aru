@@ -3951,20 +3951,20 @@ impl StudioApi for PlanBuilder {
                             "drape", main_c, Vec3::ZERO);
                         add("Knot", Mesh::costume_knot(s * 0.17),
                             "drape", main_c,
-                            Vec3::new(s * 0.18, -s * 0.02, s * 0.86));
+                            Vec3::new(s * 0.28, -s * 0.02, s * 0.86));
                         add("Tail0", Mesh::costume_ribbon(
-                            s * 0.74, s * 0.25, 0.30, 0.0),
+                            s * 0.42, s * 0.20, 0.30, 0.0),
                             "drape", main_c,
-                            Vec3::new(s * 0.30, -s * 0.10, s * 0.88));
+                            Vec3::new(s * 0.36, -s * 0.10, s * 0.88));
                         add("Tail1", Mesh::costume_ribbon(
-                            s * 0.62, s * 0.23, -0.25, 0.0),
+                            s * 0.34, s * 0.18, -0.25, 0.0),
                             "drape", main_c,
-                            Vec3::new(s * 0.02, -s * 0.08, s * 0.90));
+                            Vec3::new(s * 0.16, -s * 0.08, s * 0.90));
                     }
                     "headband" => {
-                        add("", Mesh::costume_band(
+                        add("", Mesh::costume_headband_wrap(
                             s * 0.88, s * 0.76, s * 0.30,
-                            s * 0.09, s * 0.006),
+                            s * 0.09),
                             "drape", main_c, Vec3::ZERO);
                         let dir = if flow < 0.0 { -1.0 } else { 1.0 };
                         add("Tail0", Mesh::costume_ribbon(
@@ -4017,21 +4017,24 @@ impl StudioApi for PlanBuilder {
                     }
                     "wristband" => {
                         add("", Mesh::costume_band(
-                            s, s * 0.92, s * 0.78,
-                            s * 0.20, s * 0.035),
+                            s, s * 0.92, s * 0.45,
+                            s * 0.16, s * 0.035),
                             "drape", main_c, Vec3::ZERO);
                     }
                     "leaf_crown" => {
                         add("", Mesh::costume_leaf_crown(s),
                             "leaf", main_c, Vec3::ZERO);
                         add("Veins", Mesh::costume_leaf_veins(s, 1.0),
-                            "cloth", accent_c, Vec3::ZERO);
+                            "leaf", accent_c, Vec3::ZERO);
                     }
                     "leaf" => {
                         add("", Mesh::costume_leaf(s),
                             "leaf", main_c, Vec3::ZERO);
                         add("Veins", Mesh::costume_leaf_veins(s, 0.0),
-                            "cloth", accent_c, Vec3::ZERO);
+                            "leaf", accent_c, Vec3::ZERO);
+                        add("Stem", Mesh::costume_leaf_stem(s),
+                            "cloth", Color::rgb(0.48, 0.29, 0.13),
+                            Vec3::ZERO);
                     }
                     "sunglasses" => {
                         add("", Mesh::costume_sunglasses(s),
@@ -4080,9 +4083,9 @@ impl StudioApi for PlanBuilder {
                                 }
                             }
                             m.shininess = 0.38 + 0.35 * gloss;
-                            m.clearcoat = 0.25 + 0.45 * gloss;
-                            m.roughness = 0.52 - 0.18 * gloss;
-                            m.specular = 0.38 + 0.28 * gloss;
+                            m.clearcoat = 0.30 + 0.50 * gloss;
+                            m.roughness = 0.46 - 0.20 * gloss;
+                            m.specular = 0.40 + 0.28 * gloss;
                             m.subsurface = m.subsurface.max(0.34);
                             m.sheen = 0.18 * gloss;
                             m.variation = m.variation.min(0.06);
@@ -6343,7 +6346,8 @@ studio.play(hero, "idle", 1.0)
         }
         assert_eq!(hero.find("Body").unwrap().carves[0].shape,
                    CarveShape::DSmile);
-        assert!(hero.find("Body").unwrap().material.unwrap().clearcoat > 0.4 && hero.find("Body").unwrap().material.unwrap().clearcoat < 0.7);
+        let vm = hero.find("Body").unwrap().material.unwrap();
+        assert!(vm.clearcoat > 0.4 && vm.clearcoat < 0.8 && vm.roughness < 0.35 && vm.specular > 0.55, "glossy vinyl squash fix");
         // Validation is script errors, never silent.
         for bad in [
             "hero.cluster(\"Body\", \"C\", \"#fff\", 0, 0.3, 0, 0, 0, 0.5, 0.5)",
