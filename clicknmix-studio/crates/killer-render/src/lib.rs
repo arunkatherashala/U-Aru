@@ -1257,16 +1257,25 @@ impl SoftwareRenderer {
             // Bone overlay: authored `bone:<name>` hierarchy
             // projected over the wireframe (yellow segments,
             // white joints). No rig authored = wireframe only.
-            fn bones(node: &Node, parent: Mat4, parent_bone: Option<Vec3>,
+            fn bones(node: &Node, parent: Mat4,
+                     parent_bone: Option<(bool, Vec3)>,
                      out: &mut Vec<(Vec3, Vec3)>, joints: &mut Vec<Vec3>) {
                 let world = parent * node.transform.matrix();
                 let pos = world.transform_point(Vec3::ZERO);
                 let is_bone = node.name.starts_with("bone:");
-                if is_bone {
+                // The root bone is an origin marker at ground
+                // level, not a limb: drawing root->pelvis reads
+                // as a third leg down the middle of the hero.
+                let is_root = node.name == "bone:root";
+                if is_bone && !is_root {
                     joints.push(pos);
-                    if let Some(p) = parent_bone { out.push((p, pos)); }
+                    if let Some((parent_is_root, p)) = parent_bone {
+                        if !parent_is_root { out.push((p, pos)); }
+                    }
                 }
-                let next = if is_bone { Some(pos) } else { parent_bone };
+                let next = if is_bone {
+                    Some((is_root, pos))
+                } else { parent_bone };
                 for c in &node.children { bones(c, world, next, out, joints); }
             }
             let (mut segs, mut joints) = (Vec::new(), Vec::new());

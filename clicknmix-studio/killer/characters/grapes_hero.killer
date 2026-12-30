@@ -84,6 +84,8 @@ grapes.key("poster", "LeftArm", 0, 0, 0.05, 0, 0, 0, 0.05)
 grapes.key("poster", "LeftArm", 1.6, 0, 0.1, 0, 0, 0, 0.05)
 grapes.key("poster", "RightArm", 0, 0, 0.05, 0, 0, 0, -0.05)
 grapes.key("poster", "RightArm", 1.6, 0, 0.1, 0, 0, 0, -0.05)
-// Fruit pass 2 unify: grapes_hero2 rig/expression features
-// now on the team hero (rest pose preserved exactly).
+// Step 1 RIG only: bones derive from Body/LeftHand/LeftShoe
+// pivots (shoulder inside cluster, elbow out/down, hand tip in
+// glove, knee midpoint, foot tip inside shoe, head at the
+// sunglasses line). Mesh/face/clay untouched; rest pose exact.
 grapes.rig_humanoid()

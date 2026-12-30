@@ -1241,6 +1241,14 @@ fn part_world(c: &CharacterDef, part: &str) -> Option<Vec3> {
 /// (Hips/Chest/Neck/Head/arms/legs), then rigid-bind the
 /// conventional parts. Rest pose is preserved exactly, so posters
 /// and existing clips render unchanged until bone keys pose it.
+///
+/// Fruit heroes author a `Body` cluster plus `LeftHand`/`LeftShoe`
+/// helpers instead of Hips/Chest/Head/Fist/Boot parts. For them the
+/// spine chain is derived from the Body pivot and the elbow/knee
+/// joints from the actual arm/leg-to-hand/shoe span, so bone tips
+/// stop inside the glove/shoe instead of falling back to TitanX
+/// proportions (which put grapes' forearm/shin bones outside the
+/// body and below the shoes). Explicit pivots always win.
 fn rig_humanoid(c: &mut CharacterDef) -> Result<()> {
     if !c.rig.bones.is_empty() {
         return Err(ScriptError(format!(
@@ -1269,6 +1277,65 @@ fn rig_humanoid(c: &mut CharacterDef) -> Result<()> {
             _ => return None,
         })
     };
+    // Derived pivots for Body-cluster characters (fruit heroes):
+    // spine chain from the Body pivot, distal joints from the
+    // authored hand/shoe helpers. Only used when the conventional
+    // pivot part above is missing.
+    let mut derived: HashMap<&str, Vec3> = HashMap::new();
+    if let Some(body) = part_world(c, "Body") {
+        // Grapes pins (hero space): hip 1.02, chest 2.08,
+        // neck 2.28, head 2.42 with Body at y 1.96 — head bone
+        // at the sunglasses line, not above the cluster.
+        for (bone, dy) in [("pelvis", -0.94), ("spine", -0.41),
+                           ("chest", 0.12), ("neck", 0.32),
+                           ("head", 0.46)] {
+            // Spine has no pivot part; only derive it for
+            // Body-cluster characters without a Hips part, so
+            // humanoid part hierarchies keep their spine chain.
+            if bone == "spine" && part_world(c, "Hips").is_some() {
+                continue;
+            }
+            derived.insert(bone, body + Vec3::new(0.0, dy, 0.0));
+        }
+    }
+    for (side, arm_part, hand_parts, leg_part, shoe_part,
+         forearm, hand_bone, shin, foot_bone) in [
+        ("left", "LeftArm", ["LeftHand", "LeftFist"],
+         "LeftLeg", "LeftShoe",
+         "left_forearm", "left_hand", "left_shin", "left_foot"),
+        ("right", "RightArm", ["RightHand", "RightFist"],
+         "RightLeg", "RightShoe",
+         "right_forearm", "right_hand", "right_shin", "right_foot"),
+    ] {
+        let _ = side;
+        if let (Some(shoulder), Some(hand)) = (
+            part_world(c, arm_part),
+            hand_parts.iter().find_map(|p| part_world(c, p)),
+        ) {
+            // Hand tip stops in the middle of the glove/fist.
+            derived.insert(hand_bone, hand);
+            // Elbow: flexed arms (hand at/above shoulder, e.g.
+            // grapes thumbs-up) bow out and down to the hand's x;
+            // hanging arms take the span midpoint.
+            let elbow = if hand.y >= shoulder.y - 0.20 {
+                Vec3::new(hand.x, shoulder.y - 0.48, hand.z * 0.5)
+            } else {
+                shoulder + (hand - shoulder) * 0.5
+            };
+            derived.insert(forearm, elbow);
+        }
+        if let (Some(hip), Some(shoe)) = (
+            part_world(c, leg_part),
+            part_world(c, shoe_part),
+        ) {
+            // Foot tip stops inside the shoe upper (shoe origin
+            // is sole-center ground), knee at the span midpoint
+            // so the shin segment passes through the ankle.
+            let foot = shoe + Vec3::new(0.0, 0.12, 0.0);
+            derived.insert(foot_bone, foot);
+            derived.insert(shin, hip + (foot - hip) * 0.5);
+        }
+    }
     let mut world: HashMap<String, Vec3> = HashMap::new();
     for (bone, parent, default_offset) in HUMANOID_BONES {
         let parent_world = parent
@@ -1276,6 +1343,7 @@ fn rig_humanoid(c: &mut CharacterDef) -> Result<()> {
             .unwrap_or(Vec3::ZERO);
         let bone_world = pivot_part(bone)
             .and_then(|part| part_world(c, part))
+            .or_else(|| derived.get(bone).copied())
             .unwrap_or(parent_world + *default_offset);
         world.insert(bone.to_string(), bone_world);
         add_bone_node(c, bone, parent.unwrap_or(&c.name.clone()),
@@ -6634,6 +6702,65 @@ studio.play(hero, "idle", 1.0)
             studio.render_movie("output", 12)
         "#;
         assert!(run_killer_script(manual).is_ok());
+    }
+
+    #[test]
+    fn rig_humanoid_fruit_body_cluster_bones_stay_on_mesh() {
+        // Grapes Step 1 rig: Body cluster + hand/shoe helpers,
+        // no Hips/Chest/Head/Fist/Boot parts. Bones must derive
+        // from the authored parts — hand tip in the glove, foot
+        // tip inside the shoe, head at the sunglasses line —
+        // not TitanX defaults outside/below the body.
+        let script = r##"
+            let studio = ClickNMixStudio()
+            studio.title("FruitRig")
+            let hero = studio.character("GrapesHero")
+            hero.part("GrapesHero", "Body", "sphere", 0.01, "grape", 0, 1.96, 0)
+            hero.part("GrapesHero", "LeftArm", "sphere", 0.01, "#6A1BB8", -0.88, 2.32, 0)
+            hero.hand("LeftArm", "LeftHand", "#FFFFFF", -0.55, 0.18, 0.36, 0.27, "thumbs_up", 1)
+            hero.part("GrapesHero", "RightArm", "sphere", 0.01, "#6A1BB8", 0.88, 2.32, 0)
+            hero.hand("RightArm", "RightHand", "#FFFFFF", 0.55, 0.18, 0.36, 0.27, "thumbs_up", -1)
+            hero.part("GrapesHero", "LeftLeg", "sphere", 0.01, "#6A1BB8", -0.44, 0.95, 0)
+            hero.shoe("LeftLeg", "LeftShoe", "#7B1FE0", "#FFFFFF", -0.42, -0.86, 0.04, 0.42, -0.45)
+            hero.part("GrapesHero", "RightLeg", "sphere", 0.01, "#6A1BB8", 0.44, 0.95, 0)
+            hero.shoe("RightLeg", "RightShoe", "#7B1FE0", "#FFFFFF", 0.42, -0.86, 0.04, 0.42, 0.45)
+            hero.rig_humanoid()
+            studio.play(hero, "idle", 0.1)
+            studio.render_movie("output", 12)
+        "##;
+        let plan = run_killer_script(script).unwrap();
+        let hero = plan.character("GrapesHero").unwrap();
+        assert!(hero.rig.is_humanoid());
+        assert_eq!(hero.rig.bindings.len(), 4, "arms+legs bound");
+        let pos = |name: &str| {
+            killer_core::animation::world_position(&hero.node, name)
+                .unwrap_or_else(|| panic!("missing node {name}"))
+        };
+        let near = |name: &str, x: f32, y: f32| {
+            let p = pos(name);
+            assert!((p.x - x).abs() < 0.02 && (p.y - y).abs() < 0.02,
+                    "{name} at {p:?}, expected ({x}, {y})");
+        };
+        // Spine chain from Body: head at sunglasses line.
+        near("bone:pelvis", 0.0, 1.02);
+        near("bone:chest", 0.0, 2.08);
+        near("bone:head", 0.0, 2.42);
+        // Shoulder at arm pivot (inside cluster edge), elbow
+        // bowed out/down, hand tip in the middle of the glove.
+        near("bone:left_arm", -0.88, 2.32);
+        near("bone:left_forearm", -1.43, 1.84);
+        near("bone:left_hand", -1.43, 2.50);
+        near("bone:right_hand", 1.43, 2.50);
+        // Hip at leg pivot, knee midpoint, foot tip inside shoe
+        // (above ground, never below the sole).
+        near("bone:left_leg", -0.44, 0.95);
+        near("bone:left_shin", -0.65, 0.58);
+        near("bone:left_foot", -0.86, 0.21);
+        near("bone:right_foot", 0.86, 0.21);
+        assert!(pos("bone:left_foot").y > 0.0);
+        // Bind preserved the rest pose exactly.
+        near("LeftHand", -1.43, 2.50);
+        near("LeftShoe", -0.86, 0.09);
     }
 
     #[test]

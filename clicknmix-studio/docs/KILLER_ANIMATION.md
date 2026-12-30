@@ -178,6 +178,11 @@ titan.bone_key("wave", "left_arm", 1.0, 0, 0, 2.2, "back_out")
   parts stay under their arm/leg pivots (they are flat children in
   the part hierarchy); their bones exist for IK (A5) and muscle
   (A9). Calling it on an already-rigged hero is a script error.
+  Body-cluster characters (fruit heroes: `Body` + `LeftHand`/
+  `LeftShoe` helpers, no Hips/Chest/Head) derive the spine chain
+  from the Body pivot and elbow/knee joints from the authored
+  arm/leg-to-hand/shoe span, so hand/foot bone tips stop inside
+  the glove/shoe instead of using humanoid default proportions.
 
 No bones authored = existing movies and posters byte-identical.
 
