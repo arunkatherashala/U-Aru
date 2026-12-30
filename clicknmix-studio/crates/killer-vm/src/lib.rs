@@ -2565,7 +2565,7 @@ impl StudioApi for PlanBuilder {
                 } else {
                     add("Mouth".to_string(),
                         Mesh::sphere(rx, 30, 22),
-                        Color::rgb(0.30, 0.05, 0.09),
+                        Color::rgb(0.353, 0.102, 0.102), // match12 mouth #5A1A1A
                         Vec3::new(0.0, mouth_y, z - size * 0.58 + mouth_z),
                         Vec3::new(0.90, ry / rx * 0.82, size * 0.55 / rx),
                         0.0);
@@ -2577,7 +2577,7 @@ impl StudioApi for PlanBuilder {
                         Vec3::new(0.88, 0.16, 0.30), 0.0);
                     if !no_eyes { add("Tongue".to_string(),
                         Mesh::sphere(rx * 0.50, 26, 18),
-                        Color::rgb(0.94, 0.24, 0.22),
+                        Color::rgb(0.910, 0.416, 0.478), // match12 tongue #E86A7A
                         Vec3::new(0.0, mouth_y - ry * 0.62,
                                   z - size * 0.02 + mouth_z),
                         Vec3::new(1.0, ry * 0.30 / (rx * 0.50), size * 0.38 / (rx * 0.50)),

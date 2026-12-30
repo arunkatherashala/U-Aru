@@ -1180,12 +1180,12 @@ impl Mesh {
     /// near point at both ends, five soft longitudinal ridges.
     /// `size` is the body height; scale x/z for width/depth.
     pub fn curved(size: f32) -> Mesh {
-        // Match10: taper_top 0.72 (paina sannaga), tip bend
-        // 0.25 (ekkuva vangakunda) — banana, gudda kaadhu.
+        // Match12: bend 0.15 motham body, tip angle ~0.38,
+        // lemon kaadhu — podugu banana, kinda mogga ledu.
         Self::profile_lathe(size, size * 0.36, size * 0.31,
-            &[(0.0, 0.18), (0.08, 0.68), (0.22, 0.96), (0.45, 1.02),
-              (0.68, 0.84), (0.86, 0.45), (0.96, 0.20), (1.0, 0.05)],
-            0.25, 0.014) // roundness 0.85 profile
+            &[(0.0, 0.34), (0.08, 0.80), (0.22, 0.98), (0.45, 1.02),
+              (0.68, 0.78), (0.86, 0.30), (0.96, 0.10), (1.0, 0.03)],
+            0.15, 0.003) // roundness 0.85 profile
     }
 
     /// Teardrop fruit body (strawberry): round wide top,
@@ -1985,7 +1985,7 @@ impl Mesh {
             let rz = size * (0.85 - 0.13 * t) * waist;
             // Front V half-angle: wide chest V (yellow triangle
             // like reference), closing at belt.
-            let wedge = 0.74 * (1.0 - t).powf(1.05) + 0.02;
+            let wedge = 0.55 * (1.0 - t).powf(1.05) + 0.02; // match12 V chinna, panels mundu
             let front = std::f32::consts::FRAC_PI_2;
             let mut row = Vec::new();
             for c in 0..cols {
@@ -2019,18 +2019,15 @@ impl Mesh {
         let mut grid: Vec<Vec<Vec3>> = Vec::new();
         for r in 0..rows {
             let t = r as f32 / (rows - 1) as f32;
-            let cx = side * size * (0.42 * (1.0 - t) + 0.03);
+            let cx = side * size * (0.42 * (1.0 - t) + 0.04); // match12 V edge, angle ~0.32
             let cy = size * (0.42 - 0.88 * t);
-            // Match10: collar sits proud of the body front
-            // (was embedded, thin daaram line) + strap width
-            // 0.17 -> 0.34 (v_strap thickness ~2x).
-            // Match11: strap hugs body front (was proud
-            // sword tips), width is the patta read.
-            let cz = size * (0.80 + 0.04 * (t * std::f32::consts::PI).sin());
+            // Match12: strap sannaga (0.55x), body front hug,
+            // moggalu gi lopala daagali.
+            let cz = size * (0.68 + 0.03 * (t * std::f32::consts::PI).sin());
             let mut row = Vec::new();
             for c in 0..cols {
                 let u = c as f32 / (cols - 1) as f32;
-                let across = (u - 0.5) * size * 0.27;
+                let across = (u - 0.5) * size * 0.24; // match12 thickness 0.55x, kattulu kaadhu
                 row.push(Vec3::new(
                     cx + across * 0.82,
                     cy + across * side * 0.55,
@@ -5757,8 +5754,9 @@ mod tests {
             "match10 gi V slope front {front_top} side {side_top}");
         let collar = Mesh::costume_collar(1.06, 1.0);
         let (clo10, chi10) = collar.bounds();
-        assert!(chi10.z > 0.80 && chi10.x - clo10.x > 0.50,
-            "match11 collar wide/hug {clo10:?} {chi10:?}");
+        assert!(chi10.z > 0.66 && chi10.x - clo10.x > 0.30
+            && chi10.x - clo10.x < 0.70,
+            "match12 collar narrow/hug {clo10:?} {chi10:?}");
     }
 
     #[test]
