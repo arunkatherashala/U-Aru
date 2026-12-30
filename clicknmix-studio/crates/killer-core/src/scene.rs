@@ -1977,13 +1977,15 @@ impl Mesh {
             let waist = 1.0 - 0.16 * (-((t - 0.78) / 0.22).powi(2)).exp();
             // Match7 wrap fit: shell hugs the body (was a wide
             // black slab), chest fuller, waist tucked, hem flare.
-            let rx = size * (0.90 - 0.20 * t
-                + 0.09 * (t * std::f32::consts::PI).sin()) * waist
-                + size * 0.07 * ((t - 0.86) / 0.14).clamp(0.0, 1.0).powi(2);
-            let rz = size * (0.82 - 0.14 * t) * waist;
+            // Match11: panels 0.68x-ish — narrower shell so
+            // yellow body shows, not two black dabbalu.
+            let rx = size * (0.92 - 0.18 * t
+                + 0.06 * (t * std::f32::consts::PI).sin()) * waist
+                + size * 0.05 * ((t - 0.86) / 0.14).clamp(0.0, 1.0).powi(2);
+            let rz = size * (0.85 - 0.13 * t) * waist;
             // Front V half-angle: wide chest V (yellow triangle
             // like reference), closing at belt.
-            let wedge = 0.52 * (1.0 - t).powf(1.05) + 0.02;
+            let wedge = 0.74 * (1.0 - t).powf(1.05) + 0.02;
             let front = std::f32::consts::FRAC_PI_2;
             let mut row = Vec::new();
             for c in 0..cols {
@@ -2017,16 +2019,18 @@ impl Mesh {
         let mut grid: Vec<Vec<Vec3>> = Vec::new();
         for r in 0..rows {
             let t = r as f32 / (rows - 1) as f32;
-            let cx = side * size * (0.40 * (1.0 - t) + 0.04);
-            let cy = size * (0.48 - 1.02 * t);
+            let cx = side * size * (0.42 * (1.0 - t) + 0.03);
+            let cy = size * (0.42 - 0.88 * t);
             // Match10: collar sits proud of the body front
             // (was embedded, thin daaram line) + strap width
             // 0.17 -> 0.34 (v_strap thickness ~2x).
-            let cz = size * (0.82 + 0.07 * (t * std::f32::consts::PI).sin());
+            // Match11: strap hugs body front (was proud
+            // sword tips), width is the patta read.
+            let cz = size * (0.80 + 0.04 * (t * std::f32::consts::PI).sin());
             let mut row = Vec::new();
             for c in 0..cols {
                 let u = c as f32 / (cols - 1) as f32;
-                let across = (u - 0.5) * size * 0.20;
+                let across = (u - 0.5) * size * 0.27;
                 row.push(Vec3::new(
                     cx + across * 0.82,
                     cy + across * side * 0.55,
@@ -2229,14 +2233,13 @@ impl Mesh {
             // Match7 front panel: forehead sector is a flat,
             // straight, taller panel (reference band), sides
             // dip + taper into the tails — not an arc cap.
-            let front = a.sin().max(0.0).powi(2);
-            let dip = -width * 0.18 * a.cos().abs()
-                + width * 0.05 * a.sin();
+            // Match11: uniform cloth wrap hugging the head
+            // ellipse; the old flattened/taller front panel
+            // read as a straight bar/cap in the render.
+            let dip = -width * 0.10 * a.cos().abs();
             let centre = Vec3::new(
-                a.cos() * rx * (1.0 - 0.10 * front), dip,
-                a.sin() * rz + front * thick * 0.9);
-            let w = width * (1.0 - 0.22 * a.cos().abs())
-                * (1.0 + 0.18 * front);
+                a.cos() * rx, dip, a.sin() * rz);
+            let w = width * (1.0 - 0.10 * a.cos().abs());
             let fold = (a * 22.0).sin() * thick * 0.18;
             for j in 0..=sides {
                 let b = if j == sides { 0.0 } else {
@@ -5715,8 +5718,8 @@ mod tests {
         let side_h = panel.positions.iter()
             .filter(|p| p.x.abs() > 0.55).map(|p| p.y)
             .fold(f32::MIN, f32::max);
-        assert!(front_h > side_h + 0.05,
-            "front panel {front_h} vs side {side_h}");
+        assert!((front_h - side_h).abs() < 0.09,
+            "match11 uniform wrap {front_h} vs side {side_h}");
         let (_, ghi) = Mesh::costume_gi(1.28).bounds();
         assert!(ghi.x < 1.30, "gi wrap width {ghi:?}");
         let (llo2, lhi2) = Mesh::costume_leaf(0.95).bounds();
@@ -5754,8 +5757,8 @@ mod tests {
             "match10 gi V slope front {front_top} side {side_top}");
         let collar = Mesh::costume_collar(1.06, 1.0);
         let (clo10, chi10) = collar.bounds();
-        assert!(chi10.z > 0.88 && chi10.x - clo10.x > 0.55,
-            "match10 collar wide/proud {clo10:?} {chi10:?}");
+        assert!(chi10.z > 0.80 && chi10.x - clo10.x > 0.50,
+            "match11 collar wide/hug {clo10:?} {chi10:?}");
     }
 
     #[test]

@@ -3986,8 +3986,8 @@ impl StudioApi for PlanBuilder {
                         add("CollarR", Mesh::costume_collar(s, 1.0),
                             "drape", accent_c, Vec3::ZERO);
                         add("Belt", Mesh::costume_band(
-                            s * 0.88, s * 0.78, s * 0.22,
-                            s * 0.07, s * 0.010),
+                            s * 0.82, s * 0.72, s * 0.16,
+                            s * 0.05, s * 0.010), // match11 patta, tyre kaadhu
                             "drape", main_c,
                             Vec3::new(0.0, -s * 0.34, 0.0));
                         add("Knot", Mesh::costume_knot(s * 0.15),
@@ -4017,8 +4017,8 @@ impl StudioApi for PlanBuilder {
                     }
                     "wristband" => {
                         add("", Mesh::costume_band(
-                            s, s * 0.92, s * 1.05,
-                            s * 0.20, s * 0.02), // tall cuff ring, not stick
+                            s, s * 0.92, s * 0.72,
+                            s * 0.14, s * 0.02), // match11 cuff on arm, not floating ring
                             "drape", main_c, Vec3::ZERO);
                     }
                     "leaf_crown" => {
