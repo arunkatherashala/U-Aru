@@ -160,6 +160,12 @@ pub struct CharacterDef {
     pub layers: Vec<LayerDef>,
     /// Procedural breathing (hero.breathe(period, depth)).
     pub breathing: Option<(f32, f32)>,
+    /// Dance bounce phase offset (hero.dance(phase), 0..1):
+    /// phase-offset bounce + squash + blob shadow in movies.
+    pub dance: Option<f32>,
+    /// Dance pause window (hero.dance_pause(start,end)): story
+    /// reaction — bounce/arm-wave stop, shadow stays.
+    pub dance_pause: Option<(f32,f32)>,
     /// Killer 2.0 skeletal rig (bones + skin bindings).
     pub rig: Rig,
     pub expression: String,
@@ -1105,6 +1111,7 @@ pub fn parse_backdrop(spec: &str) -> Result<Scene> {
         "titan" => Scene::studio(
             Color::rgb(0.20, 0.55, 1.0), Color::rgb(0.02, 0.05, 0.22), Color::rgb(0.05, 0.16, 0.48)),
         "magic_forest" | "studio" => Scene::magic_forest(),
+        "party" | "party_town" => Scene::party_town(),
         other => return Err(ScriptError(format!(
             "unknown background '{other}' (use a named backdrop or #RRGGBB)"))),
     })
@@ -1814,6 +1821,8 @@ impl StudioApi for PlanBuilder {
                     existing.clips.clear();
                     existing.layers.clear();
                     existing.breathing = None;
+                    existing.dance = None;
+                    existing.dance_pause = None;
                     existing.rig = Rig::default();
                     existing.facial = FacialController::default();
                     existing.face_keys.clear();
@@ -1829,6 +1838,8 @@ impl StudioApi for PlanBuilder {
                         clips: HashMap::new(),
                         layers: Vec::new(),
                         breathing: None,
+                        dance: None,
+                        dance_pause: None,
                         rig: Rig::default(),
                         expression: "neutral".into(),
                         facial: FacialController::default(),
@@ -2376,10 +2387,10 @@ impl StudioApi for PlanBuilder {
                 let (eye_h, lid_press, brow_angle, brow_thick,
                      brow_len, brow_y, arch, nose_r, nose_y,
                      socket) = match expr.as_str() {
-                    "angry" => (1.02, 0.55, 0.50, 0.44, 2.65, 0.98,
-                                0.02, 0.34, 1.55, true),
-                    "determined" | "hero" => (1.10, 0.38, 0.42, 0.42,
-                                2.65, 1.05, 0.06, 0.34, 1.55, true),
+                    "angry" => (0.80, 0.74, 0.56, 0.34, 2.10, 0.94,
+                                0.04, 0.26, 1.50, true),
+                    "determined" | "hero" => (0.84, 0.62, 0.50, 0.34,
+                                2.05, 1.02, 0.08, 0.26, 1.50, true),
                     "happy" => (1.08, 0.12, 0.04, 0.34, 2.4, 1.38,
                                 0.22, 0.32, 1.55, true),
                     "cute" => (1.20, 0.05, 0.02, 0.28, 2.1, 1.48,
@@ -2460,21 +2471,21 @@ impl StudioApi for PlanBuilder {
                             add(format!("{side_name}EyeRim"),
                                 Mesh::sphere(size * 1.045, 36, 26), black,
                                 Vec3::new(cx, y, z - size * 0.10),
-                                Vec3::new(0.96, eye_h, 0.48), 0.0);
+                                Vec3::new(1.10, eye_h, 0.48), 0.0);
                             add(format!("{side_name}Eye"),
                                 Mesh::sphere(size, 36, 26), white,
                                 Vec3::new(cx, y, z),
-                                Vec3::new(0.92, eye_h, 0.48), 0.0);
+                                Vec3::new(1.06, eye_h, 0.48), 0.0);
                             add(format!("{side_name}Iris"),
-                                Mesh::sphere(size * 0.56, 30, 22), iris,
-                                Vec3::new(cx - side * size * 0.10,
-                                          y - size * 0.06,
+                                Mesh::sphere(size * 0.63, 30, 22), iris,
+                                Vec3::new(cx - side * size * 0.14,
+                                          y + size * 0.02,
                                           z + size * 0.34),
                                 Vec3::new(1.0, 1.08, 0.45), 0.0);
                             add(format!("{side_name}Pupil"),
-                                Mesh::sphere(size * 0.27, 24, 18), black,
-                                Vec3::new(cx - side * size * 0.10,
-                                          y - size * 0.06,
+                                Mesh::sphere(size * 0.30, 24, 18), black,
+                                Vec3::new(cx - side * size * 0.14,
+                                          y + size * 0.02,
                                           z + size * 0.52),
                                 Vec3::new(1.0, 1.08, 0.45), 0.0);
                             add(format!("{side_name}EyeShine"),
@@ -2497,13 +2508,18 @@ impl StudioApi for PlanBuilder {
                         // get no lid (target has none visible).
                         if lid_press > 0.0 {
                             let lid_c = if cat_eyes { black } else { skin };
+                            // Angled lid mesh: rotated so the
+                            // inner (nose) edge presses lowest,
+                            // half-lidded glare like reference,
+                            // not a horizontal cap.
                             add(format!("{side_name}Lid"),
                                 Mesh::sphere(size * 1.02, 32, 22), lid_c,
                                 Vec3::new(cx,
-                                    y + size * (eye_h + 0.18
-                                                - lid_press * 0.85),
-                                    z + size * 0.02),
-                                Vec3::new(1.0, 0.44, 0.40), 0.0);
+                                    y + size * (eye_h + 0.16
+                                                - lid_press * 0.92),
+                                    z + size * 0.26),
+                                Vec3::new(1.14, 0.50, 0.42),
+                                side * lid_press * 0.52);
                         }
                         if brow_len > 0.0 {
                             add(format!("{side_name}Brow"),
@@ -2536,9 +2552,9 @@ impl StudioApi for PlanBuilder {
                 let mouth_y = y - size * mouth_drop;
                 // Philosopher smile must clear the mustache.
                 let mouth_z = if dot_eyes { size * 0.8 }
-                    else if no_eyes { size * 0.30 } else { 0.0 };
-                let rx = size * 1.95 * mouth_scale;
-                let ry = size * 1.52 * mouth_scale;
+                    else if no_eyes { size * 0.12 } else { 0.0 };
+                let rx = size * 1.78 * mouth_scale;
+                let ry = size * 1.38 * mouth_scale;
                 if cat_eyes {
                     // Tiny dark mouth line under the nose.
                     add("Mouth".to_string(),
@@ -2554,19 +2570,17 @@ impl StudioApi for PlanBuilder {
                         Vec3::new(0.90, ry / rx * 0.82, size * 0.55 / rx),
                         0.0);
                     add("Teeth".to_string(),
-                        Mesh::rounded_box(
-                            Vec3::new(rx * 1.42, ry * 0.46,
-                                      size * 0.34), 0.55),
+                        Mesh::sphere(rx * 0.72, 30, 20),
                         white,
-                        Vec3::new(0.0, mouth_y + ry * 0.35,
-                                  z + size * 0.02 + mouth_z),
-                        Vec3::ONE, 0.0);
-                    add("Tongue".to_string(),
-                        Mesh::sphere(rx * 0.58, 26, 18),
-                        Color::rgb(0.94, 0.24, 0.22),
-                        Vec3::new(0.0, mouth_y - ry * 0.58,
+                        Vec3::new(0.0, mouth_y + ry * 0.30,
                                   z - size * 0.02 + mouth_z),
-                        Vec3::new(1.0, ry * 0.34 / (rx * 0.58), size * 0.42 / (rx * 0.58)),
+                        Vec3::new(1.0, 0.24, 0.34), 0.0);
+                    add("Tongue".to_string(),
+                        Mesh::sphere(rx * 0.50, 26, 18),
+                        Color::rgb(0.94, 0.24, 0.22),
+                        Vec3::new(0.0, mouth_y - ry * 0.62,
+                                  z - size * 0.02 + mouth_z),
+                        Vec3::new(1.0, ry * 0.30 / (rx * 0.50), size * 0.38 / (rx * 0.50)),
                         0.0);
                 }
                 let cname = hero_name(obj);
@@ -2754,7 +2768,7 @@ impl StudioApi for PlanBuilder {
                 // color, accent, x, y, z, size) — lofted upper
                 // (name) + nameSole + nameToe + nameLace0..2 in
                 // accent. Origin at sole-center ground, toe +Z.
-                let usage = "shoe(parent,name,color,accent,x,y,z,size)";
+                let usage = "shoe(parent,name,color,accent,x,y,z,size[,yaw])";
                 let get_s = |i: usize| args.get(i)
                     .ok_or_else(|| ScriptError(usage.into()))?.as_str();
                 let get_n = |i: usize| args.get(i)
@@ -2768,16 +2782,28 @@ impl StudioApi for PlanBuilder {
                         "shoe size {size} outside 0.08..=1.2")));
                 }
                 let s = size;
+                let yaw = match args.get(8) {
+                    Some(v) => { let x = v.as_f32()?;
+                        if !(-1.6..=1.6).contains(&x) {
+                            return Err(ScriptError(format!(
+                                "shoe yaw {x} outside -1.6..=1.6")));
+                        } x }
+                    None => 0.0,
+                };
                 let upper_c = parse_color(&color)?;
                 let accent_c = parse_color(&accent)?;
                 let mut parts: Vec<Node> = Vec::new();
                 let mut add = |suffix: &str, mesh: Mesh, c: Color,
                                off: Vec3, scale: Vec3, rot_z: f32| {
+                    let (cy, sy) = (yaw.cos(), yaw.sin());
+                    let roff = Vec3::new(off.x * cy + off.z * sy,
+                                         off.y,
+                                         -off.x * sy + off.z * cy);
                     let mut n = Node::new(&format!("{name}{suffix}"))
                         .with_mesh(mesh, Material::preset("vinyl", c))
-                        .at(pos + off);
+                        .at(pos + roff);
                     n.transform.scale = scale;
-                    n.transform.rotation = Quat::from_euler(0.0, 0.0, rot_z);
+                    n.transform.rotation = Quat::from_euler(0.0, yaw, rot_z);
                     parts.push(n);
                 };
                 add("", Mesh::shoe_upper(s), upper_c,
@@ -2843,10 +2869,10 @@ impl StudioApi for PlanBuilder {
                     Some(v) => v.as_str()?,
                     None => "hero".to_string(),
                 };
-                if !["hero", "kid", "jacket", "armor", "premium"]
+                if !["hero", "kid", "jacket", "armor", "premium", "grey"]
                     .contains(&style.as_str()) {
                     return Err(ScriptError(format!(
-                        "human style '{style}' unknown (hero|kid|jacket|armor|premium)")));
+                        "human style '{style}' unknown (hero|kid|jacket|armor|premium|grey)")));
                 }
                 let expr = match args.get(7) {
                     Some(v) => v.as_str()?,
@@ -2916,22 +2942,22 @@ impl StudioApi for PlanBuilder {
                 // HUMAN FINISH proportions: long legs, smaller
                 // head, broad shoulders, heavy stance.
                 let leg_len = t * if kid { 0.42 } else if premium { 0.435 } else { 0.495 };
-                let torso_len = t * if kid { 0.30 } else if premium { 0.305 } else { 0.315 };
+                let torso_len = t * if kid { 0.30 } else if premium { 0.305 } else { 0.30 }; // PROPORTIONS torso 0.30h
                 let head_r = t / if kid { 9.0 } else if premium { 7.55 } else { 15.0 }
-                    * if female { 1.10 } else { 1.0 }; // BOOTS V2 girl head 1.10 FULL
+                    * if kid || premium { 1.0 } else { 1.18 }; // PROPORTIONS head.scale 1.18, 7.5 heads
                 // FIX V3 girl: shoulder 0.165 class (narrower),
                 // hips wider via leg pivot below, neck thinner.
-                let width = t * if female { 0.070 + muscle * 0.016 } // QUEUED girl shoulder 0.165 class else if kid { 0.125 }
+                let width = t * if female { 0.088 + muscle * 0.020 } // PROPORTIONS female shoulder 0.23h hip wider else if kid { 0.125 }
                     else if premium { 0.118 }
-                    else { 0.094 + muscle * 0.040 };
+                    else { 0.088 + muscle * 0.032 }; // PROPORTIONS male shoulder 0.259h torso 0.42m
                 let shoulder_y = leg_len + torso_len * 0.90 + if kid || premium { 0.0 } else { t * 0.008 }; // QUEUED shoulders up (half of 0.020)
                 // NECK FIX half correction: visible neck
                 // 0.035m class (was 0.09 over-corrected, before
                 // that 0). Scene unit = height/1.75 m, so the
                 // skull-to-traps gap drops by ~0.028*t only.
-                let head_cy = leg_len + torso_len + t * if kid || premium { 0.052 } else { 0.020 }
+                let head_cy = leg_len + torso_len + t * if kid || premium { 0.052 } else { 0.035 } // PROPORTIONS neck visible 0.09m class
                     + head_r * 0.92;
-                let arm_len = t * if kid { 0.34 } else if premium { 0.365 } else { 0.425 };
+                let arm_len = t * if kid { 0.34 } else if premium { 0.365 } else { 0.35 }; // PROPORTIONS upper.186+fore.157, fingers mid-thigh not knee
                 let arm_r = t * (0.025 + muscle * 0.016) * if premium { 1.28 } else if female { 0.76 } else { 1.0 }; // BOOTS+ARMS boy sleeve 0.055 class (was balloon)
                 let leg_r = t * (0.035 + muscle * 0.015) * if female { 0.92 } else { 1.0 }; // BODY V2 girl thighs full slim
                 let dark_c = suit_c.scaled(if style == "hero" { 0.58 } else { 0.42 }); // BODY V2 navy not black
@@ -2939,7 +2965,8 @@ impl StudioApi for PlanBuilder {
                 let white = Color::rgb(1.0, 1.0, 1.0);
                 let black = Color::rgb(0.04, 0.03, 0.03);
                 let suit_mat = |c: Color| {
-                    if premium { Material::preset("plaid", c) }
+                    if style == "grey" { let mut m = Material::preset("vinyl", c); m.detail = 0.0; m.variation = 0.0; m.roughness = 0.85; m.clearcoat = 0.0; m } // PROPORTIONS plain grey, no stripes
+                    else if premium { Material::preset("plaid", c) }
                     else if kid { let mut m = Material::preset("vinyl", c);
                         m.roughness = 0.42; m.clearcoat = 0.38; m }
                     else { Material::preset("suit_fabric", c) }
@@ -2955,6 +2982,7 @@ impl StudioApi for PlanBuilder {
                 };
                 // Premium skin: clean #F2B98A, zero grain/noise.
                 let skin_mat = |c: Color| {
+                    if style == "grey" { let mut m = Material::preset("vinyl", c); m.detail = 0.0; m.variation = 0.0; m.roughness = 0.85; m.subsurface = 0.0; return m; }
                     let mut m = Material::preset("skin", c);
                     if premium {
                         m.detail = 0.14; m.variation = 0.02;
@@ -3031,7 +3059,7 @@ impl StudioApi for PlanBuilder {
                     if cont && !kid && !premium {
                         Vec3::new(0.001, 0.001, 0.001)
                     } else { Vec3::new(1.0, 0.60, 0.72) }, zero);
-                if !kid && !premium {
+                if !kid && !premium && style != "grey" {
                     add("Hips", "Belt",
                         Mesh::torus(width * if style == "hero" { 0.76 } else { 0.70 }, t * if style == "hero" { 0.012 } else { 0.016 }, 44, 12), // belt sits on widened waist
                         Material::preset("gold_metal", accent_c),
@@ -3237,9 +3265,7 @@ impl StudioApi for PlanBuilder {
                 // ears, cheek planes, identity beard/hairline.
                 // Standard part names so blendshape channels
                 // (blink/smile/jaw/brow/cheek) drive every human.
-                let lip_c = parse_color(
-                    if identity == "beard" { "#8A5240" }
-                    else if premium { "#C46A5A" } else { "#9A5A48" })?;
+                let lip_c = if style == "grey" { skin_c } else { parse_color("#C96A5A")? };
                 for side in [-1.0f32, 1.0] {
                     let sname = if side < 0.0 { "Left" } else { "Right" };
                     // Ear: helix shell + inner ear shadow.
@@ -3483,7 +3509,7 @@ impl StudioApi for PlanBuilder {
                     add("", &format!("{sname}Arm"),
                         Mesh::sphere(0.01, 8, 6), suit_mat(suit_c),
                         Vec3::new(side * width * 1.10, shoulder_y, 0.0),
-                        one, zero);
+                        one, if style == "grey" { Vec3::new(0.0, 0.0, side * 1.45) } else { zero }); // PROPORTIONS grey T-pose
                     add(&format!("{sname}Arm"),
                         &format!("{sname}Deltoid"),
                         Mesh::sphere(arm_r * 1.12, 34, 24),
@@ -3646,7 +3672,7 @@ impl StudioApi for PlanBuilder {
                     // Legs.
                     add("", &format!("{sname}Leg"),
                         Mesh::sphere(0.01, 8, 6), suit_mat(suit_c),
-                        Vec3::new(side * width * if female { 0.62 } else { 0.50 }, leg_len, 0.0), // FIX V3 girl hip 0.185 class
+                        Vec3::new(side * width * if female { 0.78 } else { 0.58 }, leg_len, 0.0), // PROPORTIONS hip male .191h female .21h
                         one, zero);
                     let leg_c = match style.as_str() {
                         "premium" => parse_color("#2F4A6B")?,
@@ -3920,7 +3946,7 @@ impl StudioApi for PlanBuilder {
                 match kind.as_str() {
                     "sash" => {
                         add("", Mesh::costume_band(
-                            s * 0.96, s * 0.82, s * 0.34,
+                            s * 0.96, s * 0.82, s * 0.27,
                             s * 0.10, s * 0.014),
                             "drape", main_c, Vec3::ZERO);
                         add("Knot", Mesh::costume_knot(s * 0.17),
@@ -3937,17 +3963,17 @@ impl StudioApi for PlanBuilder {
                     }
                     "headband" => {
                         add("", Mesh::costume_band(
-                            s * 0.88, s * 0.76, s * 0.38,
+                            s * 0.88, s * 0.76, s * 0.30,
                             s * 0.09, s * 0.006),
                             "drape", main_c, Vec3::ZERO);
                         let dir = if flow < 0.0 { -1.0 } else { 1.0 };
                         add("Tail0", Mesh::costume_ribbon(
-                            s * 1.65, s * 0.44, flow, 1.0),
+                            s * 1.95, s * 0.38, flow, 1.0),
                             "drape", main_c,
                             Vec3::new(dir * s * 0.78, s * 0.10,
                                       -s * 0.22));
                         add("Tail1", Mesh::costume_ribbon(
-                            s * 1.42, s * 0.40, flow * 0.82, 1.0),
+                            s * 1.70, s * 0.34, flow * 0.82, 1.0),
                             "drape", main_c,
                             Vec3::new(dir * s * 0.76, -s * 0.30,
                                       -s * 0.26));
@@ -4053,16 +4079,16 @@ impl StudioApi for PlanBuilder {
                                         "part_finish vinyl gloss {gloss} outside 0..=1")));
                                 }
                             }
-                            m.shininess = 0.45 + 0.50 * gloss;
-                            m.clearcoat = gloss;
-                            m.roughness = 0.48 - 0.26 * gloss;
+                            m.shininess = 0.38 + 0.35 * gloss;
+                            m.clearcoat = 0.25 + 0.45 * gloss;
+                            m.roughness = 0.52 - 0.18 * gloss;
                             m.specular = 0.38 + 0.28 * gloss;
                             m.subsurface = m.subsurface.max(0.34);
                             m.sheen = 0.18 * gloss;
                             m.variation = m.variation.min(0.06);
                             m.normal_strength = m.normal_strength.min(0.22);
                             m.pore = m.pore.min(0.12);
-                            m.detail = m.detail.min(0.40);
+                            m.detail = m.detail.min(0.78);
                         }
                         // Reference range: soft satin fruit skin, not plastic.
                         "satin" => { m.shininess = 0.38; m.clearcoat = 0.22; m.roughness = 0.52; m.specular = 0.34; m.subsurface = 0.62; }
@@ -4483,6 +4509,32 @@ impl StudioApi for PlanBuilder {
                 Ok(Value::None)
             }
 
+            (obj, "dance") if obj.starts_with("hero:") => {
+                // hero.dance(phase_offset) — bounce + squash +
+                // blob shadow layer over every movie segment,
+                // phase-offset per hero so the team does not
+                // bounce in unison. Phase wraps 0..1.
+                let phase = args.first().map(|v| v.as_f32()).transpose()?
+                    .ok_or_else(|| ScriptError("dance(phase_offset)".into()))?;
+                if !phase.is_finite() {
+                    return Err(ScriptError("dance phase must be finite".into()));
+                }
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!(
+                        "unknown character '{cname}'")))?;
+                c.dance = Some(phase.rem_euclid(1.0));
+                Ok(Value::None)
+            }
+
+            (obj, "dance_pause") if obj.starts_with("hero:") => {
+                let a=args.first().map(|v|v.as_f32()).transpose()?.ok_or_else(||ScriptError("dance_pause(start,end)".into()))?;
+                let b=args.get(1).map(|v|v.as_f32()).transpose()?.ok_or_else(||ScriptError("dance_pause(start,end)".into()))?;
+                if !a.is_finite()||!b.is_finite()||b<=a {return Err(ScriptError("dance_pause end must exceed start".into()));}
+                let cname=hero_name(obj);
+                let c=self.plan.character_mut(&cname).ok_or_else(||ScriptError(format!("unknown character '{cname}'")))?;
+                c.dance_pause=Some((a,b)); Ok(Value::None)
+            }
             (obj, "locomotion") if obj.starts_with("hero:") => {
                 // hero.locomotion(clip, "walk"|"run"|"fly"|"fight" [, speed])
                 // Phase6: procedural locomotion keys using skinning
@@ -5389,10 +5441,13 @@ impl StudioApi for PlanBuilder {
                 Ok(Value::None)
             }
             ("studio", "model") => {
-                // studio.model(name, op, color, x, y, z, size [, detail])
+                // studio.model(name, op, color, x, y, z, size
+                //   [, detail [, sx, sy, sz]])
                 // op: beveled_box (detail=bevel) | box | sphere |
-                // cone | cylinder | cut_box (cube minus capped
-                // half-box boolean, detail=cut fraction 0..1)
+                // cone | cylinder | disc | cut_box (cube minus
+                // capped half-box boolean, detail=cut fraction).
+                // Optional sx/sy/sz scale the prop (stage
+                // platform, floor ellipse).
                 let get_s = |i: usize| args.get(i)
                     .ok_or_else(|| ScriptError(
                         "model(name,op,color,x,y,z,size[,detail])".into()))?.as_str();
@@ -5412,6 +5467,7 @@ impl StudioApi for PlanBuilder {
                     "sphere" => Mesh::sphere(size * 0.5, 24, 18),
                     "cone" => Mesh::cone(size * 0.5, size, 20),
                     "cylinder" => Mesh::cylinder(size * 0.5, size, 20),
+                    "disc" => Mesh::disc(size * 0.5, 40),
                     "cut_box" => {
                         let cube = Mesh::box_mesh(Vec3::new(size, size, size));
                         let cut_x = -size * 0.5 + size * detail.clamp(0.05, 0.95);
@@ -5420,11 +5476,17 @@ impl StudioApi for PlanBuilder {
                             Vec3::new(cut_x, size, size))
                     }
                     other => return Err(ScriptError(format!(
-                        "unknown model op '{other}' (beveled_box/box/sphere/cone/cylinder/cut_box)"))),
+                        "unknown model op '{other}' (beveled_box/box/sphere/cone/cylinder/disc/cut_box)"))),
                 };
-                let node = Node::new(&name)
+                let mut node = Node::new(&name)
                     .with_mesh(mesh, Material::shiny(parse_color(&color)?))
                     .at(pos);
+                node.transform.scale = Vec3::new(
+                    n(8, 1.0)?, n(9, 1.0)?, n(10, 1.0)?);
+                // Optional rotation (rx, ry, rz) so props can lean,
+                // tilt and face without a new op per angle.
+                node.transform.rotation = killer_core::math::Quat::from_euler(
+                    n(11, 0.0)?, n(12, 0.0)?, n(13, 0.0)?);
                 match self.plan.props.iter_mut().find(|p| p.name == name) {
                     Some(existing) => *existing = node,
                     None => self.plan.props.push(node),
@@ -6281,7 +6343,7 @@ studio.play(hero, "idle", 1.0)
         }
         assert_eq!(hero.find("Body").unwrap().carves[0].shape,
                    CarveShape::DSmile);
-        assert!(hero.find("Body").unwrap().material.unwrap().clearcoat > 0.7);
+        assert!(hero.find("Body").unwrap().material.unwrap().clearcoat > 0.4 && hero.find("Body").unwrap().material.unwrap().clearcoat < 0.7);
         // Validation is script errors, never silent.
         for bad in [
             "hero.cluster(\"Body\", \"C\", \"#fff\", 0, 0.3, 0, 0, 0, 0.5, 0.5)",
@@ -6761,6 +6823,7 @@ studio.play(hero, "idle", 1.0)
         assert!(purple.studio_backdrop && !purple.backdrop_display_exact);
         assert!(parse_backdrop("magic_forest").is_ok());
         assert!(parse_backdrop("dark_castle").is_ok());
+        assert!(parse_backdrop("party").unwrap().root.find("PartyDanceDisc").is_some());
         assert!(parse_backdrop("no_such_backdrop").is_err());
         assert!(parse_backdrop("#1234").is_err());
     }
@@ -6992,6 +7055,13 @@ studio.play(hero, "idle", 1.0)
                 "let studio = ClickNMixStudio()\n{bad}");
             assert!(run_killer_script(&bad_script).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn grey_proportions_t_pose() {
+        let src = "let s = ClickNMixStudio()\nlet m = s.character(\"M\")\nm.human(1.78,0.65,\"#8A8A8A\",\"#8A8A8A\",\"#8A8A8A\",\"#8A8A8A\",\"grey\",\"calm\",\"none\",\"none\",\"continuous\",\"male\")\nlet w = s.character(\"W\")\nw.human(1.66,0.45,\"#8A8A8A\",\"#8A8A8A\",\"#8A8A8A\",\"#8A8A8A\",\"grey\",\"calm\",\"none\",\"none\",\"continuous\",\"female\")\nm.clip(\"idle\",1.0)\ns.play(m,\"idle\",1.0)";
+        let plan = run_killer_script(src).expect("grey proportions");
+        assert_eq!(plan.characters.len(), 2);
     }
 
     #[test]
@@ -7474,6 +7544,8 @@ studio.play(hero, "idle", 1.0)
             hero.layer("breathe", 0.6, "Hips")
             hero.layer("idle", 0.4)
             hero.breathe(3.0, 0.8)
+            hero.dance(0.12)
+            hero.dance_pause(2.1, 2.9)
             studio.play(hero, "punch", 1.2, "Punch!")
             studio.render_movie("output", 24)
         "#).unwrap();
@@ -7484,6 +7556,8 @@ studio.play(hero, "idle", 1.0)
         assert_eq!(hero.layers[0].mask.as_deref(), Some("Hips"));
         assert_eq!(hero.layers[1].mask, None);
         assert_eq!(hero.breathing, Some((3.0, 0.8)));
+        assert_eq!(hero.dance, Some(0.12));
+        assert_eq!(hero.dance_pause, Some((2.1, 2.9)));
         // Depth 0 turns breathing off; defaults are empty.
         let plan = run_killer_script(r#"
             let studio = ClickNMixStudio()
@@ -7729,7 +7803,7 @@ studio.play(hero, "idle", 1.0)
             hero.hand("LeftArm", "LeftHand", "#FFFFFF", 0.5, 0, 0.4, 0.3, "thumbs_up", -1)
             hero.part("FormHero", "LeftLeg", "sphere", 0.01, "#5FBF2A", -0.5, 1.0, 0)
             hero.limb("LeftLeg", "LeftLegMesh", "#5FBF2A", 0, 0, 0, 0.98, 0.4, 0.9, -0.55, 0.08)
-            hero.shoe("LeftLeg", "LeftShoe", "#E8112D", "#FFFFFF", -0.2, -1.0, 0.1, 0.56)
+            hero.shoe("LeftLeg", "LeftShoe", "#E8112D", "#FFFFFF", -0.2, -1.0, 0.1, 0.56, -0.55)
             hero.clip("idle", 1.0)
             studio.play(hero, "idle", 1.0)
             studio.render_movie("output", 12)
@@ -7749,6 +7823,7 @@ studio.play(hero, "idle", 1.0)
             "hero.fist(\"Body\", \"F\", \"#fff\", 0, 0, 0, 0.4, 2)",
             "hero.hand(\"Body\", \"H\", \"#fff\", 0, 0, 0, 0.3, \"wave\")",
             "hero.shoe(\"Body\", \"S\", \"#f00\", \"#fff\", 0, 0, 0, 3)",
+            "hero.shoe(\"Body\", \"S\", \"#f00\", \"#fff\", 0, 0, 0, 0.5, 3)",
         ] {
             let src = format!(r#"
                 let studio = ClickNMixStudio()
@@ -7801,6 +7876,14 @@ studio.play(hero, "idle", 1.0)
                 // Mouth placed from the eye line by mouth_drop.
                 let teeth = hero.find("Teeth").unwrap();
                 assert!(teeth.transform.position.y < 0.0);
+                // Match pass: lids angled down toward the nose
+                // (mirrored z rotation), not horizontal caps.
+                let ll = hero.find("LeftLid").unwrap();
+                let rl = hero.find("RightLid").unwrap();
+                assert!(ll.transform.rotation.z < -0.05
+                    && rl.transform.rotation.z > 0.05,
+                    "lid angle {:?} {:?}", ll.transform.rotation,
+                    rl.transform.rotation);
             }
             if expr == "cat" {
                 assert!(hero.find("LeftBrow").is_none());

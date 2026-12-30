@@ -216,7 +216,7 @@ impl Material {
             "drape" => Self::pbr(color, 0.86, 0.0, 0.14, 0.10, 0.0),
             // Fruit pass 2 rich vinyl toy: clearcoat gloss +
             // saturated clean surface, soft subsurface body.
-            "vinyl" => Self::pbr(color, 0.26, 0.0, 0.62, 0.38, 0.90),
+            "vinyl" => Self::pbr(color, 0.38, 0.0, 0.46, 0.42, 0.55),
             "curls" => Self::pbr(color, 0.78, 0.0, 0.18, 0.38, 0.0),
             // HUMAN GENERATOR skin: SSS wrap + pore microdetail,
             // low clearcoat so faces read skin, not vinyl toy.
@@ -232,13 +232,13 @@ impl Material {
         match name {
             "cloth" => { m.normal_strength=0.4; m.noise_scale=14.0; m.variation=0.12; }
             "sunglass" | "cornea" | "eye_white" => { m.normal_strength=0.0; m.height=0.0; m.variation=0.0; }
-            "leaf" => { m.normal_strength=0.45; m.noise_scale=8.0; m.variation=0.25; }
+            "leaf" => { m.normal_strength=0.28; m.noise_scale=8.0; m.variation=0.16; }
             // Visual Quality 3.0: fruit-specific multi-scale detail.
             "apple_skin" => { m.normal_strength=0.48; m.variation=0.12; m.noise_scale=14.0;
                 m.pattern=PATTERN_APPLE_SPECKLE; m.detail=0.88; m.pore=0.52;
                 m.sss_color=Color::rgb(1.0,0.42,0.30); }
-            "grape_skin" => { m.normal_strength=0.28; m.height=0.18; m.variation=0.17; m.noise_scale=5.5; m.ao=0.40;
-                m.pattern=PATTERN_GRAPE_BLOOM; m.detail=0.60; m.pore=0.22;
+            "grape_skin" => { m.normal_strength=0.21; m.height=0.12; m.variation=0.13; m.noise_scale=5.5; m.ao=0.40;
+                m.pattern=PATTERN_GRAPE_BLOOM; m.detail=0.42; m.pore=0.12;
                 m.sss_color=Color::rgb(0.72,0.42,1.0); }
             "dragon_skin" => { m.normal_strength=0.85; m.height=0.55; m.variation=0.18; m.noise_scale=9.0;
                 m.pattern=PATTERN_DRAGON_SCALES; m.detail=0.95; m.pore=0.58;
@@ -246,14 +246,14 @@ impl Material {
             "orange_skin" => { m.pattern=PATTERN_ORANGE_PORES; m.detail=0.80; m.pore=0.75;
                 m.normal_strength=0.55; m.noise_scale=13.0; m.variation=0.12;
                 m.sss_color=Color::rgb(1.0,0.62,0.18); }
-            "banana_skin" => { m.pattern=PATTERN_BANANA_RIDGES; m.detail=0.55; m.pore=0.28;
-                m.normal_strength=0.38; m.noise_scale=9.0; m.variation=0.10;
+            "banana_skin" => { m.pattern=PATTERN_BANANA_RIDGES; m.detail=0.38; m.pore=0.16;
+                m.normal_strength=0.22; m.noise_scale=9.0; m.variation=0.06;
                 m.sss_color=Color::rgb(1.0,0.88,0.38); }
-            "strawberry_skin" => { m.pattern=PATTERN_STRAWBERRY_SEEDS; m.detail=0.85; m.pore=0.55;
-                m.normal_strength=0.50; m.noise_scale=12.0; m.variation=0.12;
+            "strawberry_skin" => { m.pattern=PATTERN_STRAWBERRY_SEEDS; m.detail=0.62; m.pore=0.32;
+                m.normal_strength=0.30; m.noise_scale=12.0; m.variation=0.07;
                 m.sss_color=Color::rgb(1.0,0.34,0.42); }
-            "melon_rind" => { m.pattern=PATTERN_MELON_STRIPES; m.detail=0.90; m.pore=0.55;
-                m.normal_strength=0.58; m.noise_scale=9.0; m.variation=0.16;
+            "melon_rind" => { m.pattern=PATTERN_MELON_STRIPES; m.detail=0.90; m.pore=0.28;
+                m.normal_strength=0.34; m.noise_scale=9.0; m.variation=0.09;
                 m.sss_color=Color::rgb(0.55,1.0,0.55); }
             "stone" => { m.pattern=PATTERN_STONE_BLOCKS; m.detail=0.85; m.pore=0.70;
                 m.normal_strength=0.80; m.height=0.55; m.noise_scale=6.0; m.variation=0.30; m.ao=0.55; }
@@ -283,7 +283,7 @@ impl Material {
             "drape" => { m.sheen=0.55; m.fold_shade=0.8; m.fold_freq=6.0;
                 m.shininess=0.16; m.normal_strength=0.30;
                 m.noise_scale=18.0; m.variation=0.08; m.detail=0.30; }
-            "vinyl" => { m.shininess=0.88; m.sheen=0.18;
+            "vinyl" => { m.shininess=0.68; m.sheen=0.14;
                 m.normal_strength=0.08; m.variation=0.04;
                 m.detail=0.12; m.pore=0.05; m.ao=0.28; }
             // Hair/beard curls: strand-ish sheen, grey variation
@@ -1247,12 +1247,12 @@ impl Mesh {
         let flex = flex.clamp(0.0, 1.0);
         // Muscle radius profile (t, factor): cap, upper bulge,
         // joint dip, lower bulge, wrist/ankle taper, cap.
-        let peak = 1.0 + 0.34 * bulge;
-        let fore = 0.82 + 0.26 * bulge;
+        let peak = 1.0 + 0.42 * bulge;
+        let fore = 0.80 + 0.32 * bulge;
         let pts: [(f32, f32); 9] = [
             (0.0, 0.30), (0.05, 0.82), (0.20, peak),
-            (0.38, 0.94 + 0.10 * bulge), (0.54, 0.76),
-            (0.70, fore), (0.86, 0.72), (0.96, 0.60), (1.0, 0.26),
+            (0.38, 0.90 + 0.08 * bulge), (0.54, 0.68),
+            (0.70, fore), (0.86, 0.66), (0.96, 0.56), (1.0, 0.26),
         ];
         let factor = |t: f32| -> f32 {
             for w in pts.windows(2) {
@@ -1268,9 +1268,9 @@ impl Mesh {
         // Bezier spine: shoulder -> elbow (bowed out+down) ->
         // wrist (straight down, or curled up when flexed).
         let p0 = Vec3::ZERO;
-        let p1 = Vec3::new(bend * length * 0.62,
+        let p1 = Vec3::new(bend * length * 0.68,
                            -length * (0.58 + 0.10 * flex), 0.0);
-        let p2 = Vec3::new(bend * length * (0.30 + 0.22 * flex),
+        let p2 = Vec3::new(bend * length * (0.58 - 0.08 * flex),
                            -length * (1.0 - 0.94 * flex), 0.0);
         let spine = |t: f32| -> Vec3 {
             let a = p0 * ((1.0 - t) * (1.0 - t));
@@ -1427,23 +1427,23 @@ impl Mesh {
         // spaced so AO carves the grooves between them; knuckle
         // sphere crowning each finger.
         for i in 0..4 {
-            let fx = (i as f32 - 1.5) * s * 0.46;
+            let fx = (i as f32 - 1.5) * s * 0.44;
             let arc = 1.0 - (i as f32 - 1.5).abs() * 0.10;
-            let finger = Mesh::capsule(s * 0.27, s * 0.78 * arc, 18);
-            mesh.merge(&finger, Vec3::new(fx, s * 0.02, s * 0.66),
+            let finger = Mesh::capsule(s * 0.30, s * 0.52 * arc, 18);
+            mesh.merge(&finger, Vec3::new(fx, s * 0.06, s * 0.62),
                        Vec3::new(1.0, 1.0, 0.92));
-            mesh.merge(&Mesh::sphere(s * 0.30, 18, 13),
-                       Vec3::new(fx, s * (0.52 * arc + 0.06), s * 0.60),
+            mesh.merge(&Mesh::sphere(s * 0.32, 18, 13),
+                       Vec3::new(fx, s * (0.40 * arc + 0.08), s * 0.58),
                        Vec3::new(1.0, 0.92, 0.95));
             // Fingertip tuck at the bottom of the curl.
             mesh.merge(&Mesh::sphere(s * 0.25, 16, 12),
-                       Vec3::new(fx, -s * 0.52, s * 0.58),
+                       Vec3::new(fx, -s * 0.40, s * 0.56),
                        Vec3::ONE);
         }
         // Thumb wrapped diagonally across the finger fronts.
-        let thumb = Mesh::capsule(s * 0.35, s * 0.72, 18);
+        let thumb = Mesh::capsule(s * 0.32, s * 0.58, 18);
         mesh.merge_rot(&thumb,
-                       Vec3::new(side * s * 0.42, -s * 0.38, s * 0.72),
+                       Vec3::new(side * s * 0.38, -s * 0.34, s * 0.68),
                        Vec3::new(1.0, 1.0, 0.9),
                        Vec3::new(0.0, 0.0, side * 0.72));
         mesh
@@ -1458,28 +1458,28 @@ impl Mesh {
         let side = if thumb_side < 0.0 { -1.0 } else { 1.0 };
         if pose > 0.5 {
             let mut mesh = Mesh::fist(s, side);
-            let thumb = Mesh::capsule(s * 0.38, s * 0.88, 18);
+            let thumb = Mesh::capsule(s * 0.40, s * 0.68, 18);
             mesh.merge_rot(&thumb,
-                           Vec3::new(side * s * 0.74, s * 0.84, s * 0.30),
+                           Vec3::new(side * s * 0.66, s * 0.72, s * 0.30),
                            Vec3::ONE,
                            Vec3::new(0.0, 0.0, -side * 0.16));
             return mesh;
         }
         let mut mesh = Mesh::default();
         mesh.merge(&Mesh::sphere(s, 30, 22), Vec3::ZERO,
-                   Vec3::new(0.98, 1.08, 0.46));
+                   Vec3::new(1.04, 1.02, 0.42));
         // Four straight fingers, middle longest, slight fan.
-        let lens = [0.92f32, 1.18, 1.26, 1.05];
+        let lens = [0.72f32, 0.92, 0.98, 0.82];
         for i in 0..4 {
             let fx = (i as f32 - 1.5) * s * 0.52;
-            let finger = Mesh::capsule(s * 0.21, s * lens[i], 16); // QUEUED finger gaps visible
+            let finger = Mesh::capsule(s * 0.24, s * lens[i], 16);
             mesh.merge_rot(&finger,
-                           Vec3::new(fx, s * (0.95 + lens[i] * 0.42), 0.0),
+                           Vec3::new(fx, s * (0.82 + lens[i] * 0.42), 0.0),
                            Vec3::new(1.0, 1.0, 0.85),
                            Vec3::new(0.0, 0.0, (1.5 - i as f32) * 0.07));
         }
         // Thumb angled out from the palm side.
-        let thumb = Mesh::capsule(s * 0.27, s * 0.85, 16);
+        let thumb = Mesh::capsule(s * 0.30, s * 0.68, 16);
         mesh.merge_rot(&thumb,
                        Vec3::new(side * s * 1.05, s * 0.28, s * 0.05),
                        Vec3::new(1.0, 1.0, 0.85),
@@ -1905,13 +1905,13 @@ impl Mesh {
     pub fn costume_cape(size: f32, flow: f32, inner: f32) -> Mesh {
         let rows = 30usize;
         let cols = 25usize;
-        let length = size * 1.58;
+        let length = size * 1.48;
         let mut grid: Vec<Vec<Vec3>> = Vec::new();
         for r in 0..rows {
             let t = r as f32 / (rows - 1) as f32;
-            let half_w = size * (0.34 + 0.34 * t.powf(0.8))
+            let half_w = size * (0.48 + 0.54 * t.powf(0.8))
                 * (1.0 - inner * 0.07);
-            let sweep = flow * size * 0.42 * t.powf(1.5);
+            let sweep = flow * size * 0.62 * t.powf(1.5);
             let mut row = Vec::new();
             for c in 0..cols {
                 let u = c as f32 / (cols - 1) as f32;
@@ -1948,11 +1948,15 @@ impl Mesh {
         for r in 0..rows {
             let t = r as f32 / (rows - 1) as f32;
             let y = size * (0.66 - 1.32 * t);
-            let rx = size * (0.88 - 0.12 * t
-                + 0.05 * (t * std::f32::consts::PI).sin());
-            let rz = size * (0.72 - 0.09 * t);
-            // Front V half-angle: open at top, shut at belt.
-            let wedge = 0.66 * (1.0 - t).powf(1.3) + 0.03;
+            // Tapered wrap: chest -> narrow waist -> slight
+            // skirt flare over the belt (not a straight tube).
+            let waist = 1.0 - 0.16 * (-((t - 0.78) / 0.22).powi(2)).exp();
+            let rx = size * (0.86 - 0.10 * t
+                + 0.04 * (t * std::f32::consts::PI).sin()) * waist
+                + size * 0.10 * ((t - 0.86) / 0.14).clamp(0.0, 1.0).powi(2);
+            let rz = size * (0.70 - 0.08 * t) * waist;
+            // Front V half-angle: narrow deep V, shut at belt.
+            let wedge = 0.34 * (1.0 - t).powf(1.15) + 0.02;
             let front = std::f32::consts::FRAC_PI_2;
             let mut row = Vec::new();
             for c in 0..cols {
@@ -1961,7 +1965,7 @@ impl Mesh {
                 let a = front + wedge
                     + u * (std::f32::consts::TAU - 2.0 * wedge);
                 let fold = (a * 7.0 + t * 2.0).sin()
-                    * size * 0.012;
+                    * size * 0.020;
                 row.push(Vec3::new(
                     a.cos() * (rx + fold), y,
                     a.sin() * (rz + fold)));
@@ -1980,13 +1984,13 @@ impl Mesh {
         let mut grid: Vec<Vec<Vec3>> = Vec::new();
         for r in 0..rows {
             let t = r as f32 / (rows - 1) as f32;
-            let cx = side * size * (0.46 * (1.0 - t) + 0.03);
+            let cx = side * size * (0.38 * (1.0 - t) + 0.02);
             let cy = size * (0.62 - 1.18 * t);
             let cz = size * (0.64 + 0.08 * (t * std::f32::consts::PI).sin());
             let mut row = Vec::new();
             for c in 0..cols {
                 let u = c as f32 / (cols - 1) as f32;
-                let across = (u - 0.5) * size * 0.20;
+                let across = (u - 0.5) * size * 0.26;
                 row.push(Vec3::new(
                     cx + across * 0.82,
                     cy + across * side * 0.55,
@@ -2009,10 +2013,13 @@ impl Mesh {
         for r in 0..rows {
             let t = r as f32 / (rows - 1) as f32;
             let profile = (t * std::f32::consts::PI).sin()
-                .max(0.0).powf(0.92)
-                * (1.0 - 0.18 * t);
-            let lobe = 1.0 + lobes * 0.26
-                * (t * 5.0 * std::f32::consts::PI).sin().abs();
+                .max(0.0).powf(0.85)
+                * (1.0 - 0.22 * t);
+            // Lobed edge: alternating scallop bulges/notches
+            // along the blade, strongest mid-leaf.
+            let lobe = 1.0 + lobes * 0.30
+                * ((t * 6.0 * std::f32::consts::PI).sin()
+                   * (t * std::f32::consts::PI).sin());
             let half_w = width * 0.5 * profile * lobe;
             let mut row = Vec::new();
             for c in 0..cols {
@@ -2038,14 +2045,14 @@ impl Mesh {
         let mut mesh = Mesh::default();
         for i in 0..7 {
             let f = i as f32 / 6.0 - 0.5;
-            let len = size * (1.05 - 0.42 * f.abs() * 2.0);
-            let blade = Self::leaf_blade(len, size * 0.42, 0.0);
+            let len = size * (1.12 - 0.38 * f.abs() * 2.0);
+            let blade = Self::leaf_blade(len, size * 0.56, 0.35);
             mesh.merge_rot(&blade,
-                Vec3::new(f * size * 1.15,
-                          -f.abs() * size * 0.30,
-                          -f.abs() * size * 0.10),
+                Vec3::new(f * size * 1.30,
+                          -f.abs() * size * 0.34,
+                          -f.abs() * size * 0.12),
                 Vec3::ONE,
-                Vec3::new(-0.42, 0.0, -f * 1.85));
+                Vec3::new(-0.62, 0.0, -f * 2.25));
         }
         mesh
     }
@@ -2055,18 +2062,21 @@ impl Mesh {
     /// Origin at cluster base centre.
     pub fn costume_leaf(size: f32) -> Mesh {
         let mut mesh = Mesh::default();
+        // Drooping pair over the cluster + smaller centre
+        // blade behind: tips fall sideways like the reference
+        // bunch topper, never upright flags.
         let blades = [
-            (-0.52f32, 0.10f32, 1.02f32, 1.02f32),
-            (0.30, 0.28, 1.12, -0.72),
-            (0.78, -0.08, 0.82, -1.35),
+            (-0.30f32, 0.30f32, 1.02f32, 1.48f32),
+            (0.05, 0.42, 0.88, -0.18),
+            (0.34, 0.28, 0.98, -1.52),
         ];
         for (x, y, len, rot) in blades {
             let blade = Self::leaf_blade(
-                size * len, size * 0.78, 1.0);
+                size * len, size * 1.18, 1.0);
             mesh.merge_rot(&blade,
-                Vec3::new(x * size, y * size, 0.0),
+                Vec3::new(x * size, y * size, size * 0.06),
                 Vec3::ONE,
-                Vec3::new(-0.30, 0.0, rot));
+                Vec3::new(-0.38, 0.0, rot));
         }
         mesh
     }
@@ -2078,13 +2088,13 @@ impl Mesh {
         if crown > 0.5 {
             for i in 0..7 {
                 let f = i as f32 / 6.0 - 0.5;
-                let len = size * (1.05 - 0.42 * f.abs() * 2.0);
+                let len = size * (1.12 - 0.38 * f.abs() * 2.0);
                 let vein = Mesh::capsule(size * 0.020, len * 0.82, 8);
                 mesh.merge_rot(&vein,
-                    Vec3::new(f * size * 1.15,
-                              -f.abs() * size * 0.30, 0.0),
+                    Vec3::new(f * size * 1.30,
+                              -f.abs() * size * 0.34, 0.0),
                     Vec3::ONE,
-                    Vec3::new(-0.42, 0.0, -f * 1.85));
+                    Vec3::new(-0.62, 0.0, -f * 2.25));
                 // Shift vein up its blade: merge_rot rotates
                 // about the offset, so bake the lift by a
                 // second small capsule is overkill — the
@@ -2092,18 +2102,21 @@ impl Mesh {
                 // as the vein root; length covers the blade.
             }
         } else {
-            let blades = [
-                (-0.52f32, 0.10f32, 1.02f32, 1.02f32),
-                (0.30, 0.28, 1.12, -0.72),
-                (0.78, -0.08, 0.82, -1.35),
+            // Drooping pair over the cluster + smaller centre
+                // blade behind: tips fall sideways like the reference
+                // bunch topper, never upright flags.
+                let blades = [
+                (-0.30f32, 0.30f32, 1.02f32, 1.48f32),
+                (0.05, 0.42, 0.88, -0.18),
+                (0.34, 0.28, 0.98, -1.52),
             ];
             for (x, y, len, rot) in blades {
                 let vein = Mesh::capsule(
                     size * 0.024, size * len * 0.85, 8);
                 mesh.merge_rot(&vein,
-                    Vec3::new(x * size, y * size, size * 0.03),
+                    Vec3::new(x * size, y * size, size * 0.10),
                     Vec3::ONE,
-                    Vec3::new(-0.30, 0.0, rot));
+                    Vec3::new(-0.38, 0.0, rot));
             }
             // Curled stem tendril rising from the cluster.
             let stem = Mesh::curl(size * 0.30, 1.6);
@@ -2134,10 +2147,10 @@ impl Mesh {
                     let a = c as f32 / segs as f32
                         * std::f32::consts::TAU;
                     let sup = |v: f32| v.signum()
-                        * v.abs().powf(0.72);
+                        * v.abs().powf(0.95);
                     row.push(Vec3::new(
                         cx + sup(a.cos()) * size * 0.46 * scale,
-                        sup(a.sin()) * size * 0.36 * scale
+                        sup(a.sin()) * size * 0.41 * scale
                             - size * 0.03 * scale,
                         size * (0.05 + 0.11 * t)));
                 }
@@ -2158,7 +2171,7 @@ impl Mesh {
         mesh.merge_rot(&bridge, Vec3::new(0.0, size * 0.14, size * 0.04),
                        Vec3::ONE,
                        Vec3::new(0.0, 0.0, std::f32::consts::FRAC_PI_2));
-        let bar = Mesh::capsule(size * 0.06, size * 1.72, 10);
+        let bar = Mesh::capsule(size * 0.045, size * 1.72, 10);
         mesh.merge_rot(&bar, Vec3::new(0.0, size * 0.36, size * 0.02),
                        Vec3::ONE,
                        Vec3::new(0.0, 0.0, std::f32::consts::FRAC_PI_2));
@@ -2170,9 +2183,9 @@ impl Mesh {
     pub fn costume_shine(size: f32) -> Mesh {
         let mut mesh = Mesh::default();
         for side in [-1.0f32, 1.0] {
-            for (off, len) in [(-0.16f32, 0.52f32), (0.10, 0.34)] {
+            for (off, len) in [(-0.18f32, 0.34f32), (0.08, 0.20)] {
                 let streak = Mesh::capsule(
-                    size * 0.045, size * len, 8);
+                    size * 0.026, size * len, 8);
                 mesh.merge_rot(&streak,
                     Vec3::new(side * size * 0.52 + off * size,
                               size * 0.06, size * 0.19),
@@ -4052,6 +4065,161 @@ impl Scene {
         scene
     }
 
+    /// Party-town stage (reusable environment system): pastel
+    /// fruit-town houses, bunting, balloons, string lights and a
+    /// checkered dance floor that fills the foreground, so a
+    /// vertical frame has environment top-to-bottom instead of a
+    /// gradient void. Authored from Killer as
+    /// studio.background("party") / studio.environment("party").
+    pub fn party_town() -> Scene {
+        let mut scene = Scene::new();
+        scene.sky_top = Color::rgb(0.36, 0.20, 0.78);
+        scene.sky_bottom = Color::rgb(0.98, 0.62, 0.78);
+        scene.env_top = Color::rgb(0.55, 0.45, 0.95);
+        scene.env_horizon = Color::rgb(1.0, 0.75, 0.80);
+        scene.env_bottom = Color::rgb(0.35, 0.25, 0.65);
+        scene.env_intensity = 0.72;
+        scene.ambient = 0.40;
+        scene.lights = vec![
+            Light { direction: Vec3::new(-0.45, -0.85, -0.55).normalize(),
+                    color: Color::rgb(1.0, 0.96, 0.90), intensity: 1.15, area_radius: 0.38, position: None },
+            Light { direction: Vec3::new(0.65, -0.35, -0.75).normalize(),
+                    color: Color::rgb(0.85, 0.92, 1.0), intensity: 0.50, area_radius: 0.32, position: None },
+            Light { direction: Vec3::new(0.25, -0.55, 0.85).normalize(),
+                    color: Color::rgb(1.0, 0.80, 0.95), intensity: 0.55, area_radius: 0.24, position: None },
+        ];
+        // Checkered dance floor: alternating pastel tiles reaching
+        // into the foreground (outside-video floor), plus a pink /
+        // cyan dance disc at centre stage.
+        let tile_cols = [
+            Color::rgb(0.30, 0.85, 0.85), Color::rgb(0.55, 0.35, 0.95),
+            Color::rgb(0.98, 0.65, 0.85), Color::rgb(0.45, 0.30, 0.85),
+        ];
+        for ix in -5i32..=5 {
+            for iz in -3i32..=5 {
+                let c = tile_cols[((ix + iz).rem_euclid(4)) as usize];
+                scene.root.children.push(
+                    Node::new(&format!("PartyTile{ix}_{iz}"))
+                        .with_mesh(Mesh::box_mesh(Vec3::new(1.42, 0.06, 1.42)),
+                                   Material::shiny(c))
+                        .at(Vec3::new(ix as f32 * 1.42, -0.03, iz as f32 * 1.42 - 0.4)),
+                );
+            }
+        }
+        scene.root.children.push(
+            Node::new("PartyDanceDisc")
+                .with_mesh(Mesh::cylinder(2.9, 0.07, 48),
+                           Material::shiny(Color::rgb(0.98, 0.72, 0.88)))
+                .at(Vec3::new(0.0, 0.035, 0.1)),
+        );
+        scene.root.children.push(
+            Node::new("PartyDanceRing")
+                .with_mesh(Mesh::torus(2.9, 0.09, 64, 8),
+                           Material::glowing(Color::rgb(0.35, 0.95, 1.0),
+                                             Color::rgb(0.05, 0.35, 0.45)))
+                .at(Vec3::new(0.0, 0.07, 0.1))
+                .scaled(Vec3::new(1.0, 0.35, 1.0)),
+        );
+        // Fruit-town houses: pastel rounded bodies, cone/sphere
+        // roofs, striped awnings, glowing windows, fruit signs.
+        let houses = [
+            (-6.2, 3.4, Color::rgb(0.95, 0.55, 0.35), Color::rgb(0.95, 0.35, 0.45)),
+            (-4.1, 4.3, Color::rgb(0.45, 0.75, 0.98), Color::rgb(0.30, 0.70, 0.95)),
+            (-2.0, 3.7, Color::rgb(0.98, 0.72, 0.30), Color::rgb(0.98, 0.55, 0.20)),
+            (0.1, 4.6, Color::rgb(0.82, 0.50, 0.95), Color::rgb(0.62, 0.30, 0.95)),
+            (2.2, 3.8, Color::rgb(0.40, 0.90, 0.55), Color::rgb(0.25, 0.75, 0.45)),
+            (4.3, 4.4, Color::rgb(0.98, 0.55, 0.65), Color::rgb(0.95, 0.30, 0.55)),
+            (6.4, 3.5, Color::rgb(0.55, 0.65, 0.98), Color::rgb(0.40, 0.45, 0.95)),
+        ];
+        for (i, (x, h, body_c, roof_c)) in houses.iter().enumerate() {
+            let mut house = Node::new(&format!("PartyHouse{i}"))
+                .at(Vec3::new(*x, 0.0, -7.6 - (i % 2) as f32 * 0.7));
+            house.children.push(
+                Node::new("Body")
+                    .with_mesh(Mesh::box_mesh(Vec3::new(2.05, *h + 1.1, 1.4)),
+                               Material::matte(*body_c))
+                    .at(Vec3::new(0.0, (h + 1.1) * 0.5, 0.0)),
+            );
+            house.children.push(
+                Node::new("Roof")
+                    .with_mesh(Mesh::cone(1.18, 1.05, 20), Material::shiny(*roof_c))
+                    .at(Vec3::new(0.0, h + 1.55, 0.0))
+                    .scaled(Vec3::new(1.0, 1.0, 0.75)),
+            );
+            house.children.push(
+                Node::new("Awning")
+                    .with_mesh(Mesh::box_mesh(Vec3::new(1.7, 0.10, 0.75)),
+                               Material::shiny(*roof_c))
+                    .at(Vec3::new(0.0, 1.55, 0.85))
+                    .rotated(Quat::from_euler(0.42, 0.0, 0.0)),
+            );
+            for (j, wx) in [-0.48f32, 0.48].iter().enumerate() {
+                house.children.push(
+                    Node::new(&format!("Window{j}"))
+                        .with_mesh(Mesh::rounded_box_lod(Vec3::new(0.52, 0.72, 0.10), 0.35, 8, 6),
+                                   Material::glowing(Color::rgb(1.0, 0.85, 0.45),
+                                                     Color::rgb(0.55, 0.35, 0.05)))
+                        .at(Vec3::new(*wx, h * 0.62, 0.72)),
+                );
+            }
+            house.children.push(
+                Node::new("FruitSign")
+                    .with_mesh(Mesh::sphere(0.34, 16, 12), Material::shiny(*roof_c))
+                    .at(Vec3::new(0.0, h + 2.45, 0.25)),
+            );
+            house.children.push(
+                Node::new("SignLeaf")
+                    .with_mesh(Mesh::sphere(0.20, 12, 8),
+                               Material::shiny(Color::rgb(0.25, 0.85, 0.35)))
+                    .at(Vec3::new(0.22, h + 2.78, 0.25))
+                    .scaled(Vec3::new(1.3, 0.45, 0.7)),
+            );
+            scene.root.children.push(house);
+        }
+        // Bunting: two sagging rows of coloured pennants.
+        let flag_cols = [
+            Color::rgb(1.0, 0.45, 0.40), Color::rgb(1.0, 0.80, 0.25),
+            Color::rgb(0.35, 0.90, 0.85), Color::rgb(0.65, 0.45, 1.0),
+            Color::rgb(0.45, 0.95, 0.45), Color::rgb(1.0, 0.55, 0.85),
+        ];
+        for (row, (y0, z)) in [(6.1f32, -5.2f32), (7.1, -6.4)].iter().enumerate() {
+            for i in 0..17 {
+                let t = i as f32 / 16.0;
+                let x = -6.4 + t * 12.8;
+                let sag = (t * std::f32::consts::PI).sin() * 0.85;
+                scene.root.children.push(
+                    Node::new(&format!("PartyFlag{row}_{i}"))
+                        .with_mesh(Mesh::cone(0.23, 0.48, 4),
+                                   Material::shiny(flag_cols[i % flag_cols.len()]))
+                        .at(Vec3::new(x, y0 - sag, *z))
+                        .rotated(Quat::from_euler(std::f32::consts::PI, 0.0, 0.0))
+                        .scaled(Vec3::new(1.0, 1.0, 0.28)),
+                );
+                scene.root.children.push(
+                    Node::new(&format!("PartyBulb{row}_{i}"))
+                        .with_mesh(Mesh::sphere(0.09, 10, 8),
+                                   Material::glowing(Color::rgb(1.0, 0.88, 0.55),
+                                                     Color::rgb(0.65, 0.42, 0.08)))
+                        .at(Vec3::new(x + 0.4, y0 - sag + 0.18, *z + 0.15)),
+                );
+            }
+        }
+        // Balloon clusters framing the stage sides.
+        for (side, bx) in [(-1.0f32, -4.6f32), (1.0, 4.6)] {
+            for j in 0..5 {
+                let a = j as f32 * 1.26;
+                scene.root.children.push(
+                    Node::new(&format!("PartyBalloon{side}_{j}"))
+                        .with_mesh(Mesh::sphere(0.42, 18, 14),
+                                   Material::shiny(flag_cols[(j + if side > 0.0 { 3 } else { 0 }) % flag_cols.len()]))
+                        .at(Vec3::new(bx + a.cos() * 0.55, 3.6 + (j % 3) as f32 * 0.75, -3.4 + a.sin() * 0.4))
+                        .scaled(Vec3::new(0.92, 1.12, 0.92)),
+                );
+            }
+        }
+        scene
+    }
+
     /// FRUIT WARS battlefield: dark castle, storm clouds, lightning,
     /// glowing windows, broken tower — original cinematic environment.
     pub fn dark_castle() -> Scene {
@@ -4502,6 +4670,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn party_town_fills_frame_with_environment() {
+        let scene = Scene::party_town();
+        for name in ["PartyDanceDisc", "PartyHouse0", "PartyHouse6",
+                     "PartyFlag0_0", "PartyFlag1_16"] {
+            assert!(scene.root.find(name).is_some(), "missing {name}");
+        }
+        // Checkered floor reaches the foreground, houses behind.
+        assert!(scene.root.children.len() > 150);
+        let tile = scene.root.find("PartyTile0_5").unwrap();
+        assert!(tile.transform.position.z > 5.0);
+    }
+
+    #[test]
     fn primitives_have_geometry() {
         for mesh in [
             Mesh::sphere(1.0, 16, 12),
@@ -4583,7 +4764,10 @@ mod tests {
             let m = Material::preset(name, Color::rgb(0.8, 0.3, 0.3));
             assert!(m.roughness >= 0.54, "{name} rough {}", m.roughness);
             assert!(m.clearcoat <= 0.08, "{name} coat {}", m.clearcoat);
-            assert!(m.pore >= 0.5, "{name} pore {}", m.pore);
+            // Match pass: melon grain smoothed toward the
+            // reference (stripes carry identity, not pores).
+            let pore_min = if name == "melon_rind" { 0.25 } else { 0.5 };
+            assert!(m.pore >= pore_min, "{name} pore {}", m.pore);
         }
     }
 
@@ -4595,7 +4779,8 @@ mod tests {
             assert!(m.subsurface >= 0.52, "{name} sss {}", m.subsurface);
             assert!(m.detail >= 0.88, "{name} detail {}", m.detail);
             assert!(m.variation <= 0.18, "{name} variation {}", m.variation);
-            assert!(m.normal_strength >= 0.48, "{name} normal {}", m.normal_strength);
+            let n_min = if name == "melon_rind" { 0.30 } else { 0.48 };
+            assert!(m.normal_strength >= n_min, "{name} normal {}", m.normal_strength);
         }
     }
 
@@ -4615,7 +4800,7 @@ mod tests {
         ] {
             let m = Material::preset(name, Color::rgb(0.8, 0.3, 0.3));
             assert_eq!(m.pattern, pattern, "{name}");
-            assert!(m.detail > 0.4, "{name} detail {}", m.detail);
+            assert!(m.detail > 0.35, "{name} detail {}", m.detail);
             assert!(m.subsurface > 0.0 || name == "stone" || name == "roof_tile", "{name} sss");
         }
         // Orange pores deeper than apple speckle; stone roughest.
@@ -4768,9 +4953,11 @@ mod tests {
         assert!(mouth.sdf_local(Vec3::new(0.0, -0.2, 0.2)) < 0.0);
         assert!(mouth.sdf_local(Vec3::new(0.0, 0.30, 0.0)) > 0.1);
         assert!(mouth.sdf_local(Vec3::new(0.40, 0.05, 0.0)) < 0.05);
-        // Vinyl preset: clearcoat gloss, clean surface.
+        // Vinyl preset: soft gloss (reference fruit, not neon
+        // plastic), clean surface.
         let v = Material::preset("vinyl", Color::rgb(0.9, 0.1, 0.15));
-        assert!(v.clearcoat > 0.8 && v.roughness < 0.35);
+        assert!(v.clearcoat > 0.4 && v.clearcoat < 0.7
+            && v.roughness > 0.32 && v.roughness < 0.45);
         assert!(v.variation < 0.08);
     }
 
@@ -4786,6 +4973,7 @@ mod tests {
         let leg = Mesh::limb(1.0, 0.3, 0.9, -0.4, 0.0);
         let (lo, hi) = leg.bounds();
         assert!(lo.y < -0.95 && hi.y < 0.25, "leg {lo:?} {hi:?}");
+        assert!(lo.x < -0.48, "stance leg spreads outward {}", lo.x);
         assert!(volume(&leg) > 0.05, "limb volume {}", volume(&leg));
         let width_at = |y0: f32, y1: f32| {
             let xs: Vec<f32> = leg.positions.iter()
@@ -4805,6 +4993,13 @@ mod tests {
         assert!(hi.y < 0.3);
         // Fist/hand: merged fingers, thumb side mirrors, finite.
         let fist = Mesh::fist(0.4, 1.0);
+        let (flo, fhi) = fist.bounds();
+        assert!(fhi.y - flo.y < 0.4 * 2.3,
+            "fist curled, not stick fingers {}..{}", flo.y, fhi.y);
+        let palm = Mesh::hand(0.3, 1.0, 0.0);
+        let (plo, phi) = palm.bounds();
+        assert!(phi.y - plo.y < 0.3 * 3.4,
+            "open hand fingers short {}..{}", plo.y, phi.y);
         assert!(fist.positions.len() > 800);
         assert!(volume(&fist) > 0.02);
         let open = Mesh::hand(0.3, 1.0, 0.0);
@@ -5319,7 +5514,15 @@ mod tests {
         let crown = Mesh::costume_leaf_crown(0.8);
         let (lo, hi) = crown.bounds();
         assert!(hi.y > 0.6 && hi.x - lo.x > 1.0 && finite(&crown));
-        assert!(finite(&Mesh::costume_leaf(0.98)));
+        // Match pass: cape reads as a wide wing, grape leaf
+        // droops sideways (wider than tall), gi waist tapers.
+        let (clo, chi) = Mesh::costume_cape(1.5, -1.15, 0.0).bounds();
+        assert!(chi.x - clo.x > 2.6, "cape wing width {}", chi.x - clo.x);
+        let leaf = Mesh::costume_leaf(0.94);
+        let (llo, lhi) = leaf.bounds();
+        assert!(lhi.x - llo.x > (lhi.y - llo.y) * 1.15,
+            "leaf droop {llo:?} {lhi:?}");
+        assert!(finite(&leaf));
         assert!(finite(&Mesh::costume_leaf_veins(0.98, 0.0)));
         assert!(finite(&Mesh::costume_leaf_veins(0.8, 1.0)));
         let shades = Mesh::costume_sunglasses(0.74);

@@ -4,47 +4,47 @@
 // Baked hero pose; clips add life. Original character.
 let banana = studio.character("BananaNinja")
 
-banana.part("BananaNinja", "Body", "curved", 2.85, "#FFB300", -0.10, 1.92, 0)
-banana.part_scale("Body", 1.02, 1.0, 0.92)
+banana.part("BananaNinja", "Body", "curved", 2.85, "#F5B81E", -0.10, 1.92, 0)
+banana.part_scale("Body", 0.88, 1.04, 0.88)
 banana.part_finish("Body", "banana_skin")
 banana.part_finish("Body", "vinyl", 0.65)
 banana.part("Body", "TipCap", "sphere", 0.09, "#8A5A2B", 0.57, 1.42, 0)
 banana.part_scale("TipCap", 1.0, 0.7, 1.0)
 // COSTUME SYSTEM gi (V-wrap shell + collar strips + belt +
 // knot + tails) and headband (band + streaming ribbon tails).
-banana.costume("Body", "Ninja", "gi", "#26262E", 0, -0.92, 0, 0.92, "#3D3D4A")
-banana.costume("Body", "Headband", "headband", "#1A1A22", 0.16, 0.93, 0, 0.80, "#1A1A22", 0.65)
+banana.costume("Body", "Ninja", "gi", "#26262E", 0, -0.85, 0, 0.95, "#3D3D4A")
+banana.costume("Body", "Headband", "headband", "#1A1A22", 0.08, 0.72, 0.08, 0.92, "#1A1A22", 0.65)
 // FACE SYSTEM angry preset (ninja glare, carved D-smile).
-banana.face("Body", "angry", 0.29, 0.38, 0.66, 0.205, "#7A3B12", "#FFB300", 0.92, "#17121E", 2.65)
+banana.face("Body", "angry", 0.25, 0.30, 0.62, 0.185, "#7A3B12", "#F5B81E", 0.92, "#17121E", 2.65)
 // FORM SYSTEM limbs: smooth arm tubes, open palm + fist
 // helpers, gi legs + sneaker helper. No segments.
-banana.part("BananaNinja", "LeftArm", "sphere", 0.01, "#FFB300", -0.72, 2.1, 0)
-banana.limb("LeftArm", "LeftArmMesh", "#FFB300", 0, 0, 0, 1.30, 0.26, 0.55, -0.70, 0.75)
+banana.part("BananaNinja", "LeftArm", "sphere", 0.01, "#F5B81E", -0.78, 2.12, 0)
+banana.limb("LeftArm", "LeftArmMesh", "#F5B81E", 0, 0, 0, 1.30, 0.26, 0.55, -0.70, 0.75)
 banana.part_rot("LeftArmMesh", -0.30, 0, 0)
 banana.part_finish("LeftArmMesh", "vinyl", 0.85)
 banana.costume("LeftArm", "LeftWristband", "wristband", "#26262E", -0.44, -0.34, 0.42, 0.24)
 banana.part_rot("LeftWristband", 1.0, 0, 0)
-banana.hand("LeftArm", "LeftHand", "#FFB300", -0.46, -0.10, 0.62, 0.30, "open", 1)
+banana.hand("LeftArm", "LeftHand", "#F5B81E", -0.46, -0.10, 0.62, 0.28, "open", 1)
 banana.part_finish("LeftHand", "vinyl", 0.85)
 
-banana.part("BananaNinja", "RightArm", "sphere", 0.01, "#FFB300", 0.72, 2.1, 0)
-banana.limb("RightArm", "RightArmMesh", "#FFB300", 0, 0, 0, 1.35, 0.26, 0.55, 0.75, 0.35)
+banana.part("BananaNinja", "RightArm", "sphere", 0.01, "#F5B81E", 0.78, 2.12, 0)
+banana.limb("RightArm", "RightArmMesh", "#F5B81E", 0, 0, 0, 1.35, 0.26, 0.55, 0.75, 0.35)
 banana.part_finish("RightArmMesh", "vinyl", 0.85)
 banana.costume("RightArm", "RightWristband", "wristband", "#26262E", 0.4, -0.82, 0.22, 0.24)
 banana.part_rot("RightWristband", 0.7, 0, 0)
-banana.fist("RightArm", "RightFist", "#FFB300", 0.42, -1.00, 0.38, 0.30, -1)
+banana.fist("RightArm", "RightFist", "#F5B81E", 0.42, -1.00, 0.38, 0.30, -1)
 banana.part_finish("RightFist", "vinyl", 0.85)
 
 // Gi legs: wide stance cloth limbs + sneaker helper.
-banana.part("BananaNinja", "LeftLeg", "sphere", 0.01, "#26262E", -0.4, 0.92, 0)
-banana.limb("LeftLeg", "LeftLegMesh", "#26262E", 0, 0, 0, 0.95, 0.30, 0.35, -0.82, 0.05)
+banana.part("BananaNinja", "LeftLeg", "sphere", 0.01, "#26262E", -0.48, 0.95, 0)
+banana.limb("LeftLeg", "LeftLegMesh", "#26262E", 0, 0, 0, 1.00, 0.34, 0.35, -0.95, 0.05)
 banana.part_finish("LeftLegMesh", "cloth")
-banana.shoe("LeftLeg", "LeftShoe", "#0D0D12", "#FFFFFF", -0.36, -0.92, 0.02, 0.50)
+banana.shoe("LeftLeg", "LeftShoe", "#0D0D12", "#FFFFFF", -0.58, -0.95, 0.02, 0.52, -0.55)
 
-banana.part("BananaNinja", "RightLeg", "sphere", 0.01, "#26262E", 0.4, 0.92, 0)
-banana.limb("RightLeg", "RightLegMesh", "#26262E", 0, 0, 0, 0.95, 0.30, 0.35, 0.82, 0.05)
+banana.part("BananaNinja", "RightLeg", "sphere", 0.01, "#26262E", 0.48, 0.95, 0)
+banana.limb("RightLeg", "RightLegMesh", "#26262E", 0, 0, 0, 1.00, 0.34, 0.35, 0.95, 0.05)
 banana.part_finish("RightLegMesh", "cloth")
-banana.shoe("RightLeg", "RightShoe", "#0D0D12", "#FFFFFF", 0.36, -0.92, 0.02, 0.50)
+banana.shoe("RightLeg", "RightShoe", "#0D0D12", "#FFFFFF", 0.58, -0.95, 0.02, 0.52, 0.55)
 
 banana.clip("idle", 2)
 banana.key("idle", "Body", 0, 0, 0, 0, 0, 0, 0)
