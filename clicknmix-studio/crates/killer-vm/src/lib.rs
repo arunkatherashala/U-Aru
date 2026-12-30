@@ -4560,7 +4560,7 @@ impl StudioApi for PlanBuilder {
                     .ok_or_else(|| ScriptError(format!("define hero.clip(\"{clip_name}\", seconds) before locomotion")))?;
                 let code = match style.as_str(){"walk"=>0,"run"=>1,"fly"=>2,_=>3}; let amp = [0.55,0.95,0.35,0.8][code] * speed;
                 let mut tracks: Vec<Track> = Vec::new();
-                let mut push = |tracks: &mut Vec<Track>, node:&str, f:&dyn Fn(f32)->(Vec3,Vec3)| {
+                let push = |tracks: &mut Vec<Track>, node:&str, f:&dyn Fn(f32)->(Vec3,Vec3)| {
                     let keys = (0..=8).map(|i| { let ph=i as f32/8.0; let (pos,rot)=f(ph); Key::new(ph*dur,pos,rot) }).collect();
                     tracks.push(Track{node:node.to_string(),keys});
                 };

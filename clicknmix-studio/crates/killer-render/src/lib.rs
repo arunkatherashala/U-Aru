@@ -2262,12 +2262,17 @@ fn rasterize(
             let n4 = if detail > 0.01 {
                 sample_uv_texture(uv, mat.noise_scale * 15.0, mat.seed + 23.0)
             } else { 0.5 };
-            let variation = 1.0 + (n1 - 0.5) * mat.variation + (n2 - 0.5) * mat.variation * 0.7;
+            // Reference clean-vinyl: STYLIZED heroes read smooth/glossy
+            // like the reference posters, not grainy. Micro variation,
+            // normal perturb and roughness noise scale with profile
+            // detail (CINEMATIC/ULTRA keep full surface detail).
+            let clean = 0.35 + 0.65 * scene.profile.detail_scale().clamp(0.0, 1.25);
+            let variation = 1.0 + ((n1 - 0.5) * mat.variation + (n2 - 0.5) * mat.variation * 0.7) * clean;
             let lin = srgb_to_linear(mat.color);
             let mut base_color = Color::rgb(
                 (lin.r * variation * pat_mul.r).clamp(0.0, 1.2),
-                (lin.g * (1.0 + (n2 - 0.5) * mat.variation * 0.8) * pat_mul.g).clamp(0.0, 1.2),
-                (lin.b * (1.0 + (n1 - 0.5) * mat.variation * 1.15) * pat_mul.b).clamp(0.0, 1.2),
+                (lin.g * (1.0 + (n2 - 0.5) * mat.variation * 0.8 * clean) * pat_mul.g).clamp(0.0, 1.2),
+                (lin.b * (1.0 + (n1 - 0.5) * mat.variation * 1.15 * clean) * pat_mul.b).clamp(0.0, 1.2),
             );
             // Rich saturation: push albedo away from luma so
             // vinyl colors read saturated, not washed (whites
@@ -2385,7 +2390,7 @@ fn rasterize(
             let mut perturb = (tangent * (gx * 2.2 + ph.x)
                 + bitangent * (gy * 2.2 + ph.y)) * mat.normal_strength
                 * (0.9 + mat.height * 2.7)
-                * (0.65 + mat.pore * detail + (pat_height - 0.5).abs() * detail);
+                * (0.65 + mat.pore * detail + (pat_height - 0.5).abs() * detail) * clean;
             let plen = perturb.length();
             if plen > 0.38 { perturb = perturb * (0.38 / plen); }
             let normal = if mat.flat_shading
@@ -2396,8 +2401,8 @@ fn rasterize(
             };
             // Roughness variation (micro surface detail): without
             // it fruit skin reads as uniform glossy plastic.
-            let mut roughness = (mat.roughness + (n2 - 0.5) * 0.22
-                + (n1 - 0.5) * 0.12 * mat.variation * 2.0
+            let mut roughness = (mat.roughness + ((n2 - 0.5) * 0.22
+                + (n1 - 0.5) * 0.12 * mat.variation * 2.0) * clean
                 + pat_rough + (n3 - 0.5) * 0.14 * detail
                 + (n4 - 0.5) * 0.12 * detail
                 + (0.5 - pat_height) * 0.16 * detail + wear_rough).clamp(0.08, 1.0);

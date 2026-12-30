@@ -104,7 +104,7 @@ pub fn beveled_box(size: Vec3, bevel: f32) -> Mesh {
         match axis { 0 => p.x -= s[0] * b, 1 => p.y -= s[1] * b, _ => p.z -= s[2] * b }
         p
     };
-    let mut quad = |mesh: &mut Mesh, pts_in: [Vec3; 4]| {
+    let quad = |mesh: &mut Mesh, pts_in: [Vec3; 4]| {
         let centroid = (pts_in[0] + pts_in[2]) * 0.5;
         let n0 = (pts_in[1] - pts_in[0]).cross(pts_in[2] - pts_in[0]);
         let pts = if n0.dot(centroid) >= 0.0 { pts_in }

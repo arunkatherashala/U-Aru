@@ -436,7 +436,7 @@ impl Mesh {
         let mut mesh = Mesh::default();
         // One convex polygon, auto-oriented outward (centroid dot
         // normal), flat normal, fan triangulation.
-        let mut poly = |mesh: &mut Mesh, pts: Vec<(Vec3, [f32; 2])>| {
+        let poly = |mesh: &mut Mesh, pts: Vec<(Vec3, [f32; 2])>| {
             let centroid = pts.iter().fold(Vec3::ZERO, |a, p| a + p.0)
                 * (1.0 / pts.len() as f32);
             let mut n = Vec3::ZERO;
@@ -524,7 +524,7 @@ impl Mesh {
         };
         let mut mesh = Mesh::default();
         // One convex polygon, auto-oriented outward, flat normal.
-        let mut poly = |mesh: &mut Mesh, pts: Vec<(Vec3, [f32; 2])>| {
+        let poly = |mesh: &mut Mesh, pts: Vec<(Vec3, [f32; 2])>| {
             let centroid = pts.iter().fold(Vec3::ZERO, |a, p| a + p.0)
                 * (1.0 / pts.len() as f32);
             let mut n = Vec3::ZERO;
@@ -901,7 +901,7 @@ impl Mesh {
                     .filter(|&m| val(pts[m].0, pts[m].1, pts[m].2) < 0.0).collect();
                 let outside: Vec<usize> = (0..4)
                     .filter(|&m| val(pts[m].0, pts[m].1, pts[m].2) >= 0.0).collect();
-                let mut tri = |mesh: &mut Mesh, a: u32, b: u32, c: u32| {
+                let tri = |mesh: &mut Mesh, a: u32, b: u32, c: u32| {
                     // Orient outward using stored gradient normals.
                     let (pa, pb, pc) = (mesh.positions[a as usize],
                                         mesh.positions[b as usize],
@@ -2825,7 +2825,7 @@ impl Mesh {
         for i in 0..72 { // hair cards, FIX V3 direction.y<0.1:
             // short strands swept down/back, never up (horns).
             let a = i as f32 / 72.0 * std::f32::consts::TAU;
-            let front = (a.sin()*0.5+0.5);
+            let front = a.sin()*0.5+0.5;
             mesh.merge_rot(&Mesh::cone(r*0.032, r*(0.24+front*0.10), 6),
                 Vec3::new(a.cos()*r*0.62, r*(0.84-front*0.20), a.sin()*r*0.52-r*0.10),
                 Vec3::new(0.8,1.0,0.55),
@@ -5471,7 +5471,6 @@ mod tests {
             hi.x - lo.x);
     }
 
-    #[test]
     #[test]
     fn feet_fix_solid_toe() {
         // Solid rounded toe + vamp: foot long, toe wide,
