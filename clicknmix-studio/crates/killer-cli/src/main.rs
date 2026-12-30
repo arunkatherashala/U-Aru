@@ -8,8 +8,9 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use killer_core::animation::{additive_apply, blend_apply, breathing_apply,
-    capture_rest, crossfade_weight};
+use killer_core::animation::{additive_apply, blend_apply,
+    blob_shadow_scale, breathing_apply, capture_rest,
+    crossfade_weight, dance_sample};
 use killer_render::{Renderer, SoftwareRenderer};
 use killer_vm::run_killer_script_in;
 
@@ -389,6 +390,62 @@ fn build_movie_frame_scene(
                 }
             }
         }
+        // Dance layer (hero.dance(phase)): phase-offset bounce +
+        // squash on the hero root, plus a blob-shadow disc under
+        // each dancer that shrinks/fades as they rise. No dance
+        // authored = scene unchanged.
+        for character in &plan.characters {
+            let Some(phase) = character.dance else { continue };
+            let paused = character.dance_pause.map_or(false, |(a,b)| t>=a && t<b);
+            let (bounce, squash) = if paused {(0.0,1.0)} else {dance_sample(t, phase)};
+            let base = character.node.transform.position;
+            if let Some(node) = scene.root.find_mut(&character.name) {
+                node.transform.position.y += bounce;
+                node.transform.scale.x *= 2.0 - squash;
+                node.transform.scale.y *= squash;
+                node.transform.scale.z *= 2.0 - squash;
+            }
+            // Arm wave: arm_l/arm_r separate nodes, opposite
+            // phase (okati paina, okati kindha) — freeze kaakudadhu.
+            // Cape/headband/sash wave gaali ki aadali.
+            if let Some(root) = scene.root.find_mut(&character.name) {
+                let ph = t * 2.2 + phase * std::f32::consts::TAU;
+                let wave_amp = if paused {0.0} else {0.45};
+                for (arm, off) in [("LeftArm", 0.0f32),
+                                   ("RightArm", std::f32::consts::PI)] {
+                    if let Some(node) = root.find_mut(arm) {
+                        let wave = (ph + off).sin() * wave_amp;
+                        let delta = killer_core::math::Quat::from_euler(
+                            0.0, 0.0, wave);
+                        node.transform.rotation =
+                            delta * node.transform.rotation;
+                    }
+                }
+                let cape_wave = (t * 6.0 + phase * 10.0).sin() * 0.18;
+                for part in ["Cape", "Headband", "Sash"] {
+                    if let Some(node) = root.find_mut(part) {
+                        let delta = killer_core::math::Quat::from_euler(
+                            cape_wave, 0.0, cape_wave * 0.5);
+                        node.transform.rotation =
+                            delta * node.transform.rotation;
+                    }
+                }
+            }
+            let shadow_scale = blob_shadow_scale(bounce);
+            let mut mat = killer_core::scene::Material::matte(
+                killer_core::scene::Color::rgb(0.0, 0.0, 0.0));
+            mat.alpha = 0.80 * shadow_scale;
+            mat.roughness = 1.0;
+            let disc = killer_core::scene::Node::new(
+                &format!("BlobShadow_{}", character.name))
+                .with_mesh(killer_core::scene::Mesh::disc(
+                    1.15 * shadow_scale, 40), mat)
+                // Shadow hero nilabadda chota (back row platform
+                // meeda), ground meeda kaadhu.
+                .at(killer_core::math::Vec3::new(
+                    base.x, base.y + 0.01, base.z));
+            scene.root.children.push(disc);
+        }
         apply_facial(plan, &mut scene, rest_by_hero, Some(&FaceCtx {
             performing: &performing,
             prev_performing: &prev_performing,
@@ -465,6 +522,18 @@ fn build_movie_frame_scene(
             .unwrap_or(plan.aperture) + aperture_boost).clamp(0.0, 1.0);
         apply_physics_and_camera(plan, &mut scene, t,
                                  cloth_state, lens_scale, aperture);
+        // Beat camera: dance unte camera kuda aadali — beat ki
+        // konchem munduki + paina, spotlight pulse.
+        if plan.characters.iter().any(|c| c.dance.is_some()) {
+            let beat = (t * 2.2).sin().abs();
+            let target = scene.camera.target;
+            let offset = scene.camera.position - target;
+            scene.camera.position = target + offset * (1.0 - beat * 0.021);
+            scene.camera.position.y += beat * 0.04;
+            for light in &mut scene.lights {
+                light.intensity *= 1.0 + beat * 0.25;
+            }
+        }
     }
     (scene, current_segment)
 }
@@ -1941,6 +2010,58 @@ fn main() -> ExitCode {
                      poster.width as f32 / poster.height.max(1) as f32);
         }
         apply_facial(&plan, &mut scene, &rest_by_hero, None);
+        // VFX breakdown sheet (studio.breakdown): rig /
+        // animation onion / clay / normals / textures / final
+        // panels from captured passes + clip samples either
+        // side of the poster pose (0.62 of the clip).
+        if poster.breakdown {
+            let hero = poster.hero.clone().unwrap_or_default();
+            let mut bd = SoftwareRenderer::with_quality(1);
+            bd.capture_passes = true;
+            bd.render(&scene, poster.width, poster.height);
+            let cur = bd.passes.clone();
+            let sample = |bd: &mut SoftwareRenderer, frac: f32| {
+                let mut s = scene.clone();
+                if let (Some(clip), Some(rest)) =
+                    (plan.clip_for(&hero, &poster.clip), rest_by_hero.get(&hero)) {
+                    if let Some(node) = s.root.find_mut(&hero) {
+                        clip.apply(node, rest, clip.duration * frac);
+                    }
+                }
+                if let Some(mode) = &poster.mode {
+                    if let Some(node) = s.root.find_mut(&hero) {
+                        let _ = killer_core::scene::apply_hero_mode(node, mode);
+                    }
+                }
+                bd.render(&s, poster.width, poster.height);
+                bd.passes.clone()
+            };
+            let prev = sample(&mut bd, 0.38);
+            let next = sample(&mut bd, 0.86);
+            if let (Some(cur), Some(prev), Some(next)) = (cur, prev, next) {
+                let onion = killer_render::onion_skin(&prev, &cur, &next);
+                let sheet = killer_render::breakdown_sheet(
+                    &cur, &onion, poster.width, poster.height);
+                let path = out_dir.join(&poster.file);
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let stem = poster.file.trim_end_matches(".png");
+                for (name, frame) in [("rig", &cur.rig),
+                    ("animation", &onion), ("clay", &cur.clay),
+                    ("normals", &cur.normal), ("textures", &cur.texture),
+                    ("final", &cur.beauty)] {
+                    let _ = frame.write_png(
+                        &out_dir.join(format!("{stem}_{name}.png")));
+                }
+                match sheet.write_png(&path) {
+                    Ok(()) => println!("   🧩 Breakdown {} ({}x{}) + 6 passes",
+                        path.display(), sheet.width, sheet.height),
+                    Err(e) => eprintln!("Cannot write {}: {e}", path.display()),
+                }
+            }
+            continue;
+        }
         let frame = poster_renderer.render(&scene, poster.width, poster.height);
         let path = out_dir.join(&poster.file);
         if let Some(parent) = path.parent() {

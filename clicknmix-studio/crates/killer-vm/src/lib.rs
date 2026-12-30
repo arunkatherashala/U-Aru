@@ -98,6 +98,10 @@ pub struct PosterDef {
     /// Framing authored in Killer for this poster (roadmap
     /// step 6); None = built-in framing, byte-identical.
     pub camera: Option<PosterCamera>,
+    /// VFX breakdown sheet instead of a beauty poster:
+    /// rig/animation/clay/normals/textures/final panels
+    /// (studio.breakdown). Solo hero + clip required.
+    pub breakdown: bool,
     /// Hero presentation mode snapshot for this poster
     /// (hero.mode / carousel): "fighter" | "cute". None =
     /// each character's current mode (team/face-off).
@@ -1327,7 +1331,49 @@ impl StudioApi for PlanBuilder {
                     file, hero: Some(hero), mode,
                     clip: clip.to_lowercase().replace([' ', '-'], "_"),
                     background, hidden, width: self.poster_size.map(|s| s.0).unwrap_or(1440), height: self.poster_size.take().map(|s| s.1).unwrap_or(1080), also: Vec::new(),
-                    camera: self.poster_camera.take(),
+                    camera: self.poster_camera.take(), breakdown: false,
+                });
+                Ok(Value::None)
+            }
+            ("studio", "breakdown") => {
+                // breakdown(file, hero, clip, background) — VFX
+                // breakdown sheet for one hero: RIG (wireframe +
+                // bones) / ANIMATION (onion skin of clip samples)
+                // / CLAY / NORMALS / TEXTURES / FINAL panels, plus
+                // one PNG per pass next to the sheet. Panel size
+                // from studio.poster_size, default 540x675.
+                let usage = "breakdown(file, hero, clip, background)";
+                let file = args.first().ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                if !file.ends_with(".png") || file.contains("..") {
+                    return Err(ScriptError(format!(
+                        "breakdown file '{file}' must be a .png path")));
+                }
+                let hero = match args.get(1) {
+                    Some(Value::Object(o)) => hero_name(o),
+                    _ => return Err(ScriptError(usage.into())),
+                };
+                if self.plan.character(&hero).is_none() {
+                    return Err(ScriptError(format!(
+                        "breakdown unknown character '{hero}'")));
+                }
+                let clip = args.get(2).map(|v| v.as_str()).transpose()?
+                    .unwrap_or_else(|| "idle".into())
+                    .to_lowercase().replace([' ', '-'], "_");
+                if self.plan.clip_for(&hero, &clip).is_none() {
+                    return Err(ScriptError(format!(
+                        "breakdown: {hero} has no '{clip}' clip")));
+                }
+                let background = args.get(3).map(|v| v.as_str()).transpose()?
+                    .unwrap_or_else(|| "team".into());
+                parse_backdrop(&background)?;
+                let mode = self.plan.character(&hero).map(|c| c.mode.clone());
+                self.plan.posters.push(PosterDef {
+                    file, hero: Some(hero), mode, clip, background,
+                    hidden: Vec::new(),
+                    width: self.poster_size.map(|s| s.0).unwrap_or(540),
+                    height: self.poster_size.take().map(|s| s.1).unwrap_or(675),
+                    also: Vec::new(), camera: self.poster_camera.take(),
+                    breakdown: true,
                 });
                 Ok(Value::None)
             }
@@ -1363,7 +1409,7 @@ impl StudioApi for PlanBuilder {
                 self.plan.posters.push(PosterDef {
                     file, hero: None, mode: None, clip: "idle".into(), background, hidden: Vec::new(),
                     width: self.poster_size.map(|s| s.0).unwrap_or(1440), height: self.poster_size.take().map(|s| s.1).unwrap_or(1080), also: Vec::new(),
-                    camera: self.poster_camera.take(),
+                    camera: self.poster_camera.take(), breakdown: false,
                 });
                 Ok(Value::None)
             }
@@ -1386,7 +1432,7 @@ impl StudioApi for PlanBuilder {
                 self.plan.posters.push(PosterDef {
                     file, hero: Some(hero), mode, clip, background, hidden: Vec::new(),
                     width: self.poster_size.map(|s| s.0).unwrap_or(1440), height: self.poster_size.take().map(|s| s.1).unwrap_or(1080), also: vec![(rival, rival_clip)],
-                    camera: self.poster_camera.take(),
+                    camera: self.poster_camera.take(), breakdown: false,
                 });
                 Ok(Value::None)
             }
@@ -1485,7 +1531,7 @@ impl StudioApi for PlanBuilder {
                             hidden: Vec::new(),
                             width: 1080, height: 1350,
                             also: Vec::new(),
-                            camera: Some(pc),
+                            camera: Some(pc), breakdown: false,
                         });
                     }
                 }
@@ -7373,6 +7419,34 @@ studio.play(hero, "idle", 1.0)
         ] {
             assert!(run_killer_script(&format!(
                 "{base}{bad}\nstudio.play(a, \"idle\", 1.0)\n"))
+                .is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn breakdown_api_plans_sheet_and_validates() {
+        // studio.breakdown(file, hero, clip, background):
+        // one breakdown poster def (rig/animation/clay/
+        // normals/textures/final sheet rendered by the CLI).
+        let base = "let studio = ClickNMixStudio()\n\
+            let a = studio.character(\"MelonHero\")\n\
+            a.part(\"MelonHero\", \"Body\", \"sphere\", 1.0, \"#6FE01F\", 0, 1.8, 0)\n\
+            a.clip(\"poster\", 1.0)\n\
+            a.key(\"poster\", \"Body\", 0, 0, 0, 0, 0, 0, 0)\n";
+        let plan = run_killer_script(&format!(
+            "{base}studio.breakdown(\"melon_breakdown.png\", a, \"poster\", \"#6FE01F\")\n\
+             studio.play(a, \"poster\", 1.0)\n")).unwrap();
+        assert_eq!(plan.posters.len(), 1);
+        let p = &plan.posters[0];
+        assert!(p.breakdown && p.hero.as_deref() == Some("MelonHero"));
+        assert_eq!((p.width, p.height), (540, 675));
+        for bad in [
+            "studio.breakdown(\"x.jpg\", a, \"poster\", \"#6FE01F\")",
+            "studio.breakdown(\"x.png\", a, \"nope\", \"#6FE01F\")",
+            "studio.breakdown(\"x.png\", a, \"poster\", \"neon\")",
+        ] {
+            assert!(run_killer_script(&format!(
+                "{base}{bad}\nstudio.play(a, \"poster\", 1.0)\n"))
                 .is_err(), "{bad}");
         }
     }

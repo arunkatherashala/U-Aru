@@ -112,6 +112,128 @@ pub struct RenderPasses {
     pub albedo: Frame,
     /// Key-light shadow factor, white = lit (shadow diagnostics).
     pub shadow: Frame,
+    /// Breakdown: untextured grey clay shading (form check).
+    pub clay: Frame,
+    /// Breakdown: clay + wireframe edges + bone overlay (rig).
+    pub rig: Frame,
+    /// Breakdown: unlit textured albedo with UV checker proof.
+    pub texture: Frame,
+    /// UV coordinates encoded as R=u, G=v (texture diagnostics).
+    pub uv: Frame,
+}
+
+/// Breakdown onion-skin (animation pass): previous/next clip
+/// samples tinted red/cyan where their silhouette differs from
+/// the current pose, over the current clay render. Static set
+/// (floor/backdrop) cancels out, so only the moving character
+/// trails show — the classic animation breakdown check.
+pub fn onion_skin(prev: &RenderPasses, cur: &RenderPasses,
+                  next: &RenderPasses) -> Frame {
+    let mut out = cur.clay.clone();
+    let mask = |p: &RenderPasses, i: usize| p.depth.pixels[i * 3] > 4;
+    for i in 0..(cur.width * cur.height) as usize {
+        let (a, b, c) = (mask(prev, i), mask(cur, i), mask(next, i));
+        let tint = match (a && !b, c && !b) {
+            (true, true) => Some([200u8, 90, 220]),
+            (true, false) => Some([235, 70, 60]),
+            (false, true) => Some([60, 200, 235]),
+            (false, false) => None,
+        };
+        if let Some(t) = tint {
+            for ch in 0..3 {
+                out.pixels[i * 3 + ch] =
+                    ((out.pixels[i * 3 + ch] as u32 + t[ch] as u32 * 2) / 3) as u8;
+            }
+        }
+    }
+    out
+}
+
+fn draw_line(frame: &mut Frame, x0: f32, y0: f32, x1: f32, y1: f32,
+             color: [u8; 3], thick: i32) {
+    let steps = ((x1 - x0).abs().max((y1 - y0).abs()) as i32).max(1);
+    for s in 0..=steps {
+        let t = s as f32 / steps as f32;
+        let (cx, cy) = ((x0 + (x1 - x0) * t) as i32, (y0 + (y1 - y0) * t) as i32);
+        for dy in -thick..=thick { for dx in -thick..=thick {
+            let (x, y) = (cx + dx, cy + dy);
+            if x >= 0 && y >= 0 && x < frame.width as i32 && y < frame.height as i32 {
+                frame.set(x as u32, y as u32, color);
+            }
+        }}
+    }
+}
+
+/// 3x5 label glyphs for breakdown panel titles (no font engine
+/// in the CPU renderer; only the letters the titles need).
+fn glyph(c: char) -> [&'static str; 5] {
+    match c {
+        'A' => ["010","101","111","101","101"],
+        'C' => ["011","100","100","100","011"],
+        'E' => ["111","100","110","100","111"],
+        'F' => ["111","100","110","100","100"],
+        'G' => ["011","100","101","101","011"],
+        'I' => ["111","010","010","010","111"],
+        'L' => ["100","100","100","100","111"],
+        'M' => ["101","111","111","101","101"],
+        'N' => ["101","111","111","101","101"],
+        'O' => ["010","101","101","101","010"],
+        'R' => ["110","101","110","101","101"],
+        'S' => ["011","100","010","001","110"],
+        'T' => ["111","010","010","010","010"],
+        'U' => ["101","101","101","101","111"],
+        'X' => ["101","101","010","101","101"],
+        'Y' => ["101","101","010","010","010"],
+        _ => ["000","000","000","000","000"],
+    }
+}
+
+fn draw_label(frame: &mut Frame, x0: u32, y0: u32, text: &str) {
+    let scale = 3u32;
+    for (i, c) in text.chars().enumerate() {
+        for (row, bits) in glyph(c).iter().enumerate() {
+            for (col, b) in bits.bytes().enumerate() {
+                if b != b'1' { continue; }
+                for dy in 0..scale { for dx in 0..scale {
+                    let x = x0 + (i as u32 * 4 + col as u32) * scale + dx;
+                    let y = y0 + row as u32 * scale + dy;
+                    if x < frame.width && y < frame.height {
+                        frame.set(x, y, [245, 245, 245]);
+                    }
+                }}
+            }
+        }
+    }
+}
+
+/// VFX-breakdown sheet: RIG / ANIMATION / CLAY / NORMALS /
+/// TEXTURES / FINAL in one labelled 3x2 image (the reel order:
+/// structure first, final beauty last). `animation` is the
+/// onion-skin frame from [`onion_skin`].
+pub fn breakdown_sheet(passes: &RenderPasses, animation: &Frame,
+                       cell_w: u32, cell_h: u32) -> Frame {
+    let label_h = 26u32;
+    let mut sheet = Frame::new(cell_w * 3, (cell_h + label_h) * 2);
+    let panels: [(&Frame, &str); 6] = [
+        (&passes.rig, "RIG"), (animation, "ANIMATION"),
+        (&passes.clay, "CLAY"), (&passes.normal, "NORMALS"),
+        (&passes.texture, "TEXTURES"), (&passes.beauty, "FINAL"),
+    ];
+    for (i, (panel, title)) in panels.iter().enumerate() {
+        let (ox, oy) = ((i as u32 % 3) * cell_w, (i as u32 / 3) * (cell_h + label_h));
+        for y in 0..label_h { for x in 0..cell_w {
+            sheet.set(ox + x, oy + y, [18, 18, 22]);
+        }}
+        draw_label(&mut sheet, ox + 10, oy + 5, title);
+        let cell = panel.downscale_to(cell_w, cell_h);
+        for y in 0..cell_h {
+            let src = ((y * cell_w) * 3) as usize;
+            let dst = (((oy + label_h + y) * sheet.width + ox) * 3) as usize;
+            sheet.pixels[dst..dst + (cell_w * 3) as usize]
+                .copy_from_slice(&cell.pixels[src..src + (cell_w * 3) as usize]);
+        }
+    }
+    sheet
 }
 
 /// Compositor settings: bloom/glare, color grade, depth fog,
@@ -153,6 +275,7 @@ pub struct SoftwareRenderer {
     emission_buffer: Vec<u8>,
     albedo_buffer: Vec<u8>,
     shadow_buffer: Vec<u8>,
+    uv_buffer: Vec<u8>,
     /// HDR exposure multiplier applied before ACES (Visual Quality
     /// 2.0: <1 tames white clipping in magic-heavy scenes).
     pub exposure: f32,
@@ -183,7 +306,7 @@ impl Default for SoftwareRenderer {
 impl SoftwareRenderer {
     pub fn new() -> Self {
         Self { zbuffer: Vec::new(), normal_buffer: Vec::new(), emission_buffer: Vec::new(),
-               albedo_buffer: Vec::new(), shadow_buffer: Vec::new(), exposure: 0.82,
+               albedo_buffer: Vec::new(), shadow_buffer: Vec::new(), uv_buffer: Vec::new(), exposure: 0.82,
                supersample: 2, stats: RenderStats::default(),
                composite: CompositeSettings::default(),
                capture_passes: false, passes: None,
@@ -191,7 +314,7 @@ impl SoftwareRenderer {
     }
     pub fn with_quality(supersample: u32) -> Self {
         Self { zbuffer: Vec::new(), normal_buffer: Vec::new(), emission_buffer: Vec::new(),
-               albedo_buffer: Vec::new(), shadow_buffer: Vec::new(), exposure: 0.82,
+               albedo_buffer: Vec::new(), shadow_buffer: Vec::new(), uv_buffer: Vec::new(), exposure: 0.82,
                supersample: supersample.clamp(1, 3), stats: RenderStats::default(),
                composite: CompositeSettings::default(),
                capture_passes: false, passes: None,
@@ -606,6 +729,10 @@ impl Renderer for SoftwareRenderer {
                 p.emission = p.emission.downscale(ss);
                 p.albedo = p.albedo.downscale(ss);
                 p.shadow = p.shadow.downscale(ss);
+                p.clay = p.clay.downscale(ss);
+                p.rig = p.rig.downscale(ss);
+                p.texture = p.texture.downscale(ss);
+                p.uv = p.uv.downscale(ss);
                 p.width = width; p.height = height;
             }
         }
@@ -662,6 +789,7 @@ impl SoftwareRenderer {
         self.emission_buffer = vec![0u8; (width * height * 3) as usize];
         self.albedo_buffer = vec![0u8; (width * height * 3) as usize];
         self.shadow_buffer = vec![255u8; (width * height * 3) as usize];
+        self.uv_buffer = vec![0u8; (width * height * 3) as usize];
 
         let cam = &scene.camera;
         let forward = (cam.target - cam.position).normalize();
@@ -840,10 +968,11 @@ impl SoftwareRenderer {
                 let e_bands: Vec<&mut [u8]> = self.emission_buffer.chunks_mut(width as usize * 3 * band_h).collect();
                 let a_bands: Vec<&mut [u8]> = self.albedo_buffer.chunks_mut(width as usize * 3 * band_h).collect();
                 let s_bands: Vec<&mut [u8]> = self.shadow_buffer.chunks_mut(width as usize * 3 * band_h).collect();
+                let uv_bands: Vec<&mut [u8]> = self.uv_buffer.chunks_mut(width as usize * 3 * band_h).collect();
                 let exposure = self.exposure;
                 let (tone, softbox) = (tone, softbox);
-                for (band_idx, (((((pixels, zbuf), nbuf), ebuf), abuf), sbuf)) in pixel_bands.into_iter()
-                    .zip(z_bands).zip(n_bands).zip(e_bands).zip(a_bands).zip(s_bands).enumerate() {
+                for (band_idx, ((((((pixels, zbuf), nbuf), ebuf), abuf), sbuf), uvbuf)) in pixel_bands.into_iter()
+                    .zip(z_bands).zip(n_bands).zip(e_bands).zip(a_bands).zip(s_bands).zip(uv_bands).enumerate() {
                     let projected = &projected;
                     let indices = &band_tris[band_idx];
                     scope.spawn(move || {
@@ -851,7 +980,7 @@ impl SoftwareRenderer {
                         for &idx in indices {
                             let (tri, screen) = &projected[idx];
                             rasterize(pixels, width, height, y_offset, zbuf, nbuf, ebuf,
-                                      abuf, sbuf, exposure, tone, softbox,
+                                      abuf, sbuf, uvbuf, exposure, tone, softbox,
                                       scene, tri, *screen, cam_pos, shadow_ref,
                                       bg_ref, cam_right, cam_up, &caustics);
                         }
@@ -1070,6 +1199,90 @@ impl SoftwareRenderer {
                 depth.pixels[i * 3 + 1] = v;
                 depth.pixels[i * 3 + 2] = v;
             }
+            // Breakdown passes derived from the captured buffers
+            // (no extra raster): clay = grey lambert form check,
+            // texture = unlit albedo + UV checker proof, rig =
+            // dark clay + depth/normal wireframe edges + bones.
+            let (mut clay, mut rig, mut texture) =
+                (Frame::new(width, height), Frame::new(width, height),
+                 Frame::new(width, height));
+            for y in 0..height { for x in 0..width {
+                let i = (y * width + x) as usize;
+                if !self.zbuffer[i].is_finite() {
+                    let bg = [34u8, 36, 42];
+                    clay.set(x, y, bg); rig.set(x, y, [24, 26, 32]);
+                    texture.set(x, y, bg);
+                    continue;
+                }
+                let n = Vec3::new(
+                    self.normal_buffer[i * 3] as f32 / 127.5 - 1.0,
+                    self.normal_buffer[i * 3 + 1] as f32 / 127.5 - 1.0,
+                    self.normal_buffer[i * 3 + 2] as f32 / 127.5 - 1.0)
+                    .normalize();
+                let diff = n.dot(Vec3::new(-0.38, 0.71, 0.52)).max(0.0);
+                let shadow = self.shadow_buffer[i * 3] as f32 / 255.0;
+                let shade = (0.30 + 0.70 * diff) * (0.55 + 0.45 * shadow);
+                let v = (238.0 * shade).clamp(0.0, 255.0) as u8;
+                clay.set(x, y, [v, (v as f32 * 0.99) as u8,
+                                (v as f32 * 0.96) as u8]);
+                // Studio floor (up normal) keeps plain albedo:
+                // its screen-space UV would checker the whole set.
+                let checker = if n.y > 0.92 { 1.0 } else {
+                    (((self.uv_buffer[i * 3] as u32 * 10 / 255)
+                        + (self.uv_buffer[i * 3 + 1] as u32 * 10 / 255)) % 2) as f32
+                };
+                let f = 0.80 + 0.20 * checker;
+                texture.set(x, y, [
+                    (self.albedo_buffer[i * 3] as f32 * f) as u8,
+                    (self.albedo_buffer[i * 3 + 1] as f32 * f) as u8,
+                    (self.albedo_buffer[i * 3 + 2] as f32 * f) as u8]);
+                // Wireframe edge: depth or normal discontinuity.
+                let mut edge = false;
+                // Floor pixels never edge (horizon band artifact).
+                for (nx, ny) in [(x + 1, y), (x, y + 1)] {
+                    if n.y > 0.92 { break; }
+                    if nx >= width || ny >= height { continue; }
+                    let j = (ny * width + nx) as usize;
+                    if !self.zbuffer[j].is_finite()
+                        || (self.zbuffer[i] - self.zbuffer[j]).abs() > 0.30
+                        || (0..3).any(|c| (self.normal_buffer[i * 3 + c] as i32
+                            - self.normal_buffer[j * 3 + c] as i32).abs() > 44) {
+                        edge = true;
+                    }
+                }
+                rig.set(x, y, if edge { [80, 230, 255] } else {
+                    [(v as f32 * 0.42) as u8, (v as f32 * 0.45) as u8,
+                     (v as f32 * 0.52) as u8] });
+            }}
+            // Bone overlay: authored `bone:<name>` hierarchy
+            // projected over the wireframe (yellow segments,
+            // white joints). No rig authored = wireframe only.
+            fn bones(node: &Node, parent: Mat4, parent_bone: Option<Vec3>,
+                     out: &mut Vec<(Vec3, Vec3)>, joints: &mut Vec<Vec3>) {
+                let world = parent * node.transform.matrix();
+                let pos = world.transform_point(Vec3::ZERO);
+                let is_bone = node.name.starts_with("bone:");
+                if is_bone {
+                    joints.push(pos);
+                    if let Some(p) = parent_bone { out.push((p, pos)); }
+                }
+                let next = if is_bone { Some(pos) } else { parent_bone };
+                for c in &node.children { bones(c, world, next, out, joints); }
+            }
+            let (mut segs, mut joints) = (Vec::new(), Vec::new());
+            bones(&scene.root, Mat4::IDENTITY, None, &mut segs, &mut joints);
+            for (a, b) in &segs {
+                if let (Some(pa), Some(pb)) = (project(*a), project(*b)) {
+                    draw_line(&mut rig, pa.0, pa.1, pb.0, pb.1,
+                              [255, 205, 40], 1);
+                }
+            }
+            for j in &joints {
+                if let Some(p) = project(*j) {
+                    draw_line(&mut rig, p.0, p.1, p.0, p.1,
+                              [255, 255, 255], 2);
+                }
+            }
             self.passes = Some(RenderPasses {
                 width, height,
                 beauty: frame.clone(),
@@ -1078,6 +1291,8 @@ impl SoftwareRenderer {
                 emission: Frame { width, height, pixels: self.emission_buffer.clone() },
                 albedo: Frame { width, height, pixels: self.albedo_buffer.clone() },
                 shadow: Frame { width, height, pixels: self.shadow_buffer.clone() },
+                clay, rig, texture,
+                uv: Frame { width, height, pixels: self.uv_buffer.clone() },
             });
         }
         frame
@@ -2074,6 +2289,7 @@ fn rasterize(
     emission_buffer: &mut [u8],
     albedo_buffer: &mut [u8],
     shadow_buffer: &mut [u8],
+    uv_buffer: &mut [u8],
     exposure: f32,
     tone: ToneCurve,
     softbox: f32,
@@ -2231,6 +2447,9 @@ fn rasterize(
                 albedo_buffer[idx * 3..idx * 3 + 3].copy_from_slice(&px);
                 let sv = (shadow_lit * 255.0) as u8;
                 shadow_buffer[idx * 3..idx * 3 + 3].copy_from_slice(&[sv, sv, sv]);
+                uv_buffer[idx * 3..idx * 3 + 3].copy_from_slice(&[
+                    (u.clamp(0.0, 1.0) * 255.0) as u8,
+                    (v.clamp(0.0, 1.0) * 255.0) as u8, 0]);
                 continue;
             }
             let view = (cam_pos - world).normalize();
@@ -2262,17 +2481,12 @@ fn rasterize(
             let n4 = if detail > 0.01 {
                 sample_uv_texture(uv, mat.noise_scale * 15.0, mat.seed + 23.0)
             } else { 0.5 };
-            // Reference clean-vinyl: STYLIZED heroes read smooth/glossy
-            // like the reference posters, not grainy. Micro variation,
-            // normal perturb and roughness noise scale with profile
-            // detail (CINEMATIC/ULTRA keep full surface detail).
-            let clean = 0.35 + 0.65 * scene.profile.detail_scale().clamp(0.0, 1.25);
-            let variation = 1.0 + ((n1 - 0.5) * mat.variation + (n2 - 0.5) * mat.variation * 0.7) * clean;
+            let variation = 1.0 + (n1 - 0.5) * mat.variation + (n2 - 0.5) * mat.variation * 0.7;
             let lin = srgb_to_linear(mat.color);
             let mut base_color = Color::rgb(
                 (lin.r * variation * pat_mul.r).clamp(0.0, 1.2),
-                (lin.g * (1.0 + (n2 - 0.5) * mat.variation * 0.8 * clean) * pat_mul.g).clamp(0.0, 1.2),
-                (lin.b * (1.0 + (n1 - 0.5) * mat.variation * 1.15 * clean) * pat_mul.b).clamp(0.0, 1.2),
+                (lin.g * (1.0 + (n2 - 0.5) * mat.variation * 0.8) * pat_mul.g).clamp(0.0, 1.2),
+                (lin.b * (1.0 + (n1 - 0.5) * mat.variation * 1.15) * pat_mul.b).clamp(0.0, 1.2),
             );
             // Rich saturation: push albedo away from luma so
             // vinyl colors read saturated, not washed (whites
@@ -2390,7 +2604,7 @@ fn rasterize(
             let mut perturb = (tangent * (gx * 2.2 + ph.x)
                 + bitangent * (gy * 2.2 + ph.y)) * mat.normal_strength
                 * (0.9 + mat.height * 2.7)
-                * (0.65 + mat.pore * detail + (pat_height - 0.5).abs() * detail) * clean;
+                * (0.65 + mat.pore * detail + (pat_height - 0.5).abs() * detail);
             let plen = perturb.length();
             if plen > 0.38 { perturb = perturb * (0.38 / plen); }
             let normal = if mat.flat_shading
@@ -2401,8 +2615,8 @@ fn rasterize(
             };
             // Roughness variation (micro surface detail): without
             // it fruit skin reads as uniform glossy plastic.
-            let mut roughness = (mat.roughness + ((n2 - 0.5) * 0.22
-                + (n1 - 0.5) * 0.12 * mat.variation * 2.0) * clean
+            let mut roughness = (mat.roughness + (n2 - 0.5) * 0.22
+                + (n1 - 0.5) * 0.12 * mat.variation * 2.0
                 + pat_rough + (n3 - 0.5) * 0.14 * detail
                 + (n4 - 0.5) * 0.12 * detail
                 + (0.5 - pat_height) * 0.16 * detail + wear_rough).clamp(0.08, 1.0);
@@ -2771,6 +2985,9 @@ fn rasterize(
             shadow_buffer[idx * 3] = sv;
             shadow_buffer[idx * 3 + 1] = sv;
             shadow_buffer[idx * 3 + 2] = sv;
+            uv_buffer[idx * 3] = (uv[0].rem_euclid(1.0) * 255.0) as u8;
+            uv_buffer[idx * 3 + 1] = (uv[1].rem_euclid(1.0) * 255.0) as u8;
+            uv_buffer[idx * 3 + 2] = 0;
         }
     }
 }
@@ -3242,6 +3459,74 @@ mod tests {
         let m = frame_metrics(&p.beauty);
         assert!(m.mean_luma > 0.02 && m.mean_luma < 0.9, "{m:?}");
         assert!(m.clipped_white_pct < 5.0, "clipping {m:?}");
+    }
+
+#[test]
+    fn breakdown_passes_clay_rig_texture_onion_sheet() {
+        // Reel breakdown order: rig / animation / clay /
+        // normals / textures / final. Clay+rig+texture+uv are
+        // captured with the existing passes; animation is the
+        // onion-skin of three clip samples.
+        let scene_at = |x: f32| {
+            let mut scene = Scene::studio(C::rgb(0.5, 0.2, 0.8),
+                C::rgb(0.15, 0.1, 0.3), C::rgb(0.2, 0.15, 0.35));
+            let ball = killer_core::scene::Node::new("Ball")
+                .with_mesh(killer_core::scene::Mesh::sphere(1.0, 40, 28),
+                    killer_core::scene::Material::matte(C::rgb(0.9, 0.2, 0.2)))
+                .at(killer_core::math::Vec3::new(x, 1.8, 0.0));
+            // Authored bone chain over the ball (rig overlay).
+            let spine = killer_core::scene::Node::new("bone:spine")
+                .at(killer_core::math::Vec3::new(x, 1.0, 0.6));
+            let head = killer_core::scene::Node::new("bone:head")
+                .at(killer_core::math::Vec3::new(0.0, 1.4, 0.0));
+            let root_bone = killer_core::scene::Node::new("bone:root")
+                .at(killer_core::math::Vec3::new(x, 0.4, 0.6))
+                .add(spine.add(head));
+            scene.root.children.push(ball);
+            scene.root.children.push(root_bone);
+            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.7, 0.0);
+            scene.camera.orbit(0.0, 7.0, 0.35);
+            scene
+        };
+        let mut r = SoftwareRenderer::with_quality(1);
+        r.capture_passes = true;
+        r.render(&scene_at(-0.7), 240, 300);
+        let prev = r.passes.clone().unwrap();
+        r.render(&scene_at(0.0), 240, 300);
+        let cur = r.passes.clone().unwrap();
+        r.render(&scene_at(0.7), 240, 300);
+        let next = r.passes.clone().unwrap();
+        for f in [&cur.clay, &cur.rig, &cur.texture, &cur.uv] {
+            assert_eq!((f.width, f.height), (240, 300));
+        }
+        // Clay is grey (channels near-equal) with real shading.
+        let c = cur.clay.pixel(120, 130);
+        assert!((c[0] as i32 - c[2] as i32).abs() < 14, "clay grey {c:?}");
+        let clay_vals: std::collections::HashSet<u8> =
+            cur.clay.pixels.iter().step_by(37).copied().collect();
+        assert!(clay_vals.len() > 12, "clay shading variation");
+        // Rig: cyan wireframe edges + yellow bone segments.
+        let cyan = cur.rig.pixels.chunks_exact(3)
+            .filter(|p| p[1] > 200 && p[2] > 220).count();
+        let yellow = cur.rig.pixels.chunks_exact(3)
+            .filter(|p| p[0] > 230 && p[1] > 170 && p[2] < 90).count();
+        assert!(cyan > 40 && yellow > 20, "rig cyan {cyan} bone {yellow}");
+        // Texture differs from raw albedo (UV checker), UV varies.
+        assert_ne!(cur.texture.pixels, cur.albedo.pixels);
+        let uvs: std::collections::HashSet<u8> =
+            cur.uv.pixels.iter().step_by(29).copied().collect();
+        assert!(uvs.len() > 12, "uv variation {}", uvs.len());
+        // Onion skin: red prev trail + cyan next trail appear.
+        let onion = onion_skin(&prev, &cur, &next);
+        let red = onion.pixels.chunks_exact(3)
+            .filter(|p| p[0] > 150 && p[1] < 110).count();
+        let cy = onion.pixels.chunks_exact(3)
+            .filter(|p| p[2] > 150 && p[0] < 110).count();
+        assert!(red > 30 && cy > 30, "onion red {red} cyan {cy}");
+        // Sheet: 3x2 labelled panels at cell size.
+        let sheet = breakdown_sheet(&cur, &onion, 160, 200);
+        assert_eq!((sheet.width, sheet.height), (480, 452));
+        assert_eq!(sheet.pixel(2, 2), [18, 18, 22], "label bar");
     }
 
     #[test]
