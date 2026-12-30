@@ -1235,7 +1235,7 @@ impl Mesh {
             let y = ry * (1.0 - 2.0 * t);
             // Clay fix: body.top_width 0.92, bottom_width
             // 0.62 — top row no longer two giant balls.
-            let width = 0.62 + 0.30 * (1.0 - t);
+            let width = 0.60 + 0.32 * (1.0 - t); // bottom_width 0.60
             let ang = i as f32 * 2.399_963 + seed;
             let row = [0.50f32, 0.78, 1.0][(i % 3) as usize];
             let radial = row * (0.80 + 0.28 * hash(i, 1.0));
@@ -1247,7 +1247,11 @@ impl Mesh {
                     + (hash(i, 4.0) - 0.5) * radius * 0.5);
             // grape_top.scale 0.85: top grapes smaller than
             // the belly row, not bigger.
-            let r = radius * (0.80 + 0.42 * hash(i, 5.0)) * (0.88 + 0.08 * t);
+            // grape_top 0.90 / mid 0.95 / bottom 0.82:
+            // kindha ball lu potta la undakudadhu.
+            let row_scale = if t < 0.5 { 0.90 + 0.10 * t }
+                else { 0.95 - 0.26 * (t - 0.5) };
+            let r = radius * (0.88 + 0.28 * hash(i, 5.0)) * row_scale; // spacing 0.72 tight
             let mut grape = Mesh::sphere(r, 30, 22); // Step2 grape.roundness 1.0
             for uv in grape.uvs.iter_mut() { uv[0] += i as f32 * 3.0; }
             mesh.merge(&grape, pos, Vec3::ONE);
@@ -1487,27 +1491,29 @@ impl Mesh {
             // thumb thick/short angled over the fist top so
             // it never reads as a raised middle finger.
             let mut mesh = Mesh::default();
+            // PushC finger.merge=true: 4 vellu okka glove
+            // mukka — poosalu varusa kaadhu. One merged
+            // knuckle bar (finger.count 4 scale 0.80
+            // y0.38) + glove palm (hand.shape glove).
             mesh.merge(&Mesh::sphere(s, 30, 22),
                        Vec3::new(0.0, -s * 0.08, -s * 0.10),
                        Vec3::new(1.04, 0.98, 0.92));
-            for i in 0..4 {
-                let fx = (i as f32 - 1.5) * s * 0.46;
-                let arc = 1.0 - (i as f32 - 1.5).abs() * 0.08;
-                mesh.merge_rot(&Mesh::capsule(s * 0.27, s * 0.42 * arc, 18),
-                               Vec3::new(fx, s * 0.30, s * 0.66),
-                               Vec3::ONE,
-                               Vec3::new(0.0, 0.0, std::f32::consts::FRAC_PI_2));
-                mesh.merge(&Mesh::sphere(s * 0.28, 18, 13),
-                           Vec3::new(fx, s * 0.02, s * 0.72),
-                           Vec3::new(1.0, 0.9, 0.9));
-            }
-            let thumb = Mesh::capsule(s * 0.34, s * 0.52, 20);
+            mesh.merge_rot(&Mesh::capsule(s * 0.30, s * 1.18, 20),
+                           Vec3::new(0.0, s * 0.34, s * 0.62),
+                           Vec3::new(1.0, 1.0, 0.88),
+                           Vec3::new(0.0, 0.0, std::f32::consts::FRAC_PI_2));
+            mesh.merge(&Mesh::sphere(s * 0.62, 24, 18),
+                       Vec3::new(0.0, s * 0.02, s * 0.58),
+                       Vec3::new(1.18, 0.62, 0.72));
+            // thumb.scale 1.35 length 1.40: pedda thumb,
+            // chinna dhi kaadhu.
+            let thumb = Mesh::capsule(s * 0.40, s * 0.74, 20);
             mesh.merge_rot(&thumb,
-                           Vec3::new(-side * s * 0.18, s * 0.68, s * 0.38),
+                           Vec3::new(-side * s * 0.18, s * 0.78, s * 0.38),
                            Vec3::new(0.95, 1.05, 0.95),
-                           Vec3::new(0.0, 0.0, side * 0.12));
-            mesh.merge(&Mesh::sphere(s * 0.33, 20, 15),
-                       Vec3::new(-side * s * 0.24, s * 1.08, s * 0.38),
+                           Vec3::new(0.0, 0.0, side * 0.10));
+            mesh.merge(&Mesh::sphere(s * 0.40, 20, 15),
+                       Vec3::new(-side * s * 0.25, s * 1.28, s * 0.38),
                        Vec3::ONE);
             return mesh;
         }
@@ -2080,14 +2086,14 @@ impl Mesh {
             // a broad round top, crown blades stay pointed.
             let profile = if lobes > 0.5 {
                 ((t * 0.85 + 0.08) * std::f32::consts::PI)
-                    .sin().max(0.0).powf(0.50) // Clay round tip, board kaadhu
+                    .sin().max(0.0).powf(0.42) // PushB round leaf, board kaadhu
             } else {
                 (t * std::f32::consts::PI).sin()
                     .max(0.0).powf(0.52) * (1.0 - 0.10 * t)
             };
             // Lobed edge: alternating scallop bulges/notches
             // along the blade, strongest mid-leaf.
-            let lobe = 1.0 + lobes * 0.03 // Clay: round leaf, sawtooth kaadhu
+            let lobe = 1.0 + lobes * 0.015 // PushB smooth edge, sawtooth kaadhu
                 * ((t * 6.0 * std::f32::consts::PI).sin()
                    * (t * std::f32::consts::PI).sin());
             let half_w = width * 0.5 * profile * lobe;
@@ -2108,11 +2114,14 @@ impl Mesh {
                 // fading at base/tip (two-tone shading reads
                 // from the relief, not a flat panel).
                 let vein_fade = (t * std::f32::consts::PI).sin();
+                // PushB veins=false: relief almost smooth
+                // for grape leaf, crown keeps its relief.
+                let vein_amt = if lobes > 0.5 { 0.25 } else { 1.0 };
                 let centre_vein = (-across * across * 22.0).exp()
-                    * length * 0.045 * vein_fade;
+                    * length * 0.045 * vein_fade * vein_amt;
                 let side_vein = ((across.abs() * 3.2 - t * 5.0)
                     * std::f32::consts::PI).sin().max(0.0).powf(6.0)
-                    * length * 0.020 * vein_fade
+                    * length * 0.020 * vein_fade * vein_amt
                     * (1.0 - across.abs());
                 // leaf.bend 0.45 for the grape leaf: tip
                 // folds back like cloth, not a stiff board.
@@ -2162,7 +2171,7 @@ impl Mesh {
         let blades = [(-0.12f32, 0.30f32, 1.18f32, -0.25f32)];
         for (x, y, len, rot) in blades {
             let blade = Self::leaf_blade(
-                size * len, size * 1.35, 1.0); // Step3 round_leaf width~length
+                size * len, size * 1.45, 1.0); // PushB round_leaf scale 1.30 range
             mesh.merge_rot(&blade,
                 Vec3::new(x * size, y * size, size * 0.06),
                 Vec3::ONE,
@@ -2235,11 +2244,13 @@ impl Mesh {
     /// green while stem stays brown).
     pub fn costume_leaf_stem(size: f32) -> Mesh {
         let mut mesh = Mesh::default();
-        let stem = Mesh::curl(size * 0.08, 1.6);
+        // PushB stem.visible x0.08 y0.98: clear stem tube
+        // paiki, chinna curl knob kaadhu.
+        let stem = Mesh::capsule(size * 0.055, size * 0.30, 12);
         mesh.merge_rot(&stem,
-            Vec3::new(size * 0.10, size * 0.92, -size * 0.10),
-            Vec3::new(1.0, 1.35, 1.0),
-            Vec3::new(0.0, 0.0, -0.5));
+            Vec3::new(size * 0.20, size * 1.08, size * 0.02),
+            Vec3::ONE,
+            Vec3::new(0.0, 0.0, -0.55));
         mesh
     }
 
@@ -2317,21 +2328,26 @@ impl Mesh {
                 for c in 0..=segs {
                     let a = c as f32 / segs as f32
                         * std::f32::consts::TAU;
+                    // lens.shape rounded_rect: superellipse
+                    // exponent <1 squares the corners softly,
+                    // gundram plate kaadhu.
                     let sup = |v: f32| v.signum()
-                        * v.abs().powf(0.95);
-                    // sunglasses.curve 0.40: outer rim wraps
-                    // back around the face, not a flat plate.
-                    let wrap = (cx / size).powi(2) * size * 0.16
-                        + sup(a.cos()).abs() * size * 0.05 * scale;
+                        * v.abs().powf(0.74);
+                    // sunglasses.curve 0.55: wrap grows with
+                    // distance from face centre, outer rim
+                    // bends back around the face.
+                    let gx = (cx + sup(a.cos()) * size * 0.44
+                        * scale) / size;
+                    let wrap = gx * gx * size * 0.22;
                     row.push(Vec3::new(
-                        cx + sup(a.cos()) * size * 0.46 * scale,
-                        sup(a.sin()) * size * 0.41 * scale
+                        cx + sup(a.cos()) * size * 0.44 * scale,
+                        sup(a.sin()) * size * 0.38 * scale
                             - size * 0.03 * scale,
-                        size * (0.05 + 0.20 * t) - wrap)); // domed lens, plate kaadhu
+                        size * (0.04 + 0.13 * t) - wrap)); // depth 0.25, chapathi kaadhu
                 }
                 grid.push(row);
             }
-            let lens = Self::cloth_sheet(&grid, size * 0.05);
+            let lens = Self::cloth_sheet(&grid, size * 0.032); // depth 0.25
             mesh.merge(&lens, Vec3::ZERO, Vec3::ONE);
             // Temple arm sweeping back from the outer rim.
             let temple = Mesh::capsule(size * 0.055, size * 0.95, 10);
@@ -2342,11 +2358,11 @@ impl Mesh {
                 Vec3::new(1.35, 0.0, side * 0.10));
         }
         // Bridge + top bar joining the lenses.
-        let bridge = Mesh::capsule(size * 0.05, size * 0.34, 10);
+        let bridge = Mesh::capsule(size * 0.06, size * 0.34, 10); // bridge.visible
         mesh.merge_rot(&bridge, Vec3::new(0.0, size * 0.14, size * 0.04),
                        Vec3::ONE,
                        Vec3::new(0.0, 0.0, std::f32::consts::FRAC_PI_2));
-        let bar = Mesh::capsule(size * 0.035, size * 1.72, 10);
+        let bar = Mesh::capsule(size * 0.028, size * 1.42, 10); // top bar stick kaadhu
         mesh.merge_rot(&bar, Vec3::new(0.0, size * 0.36, size * 0.02),
                        Vec3::ONE,
                        Vec3::new(0.0, 0.0, std::f32::consts::FRAC_PI_2));
@@ -2359,11 +2375,14 @@ impl Mesh {
         let mut mesh = Mesh::default();
         for side in [-1.0f32, 1.0] {
             for (off, len) in [(-0.18f32, 0.34f32), (0.08, 0.20)] {
+                // Shine flush + thin: clay lo bone geethalu
+                // la kanipinchakudadhu (rig.visible_in_clay
+                // false — clay pass lo bones levu, ivi shine).
                 let streak = Mesh::capsule(
-                    size * 0.026, size * len, 8);
+                    size * 0.010, size * len * 0.85, 8);
                 mesh.merge_rot(&streak,
                     Vec3::new(side * size * 0.52 + off * size,
-                              size * 0.06, size * 0.19),
+                              size * 0.06, size * 0.145),
                     Vec3::new(1.0, 1.0, 0.35),
                     Vec3::new(0.0, 0.0, 0.72));
             }

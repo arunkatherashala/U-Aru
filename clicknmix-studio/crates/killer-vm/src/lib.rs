@@ -2718,29 +2718,38 @@ impl StudioApi for PlanBuilder {
                     // teeth/tongue tuck inside it, so clay
                     // shows a single mouth hollow, not three
                     // stacked lips (mouth.layers = 1).
-                    let tuck = if no_eyes { size * 0.50 } else { 0.0 };
-                    add("Mouth".to_string(),
+                    let tuck = if no_eyes { size * 0.85 } else { 0.0 }; // mouth.cavity_depth 0.40
+                    // PushA shades: mouth mass DELETE (shrink
+                    // kaadhu) — convex ellipsoid cavity ni
+                    // lip slab ga moodestundi clay lo. Carve
+                    // hollow + teeth/tongue matrame miguluthayi
+                    // (mouth.cavity true, upper_lip false).
+                    if !no_eyes { add("Mouth".to_string(),
                         Mesh::sphere(rx, 30, 22),
                         Color::rgb(0.290, 0.078, 0.078), // match13 mouth #4A1414
                         Vec3::new(0.0, mouth_y,
-                                  z - size * 0.58 + mouth_z - tuck),
-                        Vec3::new(0.90, ry / rx * 0.55,
-                                  size * 0.40 / rx),
-                        0.0);
+                                  z - size * 0.75 + mouth_z - tuck),
+                        // upper_lip.visible false +
+                        // lower_lip.scale_y 0.40: flat deep
+                        // cavity floor, lip pottu kaadhu.
+                        Vec3::new(0.90, ry / rx * 0.34,
+                                  size * 0.28 / rx),
+                        0.0); }
                     if teeth_scale > 0.0 { add("Teeth".to_string(),
                         Mesh::sphere(rx * 0.62, 30, 20),
                         white,
-                        Vec3::new(0.0, mouth_y + ry * 0.42,
-                                  z - size * 0.02 + mouth_z - tuck),
-                        Vec3::new(0.88 * teeth_scale,
-                                  0.16 * teeth_scale, 0.30), 0.0); }
-                    { add("Tongue".to_string(), // Step4 tongue.visible shades ki kuda
-                        Mesh::sphere(rx * 0.50, 26, 18),
-                        Color::rgb(0.910, 0.416, 0.478), // match12 tongue #E86A7A
-                        Vec3::new(0.0, mouth_y - ry * 0.42,
+                        Vec3::new(0.0, mouth_y + ry * 0.48,
                                   z - size * 0.02 + mouth_z - tuck
-                                      - if no_eyes { size * 0.35 } else { 0.0 }),
-                        Vec3::new(0.82, ry * 0.30 / (rx * 0.50), size * 0.38 / (rx * 0.50)),
+                                      - if no_eyes { size * 0.18 } else { 0.0 }),
+                        Vec3::new(0.55 * teeth_scale,
+                                  0.09 * teeth_scale, 0.30), 0.0); } // teeth.y 0.18 paina, slab kaadhu
+                    { add("Tongue".to_string(), // Step4 tongue.visible shades ki kuda
+                        Mesh::sphere(rx * 0.32, 26, 18), // tongue.scale 0.75, guddu kaadhu
+                        Color::rgb(0.910, 0.416, 0.478), // match12 tongue #E86A7A
+                        Vec3::new(0.0, mouth_y - ry * 0.55,
+                                  z - size * 0.02 + mouth_z - tuck
+                                      - if no_eyes { size * 0.58 } else { 0.0 }),
+                        Vec3::new(0.70, ry * 0.20 / (rx * 0.32), size * 0.30 / (rx * 0.32)),
                         0.0); }
                 }
                 let cname = hero_name(obj);
@@ -2777,9 +2786,12 @@ impl StudioApi for PlanBuilder {
                         p.carves.push(Carve {
                             shape: CarveShape::DSmile,
                             center: Vec3::new(0.0, mouth_y,
-                                              z - size * 0.62),
-                            radii: Vec3::new(rx, ry, size * 1.7),
-                            softness: 0.22,
+                                              z - size * if no_eyes { 0.75 } else { 0.62 }),
+                            // mouth.cavity true depth 0.40
+                            // (shades): deep hollow, soft rim.
+                            radii: Vec3::new(rx, ry,
+                                size * if no_eyes { 2.1 } else { 1.7 }),
+                            softness: if no_eyes { 0.30 } else { 0.22 },
                             interior: Some(Color::rgb(0.30, 0.05, 0.09)),
                         });
                     }
@@ -4195,8 +4207,13 @@ impl StudioApi for PlanBuilder {
                     "leaf" => {
                         add("", Mesh::costume_leaf(s),
                             "leaf", main_c, Vec3::ZERO);
-                        add("Veins", Mesh::costume_leaf_veins(s, 0.0),
-                            "leaf", accent_c, Vec3::ZERO);
+                        // PushB leaf.veins=false (flow 0):
+                        // vein tubes clay lo geethalu, smooth
+                        // leaf matrame. Crown veins unchanged.
+                        if flow > 0.0 {
+                            add("Veins", Mesh::costume_leaf_veins(s, 0.0),
+                                "leaf", accent_c, Vec3::ZERO);
+                        }
                         add("Stem", Mesh::costume_leaf_stem(s),
                             "cloth", Color::rgb(0.48, 0.29, 0.13),
                             Vec3::ZERO);
@@ -6446,7 +6463,7 @@ mod tests {
         // below bloom (white gloves blew out in posters).
         for (hero, part) in [("StrawberryHero","Cape"),("StrawberryHero","LeftArmMesh"),
                              ("BananaNinja","LeftHand"),("BananaNinja","NinjaBelt"),
-                             ("GrapesHero","LeafVeins"),("GrapesHero","RightHand")] {
+                             ("GrapesHero","LeafStem"),("GrapesHero","RightHand")] { // PushB leaf.veins=false
             assert!(plan.character(hero).unwrap().node.find(part).is_some(), "{hero} missing {part}");
         }
         // Match17: banana V straps deleted, grin teeth back,
@@ -6458,6 +6475,8 @@ mod tests {
             && banana.find("LeftWristband").is_some()
             && banana.find("RightWristband").is_some(),
             "match17 banana straps/grin/wristbands");
+        assert!(plan.character("GrapesHero").unwrap().node
+            .find("LeafVeins").is_none(), "PushB veins off");
         let grape_mat = plan.character("GrapesHero").unwrap().node
             .find("Cluster").unwrap().material.unwrap();
         assert_ne!(grape_mat.pattern, 0, "grape_skin pattern");
@@ -8142,11 +8161,14 @@ studio.play(hero, "idle", 1.0)
             let plan = run_killer_script(&src)
                 .unwrap_or_else(|e| panic!("{expr}: {e:?}"));
             let hero = &plan.characters[0].node;
-            assert!(hero.find("Mouth").is_some(), "{expr} mouth");
             if expr == "shades" {
+                // PushA: cavity hollow, mouth mass slab ledu.
+                assert!(hero.find("Mouth").is_none(), "shades cavity");
                 assert!(hero.find("LeftEye").is_none());
                 assert!(hero.find("Teeth").is_some());
+                assert!(hero.find("Tongue").is_some());
             } else {
+                assert!(hero.find("Mouth").is_some(), "{expr} mouth");
                 assert!(hero.find("LeftEye").is_some(), "{expr} eye");
                 assert!(hero.find("Nose").is_some(), "{expr} nose");
             }
