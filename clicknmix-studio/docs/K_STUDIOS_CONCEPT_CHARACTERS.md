@@ -129,6 +129,9 @@ Dragon Fruit, Coconut snow warrior, Mango muscular, Apple knight,
 Orange wrestler, Banana ninja sword, Grapes tech goggles,
 Strawberry warrior sword/shield, Watermelon cape.
 
+Full roster table, status and series/world-fruits plan:
+`docs/FRUIT_WARRIORS_17_ROSTER.md`.
+
 Implemented character files so far include `apple_king.killer`,
 `apple_king2.killer`, `dark_king.killer`, `dark_king2.killer`,
 `watermelon_hero.killer`, `grapes_hero2.killer` alongside the original
