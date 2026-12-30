@@ -2704,7 +2704,7 @@ impl StudioApi for PlanBuilder {
                                   z - size * 0.02 + mouth_z),
                         Vec3::new(0.88 * teeth_scale,
                                   0.16 * teeth_scale, 0.30), 0.0); }
-                    if !no_eyes { add("Tongue".to_string(),
+                    { add("Tongue".to_string(), // Step4 tongue.visible shades ki kuda
                         Mesh::sphere(rx * 0.50, 26, 18),
                         Color::rgb(0.910, 0.416, 0.478), // match12 tongue #E86A7A
                         Vec3::new(0.0, mouth_y - ry * 0.62,
@@ -6923,7 +6923,7 @@ studio.play(hero, "idle", 1.0)
             assert!(grape.node.find(part).is_some(), "{part}");
         }
         let skin = grape.node.find("Grape2_1").unwrap().material.unwrap();
-        assert!(skin.variation > 0.12 && skin.normal_strength > 0.2 && skin.subsurface > 0.4);
+        assert!(skin.variation > 0.04 && skin.normal_strength > 0.08 && skin.subsurface > 0.4); // Step2 clay smooth
         for clip in ["walk","jump","poster","expr_happy","expr_determined","expr_surprised","expr_laugh"] {
             assert!(plan.clip_for("Grape2", clip).is_some(), "{clip}");
         }

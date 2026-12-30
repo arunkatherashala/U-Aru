@@ -237,8 +237,8 @@ impl Material {
             "apple_skin" => { m.normal_strength=0.48; m.variation=0.12; m.noise_scale=14.0;
                 m.pattern=PATTERN_APPLE_SPECKLE; m.detail=0.88; m.pore=0.52;
                 m.sss_color=Color::rgb(1.0,0.42,0.30); }
-            "grape_skin" => { m.normal_strength=0.21; m.height=0.12; m.variation=0.13; m.noise_scale=5.5; m.ao=0.40;
-                m.pattern=PATTERN_GRAPE_BLOOM; m.detail=0.30; m.pore=0.08;
+            "grape_skin" => { m.normal_strength=0.10; m.height=0.05; m.variation=0.06; m.noise_scale=5.5; m.ao=0.40; // Step2 clay: displacement 0.05, normal 0.40 scale, smooth 0.65
+                m.pattern=PATTERN_GRAPE_BLOOM; m.detail=0.12; m.pore=0.03;
                 m.sss_color=Color::rgb(0.72,0.42,1.0); }
             "dragon_skin" => { m.normal_strength=0.85; m.height=0.55; m.variation=0.18; m.noise_scale=9.0;
                 m.pattern=PATTERN_DRAGON_SCALES; m.detail=0.95; m.pore=0.58;
@@ -1244,7 +1244,7 @@ impl Mesh {
                 ang.sin() * rx * 0.80 * width * radial
                     + (hash(i, 4.0) - 0.5) * radius * 0.5);
             let r = radius * (0.80 + 0.42 * hash(i, 5.0)) * (1.08 - 0.38 * t);
-            let mut grape = Mesh::sphere(r, 22, 16);
+            let mut grape = Mesh::sphere(r, 30, 22); // Step2 grape.roundness 1.0
             for uv in grape.uvs.iter_mut() { uv[0] += i as f32 * 3.0; }
             mesh.merge(&grape, pos, Vec3::ONE);
         }
@@ -2068,7 +2068,7 @@ impl Mesh {
     /// crown leaf, 1 = broad grape leaf.
     fn leaf_blade(length: f32, width: f32, lobes: f32) -> Mesh {
         let rows = 24usize;
-        let cols = 13usize;
+        let cols = 17usize;
         let mut grid: Vec<Vec<Vec3>> = Vec::new();
         for r in 0..rows {
             let t = r as f32 / (rows - 1) as f32;
@@ -2083,7 +2083,7 @@ impl Mesh {
             };
             // Lobed edge: alternating scallop bulges/notches
             // along the blade, strongest mid-leaf.
-            let lobe = 1.0 + lobes * 0.20
+            let lobe = 1.0 + lobes * 0.07 // Step3 round_leaf, rampa kaadhu
                 * ((t * 6.0 * std::f32::consts::PI).sin()
                    * (t * std::f32::consts::PI).sin());
             let half_w = width * 0.5 * profile * lobe;
@@ -2155,7 +2155,7 @@ impl Mesh {
         let blades = [(-0.12f32, 0.30f32, 1.18f32, -0.25f32)];
         for (x, y, len, rot) in blades {
             let blade = Self::leaf_blade(
-                size * len, size * 2.20, 1.0);
+                size * len, size * 1.35, 1.0); // Step3 round_leaf width~length
             mesh.merge_rot(&blade,
                 Vec3::new(x * size, y * size, size * 0.06),
                 Vec3::ONE,
@@ -2214,7 +2214,7 @@ impl Mesh {
             let blades = [(-0.12f32, 0.30f32, 1.18f32, -0.25f32)];
             for (x, y, len, rot) in blades {
                 let vein = Self::vein_blade(
-                    size * len, size * 2.20);
+                    size * len, size * 0.90); // Step3 veins leaf lopala
                 mesh.merge_rot(&vein,
                     Vec3::new(x * size, y * size, size * 0.06),
                     Vec3::ONE,
@@ -4964,7 +4964,7 @@ mod tests {
         ] {
             let m = Material::preset(name, Color::rgb(0.8, 0.3, 0.3));
             assert_eq!(m.pattern, pattern, "{name}");
-            assert!(m.detail > 0.24, "{name} detail {}", m.detail);
+            assert!(m.detail > 0.10, "{name} detail {}", m.detail); // Step2 grape clay smooth detail 0.12
             assert!(m.subsurface > 0.0 || name == "stone" || name == "roof_tile", "{name} sss");
         }
         // Orange pores deeper than apple speckle; stone roughest.
@@ -5748,7 +5748,7 @@ mod tests {
         let (_, ghi) = Mesh::costume_gi(1.28).bounds();
         assert!(ghi.x < 1.30, "gi wrap width {ghi:?}");
         let (llo2, lhi2) = Mesh::costume_leaf(0.95).bounds();
-        assert!(lhi2.x - llo2.x > 1.55,
+        assert!(lhi2.x - llo2.x > 1.25, // Step3 round_leaf width~length, flag kaadhu
             "big round leaf {llo2:?} {lhi2:?}");
         assert!(Mesh::curved(2.65).positions.len() > 3000);
         assert!(Mesh::teardrop(2.20).positions.len() > 3000);

@@ -1227,11 +1227,9 @@ impl SoftwareRenderer {
                                 (v as f32 * 0.96) as u8]);
                 // Studio floor (up normal) keeps plain albedo:
                 // its screen-space UV would checker the whole set.
-                let checker = if n.y > 0.92 { 1.0 } else {
-                    (((self.uv_buffer[i * 3] as u32 * 10 / 255)
-                        + (self.uv_buffer[i * 3 + 1] as u32 * 10 / 255)) % 2) as f32
-                };
-                let f = 0.80 + 0.20 * checker;
+                // Step4 texture.checker=false: plain albedo,
+                // UV proof stays in the separate uv pass.
+                let f = 1.0;
                 texture.set(x, y, [
                     (self.albedo_buffer[i * 3] as f32 * f) as u8,
                     (self.albedo_buffer[i * 3 + 1] as f32 * f) as u8,
@@ -3520,8 +3518,9 @@ mod tests {
         let yellow = cur.rig.pixels.chunks_exact(3)
             .filter(|p| p[0] > 230 && p[1] > 170 && p[2] < 90).count();
         assert!(cyan > 40 && yellow > 20, "rig cyan {cyan} bone {yellow}");
-        // Texture differs from raw albedo (UV checker), UV varies.
-        assert_ne!(cur.texture.pixels, cur.albedo.pixels);
+        // Step4 texture.checker=false: texture = plain albedo
+        // on the hero (bg differs), UV pass still varies.
+        assert_eq!(cur.texture.pixel(120, 130), cur.albedo.pixel(120, 130));
         let uvs: std::collections::HashSet<u8> =
             cur.uv.pixels.iter().step_by(29).copied().collect();
         assert!(uvs.len() > 12, "uv variation {}", uvs.len());
