@@ -1,0 +1,35 @@
+// K Studios partial->done batch 1 — editor UI connect (2026-12-28)
+// Modeling 13, Boolean 16, Sculpt brushes 21, UV 25,
+// Texture painting 28, Fur 50 — panels + commands via Killer.
+let studio = ClickNMixStudio()
+studio.title("K STUDIOS: Editor Batch 1")
+studio.environment("magic_forest")
+let hero = studio.watermelon_hero()
+// Modeling panel: beveled crate + boolean cut + mirror
+studio.editor("panel name=modeling")
+studio.editor("model.add name=Crate op=beveled_box size=1.5 bevel=0.18 color=gold x=-2.2 z=0")
+studio.editor("model.boolean_cut name=Crate fraction=0.3")
+studio.editor("model.extrude name=Crate tri=0 dist=0.35")
+// Sculpting panel: inflate + crease on a melon ball
+studio.editor("panel name=sculpting")
+studio.editor("model.add name=MelonBall op=sphere size=1.9 color=melon x=2.2 z=0")
+studio.editor("property.set key=sculpting.radius value=0.9")
+studio.editor("choice.set key=sculpting.brush value=inflate")
+studio.editor("sculpt.stroke name=MelonBall strength=0.8")
+studio.editor("sculpt.stroke name=MelonBall brush=crease radius=0.55 strength=0.5 cy=1.4")
+// Fur panel: groom the ball
+studio.editor("panel name=fur")
+studio.editor("fur.scatter name=MelonBall count=700 length=0.32 clump=0.5 curl=0.3 droop=0.45 color=brown")
+// Materials panel: PBR + UV + texture paint
+studio.editor("panel name=materials")
+studio.editor("material.set name=MelonBall roughness=0.28 metallic=0.05 specular=0.6 subsurface=0.5 clearcoat=0.7")
+studio.editor("uv.apply name=MelonBall mode=spherical")
+studio.editor("texture.paint name=MelonBall u=0.5 v=0.45 radius=0.22 color=red")
+studio.editor("texture.checker name=Crate color=purple")
+// Viewport panel: orbit, shading, frame
+studio.editor("panel name=viewport")
+studio.editor("viewport.orbit dx=35 dy=12")
+studio.editor("viewport.shading mode=rendered")
+studio.editor("viewport.zoom steps=-0.6")
+studio.play(hero, "idle", 2.0, "Editor batch 1!")
+studio.render_movie("output", 30)

@@ -1,0 +1,14 @@
+// K Studios Benchmark 02 — Visual Quality 3.0 (2026-12-28)
+// Same Fruit Wars assets, CINEMATIC profile: fruit surface
+// presets, detailed eyes, stone castle, GI/contact/volumetric.
+// STYLIZED vs CINEMATIC = same character, rendering profile only.
+let studio = ClickNMixStudio()
+studio.title("K STUDIOS Benchmark 02")
+studio.environment("dark_castle")
+studio.profile("cinematic")
+let hero = studio.character("AppleKing")
+hero.config("body", "apple")
+hero.config("skin_preset", "apple_skin")
+hero.build()
+studio.play(hero, "idle", 2.0, "Benchmark 02!")
+studio.render_movie("output", 12)

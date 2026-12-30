@@ -1,164 +1,239 @@
 // ClickNMix Studio — Watermelon Fighter (advanced character, 100% Killer)
-// Muscular striped body, red wristbands, red belt sash, red sneakers,
-// determined flexing hero. Original character.
+// Iteration 5 (roadmap step 4 carve): mouth + eye sockets are
+// REAL carved cavities (hero.carve subtract), teeth/tongue/eyes
+// sit inside them; fake recess mouth removed. Iteration 4:
+// NO stem (reference has none), two-segment curved brows +
+// pressing lids + nose bump, tighter sculpt smooth-union for
+// muscle separation, clearer finger knuckles, cleaner whites,
+// longer sash tails.
+// Identity preserved: green melon, red accessories. Original.
 let melon = studio.character("WatermelonFighter")
 
-melon.part("WatermelonFighter", "Body", "sphere", 1.02, "melon", 0, 1.78, 0)
-melon.part_scale("Body", 1.05, 1.05, 0.95)
-melon.part_finish("Body", "glossy")
-for i in range(0, 5) {
-    let sx = (i - 2) * 0.40
-    for j in range(0, 7) {
-        let sy = (j - 3) * 0.24
-        let sz = sqrt(1.02 - sx * sx - sy * sy) * 0.94
-        melon.part("Body", "Stripe" + i + "_" + j, "sphere", 0.115, "melon_dark", sx, sy, sz)
-        melon.part_scale("Stripe" + i + "_" + j, 0.85, 1.35, 0.35)
-    }
-}
-// Chest shine + stem
-melon.part("Body", "ChestShine", "sphere", 0.30, "leaf", -0.45, 0.55, 0.82)
-melon.part_scale("ChestShine", 1.0, 0.7, 0.3)
-melon.part("Body", "Stem", "capsule", 0.32, "melon_dark", 0, 1.18, 0)
-melon.part_rot("Stem", 0, 0, 0.3)
-// Red belt sash + knot + flowing tails
-melon.part("Body", "Belt", "belt", 0.94, "strawberry_dark", 0, -0.78, 0)
-melon.part_scale("Belt", 1.05, 0.95, 0.95)
-melon.part("Body", "BeltKnot", "sphere", 0.20, "red", 0.18, -0.82, 0.92)
-melon.part("Body", "SashTail0", "rounded", 0.30, "red", 0.30, -1.25, 0.88)
-melon.part_scale("SashTail0", 0.75, 1.9, 0.18)
-melon.part_rot("SashTail0", 0, 0, -0.18)
-melon.part("Body", "SashTail1", "rounded", 0.28, "red", 0.02, -1.18, 0.90)
-melon.part_scale("SashTail1", 0.7, 1.6, 0.18)
-melon.part_rot("SashTail1", 0, 0, 0.22)
+// Body: slightly taller melon (natural watermelon shape), hero mass.
+melon.sculpt("WatermelonFighter", "Body", "#3FA314", 0.85, 0, 0.08, 0, 1.05, 0.95, 1.00, 0, -0.38, 0.02, 0.96, 0.62, 0.88, -0.56, 0.10, 0, 0.50, 0.66, 0.66, 0.56, 0.10, 0, 0.50, 0.66, 0.66) // match17 sphere round, spikes levu
+melon.part_pos("Body", 0, 1.86, 0)
+melon.part_scale("Body", 1.00, 1.00, 1.10) // step1 sphere 1.00x1.00, clamp 0.10
+melon.part_finish("Body", "melon_rind")
+melon.part_finish("Body", "vinyl", 0.92)
+// Carved face cavities (step 4): D-smile mouth + eye sockets
+// subtracted from the Body sculpt; coords in Body local space
+// (same space the face parts below use), so they follow the
+// Body animation keys. Interior walls shade dark with depth AO.
+// FACE SYSTEM preset below carves sockets + D-smile itself.
+// No stem: the reference hero is a clean striped melon.
+// Chest definition: two pec masses high on the body, under the face.
 
-melon.part("Body", "LeftEye", "sphere", 0.21, "white", -0.36, 0.38, 0.88)
-melon.part_scale("LeftEye", 1.0, 1.25, 0.55)
-melon.part("Body", "RightEye", "sphere", 0.21, "white", 0.36, 0.38, 0.88)
-melon.part_scale("RightEye", 1.0, 1.25, 0.55)
-melon.part("Body", "LeftPupil", "sphere", 0.105, "black", -0.36, 0.4, 1.02)
-melon.part_scale("LeftPupil", 1.0, 1.2, 0.5)
-melon.part("Body", "RightPupil", "sphere", 0.105, "black", 0.36, 0.4, 1.02)
-melon.part_scale("RightPupil", 1.0, 1.2, 0.5)
-melon.part("Body", "LeftCheek", "sphere", 0.14, "pink", -0.63, 0.020000000000000018, 0.8)
-melon.part_scale("LeftCheek", 1.0, 0.7, 0.4)
-melon.part("Body", "RightCheek", "sphere", 0.14, "pink", 0.63, 0.020000000000000018, 0.8)
-melon.part_scale("RightCheek", 1.0, 0.7, 0.4)
-melon.part("Body", "LeftBrow", "box", 0.36, "black", -0.36, 0.72, 0.92)
-melon.part_scale("LeftBrow", 1.0, 0.22, 0.18)
-melon.part_rot("LeftBrow", 0, 0, -0.38)
-melon.part("Body", "RightBrow", "box", 0.36, "black", 0.36, 0.72, 0.92)
-melon.part_scale("RightBrow", 1.0, 0.22, 0.18)
-melon.part_rot("RightBrow", 0, 0, 0.38)
-// Open heroic smile: dark mouth, white teeth, tongue
-melon.part("Body", "Mouth", "sphere", 0.30, "black", 0, -0.18, 0.9)
-melon.part_scale("Mouth", 0.98, 0.78, 0.32)
-melon.part("Body", "Teeth", "box", 0.34, "white", 0, -0.01999999999999999, 0.98)
-melon.part_scale("Teeth", 1.0, 0.20, 0.10)
-melon.part("Body", "Tongue", "sphere", 0.17, "tongue", 0, -0.31, 0.98)
-melon.part_scale("Tongue", 0.85, 0.42, 0.28)
+// COSTUME SYSTEM sash: fabric band + knot + flowing ribbon
+// tails in one call (Sash/SashKnot/SashTail0/1, clip keys kept).
+melon.costume("Body", "Sash", "sash", "#E02020", 0, -0.72, 0.02, 1.02) // belt lavu
 
-melon.part("WatermelonFighter", "LeftArm", "sphere", 0.01, "melon", -1.30, 2.22, 0)
-melon.part("LeftArm", "LeftBicep", "sphere", 0.43, "melon", -0.2, -0.18, 0)
-melon.part_scale("LeftBicep", 1.0, 1.25, 1.0)
-melon.part("LeftArm", "LeftArmMesh", "capsule", 1.06, "melon", -0.3, -0.42, 0)
-melon.part_rot("LeftArmMesh", 0, 0, -0.45)
-melon.part("LeftArm", "LeftWristband", "band", 0.23, "red", -0.44, -0.66, 0)
-melon.part_rot("LeftWristband", 0, 0, -0.45)
-melon.part("LeftArm", "LeftFist", "sphere", 0.25, "melon", -0.52, -0.82, 0.05)
-melon.part("WatermelonFighter", "LeftLeg", "sphere", 0.01, "melon", -0.44, 0.80, 0)
-melon.part("LeftLeg", "LeftThigh", "sphere", 0.45, "melon", 0, -0.22, 0)
-melon.part_scale("LeftThigh", 0.95, 1.3, 0.95)
-melon.part("LeftLeg", "LeftLegMesh", "capsule", 0.90, "melon", 0, -0.40, 0)
-melon.part("LeftLeg", "LeftShoe", "sphere", 0.30, "red", 0, -0.70, 0.14)
-melon.part_scale("LeftShoe", 0.95, 0.62, 1.4)
-melon.part("LeftLeg", "LeftSole", "box", 0.56, "white", 0, -0.86, 0.16)
-melon.part_scale("LeftSole", 0.95, 0.18, 1.12)
-melon.part("LeftLeg", "LeftToeCap", "sphere", 0.24, "white", 0, -0.74, 0.48)
-melon.part_scale("LeftToeCap", 1.0, 0.6, 0.8)
-melon.part("WatermelonFighter", "RightArm", "sphere", 0.01, "melon", 1.30, 2.22, 0)
-melon.part("RightArm", "RightBicep", "sphere", 0.43, "melon", 0.2, -0.18, 0)
-melon.part_scale("RightBicep", 1.0, 1.25, 1.0)
-melon.part("RightArm", "RightArmMesh", "capsule", 1.06, "melon", 0.3, -0.42, 0)
-melon.part_rot("RightArmMesh", 0, 0, 0.45)
-melon.part("RightArm", "RightWristband", "band", 0.23, "red", 0.44, -0.66, 0)
-melon.part_rot("RightWristband", 0, 0, 0.45)
-melon.part("RightArm", "RightFist", "sphere", 0.25, "melon", 0.52, -0.82, 0.05)
-melon.part("WatermelonFighter", "RightLeg", "sphere", 0.01, "melon", 0.44, 0.80, 0)
-melon.part("RightLeg", "RightThigh", "sphere", 0.45, "melon", 0, -0.22, 0)
-melon.part_scale("RightThigh", 0.95, 1.3, 0.95)
-melon.part("RightLeg", "RightLegMesh", "capsule", 0.90, "melon", 0, -0.40, 0)
-melon.part("RightLeg", "RightShoe", "sphere", 0.30, "red", 0, -0.70, 0.14)
-melon.part_scale("RightShoe", 0.95, 0.62, 1.4)
-melon.part("RightLeg", "RightSole", "box", 0.56, "white", 0, -0.86, 0.16)
-melon.part_scale("RightSole", 0.95, 0.18, 1.12)
-melon.part("RightLeg", "RightToeCap", "sphere", 0.24, "white", 0, -0.74, 0.48)
-melon.part_scale("RightToeCap", 1.0, 0.6, 0.8)
+// Face: big brown eyes inset in carved sockets under pressing
+// lids, two-segment curved brows (steep inner segment + flatter
+// tapered tail, low at the nose = determined), tiny nose bump,
+// and a carved D-smile cavity: melon lips frame the flat top /
+// round bottom, teeth band + tongue inside the real cavity.
+// Upper lids pressing down (determination, not googly eyes);
+// named LeftLid/RightLid so the facial controller can blink them.
+// Brows: steep thick inner segment + flatter tapered tail segment.
+// FACE SYSTEM: inset eyes under pressing lids, tapered brows,
+// nose, carved D-smile + teeth/tongue in one rich preset.
+melon.face("Body", "determined", 0.28, 0.40, 1.00, 0.175, "#111111", "#54B42E", 1.18) // eye/mouth peddavi
+
+
+// FORM SYSTEM limbs: one smooth tapered muscle tube per arm
+// (flexed bicep), fist helper, shoe helper. No segments.
+melon.part("WatermelonFighter", "LeftArm", "sphere", 0.01, "#62BE31", -0.68, 2.34, 0.30) // arm munduki
+melon.limb("LeftArm", "LeftArmMesh", "#62BE31", 0, 0, 0, 1.15, 0.58, 1.0, -0.35, 0.70) // bicep 1.55, spike kaadhu
+melon.part_finish("LeftArmMesh", "vinyl", 0.85)
+melon.costume("LeftArm", "LeftWristband", "wristband", "#E02020", -0.56, 0.12, 0.18, 0.42)
+melon.fist("LeftArm", "LeftFist", "#62BE31", -0.54, 0.48, 0.24, 0.36, 1)
+melon.part_finish("LeftFist", "vinyl", 0.85)
+
+melon.part("WatermelonFighter", "RightArm", "sphere", 0.01, "#62BE31", 0.68, 2.34, 0.30) // arm munduki
+melon.limb("RightArm", "RightArmMesh", "#62BE31", 0, 0, 0, 1.15, 0.58, 1.0, 0.35, 0.70) // bicep 1.55, spike kaadhu
+melon.part_finish("RightArmMesh", "vinyl", 0.85)
+melon.costume("RightArm", "RightWristband", "wristband", "#E02020", 0.56, 0.12, 0.18, 0.42)
+melon.fist("RightArm", "RightFist", "#62BE31", 0.54, 0.48, 0.24, 0.36, -1)
+melon.part_finish("RightFist", "vinyl", 0.85)
+
+// Legs: striped muscle limbs + sneaker helper (laces/toe/sole).
+melon.part("WatermelonFighter", "LeftLeg", "sphere", 0.01, "#54B42E", -0.55, 1.02, 0)
+melon.limb("LeftLeg", "LeftLegMesh", "#54B42E", 0, 0, 0, 0.95, 0.54, 1.0, -0.72, 0.05) // leg muscle
+melon.part_finish("LeftLegMesh", "melon_rind")
+melon.part_finish("LeftLegMesh", "vinyl", 0.8)
+melon.shoe("LeftLeg", "LeftShoe", "#E8112D", "#FFFFFF", -0.46, -1.00, 0.16, 0.40, -0.45)
+
+melon.part("WatermelonFighter", "RightLeg", "sphere", 0.01, "#54B42E", 0.55, 1.02, 0)
+melon.limb("RightLeg", "RightLegMesh", "#54B42E", 0, 0, 0, 0.95, 0.54, 1.0, 0.72, 0.05) // leg muscle
+melon.part_finish("RightLegMesh", "melon_rind")
+melon.part_finish("RightLegMesh", "vinyl", 0.8)
+melon.shoe("RightLeg", "RightShoe", "#E8112D", "#FFFFFF", 0.46, -1.00, 0.16, 0.40, 0.45)
+
+// Dynamic pose system: clips now add life on top of the baked
+// sculpted flex (bounce, arm pump, stance shift) instead of
+// rotating straight arms into blobs.
 melon.clip("idle", 2.0)
 melon.key("idle", "Body", 0.0, 0, 0, 0, 0, 0, 0)
-melon.key("idle", "Body", 1.0, 0, 0.07, 0, 0, 0, 0)
+melon.key("idle", "Body", 1.0, 0, 0.06, 0, 0, 0, 0.02)
 melon.key("idle", "Body", 2.0, 0, 0, 0, 0, 0, 0)
-melon.key("idle", "LeftArm", 0.0, 0, 0, 0, 0, 0, 0.08)
-melon.key("idle", "LeftArm", 1.0, 0, 0, 0, 0, 0, -0.08)
-melon.key("idle", "LeftArm", 2.0, 0, 0, 0, 0, 0, 0.08)
-melon.key("idle", "RightArm", 0.0, 0, 0, 0, 0, 0, -0.08)
-melon.key("idle", "RightArm", 1.0, 0, 0, 0, 0, 0, 0.08)
-melon.key("idle", "RightArm", 2.0, 0, 0, 0, 0, 0, -0.08)
+melon.key("idle", "LeftArm", 0.0, 0, 0, 0, 0, 0, 0.05)
+melon.key("idle", "LeftArm", 1.0, 0, 0, 0, 0, 0, -0.05)
+melon.key("idle", "LeftArm", 2.0, 0, 0, 0, 0, 0, 0.05)
+melon.key("idle", "RightArm", 0.0, 0, 0, 0, 0, 0, -0.05)
+melon.key("idle", "RightArm", 1.0, 0, 0, 0, 0, 0, 0.05)
+melon.key("idle", "RightArm", 2.0, 0, 0, 0, 0, 0, -0.05)
 
-// Flex: both muscular arms up, chest out, power bounce
 melon.clip("flex", 1.8)
 melon.key("flex", "Body", 0.0, 0, 0, 0, 0, 0, 0)
-melon.key("flex", "Body", 0.45, 0, -0.14, 0, 0.10, 0, 0)
-melon.key("flex", "Body", 0.9, 0, 0.10, 0, -0.06, 0, 0)
-melon.key("flex", "Body", 1.35, 0, -0.08, 0, 0.08, 0, 0)
+melon.key("flex", "Body", 0.45, 0, -0.12, 0, 0.08, 0, 0)
+melon.key("flex", "Body", 0.9, 0, 0.09, 0, -0.05, 0, 0)
+melon.key("flex", "Body", 1.35, 0, -0.07, 0, 0.06, 0, 0)
 melon.key("flex", "Body", 1.8, 0, 0, 0, 0, 0, 0)
-melon.key("flex", "LeftArm", 0.0, 0, 0, 0, 0, 0, 0.3)
-melon.key("flex", "LeftArm", 0.45, 0, 0, 0, 0, 0, 1.85)
-melon.key("flex", "LeftArm", 0.9, 0, 0, 0, 0, 0, 2.0)
-melon.key("flex", "LeftArm", 1.35, 0, 0, 0, 0, 0, 1.85)
-melon.key("flex", "LeftArm", 1.8, 0, 0, 0, 0, 0, 0.3)
-melon.key("flex", "RightArm", 0.0, 0, 0, 0, 0, 0, -0.3)
-melon.key("flex", "RightArm", 0.45, 0, 0, 0, 0, 0, -1.85)
-melon.key("flex", "RightArm", 0.9, 0, 0, 0, 0, 0, -2.0)
-melon.key("flex", "RightArm", 1.35, 0, 0, 0, 0, 0, -1.85)
-melon.key("flex", "RightArm", 1.8, 0, 0, 0, 0, 0, -0.3)
-melon.key("flex", "LeftLeg", 0.0, 0, 0, 0, 0, 0, 0.12)
-melon.key("flex", "LeftLeg", 0.9, 0, 0, 0, 0, 0, 0.30)
-melon.key("flex", "LeftLeg", 1.8, 0, 0, 0, 0, 0, 0.12)
-melon.key("flex", "RightLeg", 0.0, 0, 0, 0, 0, 0, -0.12)
-melon.key("flex", "RightLeg", 0.9, 0, 0, 0, 0, 0, -0.30)
-melon.key("flex", "RightLeg", 1.8, 0, 0, 0, 0, 0, -0.12)
+melon.key("flex", "LeftArm", 0.0, 0, 0, 0, 0, 0, 0.10)
+melon.key("flex", "LeftArm", 0.45, 0, 0, 0, 0, 0, -0.22)
+melon.key("flex", "LeftArm", 0.9, 0, 0, 0, 0, 0, 0.28)
+melon.key("flex", "LeftArm", 1.35, 0, 0, 0, 0, 0, -0.18)
+melon.key("flex", "LeftArm", 1.8, 0, 0, 0, 0, 0, 0.10)
+melon.key("flex", "RightArm", 0.0, 0, 0, 0, 0, 0, -0.10)
+melon.key("flex", "RightArm", 0.45, 0, 0, 0, 0, 0, 0.22)
+melon.key("flex", "RightArm", 0.9, 0, 0, 0, 0, 0, -0.28)
+melon.key("flex", "RightArm", 1.35, 0, 0, 0, 0, 0, 0.18)
+melon.key("flex", "RightArm", 1.8, 0, 0, 0, 0, 0, -0.10)
+melon.key("flex", "LeftLeg", 0.0, 0, 0, 0, 0, 0, 0.04)
+melon.key("flex", "LeftLeg", 0.9, 0, 0, 0, 0, 0, -0.42)
+melon.key("flex", "LeftLeg", 1.8, 0, 0, 0, 0, 0, 0.04)
+melon.key("flex", "RightLeg", 0.0, 0, 0, 0, 0, 0, -0.04)
+melon.key("flex", "RightLeg", 0.9, 0, 0, 0, 0, 0, 0.42)
+melon.key("flex", "RightLeg", 1.8, 0, 0, 0, 0, 0, -0.04)
 
-// Quality detail pass: eye highlights, sneaker laces, glove fingers
-melon.part("Body", "LeftEyeShine", "sphere", 0.045, "white", -0.38, 0.52, 0.98)
-melon.part("Body", "LeftEyeShine2", "sphere", 0.025, "white", -0.29, 0.38, 0.98)
-melon.part("LeftLeg", "LeftLace0", "box", 0.30, "white", 0, -0.56, 0.40)
-melon.part_scale("LeftLace0", 1.0, 0.16, 0.30)
-melon.part("LeftLeg", "LeftLace1", "box", 0.30, "white", 0, -0.65, 0.35)
-melon.part_scale("LeftLace1", 1.0, 0.16, 0.30)
-melon.part("LeftLeg", "LeftLace2", "box", 0.30, "white", 0, -0.74, 0.30)
-melon.part_scale("LeftLace2", 1.0, 0.16, 0.30)
-melon.part("LeftArm", "LeftFinger0", "capsule", 0.30, "glove", -0.65, -1.02, 0.14)
-melon.part("LeftArm", "LeftFinger1", "capsule", 0.30, "glove", -0.52, -1.02, 0.14)
-melon.part("LeftArm", "LeftFinger2", "capsule", 0.30, "glove", -0.39, -1.02, 0.14)
-melon.part("Body", "RightEyeShine", "sphere", 0.045, "white", 0.30, 0.52, 0.98)
-melon.part("Body", "RightEyeShine2", "sphere", 0.025, "white", 0.39, 0.38, 0.98)
-melon.part("RightLeg", "RightLace0", "box", 0.30, "white", 0, -0.56, 0.40)
-melon.part_scale("RightLace0", 1.0, 0.16, 0.30)
-melon.part("RightLeg", "RightLace1", "box", 0.30, "white", 0, -0.65, 0.35)
-melon.part_scale("RightLace1", 1.0, 0.16, 0.30)
-melon.part("RightLeg", "RightLace2", "box", 0.30, "white", 0, -0.74, 0.30)
-melon.part_scale("RightLace2", 1.0, 0.16, 0.30)
-melon.part("RightArm", "RightFinger0", "capsule", 0.30, "glove", 0.39, -1.02, 0.14)
-melon.part("RightArm", "RightFinger1", "capsule", 0.30, "glove", 0.52, -1.02, 0.14)
-melon.part("RightArm", "RightFinger2", "capsule", 0.30, "glove", 0.65, -1.02, 0.14)
-
-// Dedicated clean poster pose (reference-style hero stance)
 melon.clip("poster", 1.6)
-melon.key("poster", "Body", 0.0, 0, 0.05, 0, 0, 0, 0)
-melon.key("poster", "Body", 1.6, 0, 0.05, 0, 0, 0, 0)
-melon.key("poster", "LeftArm", 0.0, 0, 0, 0, 0, 0, 1.95)
-melon.key("poster", "LeftArm", 1.6, 0, 0, 0, 0, 0, 1.95)
-melon.key("poster", "RightArm", 0.0, 0, 0, 0, 0, 0, -1.95)
-melon.key("poster", "RightArm", 1.6, 0, 0, 0, 0, 0, -1.95)
-melon.key("poster", "LeftLeg", 0.0, 0, 0, 0, 0, 0, 0.22)
-melon.key("poster", "RightLeg", 0.0, 0, 0, 0, 0, 0, -0.22)
+melon.key("poster", "Body", 0.0, 0, 0.04, 0, -0.03, 0.16, -0.03)
+melon.key("poster", "Body", 1.6, 0, 0.04, 0, -0.03, 0.16, -0.03)
+melon.key("poster", "LeftArm", 0.0, 0, 0, 0, 0, 0, 0.42)
+melon.key("poster", "LeftArm", 1.6, 0, 0, 0, 0, 0, 0.42)
+melon.key("poster", "RightArm", 0.0, 0, 0, 0, 0, 0, -0.42)
+melon.key("poster", "RightArm", 1.6, 0, 0, 0, 0, 0, -0.42)
+melon.key("poster", "LeftLeg", 0.0, 0, 0, 0, 0, 0, 0.05)
+melon.key("poster", "RightLeg", 0.0, 0, 0, 0, 0, 0, -0.05)
+
+// Roadmap milestone clips: raise arms / punch / jump (consistency
+// benchmark poses on top of the baked flex anatomy).
+melon.clip("raise_arms", 1.2)
+melon.key("raise_arms", "Body", 0.0, 0, 0, 0, 0, 0, 0)
+melon.key("raise_arms", "Body", 0.6, 0, 0.10, 0, -0.04, 0, 0)
+melon.key("raise_arms", "Body", 1.2, 0, 0.06, 0, -0.02, 0, 0)
+melon.key("raise_arms", "LeftArm", 0.0, 0, 0, 0, 0, 0, 0.05)
+melon.key("raise_arms", "LeftArm", 0.6, 0, 0.18, 0, 0, 0, 0.55)
+melon.key("raise_arms", "LeftArm", 1.2, 0, 0.22, 0, 0, 0, 0.65)
+melon.key("raise_arms", "RightArm", 0.0, 0, 0, 0, 0, 0, -0.05)
+melon.key("raise_arms", "RightArm", 0.6, 0, 0.18, 0, 0, 0, -0.55)
+melon.key("raise_arms", "RightArm", 1.2, 0, 0.22, 0, 0, 0, -0.65)
+
+melon.clip("punch", 1.0)
+melon.key("punch", "Body", 0.0, 0, 0, 0, 0, 0, 0)
+melon.key("punch", "Body", 0.35, 0, -0.06, 0, 0.06, -0.25, 0)
+melon.key("punch", "Body", 0.55, 0, 0.02, 0.12, -0.04, 0.30, 0)
+melon.key("punch", "Body", 1.0, 0, 0, 0, 0, 0, 0)
+melon.key("punch", "RightArm", 0.0, 0, 0, 0, 0, 0, -0.10)
+melon.key("punch", "RightArm", 0.35, 0.10, -0.05, -0.20, 0, 0, -0.35)
+melon.key("punch", "RightArm", 0.55, -0.25, 0.05, 0.85, -0.9, 0, 0.15)
+melon.key("punch", "RightArm", 1.0, 0, 0, 0, 0, 0, -0.10)
+melon.key("punch", "LeftArm", 0.0, 0, 0, 0, 0, 0, 0.10)
+melon.key("punch", "LeftArm", 0.55, 0, 0, -0.15, 0, 0, 0.35)
+melon.key("punch", "LeftArm", 1.0, 0, 0, 0, 0, 0, 0.10)
+
+melon.clip("jump", 1.2)
+melon.key("jump", "Body", 0.0, 0, 0, 0, 0, 0, 0)
+melon.key("jump", "Body", 0.3, 0, -0.22, 0, 0.10, 0, 0)
+melon.key("jump", "Body", 0.65, 0, 0.10, 0, -0.06, 0, 0)
+melon.key("jump", "WatermelonFighter", 0.0, 0, 0, 0, 0, 0, 0)
+melon.key("jump", "WatermelonFighter", 0.3, 0, -0.12, 0, 0, 0, 0)
+melon.key("jump", "WatermelonFighter", 0.65, 0, 0.80, 0, 0, 0, 0)
+melon.key("jump", "WatermelonFighter", 0.95, 0, 0.25, 0, 0, 0, 0)
+melon.key("jump", "WatermelonFighter", 1.2, 0, -0.06, 0, 0, 0, 0)
+melon.key("jump", "Body", 0.95, 0, 0.30, 0, 0.04, 0, 0)
+melon.key("jump", "Body", 1.2, 0, -0.10, 0, 0.08, 0, 0)
+melon.key("jump", "LeftArm", 0.0, 0, 0, 0, 0, 0, 0.05)
+melon.key("jump", "LeftArm", 0.65, 0, 0.25, 0, 0, 0, 0.70)
+melon.key("jump", "LeftArm", 1.2, 0, 0, 0, 0, 0, 0.05)
+melon.key("jump", "RightArm", 0.0, 0, 0, 0, 0, 0, -0.05)
+melon.key("jump", "RightArm", 0.65, 0, 0.25, 0, 0, 0, -0.70)
+melon.key("jump", "RightArm", 1.2, 0, 0, 0, 0, 0, -0.05)
+melon.key("jump", "LeftLeg", 0.0, 0, 0, 0, 0, 0, 0.04)
+melon.key("jump", "LeftLeg", 0.65, 0, 0.15, 0, -0.35, 0, 0.18)
+melon.key("jump", "LeftLeg", 1.2, 0, 0, 0, 0, 0, 0.04)
+melon.key("jump", "RightLeg", 0.0, 0, 0, 0, 0, 0, -0.04)
+melon.key("jump", "RightLeg", 0.65, 0, 0.15, 0, 0.30, 0, -0.18)
+melon.key("jump", "RightLeg", 1.2, 0, 0, 0, 0, 0, -0.04)
+
+// Animation 01 — HeroIntroduction (6s sequence, actual Killer API):
+// idle breathing -> arms rise -> flex both biceps -> head/body turn
+// to camera + confident smile (facial timeline in host) -> idle.
+// Interpolation: Track::sample smoothstep ease + quaternion slerp.
+// Secondary motion: sash tails lag behind body, fist overshoot.
+melon.clip("hero_introduction", 6.0)
+// Body: breathing (pos + chest scale keys at same times), crouch,
+// rise, flex hold bob, turn to camera, settle back to idle.
+melon.key("hero_introduction", "Body", 0.0, 0, 0, 0, 0, 0.22, 0)
+melon.key_scale("hero_introduction", "Body", 0.0, 1.0, 1.0, 1.0)
+melon.key("hero_introduction", "Body", 0.75, 0, 0.05, 0, 0, 0.22, 0.01)
+melon.key_scale("hero_introduction", "Body", 0.75, 1.015, 1.025, 1.015)
+melon.key("hero_introduction", "Body", 1.5, 0, 0, 0, 0, 0.22, 0)
+melon.key_scale("hero_introduction", "Body", 1.5, 1.0, 1.0, 1.0)
+melon.key("hero_introduction", "Body", 1.9, 0, -0.14, 0, 0.10, 0.20, 0)
+melon.key_scale("hero_introduction", "Body", 1.9, 1.02, 0.96, 1.02)
+melon.key("hero_introduction", "Body", 3.0, 0, 0.10, 0, -0.05, 0.16, 0)
+melon.key_scale("hero_introduction", "Body", 3.0, 1.03, 1.04, 1.03)
+melon.key("hero_introduction", "Body", 3.6, 0, 0.04, 0, -0.02, 0.14, 0.02)
+melon.key_scale("hero_introduction", "Body", 3.6, 1.02, 1.03, 1.02)
+melon.key("hero_introduction", "Body", 4.2, 0, 0.08, 0, -0.04, 0.12, -0.01)
+melon.key_scale("hero_introduction", "Body", 4.2, 1.03, 1.04, 1.03)
+melon.key("hero_introduction", "Body", 5.0, 0, 0.06, 0, -0.02, 0.0, 0)
+melon.key_scale("hero_introduction", "Body", 5.0, 1.01, 1.02, 1.01)
+melon.key("hero_introduction", "Body", 6.0, 0, 0, 0, 0, 0.22, 0)
+melon.key_scale("hero_introduction", "Body", 6.0, 1.0, 1.0, 1.0)
+// Arms: breathing sway, slow rise, flex pump with overshoot, hold,
+// confident pose for smile, return to idle.
+melon.key("hero_introduction", "LeftArm", 0.0, 0, 0, 0, 0, 0, 0.05)
+melon.key("hero_introduction", "LeftArm", 0.75, 0, 0.02, 0, 0, 0, -0.03)
+melon.key("hero_introduction", "LeftArm", 1.5, 0, 0, 0, 0, 0, 0.05)
+melon.key("hero_introduction", "LeftArm", 1.9, 0, -0.06, 0, 0, 0, -0.12)
+melon.key("hero_introduction", "LeftArm", 3.0, 0, 0.22, 0, 0, 0, 0.62)
+melon.key("hero_introduction", "LeftArm", 3.35, 0, 0.24, 0, 0, 0, 0.74)
+melon.key("hero_introduction", "LeftArm", 3.8, 0, 0.20, 0, 0, 0, 0.60)
+melon.key("hero_introduction", "LeftArm", 4.2, 0, 0.22, 0, 0, 0, 0.66)
+melon.key("hero_introduction", "LeftArm", 5.0, 0, 0.16, 0, 0, 0, 0.45)
+melon.key("hero_introduction", "LeftArm", 6.0, 0, 0, 0, 0, 0, 0.05)
+melon.key("hero_introduction", "RightArm", 0.0, 0, 0, 0, 0, 0, -0.05)
+melon.key("hero_introduction", "RightArm", 0.75, 0, 0.02, 0, 0, 0, 0.03)
+melon.key("hero_introduction", "RightArm", 1.5, 0, 0, 0, 0, 0, -0.05)
+melon.key("hero_introduction", "RightArm", 1.9, 0, -0.06, 0, 0, 0, 0.12)
+melon.key("hero_introduction", "RightArm", 3.0, 0, 0.22, 0, 0, 0, -0.62)
+melon.key("hero_introduction", "RightArm", 3.35, 0, 0.24, 0, 0, 0, -0.74)
+melon.key("hero_introduction", "RightArm", 3.8, 0, 0.20, 0, 0, 0, -0.60)
+melon.key("hero_introduction", "RightArm", 4.2, 0, 0.22, 0, 0, 0, -0.66)
+melon.key("hero_introduction", "RightArm", 5.0, 0, 0.16, 0, 0, 0, -0.45)
+melon.key("hero_introduction", "RightArm", 6.0, 0, 0, 0, 0, 0, -0.05)
+// Legs: power stance widens for flex, relaxes back.
+melon.key("hero_introduction", "LeftLeg", 0.0, 0, 0, 0, 0, 0, 0.04)
+melon.key("hero_introduction", "LeftLeg", 1.9, 0, 0, 0, 0, 0, 0.10)
+melon.key("hero_introduction", "LeftLeg", 3.0, 0, 0, 0, 0, 0, 0.16)
+melon.key("hero_introduction", "LeftLeg", 5.0, 0, 0, 0, 0, 0, 0.10)
+melon.key("hero_introduction", "LeftLeg", 6.0, 0, 0, 0, 0, 0, 0.04)
+melon.key("hero_introduction", "RightLeg", 0.0, 0, 0, 0, 0, 0, -0.04)
+melon.key("hero_introduction", "RightLeg", 1.9, 0, 0, 0, 0, 0, -0.10)
+melon.key("hero_introduction", "RightLeg", 3.0, 0, 0, 0, 0, 0, -0.16)
+melon.key("hero_introduction", "RightLeg", 5.0, 0, 0, 0, 0, 0, -0.10)
+melon.key("hero_introduction", "RightLeg", 6.0, 0, 0, 0, 0, 0, -0.04)
+// Secondary motion (follow-through, lagged keys): sash tails.
+melon.key("hero_introduction", "SashTail0", 0.0, 0, 0, 0, 0, 0, 0)
+melon.key("hero_introduction", "SashTail0", 2.15, 0, 0, 0, 0.18, 0, 0.10)
+melon.key("hero_introduction", "SashTail0", 3.3, 0, 0, 0, -0.22, 0, -0.14)
+melon.key("hero_introduction", "SashTail0", 4.5, 0, 0, 0, 0.12, 0, 0.08)
+melon.key("hero_introduction", "SashTail0", 5.4, 0, 0, 0, -0.06, 0, -0.04)
+melon.key("hero_introduction", "SashTail0", 6.0, 0, 0, 0, 0, 0, 0)
+melon.key("hero_introduction", "SashTail1", 0.0, 0, 0, 0, 0, 0, 0)
+melon.key("hero_introduction", "SashTail1", 2.3, 0, 0, 0, 0.14, 0, -0.08)
+melon.key("hero_introduction", "SashTail1", 3.45, 0, 0, 0, -0.18, 0, 0.12)
+melon.key("hero_introduction", "SashTail1", 4.65, 0, 0, 0, 0.10, 0, -0.06)
+melon.key("hero_introduction", "SashTail1", 6.0, 0, 0, 0, 0, 0, 0)

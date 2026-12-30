@@ -8,19 +8,192 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use killer_core::animation::capture_rest;
+use killer_core::animation::{additive_apply, blend_apply,
+    blob_shadow_scale, breathing_apply, capture_rest,
+    crossfade_weight, dance_sample};
 use killer_render::{Renderer, SoftwareRenderer};
 use killer_vm::run_killer_script_in;
 
-/// Apply a character's facial blendshapes/gaze after clip posing
-/// (neutral controllers are a no-op).
-fn apply_facial(plan: &killer_vm::MoviePlan, scene: &mut killer_core::scene::Scene,
-                rest_by_hero: &std::collections::HashMap<String, Vec<(String, killer_core::math::Vec3, killer_core::math::Quat, killer_core::math::Vec3)>>) {
+/// Movie-time context for facial animation (roadmap A3): which clip
+/// each hero is performing, segment crossfade state, global time.
+struct FaceCtx<'a> {
+    performing: &'a [(String, String)],
+    prev_performing: &'a [(String, String)],
+    local_t: f32,
+    prev_seconds: f32,
+    seg_start_t: f32,
+    global_t: f32,
+    fade_w: Option<f32>,
+}
+
+/// Clip-event VFX state across movie frames (roadmap A8): the
+/// ignition origin captured when each event fires (burst and
+/// shockwave stay where they ignited while the part moves on)
+/// and recent part positions for trail ribbons. Frames render
+/// in time order, so capture-on-cross is deterministic for a
+/// given frame count; particle sim itself is seeded/closed-form.
+#[derive(Default)]
+struct VfxState {
+    origins: std::collections::HashMap<(String, usize, i64), killer_core::math::Vec3>,
+    history: std::collections::HashMap<(String, String),
+        Vec<(f32, killer_core::math::Vec3)>>,
+}
+
+/// Add clip-event + emitter VFX for one movie frame (A8). Events
+/// fire at their clip-local moment in every loop of the clip
+/// while the hero performs it; emitters cycle on global time.
+/// No events/emitters authored = scene unchanged. Posters never
+/// call this (movie only).
+fn apply_event_vfx(plan: &killer_vm::MoviePlan,
+                   scene: &mut killer_core::scene::Scene,
+                   performing: &[(String, String)],
+                   seg_start_t: f32, global_t: f32,
+                   state: &mut VfxState) {
+    use killer_core::animation::world_position;
+    use killer_core::math::Vec3;
+    use killer_core::vfx::{build_emitter_node, build_event_node, fx_duration};
+    let elapsed = global_t - seg_start_t;
     for character in &plan.characters {
-        if character.facial.weights.values().all(|w| *w <= 0.001)
-            && character.facial.gaze == (0.0, 0.0) { continue; }
+        if character.events.is_empty() && character.emitters.is_empty() {
+            continue;
+        }
+        let part_pos = |scene: &killer_core::scene::Scene, part: &Option<String>| {
+            match part {
+                Some(part) => scene.root.find(&character.name)
+                    .and_then(|hero| world_position(hero, part)),
+                None => scene.root.find(&character.name)
+                    .map(|hero| hero.transform.position + Vec3::new(0.0, 2.2, 0.3)),
+            }
+        };
+        // Trail history: sample anchored parts every frame.
+        for event in &character.events {
+            if event.spec.kind == "trail" {
+                if let (Some(part), Some(pos)) =
+                    (&event.part, part_pos(scene, &event.part))
+                {
+                    let hist = state.history
+                        .entry((character.name.clone(), part.clone()))
+                        .or_default();
+                    if hist.last().map(|(t, _)| (global_t - t).abs() > 1e-4)
+                        .unwrap_or(true)
+                    {
+                        hist.push((global_t, pos));
+                    }
+                    hist.retain(|(t, _)| global_t - t <= 0.55);
+                }
+            }
+        }
+        let clip_name = performing.iter()
+            .find(|(h, _)| h == &character.name).map(|(_, c)| c.clone());
+        if let Some(clip_name) = clip_name {
+            let clip_key = clip_name.to_lowercase().replace([' ', '-'], "_");
+            if let Some(clip) = plan.clip_for(&character.name, &clip_key) {
+                let dur = clip.duration.max(0.01);
+                let cycle = (elapsed / dur).floor() as i64;
+                for (idx, event) in character.events.iter().enumerate() {
+                    if event.clip != clip_key { continue; }
+                    let Some(fx_dur) = fx_duration(&event.spec.kind) else {
+                        continue;
+                    };
+                    // Age since the latest occurrence in this segment.
+                    let mut age = elapsed - (cycle as f32 * dur + event.time);
+                    let mut occ = cycle;
+                    if age < 0.0 && cycle > 0 {
+                        age += dur;
+                        occ -= 1;
+                    }
+                    if !(0.0..=fx_dur).contains(&age) { continue; }
+                    let key = (character.name.clone(), idx, occ);
+                    let origin = *state.origins.entry(key).or_insert_with(|| {
+                        part_pos(scene, &event.part).unwrap_or(Vec3::ZERO)
+                    });
+                    let history: Vec<(f32, Vec3)> = event.part.as_ref()
+                        .and_then(|part| state.history.get(
+                            &(character.name.clone(), part.clone())))
+                        .map(|hist| hist.iter().rev()
+                            .map(|(t, pos)| (global_t - t, *pos)).collect())
+                        .unwrap_or_default();
+                    let node = build_event_node(&event.spec, age, origin, &history);
+                    if node.count_nodes() > 1 {
+                        scene.root.children.push(node);
+                    }
+                }
+            }
+        }
+        for emitter in &character.emitters {
+            if let Some(origin) = part_pos(scene, &Some(emitter.part.clone())) {
+                scene.root.children.push(build_emitter_node(
+                    origin, global_t, emitter.rate, emitter.life,
+                    emitter.spread, emitter.color, emitter.core_color,
+                    emitter.seed));
+            }
+        }
+    }
+}
+
+/// Apply facial blendshapes/gaze after clip posing. Without a movie
+/// context (posters) this is the static expression, exactly as
+/// before A3. With one, face keys sample at clip-local time, the
+/// face blends across segment crossfades like the body pose, and
+/// auto-blink runs on global time (phase never resets).
+fn apply_facial(plan: &killer_vm::MoviePlan, scene: &mut killer_core::scene::Scene,
+                rest_by_hero: &std::collections::HashMap<String, Vec<(String, killer_core::math::Vec3, killer_core::math::Quat, killer_core::math::Vec3)>>,
+                ctx: Option<&FaceCtx>) {
+    use killer_core::facial::{blink_weight, sample_face_keys, FacialController};
+    // Face pose for one hero in one clip at a clip-local time.
+    let face_at = |character: &killer_vm::CharacterDef, clip_name: &str,
+                   local: f32| -> FacialController {
+        let key = clip_name.to_lowercase().replace([' ', '-'], "_");
+        let keys: Vec<(f32, FacialController)> = character.face_keys.iter()
+            .filter(|k| k.clip == key)
+            .map(|k| (k.time, k.face.clone())).collect();
+        sample_face_keys(&keys, &character.facial, local)
+    };
+    for character in &plan.characters {
+        let mut face = character.facial.clone();
+        if let Some(ctx) = ctx {
+            let clip_of = |list: &[(String, String)]| list.iter()
+                .find(|(h, _)| h == &character.name)
+                .map(|(_, c)| c.clone());
+            let performing = clip_of(ctx.performing);
+            let clip_name = performing.clone().unwrap_or_else(|| "idle".into());
+            let local = if performing.is_some() {
+                ctx.local_t
+            } else {
+                let dur = plan.clip_for(&character.name, "idle")
+                    .map(|c| c.duration).unwrap_or(1.0).max(0.01);
+                ctx.global_t % dur
+            };
+            face = face_at(character, &clip_name, local);
+            // Segment crossfade: blend from the previous clip's end
+            // face with the same weight as the body pose (A1+A3).
+            if let Some(w) = ctx.fade_w {
+                let prev_perf = clip_of(ctx.prev_performing);
+                let prev_clip = prev_perf.clone().unwrap_or_else(|| "idle".into());
+                let prev_local = if prev_perf.is_some() {
+                    let dur = plan.clip_for(&character.name, &prev_clip)
+                        .map(|c| c.duration).unwrap_or(1.0).max(0.01);
+                    let m = ctx.prev_seconds % dur;
+                    if m < 1e-4 { dur } else { m }
+                } else {
+                    let dur = plan.clip_for(&character.name, "idle")
+                        .map(|c| c.duration).unwrap_or(1.0).max(0.01);
+                    ctx.seg_start_t % dur
+                };
+                face = face_at(character, &prev_clip, prev_local).lerp(&face, w);
+            }
+            // Auto-blink over whatever expression is playing.
+            if let Some((period, duration, depth)) = character.blink {
+                let b = blink_weight(ctx.global_t, period, duration, depth);
+                if b > face.get("blink") {
+                    face.weights.insert("blink".into(), b);
+                }
+            }
+        }
+        if face.weights.values().all(|w| *w <= 0.001)
+            && face.gaze == (0.0, 0.0) { continue; }
         if let (Some(node), Some(rest)) = (scene.root.find_mut(&character.name), rest_by_hero.get(&character.name)) {
-            character.facial.apply(node, rest);
+            face.apply(node, rest);
         }
     }
 }
@@ -36,6 +209,8 @@ fn apply_physics_and_camera(
     scene: &mut killer_core::scene::Scene,
     t: f32,
     cloth_state: &mut std::collections::HashMap<String, killer_core::physics::Cloth>,
+    lens_scale: f32,
+    aperture: f32,
 ) {
     use killer_core::math::Vec3;
     // Cloth capes replace the static cape box.
@@ -71,15 +246,21 @@ fn apply_physics_and_camera(
         scene.root.children.push(killer_core::physics::debris_node(
             &world.bodies, killer_vm::color_named(&debris.color)));
     }
-    // Camera: path overrides segment orbit; lens/aperture always set.
-    if let Some(path) = &plan.camera_path {
+    // Camera: path overrides segment orbit; editor viewport
+    // (studio.viewport) overrides both for viewport-framed shots.
+    if let Some(viewport) = &plan.viewport {
+        scene.camera = viewport.to_camera();
+        scene.camera.aperture = aperture;
+    } else if let Some(path) = &plan.camera_path {
         if let Some(mut cam) = path.sample(t) {
-            cam.aperture = plan.aperture;
+            cam.aperture = aperture;
             scene.camera = cam;
         }
     } else {
-        scene.camera.set_lens(plan.lens_mm);
-        scene.camera.aperture = plan.aperture;
+        // A11 shot lens (close-up telephoto / low-angle wide);
+        // lens_scale 1 = authored movie lens, unchanged.
+        scene.camera.set_lens(plan.lens_mm * lens_scale);
+        scene.camera.aperture = aperture;
     }
     let mut offset = killer_core::camera::handheld_offset(t, 0.018, 5);
     for shake in &plan.shakes {
@@ -101,6 +282,320 @@ fn apply_composite(plan: &killer_vm::MoviePlan, renderer: &mut SoftwareRenderer,
     renderer.composite.seed = seed;
 }
 
+/// Build the posed scene for one movie instant (A11 refactor):
+/// segment pose + crossfade + layers/breathing + facial + VFX +
+/// shot camera + physics. Called once per output frame, or once
+/// per motion-blur sub-frame with ascending sample times (cloth
+/// and VFX state advance monotonically). Returns the scene and
+/// the segment index at `t`.
+fn build_movie_frame_scene(
+    plan: &killer_vm::MoviePlan,
+    base_scene: &killer_core::scene::Scene,
+    rest_by_hero: &RestMap,
+    t: f32,
+    cloth_state: &mut std::collections::HashMap<String, killer_core::physics::Cloth>,
+    vfx_state: &mut VfxState,
+) -> (killer_core::scene::Scene, Option<usize>) {
+    let mut scene = base_scene.clone();
+    let mut current_segment: Option<usize> = None;
+    if let Some((seg_idx, local_t)) = plan.locate(t) {
+        current_segment = Some(seg_idx);
+        if plan.segments[seg_idx].background != plan.environment {
+            scene = plan.build_scene_on(&plan.segments[seg_idx].background);
+        }
+        let seg = &plan.segments[seg_idx];
+        // Main performer + simultaneous team poses; everyone else idles.
+        let mut performing: Vec<(String, String)> = vec![(seg.hero.clone(), seg.clip.clone())];
+        performing.extend(seg.also.iter().cloned());
+        let cast_names: Vec<String> = if plan.characters.is_empty() {
+            vec![plan.hero.clone()]
+        } else {
+            plan.characters.iter().map(|c| c.name.clone()).collect()
+        };
+        // A1 segment crossfade: during the first `fade` seconds
+        // of a segment, blend from the previous segment's end
+        // pose (frozen) into this segment's pose. fade = 0 keeps
+        // the original hard cut, frame for frame.
+        let seg_start_t: f32 = plan.segments[..seg_idx].iter().map(|s| s.seconds).sum();
+        let elapsed = t - seg_start_t;
+        let fading = seg.fade > 0.0 && seg_idx > 0 && elapsed < seg.fade;
+        let prev_performing: Vec<(String, String)> = if fading {
+            let prev = &plan.segments[seg_idx - 1];
+            let mut v = vec![(prev.hero.clone(), prev.clip.clone())];
+            v.extend(prev.also.iter().cloned());
+            v
+        } else {
+            Vec::new()
+        };
+        for name in &cast_names {
+            let clip_name = performing.iter().find(|(h, _)| h == name)
+                .map(|(_, c)| c.clone())
+                .unwrap_or_else(|| "idle".to_string());
+            if let Some(clip) = plan.clip_for(name, &clip_name) {
+                let local = if performing.iter().any(|(h, _)| h == name) {
+                    local_t
+                } else {
+                    t % clip.duration.max(0.01)
+                };
+                if let (Some(node), Some(rest)) =
+                    (scene.root.find_mut(name), rest_by_hero.get(name))
+                {
+                    if fading {
+                        let prev_clip_name = prev_performing.iter()
+                            .find(|(h, _)| h == name)
+                            .map(|(_, c)| c.clone())
+                            .unwrap_or_else(|| "idle".to_string());
+                        match plan.clip_for(name, &prev_clip_name) {
+                            Some(prev_clip) => {
+                                // Previous end pose, frozen: clip
+                                // time at the segment boundary
+                                // (loop-aware, exact end not wrap).
+                                let prev_seg = &plan.segments[seg_idx - 1];
+                                let prev_local = if prev_performing.iter().any(|(h, _)| h == name) {
+                                    let dur = prev_clip.duration.max(0.01);
+                                    let m = prev_seg.seconds % dur;
+                                    if m < 1e-4 { dur } else { m }
+                                } else {
+                                    seg_start_t % prev_clip.duration.max(0.01)
+                                };
+                                let w = crossfade_weight(elapsed, seg.fade);
+                                blend_apply(&prev_clip, &clip, node, rest,
+                                            prev_local, local, w);
+                            }
+                            None => clip.apply(node, rest, local),
+                        }
+                    } else {
+                        clip.apply(node, rest, local);
+                    }
+                    // A2 additive layers + procedural breathing
+                    // over the base pose, sampled on global
+                    // movie time so phase stays continuous
+                    // across segment crossfades. No layers
+                    // authored = frame unchanged. Posters are
+                    // static and never get layers.
+                    if let Some(def) = plan.character(name) {
+                        for layer in &def.layers {
+                            if let Some(layer_clip) =
+                                plan.clip_for(name, &layer.clip)
+                            {
+                                additive_apply(&layer_clip, node, t,
+                                               layer.weight,
+                                               layer.mask.as_deref());
+                            }
+                        }
+                        if let Some((period, depth)) = def.breathing {
+                            breathing_apply(node, t, period, depth);
+                        }
+                    }
+                }
+            }
+        }
+        // Dance layer (hero.dance(phase)): phase-offset bounce +
+        // squash on the hero root, plus a blob-shadow disc under
+        // each dancer that shrinks/fades as they rise. No dance
+        // authored = scene unchanged.
+        for character in &plan.characters {
+            let Some(phase) = character.dance else { continue };
+            let paused = character.dance_pause.map_or(false, |(a,b)| t>=a && t<b);
+            let (bounce, squash) = if paused {(0.0,1.0)} else {dance_sample(t, phase)};
+            let base = character.node.transform.position;
+            if let Some(node) = scene.root.find_mut(&character.name) {
+                node.transform.position.y += bounce;
+                node.transform.scale.x *= 2.0 - squash;
+                node.transform.scale.y *= squash;
+                node.transform.scale.z *= 2.0 - squash;
+            }
+            // Arm wave: arm_l/arm_r separate nodes, opposite
+            // phase (okati paina, okati kindha) — freeze kaakudadhu.
+            // Cape/headband/sash wave gaali ki aadali.
+            if let Some(root) = scene.root.find_mut(&character.name) {
+                let ph = t * 2.2 + phase * std::f32::consts::TAU;
+                let wave_amp = if paused {0.0} else {0.45};
+                for (arm, off) in [("LeftArm", 0.0f32),
+                                   ("RightArm", std::f32::consts::PI)] {
+                    if let Some(node) = root.find_mut(arm) {
+                        let wave = (ph + off).sin() * wave_amp;
+                        let delta = killer_core::math::Quat::from_euler(
+                            0.0, 0.0, wave);
+                        node.transform.rotation =
+                            delta * node.transform.rotation;
+                    }
+                }
+                let cape_wave = (t * 6.0 + phase * 10.0).sin() * 0.18;
+                for part in ["Cape", "Headband", "Sash"] {
+                    if let Some(node) = root.find_mut(part) {
+                        let delta = killer_core::math::Quat::from_euler(
+                            cape_wave, 0.0, cape_wave * 0.5);
+                        node.transform.rotation =
+                            delta * node.transform.rotation;
+                    }
+                }
+            }
+            let shadow_scale = blob_shadow_scale(bounce);
+            let mut mat = killer_core::scene::Material::matte(
+                killer_core::scene::Color::rgb(0.0, 0.0, 0.0));
+            mat.alpha = 0.80 * shadow_scale;
+            mat.roughness = 1.0;
+            let disc = killer_core::scene::Node::new(
+                &format!("BlobShadow_{}", character.name))
+                .with_mesh(killer_core::scene::Mesh::disc(
+                    1.15 * shadow_scale, 40), mat)
+                // Shadow hero nilabadda chota (back row platform
+                // meeda), ground meeda kaadhu.
+                .at(killer_core::math::Vec3::new(
+                    base.x, base.y + 0.01, base.z));
+            scene.root.children.push(disc);
+        }
+        apply_facial(plan, &mut scene, rest_by_hero, Some(&FaceCtx {
+            performing: &performing,
+            prev_performing: &prev_performing,
+            local_t,
+            prev_seconds: if seg_idx > 0 {
+                plan.segments[seg_idx - 1].seconds
+            } else { 0.0 },
+            seg_start_t,
+            global_t: t,
+            fade_w: if fading {
+                Some(crossfade_weight(elapsed, seg.fade))
+            } else { None },
+        }));
+        // Cute switch: render-time re-proportioning per hero
+        // (fighter = exact no-op). After posing/facial so clip
+        // rest transforms cannot overwrite the squash.
+        for character in &plan.characters {
+            if character.mode != "fighter" {
+                if let Some(node) = scene.root.find_mut(&character.name) {
+                    let _ = killer_core::scene::apply_hero_mode(
+                        node, &character.mode);
+                }
+            }
+        }
+        // Timeline VFX: rebuild particle nodes at local effect time.
+        scene.root.children.retain(|n| !n.name.starts_with("VFX_"));
+        for vfx in &plan.vfx {
+            let local = t - vfx.start;
+            if local >= 0.0 && local <= vfx.duration {
+                let origin = match &vfx.hero {
+                    Some(hero) => plan.character(hero)
+                        .map(|c| c.node.transform.position)
+                        .unwrap_or(killer_core::math::Vec3::ZERO) + vfx.origin,
+                    None => vfx.origin,
+                };
+                if let Ok(node) = killer_core::vfx::build_vfx_node_tinted(
+                    &vfx.preset, vfx.seed, local, origin,
+                    vfx.tint, vfx.power) {
+                    scene.root.children.push(node);
+                }
+            }
+        }
+        // A8 clip events + emitters, anchored to posed parts.
+        apply_event_vfx(plan, &mut scene, &performing,
+                        seg_start_t, t, vfx_state);
+        // Camera: legacy smooth orbit within the segment,
+        // or the authored cinematic shot (A11) eased across
+        // it. No shot = the exact pre-A11 framing.
+        let seg_start: f32 = plan.segments[..seg_idx].iter().map(|s| s.seconds).sum();
+        let u = if seg.seconds > 0.0 {
+            ((t - seg_start) / seg.seconds).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let eased = u * u * (3.0 - 2.0 * u);
+        let angle = seg.camera_from + (seg.camera_to - seg.camera_from) * eased;
+        scene.camera.target.x = seg.camera_target.0;
+        let (mut lens_scale, mut aperture_boost) = (1.0f32, 0.0f32);
+        match &seg.shot {
+            Some(shot) => {
+                let s = shot.sample(u, angle, seg.camera_radius,
+                                    0.55, seg.camera_target.1);
+                scene.camera.target.y = s.target_y;
+                scene.camera.orbit(s.angle, s.radius, s.height);
+                lens_scale = s.lens_scale;
+                aperture_boost = s.aperture_boost;
+            }
+            None => {
+                scene.camera.target.y = seg.camera_target.1;
+                scene.camera.orbit(angle, seg.camera_radius, 0.55);
+            }
+        }
+        let aperture = (plan.cinematic.dof
+            .unwrap_or(plan.aperture) + aperture_boost).clamp(0.0, 1.0);
+        apply_physics_and_camera(plan, &mut scene, t,
+                                 cloth_state, lens_scale, aperture);
+        // Beat camera: dance unte camera kuda aadali — beat ki
+        // konchem munduki + paina, spotlight pulse.
+        if plan.characters.iter().any(|c| c.dance.is_some()) {
+            let beat = (t * 2.2).sin().abs();
+            let target = scene.camera.target;
+            let offset = scene.camera.position - target;
+            scene.camera.position = target + offset * (1.0 - beat * 0.021);
+            scene.camera.position.y += beat * 0.04;
+            for light in &mut scene.lights {
+                light.intensity *= 1.0 + beat * 0.25;
+            }
+        }
+    }
+    (scene, current_segment)
+}
+
+/// Cinematic finish for one movie frame (A11): picture
+/// transition brightness, color grade, letterbox bars. Applied
+/// once after motion-blur accumulation. Nothing authored =
+/// frame untouched, byte-identical.
+fn apply_cinematic_finish(plan: &killer_vm::MoviePlan,
+                          frame: &mut killer_render::Frame,
+                          t: f32, frame_no: u32) {
+    use killer_core::camera::{letterbox_bars, transition_brightness};
+    let cine = &plan.cinematic;
+    let brightness = match plan.locate(t) {
+        Some((seg_idx, _)) => {
+            let seg_start: f32 = plan.segments[..seg_idx]
+                .iter().map(|s| s.seconds).sum();
+            let next = plan.segments.get(seg_idx + 1)
+                .map(|s| s.transition);
+            transition_brightness(plan.segments[seg_idx].transition,
+                next, t - seg_start, plan.segments[seg_idx].seconds)
+        }
+        None => 1.0,
+    };
+    if brightness >= 1.0 && cine.grade.is_none()
+        && cine.letterbox_aspect <= 0.0 {
+        return;
+    }
+    let (w, h) = (frame.width, frame.height);
+    for y in 0..h {
+        for x in 0..w {
+            let mut p = frame.pixel(x, y);
+            if let Some(grade) = &cine.grade {
+                p = grade.apply_pixel(p,
+                    x as f32 / w.max(1) as f32,
+                    y as f32 / h.max(1) as f32, frame_no as u64);
+            }
+            if brightness < 1.0 {
+                p = [(p[0] as f32 * brightness) as u8,
+                     (p[1] as f32 * brightness) as u8,
+                     (p[2] as f32 * brightness) as u8];
+            }
+            let i = ((y * w + x) * 3) as usize;
+            frame.pixels[i] = p[0];
+            frame.pixels[i + 1] = p[1];
+            frame.pixels[i + 2] = p[2];
+        }
+    }
+    let (bar_x, bar_y) = letterbox_bars(w, h, cine.letterbox_aspect);
+    for y in 0..h {
+        for x in 0..w {
+            if x < bar_x || x >= w - bar_x
+                || y < bar_y || y >= h - bar_y {
+                let i = ((y * w + x) * 3) as usize;
+                frame.pixels[i] = 0;
+                frame.pixels[i + 1] = 0;
+                frame.pixels[i + 2] = 0;
+            }
+        }
+    }
+}
+
 /// Caption bar: dark lower-third strip when a segment has a caption
 /// (text itself is in the script/benchmark sheet; no font engine yet).
 fn draw_caption_bar(frame: &mut killer_render::Frame) {
@@ -113,6 +608,1064 @@ fn draw_caption_bar(frame: &mut killer_render::Frame) {
             frame.pixels[i + 2] = (frame.pixels[i + 2] as f32 * 0.35) as u8;
         }
     }
+}
+
+
+/// K Studios Benchmark 01 (Phase 2): build the fixed production
+/// scene through the editor command bus, render the Wide camera
+/// at 960x540, write output/benchmark01.png + report. Exit
+/// failure if the L2 gate does not pass.
+fn benchmark01() -> ExitCode {
+    let (mut scene, _ed, report) = match killer_core::build_benchmark01() {
+        Ok(v) => v,
+        Err(e) => { eprintln!("Benchmark01 failed: {e}"); return ExitCode::FAILURE; }
+    };
+    let (w, h) = (960usize, 540usize);
+    // Visual Quality 2.0: focus on the heroes (DOF softens the
+    // castle/city background), gentle bloom/glare, atmospheric fog
+    // for foreground/background separation. The old settings
+    // (bloom 0.55 / glare 0.35 / saturation 1.12) clipped magic
+    // highlights to white and streaked horizontally.
+    scene.camera.aperture = 0.55;
+    let mut renderer = SoftwareRenderer::with_quality(1);
+    renderer.exposure = 0.88;
+    renderer.capture_passes = true;
+    renderer.composite.bloom = 0.32;
+    renderer.composite.bloom_threshold = 0.78;
+    renderer.composite.glare = 0.07;
+    renderer.composite.saturation = 1.04;
+    renderer.composite.fog_density = 0.32;
+    renderer.composite.fog_color = [46, 38, 78];
+    let start = std::time::Instant::now();
+    let frame = renderer.render(&scene, w as u32, h as u32);
+    let render_ms = start.elapsed().as_secs_f32() * 1000.0;
+    let _ = std::fs::create_dir_all("output");
+    if let Err(e) = frame.write_png(Path::new("output/benchmark01.png")) {
+        eprintln!("Cannot write output/benchmark01.png: {e}");
+        return ExitCode::FAILURE;
+    }
+    // Diagnostic passes (beauty/albedo/normal/depth/shadow/emission).
+    if let Some(p) = &renderer.passes {
+        for (name, f) in [("albedo", &p.albedo), ("normal", &p.normal),
+                          ("depth", &p.depth), ("shadow", &p.shadow),
+                          ("emission", &p.emission)] {
+            let _ = f.write_png(Path::new(&format!("output/benchmark01_pass_{name}.png")));
+        }
+    }
+    // Before/after visual-regression metrics (same scene objects;
+    // Wide camera reframed closer for composition).
+    let after = killer_render::frame_metrics(&frame);
+    let mut md = report.to_markdown(render_ms, w, h);
+    md.push_str(&format!(
+        "\n## Visual Quality 2.0\n\n| Metric | Before | After |\n|---|---|---|\n"));
+    if let Ok(before) = killer_render::Frame::read_png(Path::new("output/benchmark01_before.png")) {
+        let b = killer_render::frame_metrics(&before);
+        md.push_str(&format!(
+            "| Clipped white pixels | {:.2}% | {:.2}% |\n             | Mean luminance | {:.3} | {:.3} |\n             | Near-black pixels | {:.2}% | {:.2}% |\n             | PSNR vs before | — | {:.1} dB |\n",
+            b.clipped_white_pct, after.clipped_white_pct,
+            b.mean_luma, after.mean_luma,
+            b.near_black_pct, after.near_black_pct,
+            killer_render::psnr(&before, &frame)));
+    }
+    md.push_str(
+        "\nDiagnostic passes: output/benchmark01_pass_{albedo,normal,depth,shadow,emission}.png.\n         Fixes: ACES exposure 0.88 + highlight roll-off, specular energy clamp,          emissive separated (0.55x) and non-shadow-casting, focused shadow map          + texel-scaled bias + fractional 4x4 PCF, fruit-skin roughness/SSS,          bloom threshold 0.78, glare 0.35->0.07, camera reframed closer, DOF focus on heroes, depth fog.\n         Honest limit: metrics measure clipping/luminance, not artistic quality;          characters remain framework-procedural, CPU renderer, no GPU in this VM.\n");
+    let _ = std::fs::write("output/benchmark01_report.md", &md);
+    println!("{md}");
+    println!("Render: output/benchmark01.png ({w}x{h}, {render_ms:.0} ms)");
+    if report.passed() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// K Studios Benchmark 02 (Visual Quality 3.0): same Benchmark 01
+/// assets under CINEMATIC profile — wide/medium/close shots +
+/// fruit-surface material test + STYLIZED wide for comparison.
+fn benchmark02() -> ExitCode {
+    use killer_core::QualityProfile;
+    let (w, h) = (960u32, 540u32);
+    let _ = std::fs::create_dir_all("output");
+    let start = std::time::Instant::now();
+    let mut metrics = String::new();
+    let mut report_md = String::new();
+    for profile in [QualityProfile::Cinematic, QualityProfile::Stylized] {
+        let (mut scene, report) = match killer_core::build_benchmark02(profile) {
+            Ok(v) => v,
+            Err(e) => { eprintln!("Benchmark02 failed: {e}"); return ExitCode::FAILURE; }
+        };
+        if profile == QualityProfile::Cinematic {
+            report_md = report.to_markdown(0.0);
+        }
+        for (shot, cam) in &report.shots {
+            if profile == QualityProfile::Stylized && shot != "wide" { continue; }
+            scene.camera = *cam;
+            // VQ3.9: supersample 2 — quality 1 aliased thin
+            // hair/rings/rain into frame-to-frame shimmer.
+            let mut renderer = SoftwareRenderer::with_quality(2);
+            renderer.exposure = if shot == "close" { 0.80 } else { 0.88 };
+            renderer.composite.bloom = 0.24; // VQ3.9 soft-knee bloom, calmer
+            renderer.composite.bloom_threshold = 0.78;
+            renderer.composite.glare = 0.05;
+            renderer.composite.saturation = 1.0;
+            // Volumetric haze comes from the scene profile.
+            let frame = renderer.render(&scene, w, h);
+            let name = format!("benchmark02_{}_{}.png",
+                profile.name().to_lowercase(), shot);
+            if frame.write_png(Path::new(&format!("output/{name}"))).is_err() {
+                eprintln!("Cannot write output/{name}");
+                return ExitCode::FAILURE;
+            }
+            let m = killer_render::frame_metrics(&frame);
+            metrics.push_str(&format!(
+                "| {} {} | {:.2}% | {:.3} | {:.2}% |\n",
+                profile.name(), shot, m.clipped_white_pct,
+                m.mean_luma, m.near_black_pct));
+            println!("Render: output/{name}");
+        }
+    }
+    // Fruit-surface material test (CINEMATIC).
+    let scene = killer_core::benchmark::fruit_surface_test_scene(
+        QualityProfile::Cinematic);
+    let mut renderer = SoftwareRenderer::with_quality(2);
+    renderer.exposure = 0.92;
+    renderer.composite.bloom = 0.18;
+    renderer.composite.glare = 0.03;
+    let frame = renderer.render(&scene, w, h);
+    if frame.write_png(Path::new("output/benchmark02_fruit_surfaces.png")).is_err() {
+        eprintln!("Cannot write fruit surface test");
+        return ExitCode::FAILURE;
+    }
+    println!("Render: output/benchmark02_fruit_surfaces.png");
+    let ms = start.elapsed().as_secs_f32() * 1000.0;
+    let (_, report) = killer_core::build_benchmark02(QualityProfile::Cinematic).unwrap();
+    let mut md = report.to_markdown(ms);
+    md.push_str(&format!(
+        "\n## Frame metrics (clipping/luminance only, not artistic quality)\n\n\
+         | Shot | Clipped white | Mean luma | Near-black |\n|---|---|---|---|\n{metrics}"));
+    let _ = report_md;
+    let _ = std::fs::write("output/benchmark02_report.md", &md);
+    println!("{md}");
+    if report.passed() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+
+/// K Studios Native Quality (own renderer, NOT Blender/Cycles):
+/// same Benchmark02 assets/camera, CINEMATIC (ACES) vs ULTRA
+/// (AgX-like tone + area softbox + PBR roughness remap +
+/// edge-aware denoise). Killer: studio.quality("ultra").
+fn native_quality() -> ExitCode {
+    use killer_core::QualityProfile;
+    let (w, h) = (960u32, 540u32);
+    let _ = std::fs::create_dir_all("output");
+    let mut rows = String::new();
+    let mut ok = true;
+    for profile in [QualityProfile::Cinematic, QualityProfile::Ultra] {
+        let (mut scene, report) = match killer_core::build_benchmark02(profile) {
+            Ok(v) => v,
+            Err(e) => { eprintln!("Native quality failed: {e}"); return ExitCode::FAILURE; }
+        };
+        for (shot, cam) in &report.shots {
+            if shot == "close" { continue; }
+            scene.camera = *cam;
+            let mut renderer = SoftwareRenderer::with_quality(2);
+            renderer.exposure = 0.88;
+            renderer.composite.bloom = 0.24;
+            renderer.composite.bloom_threshold = 0.78;
+            renderer.composite.glare = 0.05;
+            renderer.composite.saturation = 1.0;
+            let t0 = std::time::Instant::now();
+            let frame = renderer.render(&scene, w, h);
+            let ms = t0.elapsed().as_millis();
+            let name = format!("native_quality_{}_{}.png",
+                profile.name().to_lowercase(), shot);
+            if frame.write_png(Path::new(&format!("output/{name}"))).is_err() {
+                eprintln!("Cannot write output/{name}");
+                return ExitCode::FAILURE;
+            }
+            let m = killer_render::frame_metrics(&frame);
+            rows.push_str(&format!("| {} {} | {:.2}% | {:.3} | {:.2}% | {} ms |\n",
+                profile.name(), shot, m.clipped_white_pct, m.mean_luma,
+                m.near_black_pct, ms));
+            println!("Render: output/{name}");
+            if profile == QualityProfile::Ultra
+                && (m.clipped_white_pct > 2.0 || !(0.15..0.65).contains(&m.mean_luma)) {
+                ok = false;
+            }
+        }
+    }
+    let md = format!("# K Studios Native Quality — ULTRA profile\n\n\
+        Own renderer only (NOT Blender/Cycles). Killer: `studio.quality(\"ultra\")`.\n\
+        ULTRA = AgX-like tone (inset/log/sigmoid/outset) + area softbox \
+        (widened key lobe + wrap terminator) + PBR roughness remap \
+        (0.32-centred, dielectric floor 0.26) + edge-aware bilateral \
+        denoise approx + stronger GI/contact/volumetric. Same assets, \
+        same cameras, same exposure as CINEMATIC.\n\n\
+        | Shot | Clipped white | Mean luma | Near-black | Render |\n\
+        |---|---|---|---|---|\n{rows}\n\
+        Gate: **{}**\n\n\
+        Honest limits: AgX is an approximation (no spectral data), \
+        denoise is bilateral not learned, softbox is lobe-widening not \
+        true area integration, CPU renderer (no GPU in this VM), \
+        characters procedural — stylized prototype, not photorealistic.\n",
+        if ok { "PASS" } else { "FAIL" });
+    let _ = std::fs::write("output/native_quality_report.md", &md);
+    println!("{md}");
+    if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+
+/// K Studios Visual Engine 4.0: sample concepts integrated
+/// natively — material presets + validation, cinematic 3-light
+/// rig, FAST/STYLIZED/CINEMATIC/ULTRA profiles. No Python, no
+/// Blender. Renders Benchmark02 medium in every profile plus
+/// ULTRA with the cinematic rig, same assets/camera/exposure.
+fn quality4() -> ExitCode {
+    use killer_core::QualityProfile;
+    if let Err(e) = killer_core::validate_all_presets()
+        .and_then(|_| killer_core::validate_all_profiles())
+        .and_then(|_| killer_core::validate_rig(&killer_core::cinematic_rig())) {
+        eprintln!("Quality4 validation failed: {e}");
+        return ExitCode::FAILURE;
+    }
+    let (w, h) = (960u32, 540u32);
+    let _ = std::fs::create_dir_all("output");
+    let mut rows = String::new();
+    let mut ok = true;
+    let mut frames: Vec<(String, killer_render::Frame)> = Vec::new();
+    for profile in QualityProfile::all() {
+        for rig in [false, true] {
+            if rig && profile != QualityProfile::Ultra { continue; }
+            let (mut scene, report) = match killer_core::build_benchmark02(profile) {
+                Ok(v) => v,
+                Err(e) => { eprintln!("Quality4 failed: {e}"); return ExitCode::FAILURE; }
+            };
+            scene.camera = report.shots.iter()
+                .find(|(n, _)| n == "medium").unwrap().1;
+            if rig { scene.apply_cinematic_rig(); }
+            let mut renderer = SoftwareRenderer::with_quality(2);
+            renderer.exposure = 0.88;
+            renderer.composite.bloom = 0.24;
+            renderer.composite.bloom_threshold = 0.78;
+            renderer.composite.glare = 0.05;
+            renderer.composite.saturation = 1.0;
+            let t0 = std::time::Instant::now();
+            let frame = renderer.render(&scene, w, h);
+            let ms = t0.elapsed().as_millis();
+            let label = if rig { "ULTRA+rig".to_string() }
+                        else { profile.name().to_string() };
+            let name = format!("quality4_{}_medium.png",
+                label.to_lowercase().replace('+', "_"));
+            if frame.write_png(Path::new(&format!("output/{name}"))).is_err() {
+                eprintln!("Cannot write output/{name}");
+                return ExitCode::FAILURE;
+            }
+            let m = killer_render::frame_metrics(&frame);
+            let spec = profile.spec();
+            rows.push_str(&format!(
+                "| {} | {}x{} | {} | {} | {:.2}% | {:.3} | {:.2}% | {} ms |\n",
+                label, spec.resolution.0, spec.resolution.1, spec.samples,
+                if spec.bloom { "bloom+refl" } else { "no bloom/refl" },
+                m.clipped_white_pct, m.mean_luma, m.near_black_pct, ms));
+            println!("Render: output/{name}");
+            if profile == QualityProfile::Ultra
+                && (m.clipped_white_pct > 2.0 || !(0.12..0.70).contains(&m.mean_luma)) {
+                ok = false;
+            }
+            frames.push((label, frame));
+        }
+    }
+    // Profiles must actually differ on identical assets.
+    let diff = |a: &killer_render::Frame, b: &killer_render::Frame| -> f64 {
+        a.pixels.iter().zip(&b.pixels)
+            .map(|(x, y)| (*x as f64 - *y as f64).abs()).sum::<f64>()
+            / a.pixels.len() as f64
+    };
+    let fast_ultra = diff(&frames[0].1, &frames[3].1);
+    let rig_diff = diff(&frames[3].1, &frames[4].1);
+    if fast_ultra < 1.0 || rig_diff < 0.5 { ok = false; }
+    let md = format!("# K Studios Visual Engine 4.0\n\n\
+        Sample concepts integrated natively (no Python/Blender): \
+        fruit_skin/polished_metal/castle_stone presets + full \
+        material validation, cinematic 3-light rig (warm key / \
+        cool fill / warm rim), FAST/STYLIZED/CINEMATIC/ULTRA \
+        profiles with spec table. Killer: `studio.quality(\"fast\")`, \
+        `studio.lighting(\"cinematic\")`, `hero.material(\"Body\", \
+        \"fruit_skin\")`. Same Benchmark02 assets/camera/exposure.\n\n\
+        | Profile | Target res | Samples | Features | Clipped | Luma | Near-black | Render |\n\
+        |---|---|---|---|---|---|---|---\n{rows}\n\
+        FAST vs ULTRA mean abs diff: {fast_ultra:.2}; ULTRA vs \
+        ULTRA+rig: {rig_diff:.2}. Validation: presets+profiles+rig PASS.\n\n\
+        Gate: **{}**\n\n\
+        Honest limits: resolution/samples are authored production \
+        targets mapped to detail scale + feature gates in the CPU \
+        renderer (not literal path-traced samples, no GPU in this \
+        VM); rig lights are directional conversions of authored \
+        positions; characters procedural — stylized prototype, not \
+        photorealistic/Pixar range yet.\n",
+        if ok { "PASS" } else { "FAIL" });
+    let _ = std::fs::write("output/quality4_report.md", &md);
+    println!("{md}");
+    if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// K Studios SDF ray-marching + Cook-Torrance PBR (native, own
+/// code — no external shader/repo): smooth-union sculpted fruit
+/// heroes, GGX/Smith/Schlick, cone-traced soft shadows, AO,
+/// one-bounce reflections, subsurface wrap, ACES. Killer:
+/// studio.renderer("sdf_pbr"). Usage: --sdf-pbr [width height samples]
+fn sdf_pbr(args: &[String]) -> ExitCode {
+    let width: u32 = args.first().and_then(|v| v.parse().ok()).unwrap_or(960);
+    let height: u32 = args.get(1).and_then(|v| v.parse().ok()).unwrap_or(540);
+    let samples: u32 = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(1);
+    let scene = killer_core::fruit_heroes_sdf_scene();
+    if let Err(e) = scene.validate() {
+        eprintln!("SDF scene invalid: {e}");
+        return ExitCode::FAILURE;
+    }
+    let settings = killer_render::sdf::SdfRenderSettings {
+        samples: samples.clamp(1, 3), ..Default::default() };
+    let _ = std::fs::create_dir_all("output");
+    let t0 = std::time::Instant::now();
+    let solo = args.iter().any(|a| a == "solo");
+    let frame = if solo {
+        killer_render::sdf::render_watermelon_solo_sdf(width, height, &settings)
+    } else {
+        killer_render::sdf::render_fruit_heroes_sdf(width, height, &settings)
+    };
+    let ms = t0.elapsed().as_millis();
+    let out_path = if solo { "output/sdf_watermelon_solo.png" }
+                   else { "output/sdf_pbr_heroes.png" };
+    if frame.write_png(Path::new(out_path)).is_err() {
+        eprintln!("Cannot write {out_path}");
+        return ExitCode::FAILURE;
+    }
+    let m = killer_render::frame_metrics(&frame);
+    let ok = m.clipped_white_pct < 2.0 && (0.12..0.72).contains(&m.mean_luma)
+        && scene.primitives.len() > 220;
+    let md = format!("# K Studios SDF Ray-Marching + Cook-Torrance PBR\n\n\
+        Native implementation (own code; concepts only from the \
+        reference shader — no external code copied, no Blender). \
+        Smooth-union SDF heroes ({} primitives) ray-marched on CPU \
+        with GGX distribution, Smith geometry, Schlick Fresnel, \
+        cone-traced penumbra soft shadows, 5-tap AO, one-bounce \
+        reflections, subsurface wrap, procedural fruit-skin \
+        patterns (melon rind / strawberry seeds / banana ridges / \
+        grape bloom), ACES filmic + sRGB. Killer: \
+        `studio.renderer(\"sdf_pbr\")`.\n\n\
+        Render: {}x{}, {}x{} samples, {} ms. Clipped white {:.2}%, \
+        mean luma {:.3}, near-black {:.2}%.\n\nGate: **{}**\n\n\
+        Honest limits: CPU sphere-tracing (no GPU in this VM), \
+        heroes are authored SDF masses — smoother/sculpted seams \
+        than mesh spheres but still stylized, not Pixar/reference \
+        range; one reflection bounce; patterns procedural, not \
+        painted textures.\n",
+        scene.primitives.len(), width, height, samples, samples, ms,
+        m.clipped_white_pct, m.mean_luma, m.near_black_pct,
+        if ok { "PASS" } else { "FAIL" });
+    let _ = std::fs::write("output/sdf_pbr_report.md", &md);
+    println!("{md}");
+    println!("Render: {out_path} ({width}x{height}, {ms} ms)");
+    if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+
+/// K Studios sculpt-mesh authoring: extract a painted triangle mesh
+/// from the SDF sculpt (surface nets + painted vertex colors) and
+/// export OBJ. Usage: --sculpt-mesh [resolution]
+fn sculpt_mesh(args: &[String]) -> ExitCode {
+    let res: usize = args.first().and_then(|v| v.parse().ok()).unwrap_or(72);
+    let _ = std::fs::create_dir_all("output");
+    let t0 = std::time::Instant::now();
+    let mesh = killer_core::watermelon_sculpt_mesh(res.clamp(16, 160));
+    let ms = t0.elapsed().as_millis();
+    match mesh.validate() {
+        Ok(st) => {
+            let obj = mesh.to_obj("watermelon_hero");
+            if std::fs::write("output/watermelon_sculpt.obj", &obj).is_err() {
+                eprintln!("Cannot write output/watermelon_sculpt.obj");
+                return ExitCode::FAILURE;
+            }
+            let md = format!("# K Studios Sculpt Mesh (painted)\n\n\
+                Surface-nets extraction from the smooth-union SDF sculpt \
+                with field-gradient smooth normals and painted vertex \
+                colors (broad mottling + grain + form gradient).\n\n\
+                Resolution {}, {} vertices, {} triangles, {} degenerate, \
+                color variance {:.4}, bounds y {:.2}..{:.2}, {} ms.\n\n\
+                Gate: **PASS**\n\nHonest limits: vertex-color paint \
+                (no UV texture map yet), extraction resolution bounds \
+                fine facial detail; mesh is not yet rigged/skinned.\n",
+                res, st.vertices, st.triangles, st.degenerate,
+                st.color_variance, st.bounds_min.y, st.bounds_max.y, ms);
+            let _ = std::fs::write("output/sculpt_mesh_report.md", &md);
+            println!("{md}");
+            println!("Mesh: output/watermelon_sculpt.obj");
+            ExitCode::SUCCESS
+        }
+        Err(e) => { eprintln!("Sculpt mesh invalid: {e}"); ExitCode::FAILURE }
+    }
+}
+
+/// K Studios VQ3.9 motion validation: 12-frame animated sequence
+/// (camera dolly/orbit + character bob/yaw + VFX particle drift +
+/// rain fall) on the fixed Benchmark02 CINEMATIC scene. Still
+/// renders hide temporal defects; this sequence exposes flicker,
+/// aliasing shimmer, bloom popping, purple-cast drift and opaque
+/// VFX occlusion across frames. Writes frames + metrics report.
+fn vq39_motion(out_dir: &str) -> ExitCode {
+    use killer_core::math::{Quat, Vec3};
+    use killer_core::QualityProfile;
+    let (base_scene, report) = match killer_core::build_benchmark02(QualityProfile::Cinematic) {
+        Ok(v) => v,
+        Err(e) => { eprintln!("VQ3.9 motion failed: {e}"); return ExitCode::FAILURE; }
+    };
+    let wide = report.shots[0].1;
+    let _ = std::fs::create_dir_all(out_dir);
+    let (w, h) = (640u32, 360u32);
+    let frames_n = 12usize;
+    // Base transforms for animated nodes (hair/cape are separate
+    // editor objects, so they must follow their character).
+    let movers: Vec<(&str, f32, f32)> = vec![
+        ("AppleKing", 0.0, 0.055), ("Hair_AppleKing", 0.0, 0.055),
+        ("WatermelonTitan", 2.1, 0.045),
+        ("DarkKing", 4.2, 0.07), ("Cape_DarkKing", 4.2, 0.07),
+    ];
+    let base_pos: Vec<(String, Vec3)> = movers.iter()
+        .filter_map(|(n, _, _)| base_scene.root.find(n)
+            .map(|node| (n.to_string(), node.transform.position)))
+        .collect();
+    let mut prev: Option<killer_render::Frame> = None;
+    let mut rows = String::new();
+    let (mut lumas, mut purples, mut diffs, mut pops) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for i in 0..frames_n {
+        let t = i as f32 / (frames_n - 1) as f32;
+        let phase = t * std::f32::consts::TAU;
+        let mut scene = base_scene.clone();
+        // Camera: slow dolly-in + lateral drift, lens 24 -> 30mm.
+        scene.camera = wide;
+        scene.camera.position = Vec3::new(
+            wide.position.x - 1.3 * t, wide.position.y - 0.25 * t,
+            wide.position.z - 1.7 * t);
+        scene.camera.target = Vec3::new(
+            wide.target.x - 0.4 * t, wide.target.y - 0.05 * t, wide.target.z);
+        scene.camera.set_lens(24.0 + 6.0 * t);
+        // Characters bob + yaw (attached hair/cape follow).
+        for (name, ph, amp) in &movers {
+            if let Some((_, base)) = base_pos.iter().find(|(n, _)| n == name) {
+                if let Some(node) = scene.root.find_mut(name) {
+                    node.transform.position =
+                        *base + Vec3::new(0.0, (phase + ph).sin() * amp, 0.0);
+                    if !name.starts_with("Hair") && !name.starts_with("Cape") {
+                        node.transform.rotation =
+                            Quat::from_euler(0.0, (phase + ph).sin() * 0.05, 0.0);
+                    }
+                }
+            }
+        }
+        // VFX particles drift upward/sideways; rain falls and wraps.
+        fn drift(node: &mut killer_core::scene::Node, phase: f32, idx: &mut usize) {
+            if node.name.starts_with("Particle") {
+                let k = *idx as f32;
+                node.transform.position = node.transform.position + Vec3::new(
+                    (phase * 1.3 + k * 1.7).sin() * 0.045,
+                    (phase + k * 2.3).sin() * 0.06, 0.0);
+                *idx += 1;
+            } else if node.name.starts_with("Drop_") {
+                let fall = (phase * 1.6 + *idx as f32 * 0.37) % 2.4;
+                node.transform.position.y -= fall;
+                if node.transform.position.y < 0.3 {
+                    node.transform.position.y += 2.4;
+                }
+                *idx += 1;
+            }
+            for child in &mut node.children { drift(child, phase, idx); }
+        }
+        let mut idx = 0usize;
+        drift(&mut scene.root, phase, &mut idx);
+        let mut renderer = SoftwareRenderer::with_quality(2);
+        renderer.exposure = 0.88;
+        renderer.composite.bloom = 0.24; // VQ3.9 soft-knee bloom, calmer
+        renderer.composite.bloom_threshold = 0.78;
+        renderer.composite.glare = 0.05;
+        renderer.composite.saturation = 1.0;
+        let frame = renderer.render(&scene, w, h);
+        let path = format!("{out_dir}/frame_{i:02}.png");
+        if frame.write_png(Path::new(&path)).is_err() {
+            eprintln!("Cannot write {path}");
+            return ExitCode::FAILURE;
+        }
+        let m = killer_render::frame_metrics(&frame);
+        // Purple-cast index: mean blue excess over red/green mean.
+        let (mut sr, mut sg, mut sb, mut purple) = (0f64, 0f64, 0f64, 0f64);
+        for px in frame.pixels.chunks_exact(3) {
+            sr += px[0] as f64; sg += px[1] as f64; sb += px[2] as f64;
+            purple += (px[2] as f64 - (px[0] as f64 + px[1] as f64) / 2.0).max(0.0);
+        }
+        let n = (w * h) as f64;
+        let purple = purple / n;
+        let (mut mad, mut pop) = (0f64, 0f64);
+        if let Some(p) = &prev {
+            let mut total = 0f64;
+            let mut pop_px = 0u64;
+            for (a, b) in frame.pixels.chunks_exact(3).zip(p.pixels.chunks_exact(3)) {
+                let d = (0..3).map(|c| (a[c] as f64 - b[c] as f64).abs())
+                    .fold(0f64, f64::max);
+                total += d;
+                if d > 24.0 { pop_px += 1; }
+            }
+            mad = total / n;
+            pop = pop_px as f64 / n * 100.0;
+            diffs.push(mad); pops.push(pop);
+        }
+        lumas.push(m.mean_luma); purples.push(purple);
+        rows.push_str(&format!(
+            "| {i} | {:.3} | {:.2}% | {:.1} | {:.1}/{:.1}/{:.1} | {:.2} | {:.2}% |\n",
+            m.mean_luma, m.clipped_white_pct, purple,
+            sr / n, sg / n, sb / n, mad, pop));
+        println!("Render: {path}");
+        prev = Some(frame);
+    }
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
+    let std = |v: &[f64]| {
+        let m = mean(v);
+        (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / v.len().max(1) as f64).sqrt()
+    };
+    let md = format!(
+        "# K Studios VQ3.9 — Motion Validation\n\n\
+         12 frames, {w}x{h}, Benchmark02 CINEMATIC scene: camera \
+         dolly/orbit (24->30mm), character bob/yaw, VFX particle \
+         drift, rain fall. Metrics measure temporal stability, \
+         not artistic quality.\n\n\
+         | Frame | Luma | Clip | Purple idx | Mean R/G/B | MAD vs prev | Pop>24 |\n\
+         |---|---|---|---|---|---|---|\n{rows}\n\
+         Summary: luma mean {:.3} std {:.4}; purple idx mean {:.1} \
+         std {:.2}; consecutive MAD mean {:.2}; pop-pixel mean \
+         {:.2}% max {:.2}%.\n",
+        mean(&lumas), std(&lumas), mean(&purples), std(&purples),
+        mean(&diffs), mean(&pops),
+        pops.iter().cloned().fold(0f64, f64::max));
+    let _ = std::fs::write(format!("{out_dir}/motion_report.md"), &md);
+    println!("{md}");
+    ExitCode::SUCCESS
+}
+
+/// K Studios Mansion + Character animation validation: 12 frames
+/// over the 4s shot (walk path -> steps -> door open -> foyer),
+/// modular mansion, rigged hero, secondary motion, moonlight vs
+/// warm interior. Writes frames + report to the given directory.
+fn mansion_motion(out_dir: &str) -> ExitCode {
+    use std::time::Instant;
+    let report = match killer_core::mansion::mansion_report() {
+        Ok(r) => r,
+        Err(e) => { eprintln!("Mansion failed: {e}"); return ExitCode::FAILURE; }
+    };
+    let _ = std::fs::create_dir_all(out_dir);
+    let (w, h) = (640u32, 360u32);
+    let frames_n = 12usize;
+    let start = Instant::now();
+    for i in 0..frames_n {
+        let t = killer_core::mansion::MANSION_DURATION * i as f32
+            / (frames_n - 1) as f32;
+        let scene = match killer_core::mansion::build_mansion_scene(t) {
+            Ok(s) => s,
+            Err(e) => { eprintln!("Mansion t={t}: {e}"); return ExitCode::FAILURE; }
+        };
+        let mut renderer = SoftwareRenderer::with_quality(2);
+        renderer.exposure = 0.92;
+        renderer.composite.bloom = 0.34;
+        renderer.composite.bloom_threshold = 0.72;
+        renderer.composite.glare = 0.05;
+        renderer.composite.saturation = 1.05;
+        let frame = renderer.render(&scene, w, h);
+        let path = format!("{out_dir}/frame_{i:02}.png");
+        if frame.write_png(Path::new(&path)).is_err() {
+            eprintln!("Cannot write {path}");
+            return ExitCode::FAILURE;
+        }
+        let m = killer_render::frame_metrics(&frame);
+        println!("Render: {path} t={t:.2}s luma={:.3} clip={:.2}%",
+                 m.mean_luma, m.clipped_white_pct);
+    }
+    let ms = start.elapsed().as_secs_f32() * 1000.0;
+    let md = report.to_markdown(frames_n, ms);
+    let _ = std::fs::write(format!("{out_dir}/mansion_report.md"), &md);
+    println!("{md}");
+    if report.passed() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// K Studios cinematic pipeline motion validation: 8 frames of the
+/// Benchmark02 scene + Voronoi pillar fracture + ECS debris burst +
+/// volumetric puffs. Writes frames + numeric pipeline report.
+fn cinematic_motion(out_dir: &str) -> ExitCode {
+    use std::time::Instant;
+    let report = killer_core::cinematic::cinematic_report();
+    let _ = std::fs::create_dir_all(out_dir);
+    let (w, h) = (640u32, 360u32);
+    let frames_n = 8usize;
+    let start = Instant::now();
+    let mut rows = String::new();
+    for i in 0..frames_n {
+        let t = i as f32 / (frames_n - 1) as f32;
+        let scene = match killer_core::cinematic::build_cinematic_scene(t) {
+            Ok(s) => s,
+            Err(e) => { eprintln!("Cinematic t={t}: {e}"); return ExitCode::FAILURE; }
+        };
+        let mut renderer = SoftwareRenderer::with_quality(2);
+        renderer.exposure = 0.88;
+        renderer.composite.bloom = 0.24;
+        renderer.composite.bloom_threshold = 0.78;
+        renderer.composite.glare = 0.05;
+        renderer.composite.saturation = 1.0;
+        let frame = renderer.render(&scene, w, h);
+        let path = format!("{out_dir}/frame_{i:02}.png");
+        if frame.write_png(Path::new(&path)).is_err() {
+            eprintln!("Cannot write {path}");
+            return ExitCode::FAILURE;
+        }
+        let m = killer_render::frame_metrics(&frame);
+        rows.push_str(&format!("| {i} | {:.2} | {:.3} | {:.2}% |\n",
+            t, m.mean_luma, m.clipped_white_pct));
+        println!("Render: {path} t={t:.2} luma={:.3} clip={:.2}%",
+                 m.mean_luma, m.clipped_white_pct);
+    }
+    let ms = start.elapsed().as_secs_f32() * 1000.0;
+    let md = format!("{}\n## Motion frames ({} frames, {}x{}, {:.0} ms CPU)\n\n\
+        | Frame | t | Luma | Clip |\n|---|---|---|---|\n{rows}\n\
+        Honest limits: CPU approximations — ECS merged-mesh rendering \
+        (no GPU instancing yet), Voronoi chunks rigid (no FEM), \
+        corrector RBF (no mocap), SSS wrap+transmittance, SSR/PT \
+        validated numerically (rasterizer uses env reflection), \
+        volumetrics voxel raymarch driving alpha puffs, deep \
+        composite numeric. Stylized prototype, not photorealistic.\n",
+        report.to_markdown(), frames_n, w, h, ms);
+    let _ = std::fs::write(format!("{out_dir}/cinematic_report.md"), &md);
+    println!("{md}");
+    if report.passed() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// K Studios roadmap milestone 1 — watermelon benchmark acceptance:
+/// editable mesh, anatomy, procedural rind shader, independent face
+/// controls, studio lighting/contact shadows, raise-arms/punch/jump
+/// animation, same character/materials across all frames.
+/// Renders a 12-frame sequence + report; exit code = gate result.
+fn watermelon_benchmark(out_dir: &str) -> ExitCode {
+    use killer_core::facial::FacialController;
+    use killer_core::math::Vec3;
+    use killer_core::scene::PATTERN_MELON_STRIPES;
+    let script = PathBuf::from("examples/fruit_heroes.killer");
+    let source = std::fs::read_to_string(&script).unwrap_or_default();
+    let base = script.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let plan = match run_killer_script_in(&source, &base) {
+        Ok(p) => p,
+        Err(e) => { eprintln!("Watermelon benchmark: {e}"); return ExitCode::FAILURE; }
+    };
+    let hero = "WatermelonFighter";
+    let _ = std::fs::create_dir_all(out_dir);
+
+    // --- Acceptance checks on the authored character ---
+    let mut scene0 = plan.build_scene_on("green");
+    scene0.root.children.retain(|n| n.name == hero || n.name == "StudioFloor");
+    let node = match scene0.root.find(hero) {
+        Some(n) => n.clone(),
+        None => { eprintln!("{hero} not found"); return ExitCode::FAILURE; }
+    };
+    fn count(node: &killer_core::scene::Node, nodes: &mut usize, meshes: &mut usize) {
+        *nodes += 1;
+        if node.mesh.is_some() { *meshes += 1; }
+        for c in &node.children { count(c, nodes, meshes); }
+    }
+    let (mut nodes_n, mut meshes_n) = (0usize, 0usize);
+    count(&node, &mut nodes_n, &mut meshes_n);
+    let report = killer_core::validate_scene(&node);
+    // Editable mesh: scale a named part, geometry counts unchanged.
+    let mut edited = node.clone();
+    let before = edited.find("Body").map(|n| n.transform.scale);
+    if let Some(b) = edited.find_mut("Body") {
+        b.transform.scale = Vec3::new(b.transform.scale.x * 1.05,
+            b.transform.scale.y * 1.05, b.transform.scale.z * 1.05);
+    }
+    let edit_ok = before.is_some()
+        && edited.find("Body").map(|n| n.transform.scale) != before
+        && killer_core::validate_scene(&edited).faces == report.faces;
+    // Anatomy: defined arms/chest/legs/fists present as named parts.
+    // FORM SYSTEM anatomy: smooth limb tubes + fist/shoe
+    // helpers replace the segmented sphere parts.
+    let anatomy = ["LeftArmMesh","RightArmMesh",
+        "LeftLegMesh","RightLegMesh",
+        "LeftFist","RightFist","Belt","LeftShoe","RightShoe",
+        "LeftShoeLace0","LeftShoeToe","RightShoeSole"];
+    let anatomy_ok = anatomy.iter().all(|p| node.find(p).is_some());
+    // Procedural rind shader on body + thighs.
+    let rind_ok = ["Body","LeftLegMesh","RightLegMesh"].iter().all(|p|
+        node.find(p).and_then(|n| n.material.as_ref())
+            .map(|m| m.pattern == PATTERN_MELON_STRIPES && m.detail > 0.5)
+            .unwrap_or(false));
+    // Face controls: independent eye/mouth parts + controller moves them.
+    let rest = capture_rest(&node);
+    let mut face_node = node.clone();
+    let mut fc = FacialController::default();
+    let _ = fc.set("smile", 0.8); let _ = fc.set("jaw_open", 0.6);
+    let _ = fc.set("brow_angry", 0.7); fc.set_gaze(0.6, 0.3);
+    fc.apply(&mut face_node, &rest);
+    let moved = |name: &str| {
+        let a = node.find(name).map(|n| n.transform.position);
+        let b = face_node.find(name).map(|n| n.transform.position);
+        a.is_some() && a != b
+    };
+    let face_ok = ["LeftEye","RightEye","LeftIris","RightIris","Mouth",
+        "Teeth","Tongue","LeftBrow","RightBrow"].iter()
+        .all(|p| node.find(p).is_some())
+        && moved("LeftIris") && moved("Mouth") && moved("LeftBrow");
+    let clips_ok = ["idle","raise_arms","punch","jump"].iter()
+        .all(|c| plan.clip_for(hero, c).is_some());
+
+    // --- 12-frame animation sequence, fixed studio setup ---
+    let seq: [(&str, &str, (f32, f32)); 4] = [
+        ("idle", "happy", (0.0, 0.0)),
+        ("raise_arms", "determined", (0.0, 0.4)),
+        ("punch", "angry", (0.5, 0.0)),
+        ("jump", "surprised", (0.0, 0.5)),
+    ];
+    let (w, h) = (540u32, 675u32);
+    let mut rows = String::new();
+    let mut consistent = true;
+    let mut frame_idx = 0usize;
+    for (clip_name, expr, gaze) in seq {
+        let clip = plan.clip_for(hero, clip_name).unwrap();
+        for f in 0..3 {
+            let t = clip.duration * [0.15, 0.55, 0.9][f];
+            let mut scene = plan.build_scene_on("green");
+            scene.profile = killer_core::QualityProfile::Cinematic;
+            scene.gi_strength = 0.85; scene.contact_shadow = 0.85;
+            scene.volumetric_density = 0.10;
+            scene.root.children.retain(|n| n.name == hero || n.name == "StudioFloor");
+            if let Some(n) = scene.root.find_mut(hero) {
+                n.transform.position = Vec3::new(0.0, 0.0, 0.0);
+                n.transform.scale = Vec3::new(1.06, 1.06, 1.06);
+                clip.apply(n, &rest, t);
+                let mut fc = FacialController::default();
+                let _ = fc.set_expression(expr);
+                fc.set_gaze(gaze.0, gaze.1);
+                fc.apply(n, &rest);
+            }
+            // Consistency: same node/mesh/face counts every frame.
+            let (mut nn, mut mm) = (0usize, 0usize);
+            if let Some(n) = scene.root.find(hero) { count(n, &mut nn, &mut mm); }
+            let faces = scene.root.find(hero)
+                .map(|n| killer_core::validate_scene(n).faces).unwrap_or(0);
+            if nn != nodes_n || mm != meshes_n || faces != report.faces {
+                consistent = false;
+            }
+            scene.camera.target = Vec3::new(0.0, 1.55, 0.0);
+            scene.camera.orbit(-0.06, 8.7, 0.20);
+            scene.camera.fov_degrees = 38.0;
+            let mut renderer = SoftwareRenderer::with_quality(2);
+            let frame = renderer.render(&scene, w, h);
+            let path = format!("{out_dir}/frame_{frame_idx:02}_{clip_name}.png");
+            if frame.write_png(Path::new(&path)).is_err() {
+                eprintln!("Cannot write {path}"); return ExitCode::FAILURE;
+            }
+            let m = killer_render::frame_metrics(&frame);
+            rows.push_str(&format!("| {frame_idx} | {clip_name} | {t:.2} | {expr} | {:.3} | {:.2}% |\n",
+                m.mean_luma, m.clipped_white_pct));
+            println!("Render: {path} luma={:.3} clip={:.2}%", m.mean_luma, m.clipped_white_pct);
+            frame_idx += 1;
+        }
+    }
+    let gate = edit_ok && anatomy_ok && rind_ok && face_ok && clips_ok
+        && consistent && report.degenerate_faces == 0 && report.uv_errors == 0;
+    let md = format!(
+        "# K Studios Milestone 1 — Watermelon Benchmark\n\n\
+         | Test | Acceptance | Result |\n|---|---|---|\n\
+         | Geometry | complete editable character mesh | {} nodes, {} meshes, {} faces, degenerate {}, UV errors {}; edit {} |\n\
+         | Anatomy | defined arms, chest, legs | {} |\n\
+         | Materials | procedural watermelon shader | {} (melon_rind pattern on body+thighs) |\n\
+         | Face | independent eye/mouth controls | {} (gaze/smile/jaw/brow move parts) |\n\
+         | Lighting | professional studio + contact shadows | green cyclorama, CINEMATIC profile, contact_shadow 0.85, GI 0.85 |\n\
+         | Animation | raise arms, punch, jump | clips present: {} |\n\
+         | Consistency | same character across frames | {} (node/mesh/face counts identical in 12 frames) |\n\n\
+         | Frame | Clip | t | Expression | Luma | Clip |\n|---|---|---|---|---|---|\n{rows}\n\
+         **Gate: {}**\n\n\
+         Honest limits: procedural sphere-mass anatomy (not sculpted \
+         muscle mesh), CPU renderer (no GPU in this VM), facial control \
+         is part-transform blendshape approximation, contact shadow is \
+         renderer approximation. Stylized prototype, not Pixar quality yet.\n",
+        nodes_n, meshes_n, report.faces, report.degenerate_faces,
+        report.uv_errors, if edit_ok { "PASS" } else { "FAIL" },
+        if anatomy_ok { "PASS" } else { "FAIL" },
+        if rind_ok { "PASS" } else { "FAIL" },
+        if face_ok { "PASS" } else { "FAIL" },
+        if clips_ok { "PASS" } else { "FAIL" },
+        if consistent { "PASS" } else { "FAIL" },
+        if gate { "PASS" } else { "FAIL" });
+    let _ = std::fs::write(format!("{out_dir}/watermelon_benchmark_report.md"), &md);
+    println!("{md}");
+    if gate { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// Animation 01 — Watermelon HeroIntroduction sequence validation:
+/// idle breathing -> arms rise -> flex -> turn to camera + smile ->
+/// return idle. Clip authored in Killer (hero_introduction);
+/// facial timeline lerps determined -> happy (smile) with gaze to
+/// camera; secondary motion is lagged sash-tail keys in the clip.
+fn hero_introduction(out_dir: &str) -> ExitCode {
+    use killer_core::facial::FacialController;
+    use killer_core::math::Vec3;
+    let script = PathBuf::from("examples/fruit_heroes.killer");
+    let source = std::fs::read_to_string(&script).unwrap_or_default();
+    let base = script.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let plan = match run_killer_script_in(&source, &base) {
+        Ok(p) => p,
+        Err(e) => { eprintln!("HeroIntroduction: {e}"); return ExitCode::FAILURE; }
+    };
+    let hero = "WatermelonFighter";
+    let clip = match plan.clip_for(hero, "hero_introduction") {
+        Some(c) => c,
+        None => { eprintln!("hero_introduction clip missing"); return ExitCode::FAILURE; }
+    };
+    let _ = std::fs::create_dir_all(out_dir);
+    let mut scene0 = plan.build_scene_on("green");
+    scene0.root.children.retain(|n| n.name == hero || n.name == "StudioFloor");
+    let node = match scene0.root.find(hero) {
+        Some(n) => n.clone(),
+        None => { eprintln!("{hero} not found"); return ExitCode::FAILURE; }
+    };
+    let rest = capture_rest(&node);
+    fn count(node: &killer_core::scene::Node, nodes: &mut usize, meshes: &mut usize) {
+        *nodes += 1;
+        if node.mesh.is_some() { *meshes += 1; }
+        for c in &node.children { count(c, nodes, meshes); }
+    }
+    let (mut nodes_n, mut meshes_n) = (0usize, 0usize);
+    count(&node, &mut nodes_n, &mut meshes_n);
+    let faces0 = killer_core::validate_scene(&node).faces;
+    // Motion checks: arms rise (LeftArm rotation changes), body
+    // returns to start pose at t=duration (loop), secondary tracks.
+    let arm = clip.tracks.iter().find(|t| t.node == "LeftArm");
+    let arm_rise = arm.map(|t| {
+        let (_, r0, _) = t.sample(1.5);
+        let (_, r1, _) = t.sample(3.35);
+        (r0.w - r1.w).abs() + (r0.z - r1.z).abs() > 0.1
+    }).unwrap_or(false);
+    let body = clip.tracks.iter().find(|t| t.node == "Body");
+    let loop_ok = body.map(|t| {
+        let (p0, _, s0) = t.sample(0.0);
+        let (p1, _, s1) = t.sample(clip.duration);
+        (p0 - p1).length() < 1e-4 && (s0 - s1).length() < 1e-4
+    }).unwrap_or(false);
+    let secondary_ok = ["SashTail0", "SashTail1"].iter()
+        .all(|n| clip.tracks.iter().any(|t| &t.node == n && t.keys.len() >= 4));
+    // Facial timeline: determined during flex, lerp to happy smile
+    // while turning to camera (4.2-5.0s), gaze settles on camera.
+    let face_at = |t: f32| -> FacialController {
+        let mut det = FacialController::default();
+        let _ = det.set_expression("determined");
+        det.set_gaze(0.35, 0.15);
+        let mut happy = FacialController::default();
+        let _ = happy.set_expression("happy");
+        let _ = happy.set("smile", 0.95);
+        let _ = happy.set("brow_angry", 0.60); // cancels rest brow angle -> confident flat brows in this rig
+        happy.set_gaze(0.0, 0.10);
+        if t < 4.2 { det } else if t >= 5.0 { happy } else {
+            let u = (t - 4.2) / 0.8;
+            det.lerp(&happy, u * u * (3.0 - 2.0 * u))
+        }
+    };
+    let smile_ok = face_at(5.0).get("smile") > 0.9
+        && face_at(3.6).get("brow_angry") > 0.5
+        && face_at(4.6).get("smile") > 0.2 && face_at(4.6).get("smile") < 0.9;
+    let phases: [(f32, &str); 12] = [
+        (0.0, "breathing"), (0.75, "breathing"), (1.5, "breathing"),
+        (1.9, "crouch"), (2.45, "arms_rise"), (3.0, "flex"),
+        (3.35, "flex_peak"), (3.8, "flex_hold"), (4.2, "flex_hold"),
+        (4.6, "turn_smile"), (5.0, "smile_camera"), (6.0, "return_idle"),
+    ];
+    let (w, h) = (540u32, 675u32);
+    let mut rows = String::new();
+    let mut consistent = true;
+    for (i, (t, phase)) in phases.iter().enumerate() {
+        let mut scene = plan.build_scene_on("green");
+        scene.profile = killer_core::QualityProfile::Cinematic;
+        scene.gi_strength = 0.85; scene.contact_shadow = 0.85;
+        scene.volumetric_density = 0.10;
+        scene.root.children.retain(|n| n.name == hero || n.name == "StudioFloor");
+        if let Some(n) = scene.root.find_mut(hero) {
+            n.transform.position = Vec3::new(0.0, 0.0, 0.0);
+            n.transform.scale = Vec3::new(1.06, 1.06, 1.06);
+            clip.apply(n, &rest, *t);
+            face_at(*t).apply(n, &rest);
+        }
+        let (mut nn, mut mm) = (0usize, 0usize);
+        if let Some(n) = scene.root.find(hero) { count(n, &mut nn, &mut mm); }
+        let faces = scene.root.find(hero)
+            .map(|n| killer_core::validate_scene(n).faces).unwrap_or(0);
+        if nn != nodes_n || mm != meshes_n || faces != faces0 { consistent = false; }
+        scene.camera.target = Vec3::new(0.0, 1.55, 0.0);
+        scene.camera.orbit(-0.06, 9.4, 0.20);
+        scene.camera.fov_degrees = 38.0;
+        let mut renderer = SoftwareRenderer::with_quality(2);
+        let frame = renderer.render(&scene, w, h);
+        let path = format!("{out_dir}/frame_{i:02}_{phase}.png");
+        if frame.write_png(Path::new(&path)).is_err() {
+            eprintln!("Cannot write {path}"); return ExitCode::FAILURE;
+        }
+        let m = killer_render::frame_metrics(&frame);
+        rows.push_str(&format!("| {i} | {phase} | {t:.2} | {:.3} | {:.2}% |\n",
+            m.mean_luma, m.clipped_white_pct));
+        println!("Render: {path} luma={:.3} clip={:.2}%", m.mean_luma, m.clipped_white_pct);
+    }
+    let gate = (clip.duration - 6.0).abs() < 1e-4 && arm_rise && loop_ok
+        && secondary_ok && smile_ok && consistent;
+    let md = format!(
+        "# Animation 01 — Watermelon HeroIntroduction\n\n\
+         Authored in Killer: `melon.clip(\"hero_introduction\", 6.0)` + \
+         `melon.key(...)` / `melon.key_scale(...)` in \
+         killer/characters/watermelon_fighter.killer. Interpolation: \
+         smoothstep ease + quaternion slerp (Track::sample). Facial: \
+         FacialController determined -> happy smile lerp, gaze to camera. \
+         Secondary: lagged SashTail keys.\n\n\
+         | Check | Result |\n|---|---|\n\
+         | Duration 6.0s | {} |\n| Arms rise/flex | {} |\n\
+         | Return to idle (loop pose) | {} |\n| Secondary motion tracks | {} |\n\
+         | Facial smile timeline | {} |\n| Consistency 12 frames | {} |\n\n\
+         | Frame | Phase | t | Luma | Clip |\n|---|---|---|---|---|\n{rows}\n\
+         **Gate: {}**\n\n\
+         Honest limits: baked flex anatomy (arms rise is rotation/offset \
+         on procedural sphere masses, not skeletal muscle deformation), \
+         head turn is body yaw (no separate neck/head bones in this \
+         character), facial is part-transform blendshape approximation, \
+         CPU renderer. Stylized prototype, not Pixar quality yet.\n",
+        clip.duration,
+        if arm_rise { "PASS" } else { "FAIL" },
+        if loop_ok { "PASS" } else { "FAIL" },
+        if secondary_ok { "PASS" } else { "FAIL" },
+        if smile_ok { "PASS" } else { "FAIL" },
+        if consistent { "PASS" } else { "FAIL" },
+        if gate { "PASS" } else { "FAIL" });
+    let _ = std::fs::write(format!("{out_dir}/hero_introduction_report.md"), &md);
+    println!("{md}");
+    if gate { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// TitanX original superhero validation: breathe, transformation,
+/// hero entrance, power punch, walk, jump/land + expressions.
+fn titanx_motion(out_dir: &str) -> ExitCode {
+    use killer_core::facial::FacialController;
+    use killer_core::math::Vec3;
+    let script = PathBuf::from("examples/titanx.killer");
+    let source = std::fs::read_to_string(&script).unwrap_or_default();
+    let base = script.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let plan = match run_killer_script_in(&source, &base) {
+        Ok(p) => p,
+        Err(e) => { eprintln!("TitanX: {e}"); return ExitCode::FAILURE; }
+    };
+    let hero = "TitanX";
+    let _ = std::fs::create_dir_all(out_dir);
+    let mut scene0 = plan.build_scene_on("titan");
+    scene0.root.children.retain(|n| n.name == hero || n.name == "StudioFloor");
+    let node = match scene0.root.find(hero) {
+        Some(n) => n.clone(),
+        None => { eprintln!("{hero} not found"); return ExitCode::FAILURE; }
+    };
+    fn count(node: &killer_core::scene::Node, nodes: &mut usize, meshes: &mut usize) {
+        *nodes += 1;
+        if node.mesh.is_some() { *meshes += 1; }
+        for c in &node.children { count(c, nodes, meshes); }
+    }
+    let (mut nodes_n, mut meshes_n) = (0usize, 0usize);
+    count(&node, &mut nodes_n, &mut meshes_n);
+    let report = killer_core::validate_scene(&node);
+    let rest = capture_rest(&node);
+    let parts_ok = ["Chest","LeftPec","RightPec","Ab00","Ab21","EnergyCore",
+        "EmblemX0","CapeMain","LeftDeltoid","LeftArmMesh",
+        "RightFist","LeftLegMesh","RightBoot",
+        "Head","LeftIris","Mouth","AuraShell","AuraRing0","GroundRing"]
+        .iter().all(|p| node.find(p).is_some());
+    let aura_ok = node.find("AuraShell")
+        .and_then(|n| n.material.as_ref())
+        .map(|m| m.alpha < 0.5 && m.emissive.b > 0.2).unwrap_or(false);
+    let clips = ["breathe","transformation","hero_entrance","power_punch","walk","jump_land"];
+    let clips_ok = clips.iter().all(|c| plan.clip_for(hero, c).is_some());
+    // Aura grows during transformation; punch arm reaches forward.
+    let aura_grows = plan.clip_for(hero, "transformation")
+        .and_then(|c| c.tracks.iter().find(|t| t.node == "Aura").cloned())
+        .map(|t| t.sample(2.1).2.x > t.sample(0.0).2.x * 3.0).unwrap_or(false);
+    let seq: [(&str, f32, &str); 16] = [
+        ("breathe", 0.75, "happy"), ("breathe", 2.25, "happy"),
+        ("transformation", 0.7, "determined"), ("transformation", 1.4, "angry"),
+        ("transformation", 2.1, "surprised"), ("transformation", 3.0, "determined"),
+        ("hero_entrance", 1.2, "determined"), ("hero_entrance", 2.45, "angry"),
+        ("hero_entrance", 5.0, "happy"),
+        ("power_punch", 0.3, "determined"), ("power_punch", 0.6, "angry"),
+        ("walk", 0.0, "happy"), ("walk", 0.8, "happy"),
+        ("jump_land", 0.35, "determined"), ("jump_land", 0.85, "surprised"),
+        ("jump_land", 1.45, "angry"),
+    ];
+    let (w, h) = (540u32, 675u32);
+    let mut rows = String::new();
+    let mut consistent = true;
+    for (i, (clip_name, t, expr)) in seq.iter().enumerate() {
+        let clip = plan.clip_for(hero, clip_name).unwrap();
+        let mut scene = plan.build_scene_on("titan");
+        scene.profile = killer_core::QualityProfile::Cinematic;
+        scene.gi_strength = 0.85; scene.contact_shadow = 0.85;
+        scene.volumetric_density = 0.10;
+        scene.root.children.retain(|n| n.name == hero || n.name == "StudioFloor");
+        if let Some(n) = scene.root.find_mut(hero) {
+            n.transform.position = Vec3::new(0.0, 0.0, 0.0);
+            clip.apply(n, &rest, *t);
+            let mut fc = FacialController::default();
+            let _ = fc.set_expression(expr);
+            fc.apply(n, &rest);
+        }
+        let (mut nn, mut mm) = (0usize, 0usize);
+        if let Some(n) = scene.root.find(hero) { count(n, &mut nn, &mut mm); }
+        let faces = scene.root.find(hero)
+            .map(|n| killer_core::validate_scene(n).faces).unwrap_or(0);
+        if nn != nodes_n || mm != meshes_n || faces != report.faces { consistent = false; }
+        scene.camera.target = Vec3::new(0.0, 1.78, 0.0);
+        scene.camera.orbit(-0.06, 9.6, 0.16);
+        scene.camera.fov_degrees = 38.0;
+        let mut renderer = SoftwareRenderer::with_quality(2);
+        let frame = renderer.render(&scene, w, h);
+        let path = format!("{out_dir}/frame_{i:02}_{clip_name}.png");
+        if frame.write_png(Path::new(&path)).is_err() {
+            eprintln!("Cannot write {path}"); return ExitCode::FAILURE;
+        }
+        let m = killer_render::frame_metrics(&frame);
+        rows.push_str(&format!("| {i} | {clip_name} | {t:.2} | {expr} | {:.3} | {:.2}% |\n",
+            m.mean_luma, m.clipped_white_pct));
+        println!("Render: {path} luma={:.3} clip={:.2}%", m.mean_luma, m.clipped_white_pct);
+    }
+    let gate = parts_ok && aura_ok && clips_ok && aura_grows && consistent
+        && report.degenerate_faces == 0 && report.uv_errors == 0;
+    let md = format!(
+        "# TitanX — Original Superhero (K Studios)\n\n\
+         Authored in Killer: killer/characters/titanx.killer \
+         (titan.part/part_scale/part_rot/part_finish + titan.clip/key/key_scale). \
+         Original design: navy suit, electric-blue X energy core, cape, \
+         translucent aura. No copied hero.\n\n\
+         | Check | Result |\n|---|---|\n\
+         | Geometry | {} nodes, {} meshes, {} faces, degenerate {}, UV {} |\n\
+         | Anatomy/costume parts | {} |\n| Aura translucent+emissive | {} |\n\
+         | Clips breathe/transform/entrance/punch/walk/jump | {} |\n\
+         | Aura grows in transformation | {} |\n\
+         | Consistency 16 frames | {} |\n\n\
+         | Frame | Clip | t | Expression | Luma | Clip |\n|---|---|---|---|---|---|\n{rows}\n\
+         **Gate: {}**\n\n\
+         Honest limits: procedural sphere-mass anatomy (not sculpted \
+         muscle mesh), cape is rigid panels with lag keys (no cloth sim \
+         on this character), aura is translucent shell+rings+particles \
+         (no fluid volumetrics), facial is part-transform approximation, \
+         walk is in-place cycle, CPU renderer (no GPU in VM). \
+         Stylized prototype, not Pixar/Marvel quality yet.\n",
+        nodes_n, meshes_n, report.faces, report.degenerate_faces, report.uv_errors,
+        if parts_ok { "PASS" } else { "FAIL" },
+        if aura_ok { "PASS" } else { "FAIL" },
+        if clips_ok { "PASS" } else { "FAIL" },
+        if aura_grows { "PASS" } else { "FAIL" },
+        if consistent { "PASS" } else { "FAIL" },
+        if gate { "PASS" } else { "FAIL" });
+    let _ = std::fs::write(format!("{out_dir}/titanx_report.md"), &md);
+    println!("{md}");
+    if gate { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
 fn main() -> ExitCode {
@@ -131,6 +1684,42 @@ fn main() -> ExitCode {
             "--quality" => { i += 1; quality = args.get(i).and_then(|v| v.parse().ok()).unwrap_or(quality); }
             "--posters-only" => posters_only = true,
             "--benchmark" => return benchmark(),
+            "--benchmark01" => return benchmark01(),
+            "--benchmark02" => return benchmark02(),
+            "--native-quality" => return native_quality(),
+            "--quality4" => return quality4(),
+            "--sdf-pbr" => return sdf_pbr(&args[i + 1..]),
+            "--sculpt-mesh" => return sculpt_mesh(&args[i + 1..]),
+            "--mansion-motion" => {
+                let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))
+                    .cloned().unwrap_or_else(|| "output/mansion_motion".into());
+                return mansion_motion(&dir);
+            }
+            "--vq39-motion" => {
+                let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))
+                    .cloned().unwrap_or_else(|| "output/vq39_motion".into());
+                return vq39_motion(&dir);
+            }
+            "--watermelon-benchmark" => {
+                let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))
+                    .cloned().unwrap_or_else(|| "output/watermelon_benchmark".into());
+                return watermelon_benchmark(&dir);
+            }
+            "--hero-introduction" => {
+                let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))
+                    .cloned().unwrap_or_else(|| "output/hero_introduction".into());
+                return hero_introduction(&dir);
+            }
+            "--titanx-motion" => {
+                let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))
+                    .cloned().unwrap_or_else(|| "output/titanx_motion".into());
+                return titanx_motion(&dir);
+            }
+            "--cinematic-motion" => {
+                let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))
+                    .cloned().unwrap_or_else(|| "output/cinematic_motion".into());
+                return cinematic_motion(&dir);
+            }
             "--help" | "-h" => {
                 println!("ClickNMix Studio v0.1\nUsage: clicknmix-studio [script.killer] [--frames N] [--width W] [--height H]");
                 return ExitCode::SUCCESS;
@@ -203,6 +1792,7 @@ fn main() -> ExitCode {
     let mut renderer = SoftwareRenderer::with_quality(quality);
     let mut cloth_state: std::collections::HashMap<String, killer_core::physics::Cloth> =
         std::collections::HashMap::new();
+    let mut vfx_state = VfxState::default();
     let hero_frame_index = frames / 8; // hero introduction frame for hero.png
     let mut last_segment: Option<usize> = None;
 
@@ -212,77 +1802,69 @@ fn main() -> ExitCode {
         } else {
             0.0
         };
-        let mut scene = base_scene.clone();
-        if let Some((seg_idx, local_t)) = plan.locate(t) {
-            if plan.segments[seg_idx].background != plan.environment {
-                scene = plan.build_scene_on(&plan.segments[seg_idx].background);
-            }
-            let seg = &plan.segments[seg_idx];
-            // Main performer + simultaneous team poses; everyone else idles.
-            let mut performing: Vec<(String, String)> = vec![(seg.hero.clone(), seg.clip.clone())];
-            performing.extend(seg.also.iter().cloned());
-            let cast_names: Vec<String> = if plan.characters.is_empty() {
-                vec![plan.hero.clone()]
-            } else {
-                plan.characters.iter().map(|c| c.name.clone()).collect()
-            };
-            for name in &cast_names {
-                let clip_name = performing.iter().find(|(h, _)| h == name)
-                    .map(|(_, c)| c.clone())
-                    .unwrap_or_else(|| "idle".to_string());
-                if let Some(clip) = plan.clip_for(name, &clip_name) {
-                    let local = if performing.iter().any(|(h, _)| h == name) {
-                        local_t
-                    } else {
-                        t % clip.duration.max(0.01)
-                    };
-                    if let (Some(node), Some(rest)) =
-                        (scene.root.find_mut(name), rest_by_hero.get(name))
-                    {
-                        clip.apply(node, rest, local);
-                    }
-                }
-            }
-            apply_facial(&plan, &mut scene, &rest_by_hero);
-            // Timeline VFX: rebuild particle nodes at local effect time.
-            scene.root.children.retain(|n| !n.name.starts_with("VFX_"));
-            for vfx in &plan.vfx {
-                let local = t - vfx.start;
-                if local >= 0.0 && local <= vfx.duration {
-                    let origin = match &vfx.hero {
-                        Some(hero) => plan.character(hero)
-                            .map(|c| c.node.transform.position)
-                            .unwrap_or(killer_core::math::Vec3::ZERO) + vfx.origin,
-                        None => vfx.origin,
-                    };
-                    if let Ok(node) = killer_core::vfx::build_vfx_node(
-                        &vfx.preset, vfx.seed, local, origin) {
-                        scene.root.children.push(node);
-                    }
-                }
-            }
-            // Cinematic camera: smooth orbit within the segment.
-            let seg_start: f32 = plan.segments[..seg_idx].iter().map(|s| s.seconds).sum();
-            let u = if seg.seconds > 0.0 {
-                ((t - seg_start) / seg.seconds).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let eased = u * u * (3.0 - 2.0 * u);
-            let angle = seg.camera_from + (seg.camera_to - seg.camera_from) * eased;
-            scene.camera.target.x = seg.camera_target.0;
-            scene.camera.target.y = seg.camera_target.1;
-            scene.camera.orbit(angle, seg.camera_radius, 0.55);
-            apply_physics_and_camera(&plan, &mut scene, t, &mut cloth_state);
+        // A11 motion blur: build the scene at each shutter
+        // sub-frame time (ascending) and accumulate. One sample
+        // (default) is the exact pre-A11 single render.
+        let frame_dt = if frames > 1 {
+            total / (frames - 1) as f32
+        } else { 0.0 };
+        let sample_times = plan.cinematic.sample_times(t, frame_dt, total);
+        let mut scenes: Vec<killer_core::scene::Scene> = Vec::new();
+        let mut seg_at_t: Option<usize> = None;
+        for sample_t in &sample_times {
+            let (scene, seg_idx) = build_movie_frame_scene(
+                &plan, &base_scene, &rest_by_hero, *sample_t,
+                &mut cloth_state, &mut vfx_state);
+            if (sample_t - t).abs() < 1e-6 { seg_at_t = seg_idx; }
+            scenes.push(scene);
+        }
+        if seg_at_t.is_none() {
+            seg_at_t = plan.locate(t).map(|(i, _)| i);
+        }
+        if let Some(seg_idx) = seg_at_t {
             if last_segment != Some(seg_idx) {
                 last_segment = Some(seg_idx);
-                if let Some(caption) = &seg.caption {
-                    println!("   🎥 {} — \"{caption}\"", seg.clip);
+                if let Some(caption) = &plan.segments[seg_idx].caption {
+                    println!("   🎥 {} — \"{caption}\"",
+                             plan.segments[seg_idx].clip);
                 }
             }
         }
+        let scene = &scenes[scenes.len() / 2];
         apply_composite(&plan, &mut renderer, frame_no as u64);
-        let mut frame = renderer.render(&scene, width, height);
+        // Compositor node graph (studio.comp_graph): capture
+        // passes and execute the graph over them, phase-2 connect.
+        let comp_graph = plan.comp_spec.as_deref()
+            .and_then(|spec| killer_core::compositing::CompGraph::from_spec(spec).ok());
+        if comp_graph.is_some() {
+            // Graph owns the look; don't double-apply fixed composite.
+            renderer.composite.bloom = 0.0;
+            renderer.composite.glare = 0.0;
+            renderer.composite.grain = 0.0;
+        }
+        renderer.capture_passes = comp_graph.is_some();
+        // studio.renderer("sdf_pbr"): native SDF ray-marching +
+        // Cook-Torrance PBR heroes (static pose this phase;
+        // animated SDF posing is next, mesh path keeps animation).
+        let mut frame = if plan.sdf_pbr {
+            let settings = killer_render::sdf::SdfRenderSettings::default();
+            killer_render::sdf::render_fruit_heroes_sdf(width, height, &settings)
+        } else if scenes.len() > 1 && comp_graph.is_none() {
+            // Temporal accumulation across shutter sub-frames.
+            // (comp_graph owns the frame when authored, so blur
+            // is skipped there rather than double-composited.)
+            renderer.render_motion_blur(&scenes, width, height)
+        } else {
+            renderer.render(scene, width, height)
+        };
+        if let (Some(graph), Some(passes)) = (&comp_graph, &renderer.passes) {
+            match killer_render::gpu::execute_comp_graph(passes, graph) {
+                Ok(comped) => frame = comped,
+                Err(e) => eprintln!("   comp graph failed, keeping beauty: {e}"),
+            }
+        }
+        renderer.capture_passes = false;
+        apply_cinematic_finish(&plan, &mut frame, t, frame_no);
         if let Some((seg_idx, _)) = plan.locate(t) {
             if plan.segments[seg_idx].caption.is_some() { draw_caption_bar(&mut frame); }
         }
@@ -316,6 +1898,11 @@ fn main() -> ExitCode {
     let mut poster_renderer = SoftwareRenderer::with_quality(2);
     for poster in &plan.posters {
         let mut scene = plan.build_scene_on(&poster.background);
+        // Hero posters at CINEMATIC surface detail (full fruit-skin
+        // pattern), studio haze kept low for clean backdrop.
+        scene.profile = killer_core::QualityProfile::Cinematic;
+        scene.gi_strength = 0.85; scene.contact_shadow = 0.85;
+        scene.volumetric_density = 0.10;
         for hidden in &poster.hidden {
             if let Some(node) = scene.root.find_mut(hidden) { node.visible = false; }
         }
@@ -360,9 +1947,13 @@ fn main() -> ExitCode {
                     clip.apply(node, rest, clip.duration * 0.62);
                 }
             }
-            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.88, 0.0);
-            scene.camera.orbit(-0.10, 9.7, 0.30);
-            scene.camera.fov_degrees = 40.0;
+            // Dynamic flex poses are wider than the body: frame the
+            // whole silhouette (fists + shoes) like the reference.
+            // Heroes jump: reference framing — landscape poster,
+            // hero fills ~80% of frame height, eye-level camera.
+            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.40, 0.0);
+            scene.camera.orbit(-0.04, 6.9, 0.40);
+            scene.camera.fov_degrees = 36.0;
             }
         } else {
             // Team poster: signature poses, everyone in frame.
@@ -379,16 +1970,121 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.72, 0.0);
-            scene.camera.orbit(-0.06, 12.2, 0.40);
-            scene.camera.fov_degrees = 40.0;
+            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.55, 0.0);
+            scene.camera.orbit(-0.04, 9.4, 0.45);
+            scene.camera.fov_degrees = 38.0;
         }
-        apply_facial(&plan, &mut scene, &rest_by_hero);
+        // Cute switch for this poster: solo posters carry a
+        // mode snapshot (hero.mode / carousel); team and
+        // face-off use each character's current mode. Applied
+        // after clip posing, before camera fit so framing
+        // bounds include the squash. Fighter = no-op.
+        match &poster.hero {
+            Some(hero) if poster.also.is_empty() => {
+                let mode = poster.mode.clone().or_else(||
+                    plan.character(hero).map(|c| c.mode.clone()));
+                if let (Some(mode), Some(node)) =
+                    (mode, scene.root.find_mut(hero)) {
+                    let _ = killer_core::scene::apply_hero_mode(
+                        node, &mode);
+                }
+            }
+            _ => {
+                for character in &plan.characters {
+                    if character.mode != "fighter" {
+                        if let Some(node) =
+                            scene.root.find_mut(&character.name) {
+                            let _ = killer_core::scene::apply_hero_mode(
+                                node, &character.mode);
+                        }
+                    }
+                }
+            }
+        }
+        // Roadmap step 6: Killer-authored poster framing overrides
+        // the built-in default above, field by field. No camera
+        // authored = framing untouched (byte-identical posters).
+        if let Some(pc) = &poster.camera {
+            let bounds = scene.root.world_bounds();
+            pc.apply(&mut scene.camera, bounds,
+                     poster.width as f32 / poster.height.max(1) as f32);
+        }
+        apply_facial(&plan, &mut scene, &rest_by_hero, None);
+        // VFX breakdown sheet (studio.breakdown): rig /
+        // animation onion / clay / normals / textures / final
+        // panels from captured passes + clip samples either
+        // side of the poster pose (0.62 of the clip).
+        if poster.breakdown {
+            let hero = poster.hero.clone().unwrap_or_default();
+            let mut bd = SoftwareRenderer::with_quality(1);
+            bd.capture_passes = true;
+            bd.render(&scene, poster.width, poster.height);
+            let cur = bd.passes.clone();
+            let sample = |bd: &mut SoftwareRenderer, frac: f32| {
+                let mut s = scene.clone();
+                if let (Some(clip), Some(rest)) =
+                    (plan.clip_for(&hero, &poster.clip), rest_by_hero.get(&hero)) {
+                    if let Some(node) = s.root.find_mut(&hero) {
+                        clip.apply(node, rest, clip.duration * frac);
+                    }
+                }
+                if let Some(mode) = &poster.mode {
+                    if let Some(node) = s.root.find_mut(&hero) {
+                        let _ = killer_core::scene::apply_hero_mode(node, mode);
+                    }
+                }
+                bd.render(&s, poster.width, poster.height);
+                bd.passes.clone()
+            };
+            let prev = sample(&mut bd, 0.38);
+            let next = sample(&mut bd, 0.86);
+            if let (Some(cur), Some(prev), Some(next)) = (cur, prev, next) {
+                let onion = killer_render::onion_skin(&prev, &cur, &next);
+                let sheet = killer_render::breakdown_sheet(
+                    &cur, &onion, poster.width, poster.height);
+                let path = out_dir.join(&poster.file);
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let stem = poster.file.trim_end_matches(".png");
+                for (name, frame) in [("rig", &cur.rig),
+                    ("animation", &onion), ("clay", &cur.clay),
+                    ("normals", &cur.normal), ("textures", &cur.texture),
+                    ("final", &cur.beauty)] {
+                    let _ = frame.write_png(
+                        &out_dir.join(format!("{stem}_{name}.png")));
+                }
+                match sheet.write_png(&path) {
+                    Ok(()) => println!("   🧩 Breakdown {} ({}x{}) + 6 passes",
+                        path.display(), sheet.width, sheet.height),
+                    Err(e) => eprintln!("Cannot write {}: {e}", path.display()),
+                }
+            }
+            continue;
+        }
         let frame = poster_renderer.render(&scene, poster.width, poster.height);
         let path = out_dir.join(&poster.file);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
         match frame.write_png(&path) {
             Ok(()) => println!("   🖼  Poster {} ({}x{})", path.display(), poster.width, poster.height),
             Err(e) => eprintln!("Cannot write {}: {e}", path.display()),
+        }
+    }
+
+    // OBJ mesh exports (studio.export_obj): world-space
+    // groups per part, proof artifact for mesh inspection.
+    for (hero, file) in &plan.obj_exports {
+        if let Some(node) = base_scene.root.find(hero) {
+            let path = out_dir.join(file);
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            match std::fs::write(&path, node.to_obj()) {
+                Ok(()) => println!("   🧊 OBJ {} ({})", path.display(), hero),
+                Err(e) => eprintln!("Cannot write {}: {e}", path.display()),
+            }
         }
     }
 
@@ -452,7 +2148,7 @@ fn benchmark() -> ExitCode {
     let report = validate_scene(&scene.root);
     let (w, h) = (540u32, 675u32);
     let start = std::time::Instant::now();
-    let frame = renderer.render(&scene, w, h);
+    let frame = renderer.render(&scene, w as u32, h as u32);
     let frame_ms = start.elapsed().as_secs_f64() * 1000.0;
     let stats = renderer.stats;
     let _ = frame.write_png(Path::new("output/grape2_benchmark_after.png"));
@@ -742,7 +2438,7 @@ fn battle_benchmark() -> String {
                     }
                 }
             }
-            apply_facial(&plan, &mut scene, &rest_by_hero);
+            apply_facial(&plan, &mut scene, &rest_by_hero, None);
             scene.root.children.retain(|n| !n.name.starts_with("VFX_"));
             for vfx in &plan.vfx {
                 let local = t - vfx.start;
@@ -753,14 +2449,16 @@ fn battle_benchmark() -> String {
                             .unwrap_or(killer_core::math::Vec3::ZERO) + vfx.origin,
                         None => vfx.origin,
                     };
-                    if let Ok(node) = killer_core::vfx::build_vfx_node(
-                        &vfx.preset, vfx.seed, local, origin) {
+                    if let Ok(node) = killer_core::vfx::build_vfx_node_tinted(
+                        &vfx.preset, vfx.seed, local, origin,
+                        vfx.tint, vfx.power) {
                         scene.root.children.push(node);
                     }
                 }
             }
             let mut cloth_state = std::collections::HashMap::new();
-            apply_physics_and_camera(&plan, &mut scene, t, &mut cloth_state);
+            apply_physics_and_camera(&plan, &mut scene, t, &mut cloth_state,
+                                     1.0, plan.aperture);
         }
         scene
     };

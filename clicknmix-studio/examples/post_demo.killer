@@ -1,0 +1,26 @@
+// K Studios — Step 7 post demo: soft shadow pool, contact AO,
+// emission bloom (100% Killer content).
+// Run: cargo run --release -- examples/post_demo.killer --posters-only
+let studio = ClickNMixStudio()
+studio.title("Post Demo")
+studio.environment("#FFFFFF")
+studio.background("#FFFFFF")
+
+let hero = studio.character("PostHero")
+hero.part("PostHero", "Body", "sphere", 1.0, "#3E9B4F", 0, 1.05, 0)
+hero.part_finish("Body", "matte")
+hero.part("PostHero", "ArmL", "sphere", 0.34, "#2F7A3C", -0.92, 0.95, 0.25)
+hero.part_finish("ArmL", "matte")
+hero.part("PostHero", "ArmR", "sphere", 0.34, "#2F7A3C", 0.92, 0.95, 0.25)
+hero.part_finish("ArmR", "matte")
+hero.part("PostHero", "Core", "sphere", 0.20, "#00D8FF", 0, 1.35, 0.92)
+hero.part_finish("Core", "emissive", 2.2)
+hero.clip("idle", 1.0)
+studio.play(hero, "idle", 1.0)
+
+// shadow_softness, ao_strength, bloom_strength, bloom_radius, ao_radius
+studio.post(0.75, 0.65, 0.7, 20, 30)
+studio.poster_camera(0, 3)
+studio.frame_all(0.08)
+studio.team_poster("post_demo.png", "#FFFFFF")
+studio.render_movie("output", 1)

@@ -1,0 +1,28 @@
+// Killer easing + segment crossfade demo (roadmap A1).
+// Run: cargo run --release -- examples/easing_demo.killer --frames 48
+let studio = ClickNMixStudio()
+studio.title("Easing Demo")
+studio.environment("#FFFFFF")
+studio.background("#FFFFFF")
+
+let ball = studio.character("Ball")
+ball.part("Ball", "Body", "sphere", 0.55, "#168BFF", 0, 1.1, 0)
+ball.part("Ball", "Stripe", "band", 0.56, "#101827", 0, 1.1, 0)
+
+// Drop with a bounce landing, then roll away; the second segment
+// crossfades from the drop's end pose instead of hard-cutting.
+ball.clip("drop", 1.6)
+ball.key("drop", "Body", 0, 0, 1.6, 0, 0, 0, 0)
+ball.key("drop", "Body", 1.6, 0, -0.55, 0, 0, 0, 0, "bounce")
+ball.key("drop", "Stripe", 0, 0, 1.6, 0, 0, 0, 0)
+ball.key("drop", "Stripe", 1.6, 0, -0.55, 0, 0, 0, 0, "bounce")
+ball.clip("roll", 1.6)
+ball.key("roll", "Body", 0, 0, -0.55, 0, 0, 0, 0)
+ball.key("roll", "Body", 1.6, 1.8, -0.55, 0, 0, 0, -3.2, "ease_in")
+ball.key("roll", "Stripe", 0, 0, -0.55, 0, 0, 0, 0)
+ball.key("roll", "Stripe", 1.6, 1.8, -0.55, 0, 0, 0, -3.2, "ease_in")
+
+ball.place(0, 0)
+studio.play(ball, "drop", 1.6, "Bounce!")
+studio.play(ball, "roll", 1.6, "Roll!", 0.4)
+studio.render_movie("output", 48)

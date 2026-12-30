@@ -1,0 +1,56 @@
+// FORM SYSTEM demo (100% Killer): smooth limb tubes, fist/hand
+// helpers and sneaker helper on one hero — the same engine
+// system every fruit hero and TitanX now use. No segmented
+// sphere arms/legs anywhere.
+// Run: cargo run --release -- examples/form_demo.killer --posters-only
+let studio = ClickNMixStudio()
+studio.title("Form System Demo")
+studio.environment("team")
+
+let hero = studio.character("FormHero")
+hero.part("FormHero", "Body", "sphere", 0.95, "#5FBF2A", 0, 1.85, 0)
+hero.part_scale("Body", 1.05, 1.1, 0.95)
+hero.part_finish("Body", "melon_rind")
+hero.part_finish("Body", "vinyl", 0.8)
+hero.eyes("Body", 0.34, 0.34, 0.86, 0.25, "#7A3B12", 0.46)
+
+// Flexed arms: one limb tube + fist helper each side.
+hero.part("FormHero", "LeftArm", "sphere", 0.01, "#79D93B", -0.92, 2.15, 0)
+hero.limb("LeftArm", "LeftArmMesh", "#79D93B", 0, 0, 0, 1.55, 0.44, 1.0, -0.85, 0.92)
+hero.part_finish("LeftArmMesh", "vinyl", 0.85)
+hero.fist("LeftArm", "LeftFist", "#79D93B", -0.66, 0.08, 0.14, 0.40, 1)
+hero.part_finish("LeftFist", "vinyl", 0.85)
+hero.part("FormHero", "RightArm", "sphere", 0.01, "#79D93B", 0.92, 2.15, 0)
+hero.limb("RightArm", "RightArmMesh", "#79D93B", 0, 0, 0, 1.55, 0.44, 1.0, 0.85, 0.92)
+hero.part_finish("RightArmMesh", "vinyl", 0.85)
+hero.hand("RightArm", "RightHand", "#FFFFFF", 0.66, 0.02, 0.20, 0.34, "thumbs_up", -1)
+hero.part_finish("RightHand", "vinyl", 0.8)
+
+// Legs + sneakers with real lace geometry.
+hero.part("FormHero", "LeftLeg", "sphere", 0.01, "#5FBF2A", -0.5, 1.02, 0)
+hero.limb("LeftLeg", "LeftLegMesh", "#5FBF2A", 0, 0, 0, 0.98, 0.42, 0.9, -0.55, 0.08)
+hero.part_finish("LeftLegMesh", "melon_rind")
+hero.part_finish("LeftLegMesh", "vinyl", 0.8)
+hero.shoe("LeftLeg", "LeftShoe", "#E8112D", "#FFFFFF", -0.22, -1.02, 0.14, 0.58)
+hero.part("FormHero", "RightLeg", "sphere", 0.01, "#5FBF2A", 0.5, 1.02, 0)
+hero.limb("RightLeg", "RightLegMesh", "#5FBF2A", 0, 0, 0, 0.98, 0.42, 0.9, 0.55, 0.08)
+hero.part_finish("RightLegMesh", "melon_rind")
+hero.part_finish("RightLegMesh", "vinyl", 0.8)
+hero.shoe("RightLeg", "RightShoe", "#E8112D", "#FFFFFF", 0.22, -1.02, 0.14, 0.58)
+
+hero.clip("idle", 2.0)
+hero.key("idle", "Body", 0.0, 0, 0, 0, 0, 0, 0)
+hero.key("idle", "Body", 1.0, 0, 0.06, 0, 0, 0, 0.02)
+hero.key("idle", "Body", 2.0, 0, 0, 0, 0, 0, 0)
+hero.breathe(2.8, 0.6)
+hero.blink(3.6)
+
+studio.camera("cinematic", 7.8)
+studio.background("#6FE01F")
+studio.focus(hero)
+studio.play(hero, "idle", 2.0, "Form system!")
+studio.post(0.65, 0.5, 0.4, 16, 24)
+studio.poster_camera(0, 2, 7.6, 34)
+studio.poster_target(0, 1.72, 0)
+studio.hero_poster("form_demo.png", hero, "idle", "#6FE01F")
+studio.render_movie("output", 48)

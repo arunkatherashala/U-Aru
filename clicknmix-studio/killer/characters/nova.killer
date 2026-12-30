@@ -1,0 +1,34 @@
+// K Studios — NOVA (original human superhero, 100% Killer)
+// HUMAN GENERATOR 1.0 first hero: one hero.human call builds
+// realistic proportions, muscle torso, human face, swept hair,
+// SSS skin, quantum-armor suit + gold emblem + cape.
+// Spec translated from the user's design (height 1.9, muscle
+// 0.85, suit #102B65, accent #D9A72E) into Killer API.
+// Requires: let studio = ClickNMixStudio()
+let nova = studio.character("star")
+nova.human(1.9, 0.85, "#B87A59", "#102B65", "#D9A72E", "#1A1210", "hero", "determined", "none", "star")
+
+// Idle life + flight pose clips on the standard part names.
+nova.clip("idle", 3.0)
+nova.key("idle", "Hips", 0, 0, 0, 0, 0, 0, 0)
+nova.key("idle", "Hips", 1.5, 0, 0.03, 0, 0, 0, 0)
+nova.key("idle", "Hips", 3, 0, 0, 0, 0, 0, 0)
+nova.key("idle", "LeftArm", 0, 0, 0, 0, 0, 0, 0.05)
+nova.key("idle", "LeftArm", 1.5, 0, 0, 0, 0, 0, -0.05)
+nova.key("idle", "LeftArm", 3, 0, 0, 0, 0, 0, 0.05)
+nova.key("idle", "RightArm", 0, 0, 0, 0, 0, 0, -0.05)
+nova.key("idle", "RightArm", 1.5, 0, 0, 0, 0, 0, 0.05)
+nova.key("idle", "RightArm", 3, 0, 0, 0, 0, 0, -0.05)
+nova.key("idle", "Cape", 0, 0, 0, 0, 0, 0, 0)
+nova.key("idle", "Cape", 1.5, 0, 0, 0, 0.08, 0, 0)
+nova.key("idle", "Cape", 3, 0, 0, 0, 0, 0, 0)
+nova.clip("flight", 3.0)
+nova.key("flight", "NOVA", 0, 0, 0.9, 0, 0.5, 0, 0)
+nova.key("flight", "NOVA", 1.5, 0, 1.1, 0, 0.55, 0, 0)
+nova.key("flight", "NOVA", 3, 0, 0.9, 0, 0.5, 0, 0)
+nova.key("flight", "RightArm", 0, 0, 0, 0, -2.9, 0, -0.2)
+nova.key("flight", "RightArm", 3, 0, 0, 0, -2.9, 0, -0.2)
+nova.key("flight", "LeftArm", 0, 0, 0, 0, 0.5, 0, 0.5)
+nova.key("flight", "LeftArm", 3, 0, 0, 0, 0.5, 0, 0.5)
+nova.key("flight", "Cape", 0, 0, 0, 0, 0.9, 0, 0)
+nova.key("flight", "Cape", 3, 0, 0, 0, 0.9, 0, 0)

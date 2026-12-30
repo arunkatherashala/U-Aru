@@ -1,0 +1,12 @@
+// K Studios SDF ray-marching + Cook-Torrance PBR — native Killer.
+// Smooth-union sculpted fruit heroes, soft shadows, AO, ACES.
+// No external shader/repo code, no Blender.
+// Benchmark: cargo run --release -p killer-cli -- --sdf-pbr
+let studio = ClickNMixStudio()
+studio.title("K STUDIOS SDF PBR Heroes")
+studio.environment("studio")
+studio.quality("ultra")
+studio.renderer("sdf_pbr")
+let hero = studio.character("WatermelonHero")
+studio.play(hero, "idle", 1.0, "SDF PBR!")
+studio.render_movie("output", 1)

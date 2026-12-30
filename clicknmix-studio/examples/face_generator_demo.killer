@@ -1,0 +1,84 @@
+// PHASE 2 FACE GENERATOR demo (100% Killer): sculpted skull
+// relief, almond eyes + lids/lashes, SDF nose/lips/ears,
+// identity beard + short hairline for Sai, and blendshape-style
+// hero.face_pose(smile, blink, jaw, brow) expression controls.
+// Run: cargo run --release -- examples/face_generator_demo.killer --posters-only
+let studio = ClickNMixStudio()
+studio.title("Face Generator")
+studio.environment("team")
+
+include("../killer/characters/sai_arun_hero.killer")
+include("../killer/characters/nova.killer")
+include("../killer/characters/premium_boy.killer")
+
+// Expression variants of the same Sai identity, authored in
+// Killer with the new face_pose controls.
+let sai_blink = studio.character("SaiBlink")
+sai_blink.human(1.75, 0.78, "#9A6642", "#142B55", "#D6A52A", "#2A1D16", "hero", "calm", "beard", "lightning")
+sai_blink.clip("idle", 2.0)
+sai_blink.face_pose(0.45, 1.0, 0.0, 0.1)
+
+let sai_surprise = studio.character("SaiSurprise")
+sai_surprise.human(1.75, 0.78, "#9A6642", "#142B55", "#D6A52A", "#2A1D16", "hero", "calm", "beard", "lightning")
+sai_surprise.clip("idle", 2.0)
+sai_surprise.face_pose(0.15, 0.0, 0.75, 0.9)
+
+let sai_angry = studio.character("SaiAngry")
+sai_angry.human(1.75, 0.78, "#9A6642", "#142B55", "#D6A52A", "#2A1D16", "hero", "determined", "beard", "lightning")
+sai_angry.clip("idle", 2.0)
+sai_angry.face_pose(0.0, 0.25, 0.15, -1.0)
+
+sai.face_pose(0.55, 0.0, 0.0, 0.15)
+nova.face_pose(0.1, 0.0, 0.05, -0.65)
+boy.face_pose(0.85, 0.0, 0.1, 0.3)
+
+sai.breathe(3.0, 0.5)
+nova.breathe(3.0, 0.5)
+boy.breathe(3.0, 0.5)
+
+studio.camera("cinematic", 10.5)
+studio.background("#0B1233")
+studio.focus_at(0, 2.4)
+studio.play(sai, "idle", 2.0, "Face Generator!")
+studio.also(nova, "idle")
+studio.cinematic()
+studio.post(0.9, 0.75, 0.45)
+
+// Head close-ups: poster target on the face, short distance.
+studio.poster_size(800, 1000)
+studio.poster_camera(0, 2, 1.55, 34)
+studio.poster_target(0, 2.78, 0)
+studio.hero_poster("face_sai.png", sai, "idle", "#1B2E66")
+studio.poster_size(800, 1000)
+studio.poster_camera(-24, 2, 1.55, 34)
+studio.poster_target(0, 2.78, 0)
+studio.hero_poster("face_sai_side.png", sai, "idle", "#1B2E66")
+studio.poster_size(800, 1000)
+studio.poster_camera(0, 2, 1.55, 34)
+studio.poster_target(0, 2.78, 0)
+studio.hero_poster("face_sai_blink.png", sai_blink, "idle", "#1B2E66")
+studio.poster_size(800, 1000)
+studio.poster_camera(0, 2, 1.55, 34)
+studio.poster_target(0, 2.78, 0)
+studio.hero_poster("face_sai_surprise.png", sai_surprise, "idle", "#1B2E66")
+studio.poster_size(800, 1000)
+studio.poster_camera(0, 2, 1.55, 34)
+studio.poster_target(0, 2.78, 0)
+studio.hero_poster("face_sai_angry.png", sai_angry, "idle", "#1B2E66")
+studio.poster_size(800, 1000)
+studio.poster_camera(0, 2, 1.75, 34)
+studio.poster_target(0, 3.02, 0)
+studio.hero_poster("face_nova.png", nova, "idle", "#102B65")
+studio.poster_size(800, 1000)
+studio.poster_camera(0, 2, 1.45, 34)
+studio.poster_target(0, 2.42, 0)
+studio.hero_poster("face_boy.png", boy, "idle", "#4A3A6B")
+studio.render_movie("output", 24)
+studio.poster_size(900, 1200)
+studio.poster_camera(0, 2, 5.6, 34)
+studio.poster_target(0, 1.45, 0)
+studio.hero_poster("face_boy_full.png", boy, "idle", "#4A3A6B")
+studio.poster_size(900, 1200)
+studio.poster_camera(0, 2, 6.2, 34)
+studio.poster_target(0, 1.58, 0)
+studio.hero_poster("face_sai_full.png", sai, "idle", "#1B2E66")

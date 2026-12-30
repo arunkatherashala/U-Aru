@@ -1,0 +1,19 @@
+// A2 demo — additive layers + procedural breathing (100% Killer).
+// TitanX stands and breathes, then punches with the breathe clip
+// layered additively (masked to the Hips subtree) plus procedural
+// breathing over everything: life under any base clip.
+// Run: cargo run --release -- examples/breathing_demo.killer
+let studio = ClickNMixStudio()
+studio.title("Breathing Demo")
+studio.environment("titan")
+include("../killer/characters/titanx.killer")
+titan.place(0, 0)
+titan.breathe(3.0, 1.0)
+titan.layer("breathe", 0.5, "Hips")
+studio.camera("cinematic", 9.5)
+studio.background("titan")
+studio.focus(titan)
+studio.post(0.6, 0.5, 0.75, 22, 24)
+studio.play(titan, "breathe", 3.0, "Stand and breathe.")
+studio.play(titan, "power_punch", 1.2, "Punch, still breathing!", 0.25)
+studio.render_movie("output", 84)

@@ -5,6 +5,104 @@
 use crate::math::{Quat, Vec3};
 use crate::scene::Node;
 
+/// Easing curve for the segment *arriving* at a key (roadmap A1).
+/// `Smooth` is the original fixed smoothstep and stays the default,
+/// so existing clips sample byte-identically when no ease is authored.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Ease {
+    #[default]
+    Smooth,
+    Linear,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+    /// Anticipation: pulls back past the start before moving.
+    BackIn,
+    /// Overshoot: passes the target, then settles back onto it.
+    BackOut,
+    Bounce,
+}
+
+impl Ease {
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.to_lowercase().replace([' ', '-'], "_").as_str() {
+            "smooth" | "smoothstep" => Some(Self::Smooth),
+            "linear" => Some(Self::Linear),
+            "ease_in" => Some(Self::EaseIn),
+            "ease_out" => Some(Self::EaseOut),
+            "ease_in_out" => Some(Self::EaseInOut),
+            "back_in" | "anticipation" => Some(Self::BackIn),
+            "back_out" | "overshoot" => Some(Self::BackOut),
+            "bounce" => Some(Self::Bounce),
+            _ => None,
+        }
+    }
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Smooth => "smooth",
+            Self::Linear => "linear",
+            Self::EaseIn => "ease_in",
+            Self::EaseOut => "ease_out",
+            Self::EaseInOut => "ease_in_out",
+            Self::BackIn => "back_in",
+            Self::BackOut => "back_out",
+            Self::Bounce => "bounce",
+        }
+    }
+    /// Map segment progress `u` (0..=1) to eased progress. Endpoints
+    /// are exact (0 -> 0, 1 -> 1) for every curve; BackIn dips below
+    /// 0 and BackOut rises above 1 mid-segment by design.
+    pub fn apply(&self, u: f32) -> f32 {
+        let u = u.clamp(0.0, 1.0);
+        match self {
+            Self::Smooth => u * u * (3.0 - 2.0 * u),
+            Self::Linear => u,
+            Self::EaseIn => u * u * u,
+            Self::EaseOut => 1.0 - (1.0 - u).powi(3),
+            Self::EaseInOut => {
+                if u < 0.5 { 4.0 * u * u * u } else { 1.0 - (-2.0 * u + 2.0).powi(3) / 2.0 }
+            }
+            Self::BackIn => {
+                const C1: f32 = 1.70158;
+                const C3: f32 = C1 + 1.0;
+                C3 * u * u * u - C1 * u * u
+            }
+            Self::BackOut => {
+                const C1: f32 = 1.70158;
+                const C3: f32 = C1 + 1.0;
+                let v = u - 1.0;
+                1.0 + C3 * v * v * v + C1 * v * v
+            }
+            Self::Bounce => {
+                const N1: f32 = 7.5625;
+                const D1: f32 = 2.75;
+                if u < 1.0 / D1 {
+                    N1 * u * u
+                } else if u < 2.0 / D1 {
+                    let v = u - 1.5 / D1;
+                    N1 * v * v + 0.75
+                } else if u < 2.5 / D1 {
+                    let v = u - 2.25 / D1;
+                    N1 * v * v + 0.9375
+                } else {
+                    let v = u - 2.625 / D1;
+                    N1 * v * v + 0.984375
+                }
+            }
+        }
+    }
+}
+
+/// Crossfade weight `elapsed` seconds into a `fade`-second segment
+/// blend: smoothstep 0 -> 1, exact at both ends, 1 when fade <= 0
+/// (today's hard cut).
+pub fn crossfade_weight(elapsed: f32, fade: f32) -> f32 {
+    if fade <= 0.0 {
+        return 1.0;
+    }
+    Ease::Smooth.apply(elapsed / fade)
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Key {
     pub time: f32,
@@ -14,20 +112,26 @@ pub struct Key {
     /// Scale multiplier relative to rest scale (energy effects grow /
     /// shrink: auras, portals, shockwaves, explosions). ONE = rest.
     pub scale: Vec3,
+    /// Easing for the segment arriving at this key (A1).
+    pub ease: Ease,
 }
 
 impl Key {
     pub fn new(time: f32, position: Vec3, rotation: Vec3) -> Self {
-        Self { time, position, rotation, scale: Vec3::ONE }
+        Self { time, position, rotation, scale: Vec3::ONE, ease: Ease::Smooth }
     }
     pub fn scale_key(time: f32, sx: f32, sy: f32, sz: f32) -> Self {
-        Self { time, position: Vec3::ZERO, rotation: Vec3::ZERO, scale: Vec3::new(sx, sy, sz) }
+        Self { time, position: Vec3::ZERO, rotation: Vec3::ZERO, scale: Vec3::new(sx, sy, sz), ease: Ease::Smooth }
     }
     pub fn pos(time: f32, x: f32, y: f32, z: f32) -> Self {
-        Self { time, position: Vec3::new(x, y, z), rotation: Vec3::ZERO, scale: Vec3::ONE }
+        Self { time, position: Vec3::new(x, y, z), rotation: Vec3::ZERO, scale: Vec3::ONE, ease: Ease::Smooth }
     }
     pub fn rot(time: f32, x: f32, y: f32, z: f32) -> Self {
-        Self { time, position: Vec3::ZERO, rotation: Vec3::new(x, y, z), scale: Vec3::ONE }
+        Self { time, position: Vec3::ZERO, rotation: Vec3::new(x, y, z), scale: Vec3::ONE, ease: Ease::Smooth }
+    }
+    pub fn with_ease(mut self, ease: Ease) -> Self {
+        self.ease = ease;
+        self
     }
 }
 
@@ -54,9 +158,10 @@ impl Track {
             let (a, b) = (pair[0], pair[1]);
             if t >= a.time && t <= b.time {
                 let span = (b.time - a.time).max(1e-6);
-                // Smoothstep easing for cinematic motion.
+                // Easing authored on the destination key (A1);
+                // default Smooth = original smoothstep.
                 let u = (t - a.time) / span;
-                let e = u * u * (3.0 - 2.0 * u);
+                let e = b.ease.apply(u);
                 let pos = a.position.lerp(b.position, e);
                 let qa = Quat::from_euler(a.rotation.x, a.rotation.y, a.rotation.z);
                 let qb = Quat::from_euler(b.rotation.x, b.rotation.y, b.rotation.z);
@@ -74,6 +179,27 @@ pub struct Clip {
     pub tracks: Vec<Track>,
 }
 
+/// Resolve a track/layer node name: exact part name first, then the
+/// bone namespace (`bone:<name>`, roadmap A4) so `hero.key` can pose
+/// a bone by its authored name while `hero.bone_key` tracks (stored
+/// as `bone:<name>`) always hit the bone, never a same-named part.
+fn find_track_node<'a>(root: &'a mut Node, name: &str) -> Option<&'a mut Node> {
+    if root.find(name).is_some() {
+        return root.find_mut(name);
+    }
+    root.find_mut(&crate::rig::bone_node_name(name))
+}
+
+fn rest_of(rest: &[(String, Vec3, Quat, Vec3)], name: &str) -> (Vec3, Quat, Vec3) {
+    rest.iter()
+        .find(|(n, _, _, _)| n == name)
+        .or_else(|| rest.iter().find(|(n, _, _, _)| {
+            *n == crate::rig::bone_node_name(name)
+        }))
+        .map(|(_, p, r, s)| (*p, *r, *s))
+        .unwrap_or((Vec3::ZERO, Quat::IDENTITY, Vec3::ONE))
+}
+
 impl Clip {
     /// Applies the pose at time `t` (seconds, clamped) onto a character
     /// whose rest transforms were captured in `rest` (name -> (pos, rot)).
@@ -81,12 +207,8 @@ impl Clip {
         let t = t.clamp(0.0, self.duration);
         for track in &self.tracks {
             let (offset, rot, scale) = track.sample(t);
-            if let Some(node) = root.find_mut(&track.node) {
-                let (rest_pos, rest_rot, rest_scale) = rest
-                    .iter()
-                    .find(|(n, _, _, _)| n == &track.node)
-                    .map(|(_, p, r, s)| (*p, *r, *s))
-                    .unwrap_or((Vec3::ZERO, Quat::IDENTITY, Vec3::ONE));
+            if let Some(node) = find_track_node(root, &track.node) {
+                let (rest_pos, rest_rot, rest_scale) = rest_of(rest, &track.node);
                 node.transform.position = rest_pos + offset;
                 node.transform.rotation = rot * rest_rot;
                 node.transform.scale = Vec3::new(
@@ -266,13 +388,22 @@ pub fn blend_apply(a: &Clip, b: &Clip, root: &mut Node,
                    rest: &[(String, Vec3, Quat, Vec3)], ta: f32, tb: f32, w: f32) {
     a.apply(root, rest, ta);
     let w = w.clamp(0.0, 1.0);
+    // Nodes posed by A but not by B blend back to rest pose, so a
+    // crossfade never pops when it ends (A1 segment blend).
+    for (name, rest_pos, rest_rot, rest_scale) in rest {
+        if b.tracks.iter().any(|t| &t.node == name) {
+            continue;
+        }
+        if let Some(node) = root.find_mut(name) {
+            node.transform.position = node.transform.position.lerp(*rest_pos, w);
+            node.transform.rotation = node.transform.rotation.slerp(*rest_rot, w);
+            node.transform.scale = node.transform.scale.lerp(*rest_scale, w);
+        }
+    }
     for track in &b.tracks {
         let (offset, rot, scale) = track.sample(tb);
-        if let Some(node) = root.find_mut(&track.node) {
-            let (rest_pos, rest_rot, rest_scale) = rest.iter()
-                .find(|(n, _, _, _)| n == &track.node)
-                .map(|(_, p, r, s)| (*p, *r, *s))
-                .unwrap_or((Vec3::ZERO, Quat::IDENTITY, Vec3::ONE));
+        if let Some(node) = find_track_node(root, &track.node) {
+            let (rest_pos, rest_rot, rest_scale) = rest_of(rest, &track.node);
             let target_pos = rest_pos + offset;
             node.transform.position = node.transform.position.lerp(target_pos, w);
             node.transform.rotation = node.transform.rotation.slerp(rot * rest_rot, w);
@@ -285,6 +416,115 @@ pub fn blend_apply(a: &Clip, b: &Clip, root: &mut Node,
 pub fn find_clip(name: &str) -> Option<Clip> {
     let normalized = name.to_lowercase().replace([' ', '-'], "_");
     clip_library().into_iter().find(|c| c.name == normalized)
+}
+
+// ------------------------------------------------- additive layers (A2)
+
+/// Names in the subtree rooted at `mask` (mask node included), for
+/// additive-layer masking. Empty when the mask node does not exist.
+fn subtree_names(root: &Node, mask: &str) -> Vec<String> {
+    fn collect(node: &Node, out: &mut Vec<String>) {
+        out.push(node.name.clone());
+        for child in &node.children {
+            collect(child, out);
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(node) = root.find(mask) {
+        collect(node, &mut out);
+    }
+    out
+}
+
+/// Add one node's weighted delta onto its current (base-posed)
+/// transform: position offset added, rotation delta premultiplied,
+/// scale multiplier blended toward 1 by weight. Weight 0 is a no-op,
+/// so unused layers keep existing movies byte-identical.
+fn add_delta(root: &mut Node, node_name: &str, offset: Vec3, rot: Quat,
+             scale: Vec3, weight: f32) {
+    if weight == 0.0 {
+        return;
+    }
+    if let Some(node) = find_track_node(root, node_name) {
+        node.transform.position = node.transform.position + offset * weight;
+        let delta = Quat::IDENTITY.slerp(rot, weight);
+        node.transform.rotation = delta * node.transform.rotation;
+        let m = Vec3::ONE.lerp(scale, weight);
+        node.transform.scale = Vec3::new(
+            node.transform.scale.x * m.x,
+            node.transform.scale.y * m.y,
+            node.transform.scale.z * m.z,
+        );
+    }
+}
+
+/// Additive clip layer (roadmap A2): the layer clip's pose delta
+/// from rest (its sampled offset/rotation/scale, exactly as
+/// `Clip::apply` interprets them) added onto the current base pose
+/// with `weight`. `mask` restricts the layer to one node's subtree
+/// (e.g. "Chest" for upper-body-only life). Layer time loops over
+/// the clip duration, so a layer authored once runs under every
+/// segment; sample it with global movie time for phase continuity
+/// across segment crossfades.
+pub fn additive_apply(clip: &Clip, root: &mut Node, t: f32, weight: f32,
+                      mask: Option<&str>) {
+    if weight == 0.0 {
+        return;
+    }
+    let allowed = mask.map(|m| subtree_names(root, m));
+    let local = if clip.duration > 0.01 { t % clip.duration } else { 0.0 };
+    for track in &clip.tracks {
+        if let Some(names) = &allowed {
+            if !names.iter().any(|n| n == &track.node) {
+                continue;
+            }
+        }
+        let (offset, rot, scale) = track.sample(local);
+        add_delta(root, &track.node, offset, rot, scale, weight);
+    }
+}
+
+/// Procedural breathing/idle layer (roadmap A2): chest expansion,
+/// shoulder/body rise, head bob, arm sway and cape/aura swell as a
+/// deterministic sine of global movie time. `period` is seconds per
+/// breath, `depth` scales every amplitude (1 = authored life,
+/// 0 = off). Conventional node names are posed when present
+/// (Chest/Hips/Body/Head/LeftArm/RightArm/Cape/Aura), missing
+/// nodes are skipped, so any cast member can breathe. Sampling
+/// with global time keeps the phase continuous across segment
+/// boundaries and crossfades — no reset pop.
+pub fn breathing_apply(root: &mut Node, t: f32, period: f32, depth: f32) {
+    if depth == 0.0 || period <= 0.01 {
+        return;
+    }
+    // Inhale amount 0..1: 0 at t=0, full at half period, periodic.
+    let inhale = 0.5 - 0.5 * (std::f32::consts::TAU * t / period).cos();
+    let sway = (std::f32::consts::TAU * t / period).sin();
+    let d = depth;
+    // Chest expands on the inhale.
+    add_delta(root, "Chest", Vec3::new(0.0, 0.012 * d * inhale, 0.0),
+              Quat::IDENTITY,
+              Vec3::new(1.0 + 0.045 * d * inhale, 1.0 + 0.02 * d * inhale,
+                        1.0 + 0.03 * d * inhale), 1.0);
+    // Body rise: Hips on humanoids, Body on the fruit heroes.
+    for name in ["Hips", "Body"] {
+        add_delta(root, name, Vec3::new(0.0, 0.035 * d * inhale, 0.0),
+                  Quat::IDENTITY, Vec3::ONE, 1.0);
+    }
+    // Head bob + slight counter-tilt, arms sway with the breath.
+    add_delta(root, "Head", Vec3::new(0.0, 0.015 * d * inhale, 0.0),
+              Quat::from_euler(0.02 * d * sway, 0.0, 0.03 * d * sway),
+              Vec3::ONE, 1.0);
+    add_delta(root, "LeftArm", Vec3::ZERO,
+              Quat::from_euler(0.0, 0.0, 0.04 * d * inhale), Vec3::ONE, 1.0);
+    add_delta(root, "RightArm", Vec3::ZERO,
+              Quat::from_euler(0.0, 0.0, -0.04 * d * inhale), Vec3::ONE, 1.0);
+    // Cape lift and aura swell follow the same breath.
+    add_delta(root, "Cape", Vec3::ZERO,
+              Quat::from_euler(0.05 * d * inhale, 0.0, 0.0), Vec3::ONE, 1.0);
+    let aura = 1.0 + 0.04 * d * inhale;
+    add_delta(root, "Aura", Vec3::ZERO, Quat::IDENTITY,
+              Vec3::new(aura, aura, aura), 1.0);
 }
 
 
@@ -516,5 +756,179 @@ mod tests {
         let rest_y = hero.find("Body").unwrap().transform.position.y;
         find_clip("jump").unwrap().apply(&mut hero, &rest, 0.55);
         assert!(hero.find("Body").unwrap().transform.position.y > rest_y + 1.0);
+    }
+
+    #[test]
+    fn easing_curves_endpoints_and_character() {
+        for ease in [Ease::Smooth, Ease::Linear, Ease::EaseIn, Ease::EaseOut,
+                     Ease::EaseInOut, Ease::BackIn, Ease::BackOut, Ease::Bounce] {
+            assert!(ease.apply(0.0).abs() < 1e-6, "{} start", ease.name());
+            assert!((ease.apply(1.0) - 1.0).abs() < 1e-6, "{} end", ease.name());
+            assert_eq!(Ease::from_name(ease.name()), Some(ease));
+        }
+        assert_eq!(Ease::from_name("anticipation"), Some(Ease::BackIn));
+        assert_eq!(Ease::from_name("overshoot"), Some(Ease::BackOut));
+        assert_eq!(Ease::from_name("wobbly"), None);
+        // Default Smooth is exactly the original smoothstep.
+        for u in [0.1f32, 0.25, 0.5, 0.9] {
+            assert_eq!(Ease::Smooth.apply(u), u * u * (3.0 - 2.0 * u));
+        }
+        // Character: ease_out runs ahead, ease_in lags, back curves
+        // leave [0,1] mid-segment, bounce touches down then rises.
+        assert!(Ease::EaseOut.apply(0.25) > 0.5);
+        assert!(Ease::EaseIn.apply(0.75) < 0.5);
+        assert!(Ease::BackIn.apply(0.4) < 0.0, "anticipation dips back");
+        assert!(Ease::BackOut.apply(0.7) > 1.0, "overshoot passes target");
+        assert!(Ease::Bounce.apply(0.364) > 0.99 && Ease::Bounce.apply(0.545) < 0.8,
+            "bounce touches down then rebounds");
+        // Monotonic where the curve promises it.
+        for ease in [Ease::Linear, Ease::EaseIn, Ease::EaseOut, Ease::EaseInOut, Ease::Smooth] {
+            let mut prev = 0.0;
+            for i in 1..=20 {
+                let v = ease.apply(i as f32 / 20.0);
+                assert!(v >= prev, "{} not monotonic", ease.name());
+                prev = v;
+            }
+        }
+        // Destination-key easing drives track sampling.
+        let track = track("Body", vec![
+            Key::pos(0.0, 0.0, 0.0, 0.0),
+            Key::pos(1.0, 0.0, 1.0, 0.0).with_ease(Ease::EaseIn),
+        ]);
+        let (early, _, _) = track.sample(0.5);
+        assert!(early.y < 0.2, "ease_in lags: {}", early.y);
+        assert_eq!(crossfade_weight(0.0, 0.4), 0.0);
+        assert_eq!(crossfade_weight(0.4, 0.4), 1.0);
+        assert_eq!(crossfade_weight(0.0, 0.0), 1.0);
+    }
+
+    #[test]
+    fn crossfade_blend_is_continuous_across_boundary() {
+        // A poses Body+RightArm, B poses only RightArm: Body must
+        // blend back to rest instead of popping at fade end.
+        let a = Clip { name: "a".into(), duration: 1.0, tracks: vec![
+            track("Body", vec![Key::pos(0.0, 0.0, 0.8, 0.0), Key::pos(1.0, 0.0, 0.8, 0.0)]),
+            track("RightArm", vec![Key::rot(0.0, 0.0, 0.0, -2.0), Key::rot(1.0, 0.0, 0.0, -2.0)]),
+        ]};
+        let b = Clip { name: "b".into(), duration: 1.0, tracks: vec![
+            track("RightArm", vec![Key::rot(0.0, 0.0, 0.0, 0.0), Key::rot(1.0, 0.0, 0.0, 0.0)]),
+        ]};
+        let mut hero = watermelon_superhero();
+        let rest = capture_rest(&hero);
+        let rest_y = hero.find("Body").unwrap().transform.position.y;
+        let fade = 0.4f32;
+        let mut prev: Option<Vec3> = None;
+        let mut max_step = 0.0f32;
+        for i in 0..=40 {
+            let elapsed = fade * i as f32 / 40.0;
+            let w = crossfade_weight(elapsed, fade);
+            blend_apply(&a, &b, &mut hero, &rest, 1.0, elapsed, w);
+            let pos = hero.find("Body").unwrap().transform.position;
+            if let Some(p) = prev {
+                max_step = max_step.max((pos - p).length());
+            }
+            prev = Some(pos);
+        }
+        assert!(max_step < 0.05, "crossfade pop step {max_step}");
+        let end_y = hero.find("Body").unwrap().transform.position.y;
+        assert!((end_y - rest_y).abs() < 1e-4, "Body back at rest: {end_y} vs {rest_y}");
+        // Hard cut comparison: same boundary without fade jumps 0.8.
+        let mut hero2 = watermelon_superhero();
+        a.apply(&mut hero2, &rest, 1.0);
+        let before = hero2.find("Body").unwrap().transform.position;
+        b.apply(&mut hero2, &rest, 0.0);
+        // b has no Body track, so a hard segment cut in the CLI
+        // (fresh scene clone) drops Body straight to rest:
+        let jump = (before.y - rest_y).abs();
+        assert!(jump > 0.7, "hard-cut jump {jump}");
+    }
+
+    fn layered_hero() -> Node {
+        let mut root = Node::new("Hero");
+        let mut hips = Node::new("Hips");
+        hips.transform.position = Vec3::new(0.0, 1.6, 0.0);
+        let mut chest = Node::new("Chest");
+        chest.transform.position = Vec3::new(0.0, 1.0, 0.0);
+        chest.transform.scale = Vec3::new(1.16, 0.92, 0.74);
+        let mut head = Node::new("Head");
+        head.transform.position = Vec3::new(0.0, 0.8, 0.0);
+        chest.children.push(head);
+        hips.children.push(chest);
+        let mut arm = Node::new("LeftArm");
+        arm.transform.position = Vec3::new(-0.7, 1.3, 0.0);
+        hips.children.push(arm);
+        root.children.push(hips);
+        root
+    }
+
+    #[test]
+    fn additive_layer_adds_weighted_delta_and_mask() {
+        // Layer clip: Chest rises + scales, LeftArm rotates.
+        let layer = Clip { name: "life".into(), duration: 2.0, tracks: vec![
+            track("Chest", vec![
+                Key::new(0.0, Vec3::ZERO, Vec3::ZERO),
+                Key::new(1.0, Vec3::new(0.0, 0.2, 0.0), Vec3::ZERO),
+                Key::new(2.0, Vec3::ZERO, Vec3::ZERO)]),
+            track("LeftArm", vec![
+                Key::rot(0.0, 0.0, 0.0, 0.0),
+                Key::rot(1.0, 0.0, 0.0, 0.4),
+                Key::rot(2.0, 0.0, 0.0, 0.0)]),
+        ]};
+        // Weight 0 = exact no-op (byte-identical when unused).
+        let mut hero = layered_hero();
+        additive_apply(&layer, &mut hero, 1.0, 0.0, None);
+        assert_eq!(hero.find("Chest").unwrap().transform.position.y, 1.0);
+        // Full weight at peak adds the whole delta onto the base pose.
+        let mut hero = layered_hero();
+        hero.find_mut("Chest").unwrap().transform.position.y = 1.5; // base clip pose
+        additive_apply(&layer, &mut hero, 1.0, 1.0, None);
+        assert!((hero.find("Chest").unwrap().transform.position.y - 1.7).abs() < 1e-5);
+        let arm_rot = hero.find("LeftArm").unwrap().transform.rotation;
+        assert!(arm_rot.rotate(Vec3::new(1.0, 0.0, 0.0)).y > 0.3, "arm delta rotated");
+        // Half weight = half delta; layer time loops (t=3 == t=1).
+        let mut hero = layered_hero();
+        additive_apply(&layer, &mut hero, 3.0, 0.5, None);
+        assert!((hero.find("Chest").unwrap().transform.position.y - 1.1).abs() < 1e-5);
+        // Mask to Chest subtree: arm untouched, chest still posed.
+        let mut hero = layered_hero();
+        additive_apply(&layer, &mut hero, 1.0, 1.0, Some("Chest"));
+        assert!((hero.find("Chest").unwrap().transform.position.y - 1.2).abs() < 1e-5);
+        assert_eq!(hero.find("LeftArm").unwrap().transform.rotation, Quat::IDENTITY);
+    }
+
+    #[test]
+    fn breathing_is_periodic_continuous_and_expands_chest() {
+        let period = 3.0f32;
+        let chest_at = |t: f32| {
+            let mut hero = layered_hero();
+            breathing_apply(&mut hero, t, period, 1.0);
+            let chest = hero.find("Chest").unwrap();
+            (chest.transform.scale.x, chest.transform.position.y,
+             hero.find("Hips").unwrap().transform.position.y)
+        };
+        // Exhaled at t=0, full inhale at half period.
+        let (sx0, _, hips0) = chest_at(0.0);
+        let (sx1, cy1, hips1) = chest_at(period / 2.0);
+        assert!((sx0 - 1.16).abs() < 1e-5, "exhale rest scale {sx0}");
+        assert!(sx1 > sx0 * 1.04, "chest expands {sx0} -> {sx1}");
+        assert!(cy1 > 1.0 && hips1 > hips0, "body rises on inhale");
+        // Periodic: same phase one period later, any global offset.
+        let a = chest_at(1.1);
+        let b = chest_at(1.1 + period);
+        let c = chest_at(1.1 + 7.0 * period);
+        assert!((a.0 - b.0).abs() < 1e-5 && (a.0 - c.0).abs() < 1e-4);
+        // Continuous across a segment boundary: tiny time steps
+        // never pop, including across the period wrap.
+        let mut prev = chest_at(2.9);
+        for i in 1..=40 {
+            let cur = chest_at(2.9 + i as f32 * 0.01);
+            assert!((cur.0 - prev.0).abs() < 0.01, "breath pop at step {i}");
+            assert!((cur.2 - prev.2).abs() < 0.01, "hips pop at step {i}");
+            prev = cur;
+        }
+        // Depth 0 = exact no-op.
+        let mut hero = layered_hero();
+        breathing_apply(&mut hero, 1.5, period, 0.0);
+        assert_eq!(hero.find("Chest").unwrap().transform.scale.x, 1.16);
     }
 }

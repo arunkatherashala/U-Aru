@@ -1,0 +1,38 @@
+// Sai Arun Hero + Human Finish demo (100% Killer):
+// stylized premium Marvel animation — skin SSS+pores, metallic
+// scratched armor, woven cape, suit seams/stitching, emblem
+// glow spill, studio.cinematic hard key + cyan rim + low fill.
+// Run: cargo run --release -- examples/sai_arun_demo.killer --posters-only
+let studio = ClickNMixStudio()
+studio.title("Sai Arun Hero")
+studio.environment("team")
+
+include("../killer/characters/sai_arun_hero.killer")
+include("../killer/characters/nova.killer")
+
+sai.part_rot("LeftArm", 0, 0, -0.34)
+sai.part_rot("RightArm", 0, 0, 0.34)
+sai.breathe(3.0, 0.6)
+sai.blink(3.8)
+nova.part_rot("LeftArm", 0, 0, -0.30)
+nova.part_rot("RightArm", 0, 0, 0.30)
+nova.breathe(3.0, 0.6)
+nova.blink(3.6)
+
+sai.place(-1.55, 0)
+nova.place(1.55, -0.1)
+
+studio.camera("cinematic", 10.5)
+studio.background("#0B1233")
+studio.focus_at(0, 1.65)
+studio.play(sai, "idle", 2.0, "Sai Arun Hero!")
+studio.also(nova, "idle")
+studio.cinematic()
+studio.poster_size(1920, 1080)
+studio.poster_camera(0, 2)
+studio.frame_all(0.04)
+studio.team_poster("sai_arun_team.png", "#1B2E66")
+studio.poster_camera(0, 2, 6.4, 34)
+studio.poster_target(0, 1.58, 0)
+studio.hero_poster("poster_sai_arun.png", sai, "poster", "#1B2E66")
+studio.render_movie("output", 48)

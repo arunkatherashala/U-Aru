@@ -1,0 +1,22 @@
+// VFX breakdown demo — rig / animation / clay / normals /
+// textures / final panels in one labelled sheet per hero,
+// plus one PNG per pass (output/<stem>_<pass>.png).
+// Grapes carries an authored humanoid rig (bone overlay in
+// the RIG panel); Banana has no bones, so RIG shows the
+// wireframe topology only — same engine pass, honest data.
+// Run: cargo run --release -- examples/breakdown_demo.killer --posters-only
+let studio = ClickNMixStudio()
+studio.title("Breakdown Demo")
+include("../killer/characters/grapes_hero.killer")
+include("../killer/characters/banana_ninja.killer")
+studio.rich("vinyl", 1.25)
+studio.poster_size(540, 675)
+studio.poster_camera(0, 2.1, 8.6, 34)
+studio.poster_target(0, 1.85, 0)
+studio.breakdown("grapes_breakdown.png", grapes, "thumbs_up", "#9B30FF")
+studio.poster_size(540, 675)
+studio.poster_camera(0, 2.1, 8.2, 34)
+studio.poster_target(0, 1.90, 0)
+studio.breakdown("banana_breakdown.png", banana, "ninja_kick", "#FFC400")
+studio.focus(grapes)
+studio.play(grapes, "thumbs_up", 0.1, "breakdown")

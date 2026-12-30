@@ -1,0 +1,23 @@
+// MATERIAL+LIGHT rich preset demo (100% Killer): one
+// studio.rich("vinyl") call tunes key/fill/rim lights,
+// cyclorama centre glow, floor pool, gloss, saturation,
+// SSS rim and shadow/AO/bloom for the whole poster.
+// Run: cargo run --release -- examples/rich_demo.killer --posters-only
+let studio = ClickNMixStudio()
+studio.title("Rich Preset Demo")
+studio.environment("team")
+include("../killer/characters/watermelon_fighter.killer")
+include("../killer/characters/strawberry_hero.killer")
+melon.place(-1.55, 0.25)
+strawberry.place(1.55, -0.1)
+studio.camera("cinematic", 9.0)
+studio.background("#8A4DFF")
+studio.focus_at(0, 1.8)
+studio.play(melon, "flex", 2.0, "Rich preset!")
+studio.also(strawberry, "cape_landing")
+studio.rich("vinyl")
+studio.poster_size(1440, 1000)
+studio.poster_camera(0, 2)
+studio.frame_all(0.05)
+studio.team_poster("rich_demo.png", "#8A4DFF")
+studio.render_movie("output", 48)

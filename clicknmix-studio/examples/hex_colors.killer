@@ -1,0 +1,16 @@
+// Killer custom colors: hex "#RRGGBB" / "#RGB" anywhere a palette
+// color name works, plus a display-exact hex backdrop.
+// Run: cargo run --release -- examples/hex_colors.killer --posters-only
+let studio = ClickNMixStudio()
+studio.title("Hex Colors")
+studio.environment("#FFFFFF")
+studio.background("#FFFFFF")
+
+let demo = studio.character("HexDemo")
+demo.part("HexDemo", "Red", "sphere", 0.55, "#E23B3B", -1.2, 1.1, 0)
+demo.part("HexDemo", "Green", "sphere", 0.55, "#3E7C3A", 0, 1.1, 0)
+demo.part("HexDemo", "Blue", "sphere", 0.55, "#36C", 1.2, 1.1, 0)
+demo.clip("idle", 1.0)
+studio.play(demo, "idle", 1.0)
+studio.team_poster("hex_colors.png", "#FFFFFF")
+studio.render_movie("output", 1)

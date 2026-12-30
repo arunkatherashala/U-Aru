@@ -1,0 +1,58 @@
+// FACE SYSTEM demo (100% Killer): one rich face preset,
+// four expressions — angry / happy / cute / determined.
+// Inset eyes, pressing lids, tapered brows, nose, carved
+// D-smile with teeth + tongue from a single hero.face call.
+// Run: cargo run --release -- examples/face_demo.killer --posters-only
+let studio = ClickNMixStudio()
+studio.title("Face System Demo")
+studio.environment("team")
+
+let angry = studio.character("AngryHero")
+angry.part("AngryHero", "Body", "sphere", 0.95, "#E80F1E", 0, 1.85, 0)
+angry.part_scale("Body", 1.05, 1.1, 0.95)
+angry.part_finish("Body", "vinyl", 0.85)
+angry.face("Body", "angry", 0.33, 0.34, 0.86, 0.215, "#7A3B12", "#E80F1E", 1.0)
+angry.place(-3.3, 0)
+angry.clip("idle", 2.0)
+angry.blink(3.4)
+
+let happy = studio.character("HappyHero")
+happy.part("HappyHero", "Body", "sphere", 0.95, "#FFB300", 0, 1.85, 0)
+happy.part_scale("Body", 1.05, 1.1, 0.95)
+happy.part_finish("Body", "vinyl", 0.85)
+happy.face("Body", "happy", 0.33, 0.34, 0.86, 0.215, "#7A3B12", "#FFB300", 1.05)
+happy.place(-1.1, 0)
+happy.clip("idle", 2.0)
+happy.blink(3.7)
+
+let cute = studio.character("CuteHero")
+cute.part("CuteHero", "Body", "sphere", 0.95, "#7B1FE0", 0, 1.85, 0)
+cute.part_scale("Body", 1.05, 1.1, 0.95)
+cute.part_finish("Body", "vinyl", 0.85)
+cute.face("Body", "cute", 0.33, 0.34, 0.86, 0.225, "#3D0A54", "#7B1FE0", 0.85)
+cute.place(1.1, 0)
+cute.clip("idle", 2.0)
+cute.blink(3.1)
+
+let hero = studio.character("DeterminedHero")
+hero.part("DeterminedHero", "Body", "sphere", 0.95, "#5FBF2A", 0, 1.85, 0)
+hero.part_scale("Body", 1.05, 1.1, 0.95)
+hero.part_finish("Body", "melon_rind")
+hero.part_finish("Body", "vinyl", 0.8)
+hero.face("Body", "determined", 0.33, 0.34, 0.86, 0.215, "#7A3B12", "#5FBF2A", 1.08)
+hero.place(3.3, 0)
+hero.clip("idle", 2.0)
+hero.blink(3.6)
+
+studio.camera("cinematic", 9.0)
+studio.background("#2A1A6E")
+studio.focus_at(0, 1.85)
+studio.play(hero, "idle", 2.0, "Face system!")
+studio.also(angry, "idle")
+studio.also(happy, "idle")
+studio.also(cute, "idle")
+studio.post(0.65, 0.5, 0.4, 16, 24)
+studio.poster_camera(0, 2)
+studio.frame_all(0.04)
+studio.team_poster("face_demo.png", "#2A1A6E")
+studio.render_movie("output", 48)

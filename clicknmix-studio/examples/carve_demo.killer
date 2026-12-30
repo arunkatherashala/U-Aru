@@ -1,0 +1,74 @@
+// Killer carve/subtract demo (roadmap step 4): carved D-smile
+// mouth + eye sockets in a sphere head, box vent slots carved
+// into a beveled armor panel. Teeth/tongue/eyes are child
+// parts sitting inside the cavities — only the target part is
+// carved, so they stay solid and win the depth test.
+// Run: cargo run --release -- examples/carve_demo.killer --posters-only
+let studio = ClickNMixStudio()
+studio.title("Carve Demo")
+studio.environment("#FFFFFF")
+studio.background("#FFFFFF")
+
+let hero = studio.character("CarveDemo")
+// Head: big melon-green sphere (local space = unit sphere here,
+// radius 1.05; face parts are children in the same space).
+hero.part("CarveDemo", "Head", "sphere", 1.05, "#3E9B4F", -1.35, 2.35, 0.0)
+hero.part_finish("Head", "satin")
+// Carved eye sockets (dark interior), eyes sit inside them.
+hero.carve("Head", "ellipsoid", -0.36, 0.34, 0.78, 0.28, 0.35, 0.24, "#173D1E", 0.35)
+hero.carve("Head", "ellipsoid", 0.36, 0.34, 0.78, 0.28, 0.35, 0.24, "#173D1E", 0.35)
+// Carved D-smile mouth: dark red cavity with soft lip rim.
+hero.carve("Head", "ellipsoid", 0.0, -0.34, 0.72, 0.46, 0.34, 0.34, "#4A0E16", 0.4)
+// Eyes inside the sockets.
+hero.part("Head", "EyeL", "sphere", 0.23, "eye_white", -0.36, 0.34, 0.80)
+hero.part_scale("EyeL", 1.0, 1.2, 0.55)
+hero.part_finish("EyeL", "matte")
+hero.part("Head", "EyeR", "sphere", 0.23, "eye_white", 0.36, 0.34, 0.80)
+hero.part_scale("EyeR", 1.0, 1.2, 0.55)
+hero.part_finish("EyeR", "matte")
+hero.part("Head", "IrisL", "sphere", 0.13, "iris_brown", -0.35, 0.34, 0.93)
+hero.part_scale("IrisL", 1.0, 1.2, 0.45)
+hero.part_finish("IrisL", "matte")
+hero.part("Head", "IrisR", "sphere", 0.13, "iris_brown", 0.37, 0.34, 0.93)
+hero.part_scale("IrisR", 1.0, 1.2, 0.45)
+hero.part_finish("IrisR", "matte")
+// Teeth band + tongue inside the mouth cavity.
+hero.part("Head", "Teeth", "rounded", 0.30, "cream", 0.0, -0.20, 0.92)
+hero.part_scale("Teeth", 1.3, 0.34, 0.18)
+hero.part_finish("Teeth", "matte")
+hero.part("Head", "Tongue", "sphere", 0.20, "tongue", 0.0, -0.52, 0.82)
+hero.part_scale("Tongue", 1.05, 0.55, 0.30)
+hero.part_finish("Tongue", "satin")
+// Brows above the sockets.
+hero.part("Head", "BrowL", "rounded", 0.34, "black", -0.36, 0.74, 0.82)
+hero.part_scale("BrowL", 1.05, 0.34, 0.34)
+hero.part_rot("BrowL", 0, 0, -0.35)
+hero.part_finish("BrowL", "matte")
+hero.part("Head", "BrowR", "rounded", 0.34, "black", 0.36, 0.74, 0.82)
+hero.part_scale("BrowR", 1.05, 0.34, 0.34)
+hero.part_rot("BrowR", 0, 0, 0.35)
+hero.part_finish("BrowR", "matte")
+
+// Armor panel: beveled plate with carved vent slots + a round
+// socket inset (box + ellipsoid carves, dark metal interior).
+hero.part("CarveDemo", "Panel", "beveled", 1.9, "#3C7A3A", 1.45, 2.35, 0.0)
+hero.part_scale("Panel", 1.0, 1.1, 0.42)
+hero.part_finish("Panel", "armor", 0.6)
+hero.carve("Panel", "box", -0.45, 0.55, 0.80, 0.42, 0.09, 0.30, "#101216", 0.15)
+hero.carve("Panel", "box", -0.45, 0.28, 0.80, 0.42, 0.09, 0.30, "#101216", 0.15)
+hero.carve("Panel", "box", -0.45, 0.01, 0.80, 0.42, 0.09, 0.30, "#101216", 0.15)
+hero.carve("Panel", "box", -0.45, -0.26, 0.80, 0.42, 0.09, 0.30, "#101216", 0.15)
+hero.carve("Panel", "ellipsoid", 0.48, 0.42, 0.80, 0.30, 0.30, 0.30, "#101216", 0.2)
+// Glowing core sitting in the round socket.
+hero.part("Panel", "Core", "sphere", 0.17, "#19D3E6", 0.48, 0.42, 0.72)
+hero.part_scale("Core", 1.0, 1.0, 0.6)
+hero.part_finish("Core", "emissive", 2.0)
+// Deep rectangular inset, no interior color (derived darkened).
+hero.carve("Panel", "box", 0.42, -0.55, 0.80, 0.38, 0.22, 0.34, "#1E3A20", 0.1)
+
+hero.clip("idle", 1.0)
+studio.play(hero, "idle", 1.0)
+studio.camera("cinematic", 6.6)
+studio.focus_at(0, 2.2)
+studio.team_poster("carve_demo.png", "#FFFFFF")
+studio.render_movie("output", 1)

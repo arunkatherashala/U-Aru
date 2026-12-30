@@ -1,0 +1,13 @@
+// K Studios Native Quality — ULTRA (own renderer, NOT Blender)
+// AgX-like tone + area softbox + PBR roughness remap + denoise,
+// all inside our Killer renderer. Benchmark: --native-quality
+let studio = ClickNMixStudio()
+studio.title("K STUDIOS Native Quality ULTRA")
+studio.environment("dark_castle")
+studio.quality("ultra")
+let hero = studio.character("AppleKing")
+hero.config("body", "apple")
+hero.config("skin_preset", "apple_skin")
+hero.build()
+studio.play(hero, "idle", 2.0, "Native quality!")
+studio.render_movie("output", 12)

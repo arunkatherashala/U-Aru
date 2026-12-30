@@ -1,0 +1,51 @@
+// A4 demo — bone rig authoring in Killer (100% Killer).
+// TitanX gets the standard humanoid skeleton with one call;
+// bone keys then pose spine/arm/leg/head joints hierarchically,
+// composing with breathing (A2), blink + face keys (A3) and the
+// existing part-keyed clips. Rest pose is preserved by binding,
+// so the poster and punch below render as before.
+// Run: cargo run --release -- examples/rig_demo.killer
+let studio = ClickNMixStudio()
+studio.title("Rig Demo")
+studio.environment("titan")
+include("../killer/characters/titanx.killer")
+titan.place(0, 0)
+titan.rig_humanoid()
+titan.breathe(3.0, 0.7)
+titan.blink(3.4)
+// Rig clip: joints bend from the bones, not part pivots —
+// spine twist carries chest/arms/head, left arm raises,
+// right leg steps, head tilts into the pose.
+titan.clip("rig_pose", 3.0)
+titan.bone_key("rig_pose", "spine", 0, 0, 0, 0)
+titan.bone_key("rig_pose", "spine", 1.2, 0, 0.35, 0.06, "ease_out")
+titan.bone_key("rig_pose", "spine", 2.2, 0, 0.35, 0.06)
+titan.bone_key("rig_pose", "spine", 3.0, 0, 0, 0, "ease_in_out")
+titan.bone_key("rig_pose", "left_arm", 0, 0, 0, 0)
+titan.bone_key("rig_pose", "left_arm", 1.2, 0, 0, 2.35, "back_out")
+titan.bone_key("rig_pose", "left_arm", 2.2, 0, 0, 2.35)
+titan.bone_key("rig_pose", "left_arm", 3.0, 0, 0, 0, "ease_in_out")
+titan.bone_key("rig_pose", "right_arm", 0, 0, 0, 0)
+titan.bone_key("rig_pose", "right_arm", 1.2, -0.7, 0, -0.55, "ease_out")
+titan.bone_key("rig_pose", "right_arm", 3.0, 0, 0, 0, "ease_in_out")
+titan.bone_key("rig_pose", "right_leg", 0, 0, 0, 0)
+titan.bone_key("rig_pose", "right_leg", 1.2, -0.55, 0, -0.08, "ease_out")
+titan.bone_key("rig_pose", "right_leg", 2.2, -0.55, 0, -0.08)
+titan.bone_key("rig_pose", "right_leg", 3.0, 0, 0, 0, "ease_in_out")
+titan.bone_key("rig_pose", "left_leg", 0, 0, 0, 0)
+titan.bone_key("rig_pose", "left_leg", 1.2, 0.3, 0, 0.08, "ease_out")
+titan.bone_key("rig_pose",  "left_leg", 3.0, 0, 0, 0, "ease_in_out")
+titan.bone_key("rig_pose", "head", 0, 0, 0, 0)
+titan.bone_key("rig_pose", "head", 1.2, -0.12, -0.3, 0.1, "ease_out")
+titan.bone_key("rig_pose", "head", 3.0, 0, 0, 0, "ease_in_out")
+titan.face_key("rig_pose", 0, "smirk", 0.7)
+titan.face_key("rig_pose", 1.2, "happy", 0.9)
+titan.face_key("rig_pose", 3.0, "determined", 0.8)
+studio.camera("cinematic", 9.5)
+studio.background("titan")
+studio.focus(titan)
+studio.post(0.6, 0.5, 0.75, 22, 24)
+studio.play(titan, "breathe", 2.0, "TitanX stands ready.")
+studio.play(titan, "rig_pose", 3.0, "Bone rig pose!", 0.3)
+studio.play(titan, "power_punch", 1.2, "Power punch!", 0.25)
+studio.render_movie("output", 124)

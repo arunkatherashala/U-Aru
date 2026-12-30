@@ -227,3 +227,38 @@ reference is for so future phases benchmark against the right target.
   volumetrics/audio yet; VFX rings still dominate close-ups; caption
   text bar only (no font engine); hero VFX origin follows placement,
   not animated hand.
+
+## K Studios Missing 6 — Phase 1 (2026-12-27)
+Sai: studio is not only for Fruit Wars — K Studios, own movie studio.
+Luna built phase 1 of the 6 missing engines in killer-core:
+- Modeling (`modeling.rs`): profile/face extrude, beveled box, weld,
+  boolean union + exact box intersect/difference clipping, mirror,
+  linear/radial arrays, subdivision integration.
+- Sculpting (`sculpting.rs`): grab/smooth/crease/flatten/pinch/
+  twist/inflate brushes, falloff, undo session, multires delta.
+- Facial (`facial.rs` extension): viseme lip-sync track from text,
+  auto-blink, gaze saccades (blendshapes/gaze already existed).
+- Cloth/Hair (`hair.rs`): groomed verlet hair strands, wind,
+  head collision, renderable node (cloth cape already existed).
+- Compositing (`compositing.rs`): node graph over HDR passes
+  (beauty/depth/normal/emission), grade/blur/bloom/vignette/
+  chroma-key/over/mix/depth-fog, cycle detection, film-look graph.
+- AI (`ai_assist.rs`): structured instruction allowlist + validator,
+  dangerous/unknown rejected, validated plan -> Killer script.
+Tests: 52 -> 68 pass. Pushed to U-Aru main clicknmix-studio/ (Sai approved 2026-12-27).
+Phase 2: Killer natives studio.model/sculpt, hero.hair; true CSG
+caps; sculpt multires transfer; compositor UI; Kore Brain connect.
+
+## GPU Viewport + Missing-6 Phase 2 (2026-12-27)
+Sai approved start + push. Built in Luna studio (U-Aru main
+clicknmix-studio/): viewport navigation/picking/gizmo/adaptive
+quality (killer-core viewport.rs), GPU staging + WGSL + buffer
+cache + CPU-fallback ViewportRenderer (killer-render gpu.rs;
+VM has no GPU device, wgpu device creation remains for a GPU
+machine — honest, no fake GPU claim), boolean caps (closed
+solids, volume-verified), hair ribbon/tube, compositor graph
+spec/validation/execution over render passes in CLI, Killer
+natives studio.model/sculpt/viewport/comp_graph + hero.hair.
+Tests 68 -> 81 pass. Example rendered and visually checked.
+Next: wgpu device + editor shell on GPU machine, sculpt
+multires transfer, compositor UI, Kore Brain connect.

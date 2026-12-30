@@ -1,0 +1,21 @@
+// K Studios — Missing 6 engines, phase 2 (2026-12-27)
+// Killer natives now run: studio.model / studio.sculpt /
+// hero.hair / studio.viewport / studio.comp_graph.
+// Boolean cut_box is capped (closed solid), hair is a
+// camera-facing tapered ribbon, comp graph executes over
+// beauty/depth/normal/emission render passes in the CLI.
+let studio = ClickNMixStudio()
+studio.title("K STUDIOS: Missing 6 Phase 2")
+studio.environment("dark_castle")
+include("../killer/characters/apple_king2.killer")
+apple2.place(0, 0.15)
+apple2.hair(150, 1.05, "black", 0.055, 2.62, 0.56)
+studio.model("CrownBase", "beveled_box", "gold", -1.9, 0.45, 0.4, 1.1, 0.12)
+studio.model("CutBlock", "cut_box", "stone", 1.9, 0.5, 0.4, 1.0, 0.5)
+studio.sculpt("CrownBase", "inflate", 0, 0.55, 0, 0.85, 0.35, 0, 1, 0)
+studio.vfx("lightning", 0, 3.4, -1.2, 7, 0, 1.2)
+studio.background("dark_castle")
+studio.viewport(18, 10, 10.6, 1.95, 35)
+studio.comp_graph("beauty>bloom:0.85,0.35>grade:1.0,1.08,1.02>vignette:0.28")
+studio.play(apple2, "attack", 2.2, "K Studios!")
+studio.render_movie("output", 90)

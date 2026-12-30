@@ -1,0 +1,52 @@
+// Killer poster camera demo (roadmap step 6): the same cast
+// framed three ways from Killer — built-in default, authored
+// orbit/distance/fov/target, and frame_all auto-fit + shift.
+// Framing applies to the NEXT poster only, then resets.
+// Run: cargo run --release -- examples/camera_demo.killer --posters-only
+let studio = ClickNMixStudio()
+studio.title("Camera Demo")
+studio.environment("#FFFFFF")
+studio.background("#FFFFFF")
+
+let left = studio.character("Left")
+left.part("Left", "Body", "sphere", 0.95, "#7A3FD1", 0, 0.98, 0)
+left.part_finish("Body", "satin")
+left.part("Left", "EyeL", "sphere", 0.13, "#17171C", -0.32, 1.28, 0.82)
+left.part("Left", "EyeR", "sphere", 0.13, "#17171C", 0.32, 1.28, 0.82)
+left.place(-2.6, 0, -0.2)
+
+let mid = studio.character("Mid")
+mid.part("Mid", "Body", "beveled", 1.05, "#2E8B57", 0, 1.18, 0)
+mid.part_scale("Body", 1.55, 1.85, 1.55)
+mid.part_finish("Body", "armor", 0.5)
+mid.part("Mid", "Eye", "sphere", 0.22, "#19D3E6", 0, 1.72, 0.80)
+mid.part_finish("Eye", "emissive", 2.0)
+mid.place(0, 0, -0.55)
+
+let right = studio.character("Right")
+right.part("Right", "Body", "sphere", 0.85, "#D13F3F", 0, 0.88, 0)
+right.part_finish("Body", "satin")
+right.part("Right", "EyeL", "sphere", 0.12, "#17171C", -0.28, 1.15, 0.72)
+right.part("Right", "EyeR", "sphere", 0.12, "#17171C", 0.28, 1.15, 0.72)
+right.place(2.6, 0, 0.25)
+
+left.clip("idle", 1.0)
+mid.clip("idle", 1.0)
+right.clip("idle", 1.0)
+studio.play(left, "idle", 1.0)
+studio.camera("cinematic", 9.4)
+studio.focus_at(0, 1.55)
+
+// 1. Built-in team framing (no camera authored).
+studio.team_poster("camera_default.png", "#FFFFFF")
+// 2. Authored orbit: yaw/pitch/distance/fov + look-at target.
+studio.poster_camera(38, 16, 8.5, 32)
+studio.poster_target(0, 1.6, 0)
+studio.team_poster("camera_orbit.png", "#FFFFFF")
+// 3. Auto-frame the whole cast with margin, subject shifted
+//    right for composition.
+studio.poster_camera(-3, 4)
+studio.frame_all(0.05)
+studio.poster_shift(0.04, 0)
+studio.team_poster("camera_demo.png", "#FFFFFF")
+studio.render_movie("output", 1)
