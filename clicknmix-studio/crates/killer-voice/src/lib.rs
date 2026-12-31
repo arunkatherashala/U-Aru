@@ -621,6 +621,73 @@ pub fn synthesize_best(text: &str, voice: VoiceProfile,
     (out.engine, out.samples)
 }
 
+/// Gap #4 — neural TTS backend presets + doctor.
+///
+/// Honest state: no neural model is bundled in this repo and
+/// none is downloaded automatically. Piper is a real local
+/// neural TTS; when Sai installs it and supplies a voice model
+/// (.onnx), this preset wires it behind the same interface.
+/// Until then the doctor says exactly what is missing and the
+/// formant fallback is used — never fake neural audio.
+impl NeuralTts {
+    /// Piper preset: reads text on stdin, writes WAV to stdout
+    /// (`--output_file -`). Model path is shell-quoted.
+    pub fn piper(model_path: &str) -> Self {
+        let quoted = format!("'{}'", model_path.replace('\'', "'\\''"));
+        Self { command: Some(format!(
+            "piper --model {quoted} --output_file -")) }
+    }
+    /// Env preset: KILLER_PIPER_MODEL wins, else generic
+    /// KILLER_NEURAL_TTS_CMD.
+    pub fn from_env_preset() -> Self {
+        if let Ok(m) = std::env::var("KILLER_PIPER_MODEL") {
+            if !m.trim().is_empty() { return Self::piper(m.trim()); }
+        }
+        Self::from_env()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TtsDoctor {
+    pub neural_configured: bool,
+    pub piper_on_path: bool,
+    pub piper_model_set: bool,
+    pub piper_model_exists: bool,
+    pub summary: String,
+}
+
+fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|d| d.join(program).is_file())
+    })
+}
+
+/// Check neural TTS readiness without synthesizing anything.
+pub fn tts_doctor() -> TtsDoctor {
+    let model = std::env::var("KILLER_PIPER_MODEL").ok()
+        .filter(|m| !m.trim().is_empty());
+    let piper_on_path = on_path("piper");
+    let model_exists = model.as_deref()
+        .is_some_and(|m| std::path::Path::new(m.trim()).is_file());
+    let neural_configured = NeuralTts::from_env_preset().is_configured();
+    let summary = if piper_on_path && model_exists {
+        "neural TTS ready: piper + model found".to_string()
+    } else if neural_configured {
+        "neural TTS command configured (unverified until first line)".to_string()
+    } else {
+        let mut missing = Vec::new();
+        if !piper_on_path { missing.push("piper program not on PATH"); }
+        if model.is_none() { missing.push("KILLER_PIPER_MODEL not set"); }
+        else if !model_exists { missing.push("piper model file not found"); }
+        format!("neural TTS not ready: {}; formant fallback in use",
+                missing.join(", "))
+    };
+    TtsDoctor { neural_configured, piper_on_path,
+                piper_model_set: model.is_some(),
+                piper_model_exists: model_exists, summary }
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -854,5 +921,20 @@ mod tests {
         assert!(parse_pcm16_wav(&wav, 22050).is_err(), "rate mismatch");
         assert!(parse_pcm16_wav(b"not a wav at all........", 44100).is_err());
         assert!(parse_pcm16_wav(&[], 44100).is_err());
+    }
+
+    #[test]
+    fn piper_preset_and_doctor_are_honest() {
+        let n = NeuralTts::piper("/tmp/my voice.onnx");
+        assert!(n.is_configured());
+        assert!(n.command.as_deref().unwrap()
+            .contains("piper --model '/tmp/my voice.onnx'"));
+        let d = tts_doctor();
+        // Whatever the machine has, summary must match reality:
+        // ready only if piper + model both verified present.
+        if d.summary.starts_with("neural TTS ready") {
+            assert!(d.piper_on_path && d.piper_model_exists);
+        }
+        assert!(!d.summary.is_empty());
     }
 }
