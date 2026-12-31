@@ -41,6 +41,7 @@ use killer_core::bake::{apply_displacement, bake_displacement, udim_tile};
 use killer_core::dyntopo::dyntopo_dab;
 use killer_core::grooming::{FurSystem, GarmentPattern};
 use killer_core::muscle::Muscle;
+use killer_core::contact::{ContactKind, ContactPoint, ContactTiming, FootLock};
 use killer_core::vehicle::Vehicle;
 use killer_core::worldgen::{City, WorldStreamer};
 use killer_core::concept::{cad_snap, concept_variants, environment_concept, PaintCanvas};
@@ -155,6 +156,45 @@ pub struct EmitterDef {
     pub seed: u64,
 }
 
+/// One contact behaviour authored in Killer (Track 3). `kind`:
+/// "foot_lock" | "hit" | "weight" | "muscle" | "ground".
+/// Movie only; a hero with none authored renders byte-identical.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContactDef {
+    pub kind: String,
+    /// Clip the contact lives in ("" = every clip, ground clamp).
+    pub clip: String,
+    /// Contact point name (hero.contact_point) for foot/hit/ground.
+    pub point: String,
+    /// Anticipation / contact / recover timing (clip-local).
+    pub timing: Option<ContactTiming>,
+    /// Foot plant (foot_lock): world-fixed during the window.
+    pub lock: Option<FootLock>,
+    /// Hit target hero name + part + sphere radius.
+    pub target_hero: String,
+    pub target_part: String,
+    pub target_radius: f32,
+    /// POW / recoil power 0.1..=3 (hit).
+    pub power: f32,
+    /// Weight-transfer COM shift x/z at full weight (weight).
+    pub shift: (f32, f32),
+    /// Muscle part + flex amount 0..=1 (muscle).
+    pub part: String,
+    pub amount: f32,
+    /// Ground height (ground clamp / foot lock).
+    pub ground_y: f32,
+}
+
+/// One cape verlet pin authored in Killer (A7):
+/// hero.cape_pin(col_frac, row_frac, ox, oy, oz) — the cloth
+/// particle at that grid fraction is held at anchor + offset.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CapePinDef {
+    pub col_frac: f32,
+    pub row_frac: f32,
+    pub offset: Vec3,
+}
+
 /// A character defined in Killer code, with its own animation clips.
 #[derive(Clone, Debug)]
 pub struct CharacterDef {
@@ -189,6 +229,14 @@ pub struct CharacterDef {
     pub events: Vec<EventDef>,
     /// Continuous energy emitters (hero.emitter(...), A8).
     pub emitters: Vec<EmitterDef>,
+    /// Contact points (hero.contact_point, Track 3): named spheres
+    /// on parts that actually touch ground / targets.
+    pub contact_points: Vec<ContactPoint>,
+    /// Contact behaviours (foot_lock / hit_contact /
+    /// weight_transfer / muscle_flex / ground_clamp).
+    pub contacts: Vec<ContactDef>,
+    /// Cape verlet pins (hero.cape_pin, A7).
+    pub cape_pins: Vec<CapePinDef>,
     /// Presentation mode (hero.mode("cute"|"fighter")):
     /// render-time re-proportioning, character file unchanged.
     pub mode: String,
@@ -254,6 +302,12 @@ pub struct MoviePlan {
     /// SDF ray-marching + Cook-Torrance PBR renderer:
     /// studio.renderer("sdf_pbr") (native, smooth-union heroes).
     pub sdf_pbr: bool,
+    /// Track 2 GPU-ready raster path: studio.render_path(
+    /// "tiled" [, tile_px]) — tile binning + depth prepass +
+    /// early-z + command buffer, CPU fallback, identical
+    /// output. None/"legacy" = original row-band path.
+    pub raster_path: Option<String>,
+    pub raster_tile: Option<u32>,
     /// Roadmap step 7 shadow/AO/bloom: studio.post(...).
     /// None = engine defaults (soft shadow 0.65, AO 0.55,
     /// bloom 0.55); authored values apply to posters + movie.
@@ -274,6 +328,9 @@ pub struct MoviePlan {
     pub ledger: Ledger,
     /// Episode pipeline (studio.episode/scene/voice).
     pub episode: Option<Episode>,
+    /// Track 1 editor viewport UI preview (studio.editor
+    /// "viewport.preview"): RGB8 + size, CLI writes the PNG.
+    pub editor_preview: Option<(u32, u32, Vec<u8>)>,
 }
 
 /// A vehicle after its Killer-scripted drive (studio.vehicle).
@@ -390,6 +447,8 @@ impl Default for MoviePlan {
             profile: None,
             cinematic_rig: false,
             sdf_pbr: false,
+            raster_path: None,
+            raster_tile: None,
             post: None,
             rich: None,
             cinematic: CinematicSettings::default(),
@@ -397,6 +456,7 @@ impl Default for MoviePlan {
             plans: Vec::new(),
             ledger: Ledger::default(),
             episode: None,
+            editor_preview: None,
         }
     }
 }
@@ -1983,6 +2043,9 @@ impl StudioApi for PlanBuilder {
                     existing.breathing = None;
                     existing.dance = None;
                     existing.dance_pause = None;
+                    existing.contact_points.clear();
+                    existing.contacts.clear();
+                    existing.cape_pins.clear();
                     existing.rig = Rig::default();
                     existing.facial = FacialController::default();
                     existing.face_keys.clear();
@@ -2007,6 +2070,9 @@ impl StudioApi for PlanBuilder {
                         blink: None,
                         events: Vec::new(),
                         emitters: Vec::new(),
+                        contact_points: Vec::new(),
+                        contacts: Vec::new(),
+                        cape_pins: Vec::new(),
                         mode: "fighter".into(),
                         state_machine: StateMachine::default(),
                         config: CharacterConfig { name: name.clone(), ..Default::default() },
@@ -4779,6 +4845,299 @@ impl StudioApi for PlanBuilder {
                 Ok(Value::None)
             }
 
+            (obj, "contact_point") if obj.starts_with("hero:") => {
+                // hero.contact_point(name, part, kind [, radius
+                //   [, ox, oy, oz]]) — Track 3: a named sphere on a
+                // part that actually touches ground / targets.
+                // kind: foot|hand|fist|kick|body. Radius 0/absent =
+                // kind default. Movie only.
+                let usage = "contact_point(name,part,kind[,radius[,ox,oy,oz]])";
+                let name = args.first().ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                let part = args.get(1).ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                let kind_name = args.get(2).ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                let kind = ContactKind::from_name(&kind_name).ok_or_else(|| ScriptError(
+                    format!("contact kind '{kind_name}' unknown (foot|hand|fist|kick|body)")))?;
+                let n = |i: usize, d: f32| args.get(i)
+                    .map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                let radius = n(3, 0.0)?;
+                if !(0.0..=3.0).contains(&radius) {
+                    return Err(ScriptError(format!(
+                        "contact radius {radius} outside 0..=3")));
+                }
+                let offset = Vec3::new(n(4, 0.0)?, n(5, 0.0)?, n(6, 0.0)?);
+                if !offset.x.is_finite() || !offset.y.is_finite()
+                    || !offset.z.is_finite() {
+                    return Err(ScriptError("contact offset must be finite".into()));
+                }
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!(
+                        "unknown character '{cname}'")))?;
+                if c.node.find(&part).is_none() {
+                    return Err(ScriptError(format!(
+                        "contact_point unknown part '{part}' on {cname}")));
+                }
+                if c.contact_points.iter().any(|p| p.name == name) {
+                    return Err(ScriptError(format!(
+                        "contact_point '{name}' already defined on {cname}")));
+                }
+                c.contact_points.push(ContactPoint::new(
+                    &name, &part, kind, offset, radius));
+                Ok(Value::None)
+            }
+            (obj, "foot_lock") if obj.starts_with("hero:") => {
+                // hero.foot_lock(clip, point, start, end, plant_x,
+                //   plant_z [, ground_y]) — during [start,end] of
+                // the clip the contact point is world-fixed at the
+                // plant (sole on ground_y): no sliding however the
+                // body/dance moves over it. Composes with ik_plant
+                // keys (IK poses the limb, the lock holds the foot).
+                let usage = "foot_lock(clip,point,start,end,plant_x,plant_z[,ground_y])";
+                let clip_name = args.first().ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                let point = args.get(1).ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                let n = |i: usize, d: f32| args.get(i)
+                    .map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                let (start, end) = (n(2, 0.0)?, n(3, 0.0)?);
+                let (plant_x, plant_z, ground_y) = (n(4, 0.0)?, n(5, 0.0)?, n(6, 0.0)?);
+                let cname = hero_name(obj);
+                let clip_key = clip_name.to_lowercase().replace([' ', '-'], "_");
+                let clip = self.plan.clip_for(&cname, &clip_key)
+                    .ok_or_else(|| ScriptError(format!(
+                        "foot_lock unknown clip '{clip_name}' for {cname}")))?;
+                if end > clip.duration {
+                    return Err(ScriptError(format!(
+                        "foot_lock end {end} outside clip '{clip_name}' ({}s)",
+                        clip.duration)));
+                }
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!(
+                        "unknown character '{cname}'")))?;
+                let radius = c.contact_points.iter()
+                    .find(|p| p.name == point).map(|p| p.radius)
+                    .ok_or_else(|| ScriptError(format!(
+                        "foot_lock unknown contact point '{point}' on {cname} (hero.contact_point first)")))?;
+                let lock = FootLock::new(plant_x, plant_z, start, end,
+                    ground_y, radius).ok_or_else(|| ScriptError(format!(
+                        "foot_lock window {start}..{end} invalid")))?;
+                c.contacts.push(ContactDef {
+                    kind: "foot_lock".into(), clip: clip_key, point,
+                    timing: None, lock: Some(lock),
+                    target_hero: String::new(), target_part: String::new(),
+                    target_radius: 0.0, power: 1.0, shift: (0.0, 0.0),
+                    part: String::new(), amount: 0.0, ground_y,
+                });
+                Ok(Value::None)
+            }
+            (obj, "hit_contact") if obj.starts_with("hero:") => {
+                // hero.hit_contact(clip, point, target_hero,
+                //   target_part, target_radius, start, contact,
+                //   end [, power]) — anticipation -> contact ->
+                // recover hit: the solver measures striker/target
+                // spheres every frame, POW (burst+shockwave) fires
+                // at the solved contact point on the contact frame
+                // only if the spheres actually touch, penetration
+                // is resolved (striker stops, target recoils).
+                let usage = "hit_contact(clip,point,target_hero,target_part,target_radius,start,contact,end[,power])";
+                let clip_name = args.first().ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                let point = args.get(1).ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                let target_hero = match args.get(2) {
+                    Some(Value::Object(o)) => hero_name(o),
+                    Some(v) => v.as_str()?,
+                    None => return Err(ScriptError(usage.into())),
+                };
+                let target_part = args.get(3).ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                let n = |i: usize, d: f32| args.get(i)
+                    .map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                let target_radius = n(4, 0.0)?;
+                let (start, contact, end) = (n(5, 0.0)?, n(6, 0.0)?, n(7, 0.0)?);
+                let power = n(8, 1.0)?;
+                if !(0.05..=3.0).contains(&target_radius) {
+                    return Err(ScriptError(format!(
+                        "hit_contact target_radius {target_radius} outside 0.05..=3")));
+                }
+                if !(0.1..=3.0).contains(&power) {
+                    return Err(ScriptError(format!(
+                        "hit_contact power {power} outside 0.1..=3")));
+                }
+                let timing = ContactTiming::new(start, contact, end)
+                    .ok_or_else(|| ScriptError(format!(
+                        "hit_contact timing {start}<{contact}<{end} invalid")))?;
+                let cname = hero_name(obj);
+                let clip_key = clip_name.to_lowercase().replace([' ', '-'], "_");
+                let clip = self.plan.clip_for(&cname, &clip_key)
+                    .ok_or_else(|| ScriptError(format!(
+                        "hit_contact unknown clip '{clip_name}' for {cname}")))?;
+                if end > clip.duration {
+                    return Err(ScriptError(format!(
+                        "hit_contact end {end} outside clip '{clip_name}' ({}s)",
+                        clip.duration)));
+                }
+                let target = self.plan.character(&target_hero)
+                    .ok_or_else(|| ScriptError(format!(
+                        "hit_contact unknown target hero '{target_hero}'")))?;
+                if target.node.find(&target_part).is_none() {
+                    return Err(ScriptError(format!(
+                        "hit_contact unknown target part '{target_part}' on {target_hero}")));
+                }
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!(
+                        "unknown character '{cname}'")))?;
+                if !c.contact_points.iter().any(|p| p.name == point) {
+                    return Err(ScriptError(format!(
+                        "hit_contact unknown contact point '{point}' on {cname} (hero.contact_point first)")));
+                }
+                c.contacts.push(ContactDef {
+                    kind: "hit".into(), clip: clip_key, point,
+                    timing: Some(timing), lock: None,
+                    target_hero, target_part, target_radius, power,
+                    shift: (0.0, 0.0), part: String::new(),
+                    amount: 0.0, ground_y: 0.0,
+                });
+                Ok(Value::None)
+            }
+            (obj, "weight_transfer") if obj.starts_with("hero:") => {
+                // hero.weight_transfer(clip, start, contact, end,
+                //   shift_x, shift_z) — centre of mass shifts by
+                // (shift_x, shift_z) on the ACR curve: anticipation
+                // loads opposite, contact commits over the support
+                // foot, recover settles back.
+                let usage = "weight_transfer(clip,start,contact,end,shift_x,shift_z)";
+                let clip_name = args.first().ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                let n = |i: usize, d: f32| args.get(i)
+                    .map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                let (start, contact, end) = (n(1, 0.0)?, n(2, 0.0)?, n(3, 0.0)?);
+                let shift = (n(4, 0.0)?, n(5, 0.0)?);
+                if shift.0.abs() > 2.0 || shift.1.abs() > 2.0 {
+                    return Err(ScriptError(format!(
+                        "weight_transfer shift {shift:?} outside +-2")));
+                }
+                let timing = ContactTiming::new(start, contact, end)
+                    .ok_or_else(|| ScriptError(format!(
+                        "weight_transfer timing {start}<{contact}<{end} invalid")))?;
+                let cname = hero_name(obj);
+                let clip_key = clip_name.to_lowercase().replace([' ', '-'], "_");
+                let clip = self.plan.clip_for(&cname, &clip_key)
+                    .ok_or_else(|| ScriptError(format!(
+                        "weight_transfer unknown clip '{clip_name}' for {cname}")))?;
+                if end > clip.duration {
+                    return Err(ScriptError(format!(
+                        "weight_transfer end {end} outside clip '{clip_name}' ({}s)",
+                        clip.duration)));
+                }
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!(
+                        "unknown character '{cname}'")))?;
+                c.contacts.push(ContactDef {
+                    kind: "weight".into(), clip: clip_key,
+                    point: String::new(), timing: Some(timing),
+                    lock: None, target_hero: String::new(),
+                    target_part: String::new(), target_radius: 0.0,
+                    power: 1.0, shift, part: String::new(),
+                    amount: 0.0, ground_y: 0.0,
+                });
+                Ok(Value::None)
+            }
+            (obj, "muscle_flex") if obj.starts_with("hero:") => {
+                // hero.muscle_flex(clip, part, start, contact, end,
+                //   amount) — A9 bulge on flex/contact: the part
+                // swells radially on the contact curve (anticipation
+                // loads, contact peaks, recover releases).
+                let usage = "muscle_flex(clip,part,start,contact,end,amount)";
+                let clip_name = args.first().ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                let part = args.get(1).ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                let n = |i: usize, d: f32| args.get(i)
+                    .map(|v| v.as_f32()).transpose().map(|o| o.unwrap_or(d));
+                let (start, contact, end) = (n(2, 0.0)?, n(3, 0.0)?, n(4, 0.0)?);
+                let amount = n(5, 1.0)?;
+                if !(0.0..=1.0).contains(&amount) {
+                    return Err(ScriptError(format!(
+                        "muscle_flex amount {amount} outside 0..=1")));
+                }
+                let timing = ContactTiming::new(start, contact, end)
+                    .ok_or_else(|| ScriptError(format!(
+                        "muscle_flex timing {start}<{contact}<{end} invalid")))?;
+                let cname = hero_name(obj);
+                let clip_key = clip_name.to_lowercase().replace([' ', '-'], "_");
+                let clip = self.plan.clip_for(&cname, &clip_key)
+                    .ok_or_else(|| ScriptError(format!(
+                        "muscle_flex unknown clip '{clip_name}' for {cname}")))?;
+                if end > clip.duration {
+                    return Err(ScriptError(format!(
+                        "muscle_flex end {end} outside clip '{clip_name}' ({}s)",
+                        clip.duration)));
+                }
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!(
+                        "unknown character '{cname}'")))?;
+                if c.node.find(&part).is_none() {
+                    return Err(ScriptError(format!(
+                        "muscle_flex unknown part '{part}' on {cname}")));
+                }
+                c.contacts.push(ContactDef {
+                    kind: "muscle".into(), clip: clip_key,
+                    point: String::new(), timing: Some(timing),
+                    lock: None, target_hero: String::new(),
+                    target_part: String::new(), target_radius: 0.0,
+                    power: 1.0, shift: (0.0, 0.0), part, amount,
+                    ground_y: 0.0,
+                });
+                Ok(Value::None)
+            }
+            (obj, "ground_clamp") if obj.starts_with("hero:") => {
+                // hero.ground_clamp(point [, ground_y]) — the
+                // contact sphere never sinks below ground_y in any
+                // movie frame (root lifts by the penetration).
+                let usage = "ground_clamp(point[,ground_y])";
+                let point = args.first().ok_or_else(|| ScriptError(usage.into()))?.as_str()?;
+                let ground_y = args.get(1).map(|v| v.as_f32())
+                    .transpose()?.unwrap_or(0.0);
+                if !ground_y.is_finite() {
+                    return Err(ScriptError("ground_clamp ground_y must be finite".into()));
+                }
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!(
+                        "unknown character '{cname}'")))?;
+                if !c.contact_points.iter().any(|p| p.name == point) {
+                    return Err(ScriptError(format!(
+                        "ground_clamp unknown contact point '{point}' on {cname}")));
+                }
+                c.contacts.push(ContactDef {
+                    kind: "ground".into(), clip: String::new(), point,
+                    timing: None, lock: None,
+                    target_hero: String::new(), target_part: String::new(),
+                    target_radius: 0.0, power: 1.0, shift: (0.0, 0.0),
+                    part: String::new(), amount: 0.0, ground_y,
+                });
+                Ok(Value::None)
+            }
+            (obj, "cape_pin") if obj.starts_with("hero:") => {
+                // hero.cape_pin(col_frac, row_frac, ox, oy, oz) —
+                // A7 verlet pin: the cape cloth particle at that
+                // grid fraction (0,1 = bottom-left corner) is held
+                // at shoulder anchor + offset. Needs hero.cloth(...)
+                // for the simulated cape; pins compose with wind.
+                let usage = "cape_pin(col_frac,row_frac,ox,oy,oz)";
+                let n = |i: usize| args.get(i).map(|v| v.as_f32())
+                    .transpose()?.ok_or_else(|| ScriptError(usage.into()));
+                let (col_frac, row_frac) = (n(0)?, n(1)?);
+                let offset = Vec3::new(n(2)?, n(3)?, n(4)?);
+                if !(0.0..=1.0).contains(&col_frac)
+                    || !(0.0..=1.0).contains(&row_frac) {
+                    return Err(ScriptError(format!(
+                        "cape_pin fractions {col_frac},{row_frac} outside 0..=1")));
+                }
+                if !offset.x.is_finite() || !offset.y.is_finite()
+                    || !offset.z.is_finite() {
+                    return Err(ScriptError("cape_pin offset must be finite".into()));
+                }
+                let cname = hero_name(obj);
+                let c = self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError(format!(
+                        "unknown character '{cname}'")))?;
+                c.cape_pins.push(CapePinDef { col_frac, row_frac, offset });
+                Ok(Value::None)
+            }
             (obj, "dance_pause") if obj.starts_with("hero:") => {
                 let a=args.first().map(|v|v.as_f32()).transpose()?.ok_or_else(||ScriptError("dance_pause(start,end)".into()))?;
                 let b=args.get(1).map(|v|v.as_f32()).transpose()?.ok_or_else(||ScriptError("dance_pause(start,end)".into()))?;
@@ -5692,6 +6051,38 @@ impl StudioApi for PlanBuilder {
                 }
                 Ok(Value::None)
             }
+            ("studio", "render_path") | ("studio", "raster_path") => {
+                // studio.render_path("tiled" [, tile_px]) /
+                // studio.render_path("legacy") — Track 2 GPU-ready
+                // raster path (tile binning/culling, depth
+                // prepass, early-z, command buffer) with CPU
+                // fallback and pixel-identical output. No GPU
+                // device is claimed; the command buffer is what
+                // a future GPU backend replays.
+                let name = args.first()
+                    .ok_or_else(|| ScriptError("render_path(name[, tile])".into()))?.as_str()?;
+                let lowered = name.to_ascii_lowercase();
+                match lowered.as_str() {
+                    "legacy" | "bands" | "cpu" | "tiled" | "gpu_ready"
+                    | "gpu-ready" | "gpu" => {}
+                    other => return Err(ScriptError(format!(
+                        "unknown render_path '{other}' (legacy/tiled)"))),
+                }
+                let tile = match args.get(1) {
+                    Some(v) => {
+                        let t = v.as_f32()?;
+                        if !(8.0..=256.0).contains(&t) {
+                            return Err(ScriptError(
+                                "render_path tile must be 8..256".into()));
+                        }
+                        Some(t as u32)
+                    }
+                    None => None,
+                };
+                self.plan.raster_path = Some(lowered);
+                self.plan.raster_tile = tile;
+                Ok(Value::None)
+            }
             ("studio", "model") => {
                 // studio.model(name, op, color, x, y, z, size
                 //   [, detail [, sx, sy, sz]])
@@ -6182,6 +6573,21 @@ impl StudioApi for PlanBuilder {
                 self.plan.batch_results.push(("editor_painted_px".into(), q.painted_pixels as f64));
                 self.plan.batch_results.push(("editor_clean".into(),
                     if q.clean() { 1.0 } else { 0.0 }));
+                // Track 1 viewport UI state for Killer-side checks.
+                self.plan.batch_results.push(("editor_breakdown_pass".into(),
+                    self.editor.breakdown.code() as f64));
+                self.plan.batch_results.push(("editor_hierarchy_rows".into(),
+                    self.editor.hierarchy().len() as f64));
+                self.plan.batch_results.push(("editor_gate_pass".into(),
+                    match &self.editor.last_gate {
+                        Some(g) if g.passed => 1.0,
+                        Some(_) => 0.0,
+                        None => -1.0,
+                    }));
+                if let Some(img) = &self.editor.last_preview {
+                    self.plan.editor_preview = Some(
+                        (img.width, img.height, img.pixels.clone()));
+                }
                 let _ = summary;
                 Ok(Value::Num(q.faces as f64))
             }
@@ -7106,6 +7512,16 @@ studio.play(hero, "idle", 1.0)
             "studio.renderer(\"sdf_pbr\")\nstudio.quality(\"ultra\")\nlet h = studio.character(\"H\")\nstudio.play(h, \"idle\", 1.0)").unwrap();
         assert!(plan.sdf_pbr);
         assert!(run_killer_script("studio.renderer(\"blender\")").is_err());
+        // Track 2 GPU-ready raster path through Killer.
+        let plan = run_killer_script(
+            "studio.render_path(\"tiled\", 64)\nlet h = studio.character(\"H\")\nstudio.play(h, \"idle\", 1.0)").unwrap();
+        assert_eq!(plan.raster_path.as_deref(), Some("tiled"));
+        assert_eq!(plan.raster_tile, Some(64));
+        let plan = run_killer_script(
+            "studio.render_path(\"legacy\")\nlet h = studio.character(\"H\")\nstudio.play(h, \"idle\", 1.0)").unwrap();
+        assert_eq!(plan.raster_path.as_deref(), Some("legacy"));
+        assert!(run_killer_script("studio.render_path(\"vulkan\")").is_err());
+        assert!(run_killer_script("studio.render_path(\"tiled\", 4)").is_err());
     }
 
     #[test]
@@ -7881,6 +8297,47 @@ studio.play(hero, "idle", 1.0)
         }
     }
 
+
+    #[test]
+    fn editor_viewport_ui_from_killer() {
+        // Track 1: hierarchy/transform/gizmo/camera/breakdown/
+        // gate/preview driven from Killer via studio.editor.
+        let script = "let studio = ClickNMixStudio()\n\
+            let a = studio.character(\"MelonHero\")\n\
+            a.part(\"MelonHero\", \"Body\", \"sphere\", 1.0, \"#6FE01F\", 0, 1.8, 0)\n\
+            a.clip(\"idle\", 1.0)\n\
+            a.key(\"idle\", \"Body\", 0, 0, 0, 0, 0, 0, 0)\n\
+            studio.editor(\"model.add name=HeroBall op=sphere size=1.9 color=melon x=0 y=0.95\")\n\
+            studio.editor(\"model.add name=Eye op=sphere size=0.4 color=black x=0 y=1.3 z=0.8\")\n\
+            studio.editor(\"hierarchy.parent name=Eye parent=HeroBall\")\n\
+            studio.editor(\"transform.set x=0 y=0.95 z=0 ry=20 sx=1.1 sy=1.1 sz=1.1\")\n\
+            studio.editor(\"viewport.gizmo mode=translate\")\n\
+            studio.editor(\"gizmo.drag axis=x dx=40\")\n\
+            studio.editor(\"transform.set x=0 y=0.95 z=0 sx=1.1 sy=1.1 sz=1.1\")\n\
+            studio.editor(\"viewport.frame_all\")\n\
+            studio.editor(\"viewport.orbit dx=30 dy=8\")\n\
+            studio.editor(\"viewport.breakdown pass=clay\")\n\
+            studio.editor(\"viewport.breakdown pass=final\")\n\
+            studio.editor(\"identity.card character=HeroBall require=HeroBall,Eye\")\n\
+            studio.editor(\"identity.pin part=HeroBall x=0 y=0.95 z=0 scale=1.1\")\n\
+            studio.editor(\"identity.gate score=8 previous=8\")\n\
+            studio.editor(\"viewport.preview width=960 height=600\")\n\
+            studio.play(a, \"idle\", 1.0)\n";
+        let plan = run_killer_script(script).unwrap();
+        let (w, h, pixels) = plan.editor_preview.as_ref().unwrap();
+        assert_eq!((*w, *h), (960, 600));
+        assert_eq!(pixels.len(), (960 * 600 * 3) as usize);
+        let get = |k: &str| plan.batch_results.iter().rev()
+            .find(|(n, _)| n == k).map(|(_, v)| *v);
+        assert_eq!(get("editor_gate_pass"), Some(1.0));
+        assert_eq!(get("editor_hierarchy_rows"), Some(2.0));
+        assert_eq!(get("editor_breakdown_pass"), Some(5.0)); // final
+        assert!(plan.props.iter().any(|p| p.name == "HeroBall"
+            && p.children.iter().any(|c| c.name == "Eye")));
+        assert!(run_killer_script(&script.replace(
+            "pass=clay", "pass=nope")).is_err());
+    }
+
     #[test]
     fn costume_api_kinds_validate_and_name_parts() {
         let base = "let studio = ClickNMixStudio()\n\
@@ -8074,6 +8531,98 @@ studio.play(hero, "idle", 1.0)
             studio.play(hero, "punch", 0.5, "x", 0.8)
         "#;
         assert!(run_killer_script(src).is_err(), "fade longer than segment");
+    }
+
+#[test]
+    fn contact_depth_api_parses_and_validates() {
+        // Track 3: contact points + foot lock + hit + weight +
+        // muscle + ground clamp + cape pins, all in Killer.
+        let plan = run_killer_script(r##"
+            let studio = ClickNMixStudio()
+            let banana = studio.character("BananaNinja")
+            banana.part("BananaNinja", "Body", "sphere", 0.8, "#F5B81E", 0, 2.0, 0)
+            banana.part("BananaNinja", "RightLeg", "sphere", 0.2, "#26262E", 0.5, 0.9, 0)
+            banana.part("RightLeg", "RightShoe", "sphere", 0.3, "#111111", 0.4, -0.9, 0)
+            banana.part("BananaNinja", "LeftLeg", "sphere", 0.2, "#26262E", -0.5, 0.9, 0)
+            banana.part("LeftLeg", "LeftShoe", "sphere", 0.3, "#111111", -0.4, -0.9, 0)
+            banana.part("BananaNinja", "RightArmMesh", "sphere", 0.25, "#F5B81E", 0.8, 2.2, 0)
+            let durian = studio.character("DurianVillain")
+            durian.part("DurianVillain", "Body", "sphere", 0.95, "#59501F", 0, 2.0, 0)
+            banana.clip("kickhit", 1.6)
+            banana.clip("dance_plant", 1.6)
+            banana.contact_point("kick_foot", "RightShoe", "kick", 0.34)
+            banana.contact_point("left_foot", "LeftShoe", "foot")
+            banana.foot_lock("dance_plant", "left_foot", 0.2, 1.2, -1.4, 0.1)
+            banana.hit_contact("kickhit", "kick_foot", durian, "Body", 0.95, 0.2, 0.9, 1.5, 1.3)
+            banana.weight_transfer("kickhit", 0.2, 0.9, 1.5, 0.35, 0)
+            banana.muscle_flex("kickhit", "RightLeg", 0.2, 0.9, 1.5, 0.9)
+            banana.ground_clamp("left_foot", 0)
+            banana.cloth(0.6, -2.2, "cape_red")
+            banana.cape_pin(0, 1, -1.05, -2.0, 0.25)
+            banana.cape_pin(1, 1, 1.05, -2.0, 0.25)
+            studio.play(banana, "kickhit", 1.6, "Kick contact!")
+            studio.also(durian, "idle")
+            studio.render_movie("output", 24)
+        "##).unwrap();
+        let banana = plan.character("BananaNinja").unwrap();
+        assert_eq!(banana.contact_points.len(), 2);
+        assert_eq!(banana.contact_points[0].kind,
+                   killer_core::contact::ContactKind::Kick);
+        assert!((banana.contact_points[1].radius - 0.30).abs() < 1e-6,
+                "foot default radius");
+        let kinds: Vec<&str> = banana.contacts.iter()
+            .map(|c| c.kind.as_str()).collect();
+        assert_eq!(kinds, ["foot_lock", "hit", "weight", "muscle", "ground"]);
+        let lock = banana.contacts[0].lock.unwrap();
+        assert!((lock.plant.x + 1.4).abs() < 1e-6
+            && (lock.plant.y - 0.30).abs() < 1e-6);
+        let hit = &banana.contacts[1];
+        assert_eq!(hit.target_hero, "DurianVillain");
+        assert_eq!(hit.timing.unwrap().contact, 0.9);
+        assert_eq!(banana.cape_pins.len(), 2);
+        // Defaults: no contact authored = empty (byte-identical).
+        let durian = plan.character("DurianVillain").unwrap();
+        assert!(durian.contact_points.is_empty()
+            && durian.contacts.is_empty() && durian.cape_pins.is_empty());
+        // Validation: unknown part/kind/point/clip/target, bad
+        // timing windows, ranges, duplicate point.
+        for bad in [
+            "banana.contact_point(\"x\", \"Nope\", \"foot\")",
+            "banana.contact_point(\"x\", \"RightShoe\", \"elbow\")",
+            "banana.contact_point(\"kick_foot\", \"RightShoe\", \"kick\")",
+            "banana.contact_point(\"y\", \"RightShoe\", \"kick\", 9)",
+            "banana.foot_lock(\"nope\", \"left_foot\", 0.2, 1.0, 0, 0)",
+            "banana.foot_lock(\"kickhit\", \"nope\", 0.2, 1.0, 0, 0)",
+            "banana.foot_lock(\"kickhit\", \"left_foot\", 1.0, 0.2, 0, 0)",
+            "banana.foot_lock(\"kickhit\", \"left_foot\", 0.2, 9.0, 0, 0)",
+            "banana.hit_contact(\"kickhit\", \"kick_foot\", durian, \"Nope\", 0.9, 0.2, 0.9, 1.5)",
+            "banana.hit_contact(\"kickhit\", \"kick_foot\", durian, \"Body\", 0.9, 0.9, 0.2, 1.5)",
+            "banana.hit_contact(\"kickhit\", \"kick_foot\", durian, \"Body\", 0.9, 0.2, 0.9, 9.0)",
+            "banana.hit_contact(\"kickhit\", \"nope\", durian, \"Body\", 0.9, 0.2, 0.9, 1.5)",
+            "banana.weight_transfer(\"kickhit\", 0.2, 0.9, 1.5, 9, 0)",
+            "banana.muscle_flex(\"kickhit\", \"Nope\", 0.2, 0.9, 1.5, 0.9)",
+            "banana.muscle_flex(\"kickhit\", \"RightLeg\", 0.2, 0.9, 1.5, 2)",
+            "banana.ground_clamp(\"nope\")",
+            "banana.cape_pin(2, 1, 0, 0, 0)",
+        ] {
+            let src = format!(r##"
+                let studio = ClickNMixStudio()
+                let banana = studio.character("BananaNinja")
+                banana.part("BananaNinja", "Body", "sphere", 0.8, "#F5B81E", 0, 2.0, 0)
+                banana.part("BananaNinja", "RightLeg", "sphere", 0.2, "#26262E", 0.5, 0.9, 0)
+                banana.part("RightLeg", "RightShoe", "sphere", 0.3, "#111111", 0.4, -0.9, 0)
+                banana.part("BananaNinja", "LeftLeg", "sphere", 0.2, "#26262E", -0.5, 0.9, 0)
+                banana.part("LeftLeg", "LeftShoe", "sphere", 0.3, "#111111", -0.4, -0.9, 0)
+                let durian = studio.character("DurianVillain")
+                durian.part("DurianVillain", "Body", "sphere", 0.95, "#59501F", 0, 2.0, 0)
+                banana.clip("kickhit", 1.6)
+                banana.contact_point("kick_foot", "RightShoe", "kick", 0.34)
+                banana.contact_point("left_foot", "LeftShoe", "foot")
+                {bad}
+                studio.play(banana, "kickhit", 1.6)
+            "##);
+            assert!(run_killer_script(&src).is_err(), "{bad}");
+        }
     }
 
     #[test]

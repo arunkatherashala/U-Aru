@@ -131,6 +131,225 @@ fn apply_event_vfx(plan: &killer_vm::MoviePlan,
     }
 }
 
+/// Apply Track 3 contact depth for one movie frame: foot locks
+/// (planted foot world-fixed, root compensates), ground clamps,
+/// hit contact solving (anticipation pull, penetration resolve,
+/// target recoil, POW burst+shockwave+star at the solved contact
+/// point on the contact frame), weight transfer and muscle flex
+/// on the ACR curve. No contacts authored = scene unchanged.
+/// Posters never call this (movie only).
+fn apply_contacts(plan: &killer_vm::MoviePlan,
+                  scene: &mut killer_core::scene::Scene,
+                  performing: &[(String, String)],
+                  seg_start_t: f32, global_t: f32) {
+    use killer_core::animation::world_position;
+    use killer_core::contact::{bulge_scale, ground_clamp,
+        muscle_activation, resolve_hit, solve_hit, ContactPhase};
+    use killer_core::math::Vec3;
+    let elapsed = global_t - seg_start_t;
+    for character in &plan.characters {
+        if character.contacts.is_empty() {
+            continue;
+        }
+        let clip_name = performing.iter()
+            .find(|(h, _)| h == &character.name).map(|(_, c)| c.clone());
+        let local_t = clip_name.as_ref().and_then(|clip| {
+            plan.clip_for(&character.name, clip)
+                .map(|c| elapsed % c.duration.max(0.01))
+        });
+        let point_of = |name: &str| character.contact_points.iter()
+            .find(|p| p.name == name).cloned();
+        let part_world = |scene: &killer_core::scene::Scene,
+                          hero: &str, part: &str| {
+            scene.root.find(hero)
+                .and_then(|root| world_position(root, part))
+        };
+        for def in &character.contacts {
+            let in_clip = def.clip.is_empty() || clip_name.as_ref()
+                .map(|c| c.to_lowercase().replace([' ', '-'], "_") == def.clip)
+                .unwrap_or(false);
+            if !in_clip {
+                continue;
+            }
+            let t = local_t.unwrap_or(0.0);
+            match def.kind.as_str() {
+                "ground" => {
+                    let Some(point) = point_of(&def.point) else { continue };
+                    let Some(part_pos) = part_world(scene, &character.name, &point.part)
+                        else { continue };
+                    let centre = point.world(part_pos);
+                    let (_, penetration) =
+                        ground_clamp(centre, point.radius, def.ground_y);
+                    if penetration > 0.0 {
+                        if let Some(root) = scene.root.find_mut(&character.name) {
+                            root.transform.position.y += penetration;
+                        }
+                    }
+                }
+                "foot_lock" => {
+                    let (Some(point), Some(lock)) =
+                        (point_of(&def.point), def.lock) else { continue };
+                    let Some(part_pos) = part_world(scene, &character.name, &point.part)
+                        else { continue };
+                    let centre = point.world(part_pos);
+                    let corrected = lock.apply(centre, t);
+                    // Root compensation: body moves over the planted
+                    // foot; the foot itself cannot slide.
+                    let delta = corrected - centre;
+                    if delta.length() > 1e-6 {
+                        if let Some(root) = scene.root.find_mut(&character.name) {
+                            root.transform.position =
+                                root.transform.position + delta;
+                        }
+                    }
+                }
+                "weight" => {
+                    let Some(timing) = def.timing else { continue };
+                    let sample = timing.sample(t);
+                    if sample.weight == 0.0 && sample.phase == ContactPhase::Idle {
+                        continue;
+                    }
+                    let Some(root) = scene.root.find_mut(&character.name)
+                        else { continue };
+                    let scale = root.transform.scale;
+                    let dip = if sample.phase == ContactPhase::Anticipation {
+                        -0.05 * sample.anticipation
+                    } else { 0.0 };
+                    for part in ["Body", "Hips"] {
+                        if let Some(node) = root.find_mut(part) {
+                            node.transform.position.x +=
+                                def.shift.0 * sample.weight / scale.x.max(0.01);
+                            node.transform.position.z +=
+                                def.shift.1 * sample.weight / scale.z.max(0.01);
+                            node.transform.position.y +=
+                                dip / scale.y.max(0.01);
+                            break;
+                        }
+                    }
+                }
+                "muscle" => {
+                    let Some(timing) = def.timing else { continue };
+                    let activation = muscle_activation(
+                        &timing.sample(t), def.amount);
+                    if activation <= 0.001 {
+                        continue;
+                    }
+                    let bulge = bulge_scale(activation, 1.0);
+                    if let Some(root) = scene.root.find_mut(&character.name) {
+                        if let Some(node) = root.find_mut(&def.part) {
+                            node.transform.scale = Vec3::new(
+                                node.transform.scale.x * bulge.x,
+                                node.transform.scale.y * bulge.y,
+                                node.transform.scale.z * bulge.z);
+                        }
+                    }
+                }
+                "hit" => {
+                    let (Some(point), Some(timing)) =
+                        (point_of(&def.point), def.timing) else { continue };
+                    let sample = timing.sample(t);
+                    if sample.phase == ContactPhase::Idle {
+                        continue;
+                    }
+                    let (Some(striker_part), Some(target_part)) = (
+                        part_world(scene, &character.name, &point.part),
+                        part_world(scene, &def.target_hero, &def.target_part),
+                    ) else { continue };
+                    let striker = point.world(striker_part);
+                    let hit = solve_hit(striker, point.radius,
+                                        target_part, def.target_radius);
+                    // ACR root motion along the hit normal:
+                    // anticipation pulls back, contact drives in.
+                    let drive = hit.normal * (0.14 * def.power * sample.weight);
+                    if let Some(root) = scene.root.find_mut(&character.name) {
+                        root.transform.position =
+                            root.transform.position + drive;
+                    }
+                    // Penetration resolve: striker stops at the
+                    // surface, target recoils along the normal.
+                    let striker_now = striker + drive;
+                    let hit_now = solve_hit(striker_now, point.radius,
+                                            target_part, def.target_radius);
+                    if hit_now.penetration > 0.0
+                        && sample.phase != ContactPhase::Anticipation {
+                        let (s2, t2) = resolve_hit(
+                            striker_now, target_part, &hit_now, 0.45);
+                        if let Some(root) = scene.root.find_mut(&character.name) {
+                            root.transform.position =
+                                root.transform.position + (s2 - striker_now);
+                        }
+                        if let Some(root) = scene.root.find_mut(&def.target_hero) {
+                            root.transform.position =
+                                root.transform.position + (t2 - target_part);
+                        }
+                    }
+                    // POW at the solved contact point, igniting on
+                    // the contact frame — only when the spheres
+                    // actually touch (frame-sampling tolerance).
+                    let age = t - timing.contact;
+                    if std::env::var("CONTACT_DEBUG").is_ok() && age > -0.2 && age < 0.3 {
+                        eprintln!("contact t={t:.3} age={age:.3} dist={:.3} reach={:.3} pen={:.3} striker={striker_now:?} target={target_part:?}",
+                            hit_now.distance, point.radius + def.target_radius,
+                            hit_now.penetration);
+                    }
+                    if (0.0..=0.8).contains(&age)
+                        && hit_now.distance
+                            <= point.radius + def.target_radius + 0.30 {
+                        use killer_core::scene::{Color, Material, Mesh, Node};
+                        use killer_core::vfx::{build_event_node, FxSpec};
+                        let origin = hit_now.point
+                            + Vec3::new(0.0, 0.0, 0.55);
+                        for (kind, color) in [
+                            ("burst", Color::rgb(1.0, 0.62, 0.08)),
+                            ("shockwave", Color::rgb(1.0, 0.85, 0.20)),
+                        ] {
+                            let spec = FxSpec {
+                                kind: kind.into(), color,
+                                core_color: Color::rgb(1.0, 0.95, 0.75),
+                                power: def.power,
+                                seed: 0xC047AC7,
+                            };
+                            let node = build_event_node(
+                                &spec, age, origin, &[]);
+                            if node.count_nodes() > 1 {
+                                scene.root.children.push(node);
+                            }
+                        }
+                        // POW star pop: grows fast, holds through
+                        // hit-stop, shrinks out in recovery.
+                        let pop = if age < 0.09 {
+                            age / 0.09
+                        } else {
+                            (1.0 - (age - 0.09) / 0.55).clamp(0.0, 1.0)
+                        };
+                        if pop > 0.02 {
+                            let mut mat = Material::shiny(
+                                Color::rgb(1.0, 0.78, 0.10));
+                            mat.emissive = Color::rgb(1.0, 0.62, 0.08)
+                                .scaled(1.4 * pop);
+                            mat.alpha = (0.25 + 0.75 * pop).clamp(0.0, 1.0);
+                            scene.root.children.push(
+                                Node::new("ContactPOW")
+                                    .with_mesh(Mesh::star_emblem(
+                                        0.80 * def.power * pop), mat)
+                                    .at(origin)
+                                    .rotated(killer_core::math::Quat::from_euler(
+                                        0.0, 0.0, age * 2.4)));
+                        }
+                        // Hit-stop camera kick, deterministic.
+                        if sample.impact > 0.5 {
+                            let kick = 0.03 * def.power * sample.impact;
+                            scene.camera.position.x += kick;
+                            scene.camera.position.y += kick * 0.6;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 /// Apply facial blendshapes/gaze after clip posing. Without a movie
 /// context (posters) this is the static expression, exactly as
 /// before A3. With one, face keys sample at clip-local time, the
@@ -215,15 +434,27 @@ fn apply_physics_and_camera(
     use killer_core::math::Vec3;
     // Cloth capes replace the static cape box.
     for cloth_def in &plan.cloths {
-        let hero_pos = plan.character(&cloth_def.hero)
-            .map(|c| c.node.transform.position).unwrap_or(Vec3::ZERO);
-        let anchor = hero_pos + Vec3::new(0.0, 2.72, -0.30);
+        let (hero_pos, hero_scale) = plan.character(&cloth_def.hero)
+            .map(|c| (c.node.transform.position, c.node.transform.scale.y))
+            .unwrap_or((Vec3::ZERO, 1.0));
+        // Anchor + cape size follow hero scale (Track 3): a 0.62x
+        // fruit hero gets a fruit-sized cape, not a human sheet.
+        let anchor = hero_pos + Vec3::new(0.0, 2.72 * hero_scale,
+                                          -0.30 * hero_scale);
         let cloth = cloth_state.entry(cloth_def.hero.clone()).or_insert_with(|| {
-            let mut c = killer_core::physics::Cloth::cape(anchor, 1.7, 2.3, 9, 11);
+            let mut c = killer_core::physics::Cloth::cape(
+                anchor, 1.7 * hero_scale, 2.3 * hero_scale, 9, 11);
             c.wind = cloth_def.wind;
             c
         });
         cloth.wind = cloth_def.wind;
+        // A7 cape pins authored in Killer (hero.cape_pin).
+        cloth.pins.clear();
+        if let Some(def) = plan.character(&cloth_def.hero) {
+            for pin in &def.cape_pins {
+                cloth.pin_frac(pin.col_frac, pin.row_frac, pin.offset);
+            }
+        }
         cloth.simulate_to(t, |_| anchor);
         if let Some(hero) = scene.root.find_mut(&cloth_def.hero) {
             if let Some(cape) = hero.find_mut("Cape") { cape.visible = false; }
@@ -280,6 +511,108 @@ fn apply_composite(plan: &killer_vm::MoviePlan, renderer: &mut SoftwareRenderer,
     renderer.composite.temperature = plan.composite.temperature;
     renderer.composite.saturation = plan.composite.saturation;
     renderer.composite.seed = seed;
+}
+
+/// Killer raster path -> renderer (Track 2):
+/// studio.render_path("tiled" [, tile_px]) selects the GPU-ready
+/// tiled path (binning + depth prepass + early-z + command
+/// buffer, CPU fallback, pixel-identical). Default legacy.
+fn apply_raster_path(plan: &killer_vm::MoviePlan, renderer: &mut SoftwareRenderer) {
+    if let Some(name) = &plan.raster_path {
+        if let Some(profile) =
+            killer_render::RasterProfile::parse(name, plan.raster_tile) {
+            renderer.raster_profile = profile;
+        }
+    }
+}
+
+/// Track 2 raster benchmark: legacy bands vs tiled GPU-ready
+/// path (tile 16/32/64) on the Benchmark01 scene, measured
+/// wall-clock medians + raster counters + pixel-identity check.
+/// Usage: --raster-bench [width height reps]
+/// Honest scope: CPU fallback execution; no GPU device claimed.
+fn raster_bench(args: &[String]) -> ExitCode {
+    let num = |i: usize, d: u32| args.get(i)
+        .and_then(|v| v.parse().ok()).unwrap_or(d);
+    let (w, h, reps) = (num(0, 960), num(1, 540), num(2, 5).max(1));
+    let (mut scene, _ed, _report) = match killer_core::build_benchmark01() {
+        Ok(v) => v,
+        Err(e) => { eprintln!("raster-bench scene failed: {e}");
+                    return ExitCode::FAILURE; }
+    };
+    scene.camera.aperture = 0.55;
+    let _ = std::fs::create_dir_all("output");
+    let profiles = [
+        ("legacy", killer_render::RasterProfile::legacy()),
+        ("tiled16", killer_render::RasterProfile::tiled(16)),
+        ("tiled32", killer_render::RasterProfile::tiled(32)),
+        ("tiled64", killer_render::RasterProfile::tiled(64)),
+    ];
+    let mut md = format!(
+        "# K-Studios Raster Path Benchmark (Track 2)\n\n\
+         Scene: Benchmark01 ({w}x{h}, supersample 1), {reps} reps, \
+         median wall-clock. CPU fallback execution of the GPU-ready \
+         tiled path — no GPU device in this VM, none claimed.\n\n\
+         | Path | Median frame ms | Min ms | Triangles | Tiles touched/total | Bin entries | Prepass frags | Frags tested | Early-z rejected | Pixels shaded | Covered | Overdraw | Identical to legacy |\n\
+         |---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+    let mut legacy_pixels: Option<Vec<u8>> = None;
+    let mut cb_section = String::new();
+    let mut all_identical = true;
+    for (name, profile) in profiles {
+        let mut renderer = SoftwareRenderer::with_quality(1);
+        renderer.exposure = 0.88;
+        renderer.raster_profile = profile;
+        let _ = renderer.render(&scene, w, h); // warmup
+        let mut times = Vec::new();
+        let mut frame = None;
+        for _ in 0..reps {
+            let start = std::time::Instant::now();
+            frame = Some(renderer.render(&scene, w, h));
+            times.push(start.elapsed().as_secs_f32() * 1000.0);
+        }
+        times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let median = times[times.len() / 2];
+        let frame = frame.unwrap();
+        let identical = match &legacy_pixels {
+            None => { legacy_pixels = Some(frame.pixels.clone()); true }
+            Some(lp) => *lp == frame.pixels,
+        };
+        all_identical &= identical;
+        let st = renderer.raster_stats;
+        println!("{name}: median {median:.2} ms | {}", st.summary());
+        md.push_str(&format!(
+            "| {name} | {median:.2} | {:.2} | {} | {}/{} | {} | {} | {} | {} | {} | {} | {:.2} | {} |\n",
+            times[0], st.triangles_submitted, st.tiles_touched,
+            st.tiles_total, st.bin_entries, st.depth_prepass_fragments,
+            st.fragments_tested, st.early_z_rejected, st.pixels_shaded,
+            st.covered_pixels, st.overdraw(),
+            if identical { "yes" } else { "NO" }));
+        let path = format!("output/raster_{name}.png");
+        if let Err(e) = frame.write_png(Path::new(&path)) {
+            eprintln!("Cannot write {path}: {e}");
+            return ExitCode::FAILURE;
+        }
+        if name == "tiled32" {
+            if let Some(cb) = &renderer.last_command_buffer {
+                cb_section = format!(
+                    "\n## Command buffer (tiled32, validated: {})\n\n```\n{}```\n",
+                    cb.validate().is_ok(), cb.trace());
+            }
+        }
+    }
+    md.push_str(&cb_section);
+    md.push_str(&format!(
+        "\nPixel-identical tiled vs legacy: **{}**. \
+         Early-z cuts shaded fragments; whether that wins wall-clock \
+         on CPU depends on overdraw vs prepass+binning cost — the \
+         table above is the measured answer on this VM. On a GPU \
+         backend the same command buffer/draw list is replayed and \
+         tile binning/early-z are hardware-scheduled.\n",
+        if all_identical { "yes" } else { "NO" }));
+    let _ = std::fs::write("output/raster_bench_report.md", &md);
+    println!("{md}");
+    println!("Renders: output/raster_{{legacy,tiled16,tiled32,tiled64}}.png; report: output/raster_bench_report.md");
+    if all_identical { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
 /// Build the posed scene for one movie instant (A11 refactor):
@@ -522,6 +855,10 @@ fn build_movie_frame_scene(
             .unwrap_or(plan.aperture) + aperture_boost).clamp(0.0, 1.0);
         apply_physics_and_camera(plan, &mut scene, t,
                                  cloth_state, lens_scale, aperture);
+        // Track 3 contact depth over the posed frame (foot lock /
+        // ground / hit POW / weight / muscle). After camera so the
+        // hit-stop kick lands; no contacts = unchanged.
+        apply_contacts(plan, &mut scene, &performing, seg_start_t, t);
         // Beat camera: dance unte camera kuda aadali — beat ki
         // konchem munduki + paina, spotlight pulse.
         if plan.characters.iter().any(|c| c.dance.is_some()) {
@@ -1689,6 +2026,7 @@ fn main() -> ExitCode {
             "--native-quality" => return native_quality(),
             "--quality4" => return quality4(),
             "--sdf-pbr" => return sdf_pbr(&args[i + 1..]),
+            "--raster-bench" => return raster_bench(&args[i + 1..]),
             "--sculpt-mesh" => return sculpt_mesh(&args[i + 1..]),
             "--mansion-motion" => {
                 let dir = args.get(i + 1).filter(|a| !a.starts_with("--"))
@@ -1745,6 +2083,18 @@ fn main() -> ExitCode {
         }
     };
 
+    // Track 1: editor viewport UI preview PNG (studio.editor
+    // "viewport.preview"), written before movie rendering.
+    if let Some((w, h, pixels)) = &plan.editor_preview {
+        let _ = std::fs::create_dir_all(&plan.output_dir);
+        let frame = killer_render::Frame {
+            width: *w, height: *h, pixels: pixels.clone() };
+        let path = Path::new(&plan.output_dir).join("editor_viewport.png");
+        match frame.write_png(&path) {
+            Ok(()) => println!("   Editor viewport: {}", path.display()),
+            Err(e) => eprintln!("Cannot write {}: {e}", path.display()),
+        }
+    }
     let frames = frames_override.unwrap_or(plan.frames).max(1);
     let total = plan.total_seconds();
     println!("🎬 ClickNMix Studio — \"{}\"", plan.title);
@@ -1790,6 +2140,12 @@ fn main() -> ExitCode {
         }
     }
     let mut renderer = SoftwareRenderer::with_quality(quality);
+    apply_raster_path(&plan, &mut renderer);
+    if plan.raster_path.is_some() {
+        println!("   Raster path: {} (tile {})",
+                 renderer.raster_profile.path.name(),
+                 renderer.raster_profile.tile_size);
+    }
     let mut cloth_state: std::collections::HashMap<String, killer_core::physics::Cloth> =
         std::collections::HashMap::new();
     let mut vfx_state = VfxState::default();
@@ -1896,6 +2252,7 @@ fn main() -> ExitCode {
 
     // Hero posters: reference-style studio portraits, high resolution.
     let mut poster_renderer = SoftwareRenderer::with_quality(2);
+    apply_raster_path(&plan, &mut poster_renderer);
     for poster in &plan.posters {
         let mut scene = plan.build_scene_on(&poster.background);
         // Hero posters at CINEMATIC surface detail (full fruit-skin

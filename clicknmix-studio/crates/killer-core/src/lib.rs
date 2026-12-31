@@ -9,7 +9,9 @@ pub mod core_engine;
 pub mod benchmark;
 pub mod mansion;
 pub mod editor;
+pub mod editor_viewport;
 pub mod animation;
+pub mod contact;
 pub mod camera;
 pub mod compositing;
 pub mod hair;
@@ -91,6 +93,9 @@ pub use dyntopo::{dyntopo_collapse, dyntopo_dab, dyntopo_refine,
 pub use bake::{apply_displacement, bake_displacement, decode_displacement,
                udim_tile, UdimSet};
 pub use muscle::{Muscle, MuscleSystem};
+pub use contact::{bulge_scale, ground_clamp, muscle_activation, pow_crossed,
+    resolve_hit, solve_hit, weight_transfer, ContactKind, ContactPhase,
+    ContactPoint, ContactSample, ContactTiming, FootLock, HitSolution};
 pub use grooming::{FurStrand, FurSystem, GarmentPattern, PatternPiece};
 pub use vehicle::Vehicle;
 pub use worldgen::{Building, ChunkCoord, City, District, StreamDelta,
@@ -108,6 +113,7 @@ pub use capture::{ai_inbetween, audio_declick, beat_grid, cleanup_track, deep_co
     ProdTask, RenderTile, RotoShape, UsdPrim};
 
 pub use editor::{count_faces, hit_test, layout, panel_definitions, Control, ControlKind, Editor, EditorObject, Panel, PanelDef, QualityReport, Rect, Region};
+pub use editor_viewport::{euler_degrees, hierarchy_rows, quat_from_euler_degrees, subtree_bounds, BreakdownPass, GateDisplay, HierarchyRow, PreviewImage, SnapSettings, TransformReadout};
 pub use benchmark::{build_benchmark01, build_benchmark02, Benchmark02Report, BenchmarkReport, BENCHMARK01_COMMANDS};
 
 pub use core_engine::{checksum, deserialize_scene, grid_mesh, parallel_map, project_manifest, schedule_levels, serialize_scene, DependencyManager, Ecs, Entity, MemoryManager, NodeGraph, SceneGraph, KSTUDIO_FOLDERS};

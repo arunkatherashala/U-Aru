@@ -1,0 +1,19 @@
+// K-Studios GPU-ready raster path demo (Track 2).
+// Tile binning/culling + depth prepass + early-z + command
+// buffer, executed by the CPU fallback today with
+// pixel-identical output to the legacy row-band path.
+// No GPU device is claimed; a future GPU backend replays the
+// same command buffer / draw list.
+// Run: cargo run --release -- examples/raster_path_demo.killer --frames 2
+// Bench: cargo run --release -- --raster-bench 960 540 5
+let studio = ClickNMixStudio()
+studio.title("K STUDIOS: Raster Path")
+studio.environment("magic_forest")
+
+// Select the tiled path, 32px tiles (8..256; try 16 / 64).
+// studio.render_path("legacy") restores the original path.
+studio.render_path("tiled", 32)
+
+let hero = studio.watermelon_hero()
+studio.play(hero, "idle", 2.0, "Tiled raster path!")
+studio.render_movie("output", 30)

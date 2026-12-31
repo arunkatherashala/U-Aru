@@ -1,0 +1,102 @@
+// CONTACT DEPTH DEMO (Track 3, 100% Killer content)
+// Dance foot plant (foot_lock: planted shoe world-fixed while the
+// dance bounce moves the body over it) -> Banana kick contact on
+// Durian (hit_contact: anticipation -> contact -> recover, solver
+// POW at the contact point/frame, penetration resolve + recoil),
+// weight transfer, muscle flex bulge, ground clamp, cape verlet
+// pins (A7). Run:
+//   cargo run --release -- examples/contact_demo.killer --frames 54
+let studio = ClickNMixStudio()
+studio.title("Contact Depth Demo")
+studio.environment("party")
+include("../killer/characters/durian_villain.killer")
+include("../killer/characters/banana_ninja.killer")
+include("../killer/characters/strawberry_hero.killer")
+
+banana.place(-1.25, 0.0, 0.15)
+banana.scale(0.78)
+strawberry.place(2.20, 0.0, 0.70)
+strawberry.scale(0.62)
+durian.place(1.00, 0.25, -0.65)
+durian.scale(1.20)
+
+banana.dance(0.12)
+strawberry.dance(0.24)
+banana.dance_pause(1.8, 3.6)
+strawberry.dance_pause(1.8, 3.6)
+banana.blink(2.8)
+strawberry.blink(2.9)
+
+// ---- contact points: the spheres that actually touch ----
+banana.contact_point("kick_foot", "RightShoe", "kick", 0.34)
+banana.contact_point("left_foot", "LeftShoe", "foot", 0.12, 0, 0.12, 0)
+strawberry.contact_point("left_foot", "LeftShoe", "foot", 0.12, 0, 0.12, 0)
+strawberry.contact_point("right_fist", "RightFist", "fist", 0.26)
+
+// Ground clamp: support shoe never sinks under the floor.
+banana.ground_clamp("left_foot", 0)
+strawberry.ground_clamp("left_foot", 0)
+
+// Cape verlet pins (A7): bottom corners held out wide.
+strawberry.cloth(0.5, -3.2, "cape_red")
+strawberry.cape_pin(0, 1, -0.62, -1.15, 0.08)
+strawberry.cape_pin(1, 1, 0.62, -1.15, 0.08)
+
+// ---- segment 1: dance with planted feet (no sliding) ----
+banana.clip("dance_plant", 1.8)
+banana.key("dance_plant", "Body", 0, 0, 0, 0, 0, 0.15, 0)
+banana.key("dance_plant", "Body", 0.9, 0.08, 0.05, 0, 0, 0.3, 0.06)
+banana.key("dance_plant", "Body", 1.8, 0, 0, 0, 0, 0.15, 0)
+strawberry.clip("dance_plant", 1.8)
+strawberry.key("dance_plant", "Body", 0, 0, 0, 0, 0, -0.15, 0)
+strawberry.key("dance_plant", "Body", 0.9, -0.08, 0.05, 0, 0, -0.3, -0.06)
+strawberry.key("dance_plant", "Body", 1.8, 0, 0, 0, 0, -0.15, 0)
+// Plant = authored shoe world position; lock holds it exact.
+banana.foot_lock("dance_plant", "left_foot", 0.25, 1.55, -2.05, 0.17)
+strawberry.foot_lock("dance_plant", "left_foot", 0.25, 1.55, 1.65, 0.71)
+strawberry.weight_transfer("dance_plant", 0.25, 0.9, 1.55, -0.22, 0)
+strawberry.muscle_flex("dance_plant", "LeftLegMesh", 0.25, 0.9, 1.55, 0.6)
+
+// ---- segment 2: banana kick contact on Durian ----
+// Anticipation crouch (0.15-1.05) -> contact frame 1.05 (POW) ->
+// recover to stance (1.75). Solver checks the shoe sphere really
+// reaches Durian's body sphere before firing the POW.
+banana.clip("kickhit", 1.8)
+banana.key("kickhit", "Body", 0, 0, 0, 0, 0, 0.2, 0)
+banana.key("kickhit", "Body", 0.45, -0.12, -0.18, 0, 0.1, 0.35, 0.08, "back_in")
+banana.key("kickhit", "Body", 1.05, 0.55, 0.85, -0.15, -0.05, 0.3, -0.28, "ease_in")
+banana.key("kickhit", "Body", 1.35, 0.45, 0.55, -0.1, 0, 0.3, -0.25)
+banana.key("kickhit", "Body", 1.8, 0, 0, 0, 0, 0.2, 0, "ease_in_out")
+banana.key("kickhit", "RightLeg", 0, 0, 0, 0, 0, 0, 0)
+banana.key("kickhit", "RightLeg", 0.45, -0.15, 0.1, 0.1, 0.7, 0, 0.25)
+banana.key("kickhit", "RightLeg", 1.05, 1.05, 2.2, 0.15, 1.0, 0, -0.55, "ease_in")
+banana.key("kickhit", "RightLeg", 1.35, 0.6, 1.5, -0.05, 0.6, 0, -0.3)
+banana.key("kickhit", "RightLeg", 1.8, 0, 0, 0, 0, 0, 0, "ease_in_out")
+banana.key("kickhit", "LeftLeg", 0, 0, 0, 0, 0, 0, 0)
+banana.key("kickhit", "LeftLeg", 1.05, 0.25, 0.55, -0.1, 0.5, 0, 0.2)
+banana.key("kickhit", "LeftLeg", 1.8, 0, 0, 0, 0, 0, 0)
+banana.key("kickhit", "LeftArm", 0, 0, 0, 0, 0, 0, 0)
+banana.key("kickhit", "LeftArm", 1.05, 0.3, 0.7, 0, -1.1, 0, 0.6)
+banana.key("kickhit", "LeftArm", 1.8, 0, 0, 0, 0, 0, 0)
+banana.key("kickhit", "RightArm", 0, 0, 0, 0, 0, 0, 0)
+banana.key("kickhit", "RightArm", 1.05, 0.45, 0.8, 0, 0.9, 0, -0.6)
+banana.key("kickhit", "RightArm", 1.8, 0, 0, 0, 0, 0, 0)
+banana.hit_contact("kickhit", "kick_foot", durian, "Body", 1.0, 0.15, 1.05, 1.75, 1.25)
+banana.weight_transfer("kickhit", 0.15, 1.05, 1.75, 0.3, 0)
+banana.muscle_flex("kickhit", "RightLegMesh", 0.15, 1.05, 1.75, 0.95)
+banana.muscle_flex("kickhit", "RightArmMesh", 0.15, 1.05, 1.75, 0.7)
+
+studio.model("FloorEllipse", "disc", "#4A2E8F", 0, 0.02, 0.1, 7.5, 0.1, 1.0, 1.0, 0.42)
+studio.rich("vinyl", 1.15)
+studio.camera("cinematic", 10.5)
+studio.lens(32)
+studio.background("party")
+studio.focus_at(0, 1.7)
+studio.orbit(0)
+studio.play(strawberry, "dance_plant", 1.8, "Planted feet, no sliding!")
+studio.also(banana, "dance_plant")
+studio.also(durian, "idle")
+studio.play(banana, "kickhit", 1.8, "Banana kick contact POW!")
+studio.also(durian, "hit")
+studio.also(strawberry, "idle")
+studio.render_movie("output/contact_demo_frames", 54)

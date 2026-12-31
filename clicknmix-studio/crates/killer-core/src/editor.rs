@@ -21,7 +21,12 @@ use crate::scene::{Color, Material, Mesh, Node};
 use crate::sculpting::{apply_brush, Brush};
 use crate::texture::{uv_planar, uv_spherical, Texture};
 use crate::validate::validate_mesh;
-use crate::viewport::{GizmoMode, NavAction, ShadingMode, ViewPreset, Viewport};
+use crate::viewport::{gizmo_rotate, gizmo_scale, gizmo_translate, pick_spheres,
+                      GizmoAxis, GizmoMode, NavAction, ShadingMode, ViewPreset, Viewport};
+use crate::editor_viewport::{find_node, find_node_mut, hierarchy_rows,
+    quat_from_euler_degrees, subtree_bounds, BreakdownPass, GateDisplay,
+    HierarchyRow, PreviewImage, SnapSettings, TransformReadout};
+use crate::planning::{clamp_scale, compare_gate, IdentityCard, Pin};
 use crate::assetdb::{AssetDb, AssetKind};
 use crate::camera::lens_fov_degrees;
 use crate::compositing::CompGraph;
@@ -44,7 +49,7 @@ use std::collections::BTreeMap;
 // ------------------------------------------------------------------ panels
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Panel { Story, Modeling, Sculpting, Fur, Materials, Character, Fx, World, Film, Pipeline, Viewport }
+pub enum Panel { Story, Modeling, Sculpting, Fur, Materials, Character, Fx, World, Film, Pipeline, Viewport, Transform }
 
 impl Panel {
     pub fn from_name(s: &str) -> Result<Panel, String> {
@@ -55,7 +60,7 @@ impl Panel {
             "character" => Panel::Character, "fx" => Panel::Fx,
             "world" => Panel::World, "film" => Panel::Film,
             "pipeline" => Panel::Pipeline,
-            "viewport" => Panel::Viewport,
+            "viewport" => Panel::Viewport, "transform" => Panel::Transform,
             other => return Err(format!("unknown panel '{other}'")),
         })
     }
@@ -66,7 +71,7 @@ impl Panel {
             Panel::Character => "character", Panel::Fx => "fx",
             Panel::World => "world", Panel::Film => "film",
             Panel::Pipeline => "pipeline",
-            Panel::Viewport => "viewport" }
+            Panel::Viewport => "viewport", Panel::Transform => "transform" }
     }
 }
 
@@ -194,7 +199,30 @@ pub fn panel_definitions() -> Vec<PanelDef> {
             choice("gizmo", "Gizmo", vec!["translate", "rotate", "scale"], "viewport.gizmo"),
             Control { id: "grid", label: "Show Grid",
                       kind: ControlKind::Toggle(true), command: "viewport.grid" },
+            Control { id: "axes", label: "Show Axes",
+                      kind: ControlKind::Toggle(true), command: "viewport.axes" },
+            choice("breakdown", "Breakdown Pass",
+                   vec!["rig", "animation", "clay", "normals", "textures", "final"],
+                   "viewport.breakdown"),
+            slider("lens", "Lens mm", 14.0, 135.0, 35.0, "viewport.lens"),
             button("frame", "Frame Selected", "viewport.frame"),
+            button("frame_all", "Frame All", "viewport.frame_all"),
+            button("pick", "Pick At Centre", "viewport.pick"),
+        ]},
+        PanelDef { panel: Panel::Transform, title: "Transform", controls: vec![
+            slider("x", "Position X", -20.0, 20.0, 0.0, "transform.set"),
+            slider("y", "Position Y", -5.0, 20.0, 0.0, "transform.set"),
+            slider("z", "Position Z", -20.0, 20.0, 0.0, "transform.set"),
+            slider("rx", "Rotation X deg", -180.0, 180.0, 0.0, "transform.set"),
+            slider("ry", "Rotation Y deg", -180.0, 180.0, 0.0, "transform.set"),
+            slider("rz", "Rotation Z deg", -180.0, 180.0, 0.0, "transform.set"),
+            slider("sx", "Scale X", 0.05, 3.0, 1.0, "transform.set"),
+            slider("sy", "Scale Y", 0.05, 3.0, 1.0, "transform.set"),
+            slider("sz", "Scale Z", 0.05, 3.0, 1.0, "transform.set"),
+            button("apply", "Apply Transform", "transform.set"),
+            button("reset", "Reset Transform", "transform.reset"),
+            Control { id: "snap", label: "Snap",
+                      kind: ControlKind::Toggle(false), command: "gizmo.snap" },
         ]},
     ]
 }
@@ -276,6 +304,12 @@ pub struct Editor {
     pub dependencies: DependencyManager,
     pub saved_scene: String,
     pub node_graph_value: f32,
+    // Track 1 editor viewport UI state.
+    pub breakdown: BreakdownPass,
+    pub snap: SnapSettings,
+    pub identity: Option<IdentityCard>,
+    pub last_gate: Option<GateDisplay>,
+    pub last_preview: Option<PreviewImage>,
     undo: Vec<Vec<EditorObject>>,
     redo: Vec<Vec<EditorObject>>,
 }
@@ -308,6 +342,8 @@ impl Default for Editor {
                scene_graph: SceneGraph::new(),
                dependencies: DependencyManager::default(),
                saved_scene: String::new(), node_graph_value: 0.0,
+               breakdown: BreakdownPass::Final, snap: SnapSettings::default(),
+               identity: None, last_gate: None, last_preview: None,
                undo: Vec::new(), redo: Vec::new() }
     }
 }
@@ -420,6 +456,232 @@ impl Editor {
         }
         self.scene_graph = g;
         self.scene_graph.nodes.len()
+    }
+
+
+    /// Outliner rows over every object subtree (Track 1 hierarchy).
+    pub fn hierarchy(&self) -> Vec<HierarchyRow> {
+        let mut rows = Vec::new();
+        for o in &self.objects {
+            hierarchy_rows(&o.node, "", 0,
+                           self.viewport.selection.as_deref(), &mut rows);
+        }
+        rows
+    }
+    fn node_ref(&self, key: &str) -> Option<&Node> {
+        self.objects.iter().find_map(|o| find_node(&o.node, "", key))
+    }
+    fn node_mut_any(&mut self, key: &str) -> Option<&mut Node> {
+        self.objects.iter_mut().find_map(|o| find_node_mut(&mut o.node, "", key))
+    }
+    /// Transform panel readout for a node (selection by default).
+    pub fn transform_readout(&self, key: Option<&str>)
+        -> Result<TransformReadout, String> {
+        let name = match key {
+            Some(k) => k.to_string(),
+            None => self.viewport.selection.clone()
+                .ok_or("no object selected (name=... or hierarchy.select)")?,
+        };
+        self.node_ref(&name).map(TransformReadout::of)
+            .ok_or_else(|| format!("unknown object '{name}'"))
+    }
+    fn all_bounds(&self) -> Option<(Vec3, Vec3)> {
+        let mut acc: Option<(Vec3, Vec3)> = None;
+        for o in &self.objects {
+            if let Some((lo, hi)) = subtree_bounds(&o.node, Vec3::ZERO) {
+                acc = Some(match acc {
+                    None => (lo, hi),
+                    Some((a, b)) => (
+                        Vec3::new(a.x.min(lo.x), a.y.min(lo.y), a.z.min(lo.z)),
+                        Vec3::new(b.x.max(hi.x), b.y.max(hi.y), b.z.max(hi.z))),
+                });
+            }
+        }
+        acc
+    }
+    /// Identity/clamp gate over the live hierarchy: present parts
+    /// are node names, measured pins read node position + mean
+    /// scale, so an out-of-clamp transform fails the banner.
+    pub fn evaluate_identity_gate(&mut self, score: f32, previous_best: f32,
+                                  min_coverage: f32) -> Result<GateDisplay, String> {
+        let card = self.identity.clone()
+            .ok_or("identity.card first (character=... require=a,b)")?;
+        let rows = self.hierarchy();
+        let present: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+        let measured: Vec<Pin> = card.pins.iter().filter_map(|pin| {
+            self.node_ref(&pin.part).map(|n| Pin {
+                part: pin.part.clone(),
+                x: n.transform.position.x, y: n.transform.position.y,
+                z: n.transform.position.z,
+                scale: (n.transform.scale.x + n.transform.scale.y
+                        + n.transform.scale.z) / 3.0,
+            })
+        }).collect();
+        let report = compare_gate(&card, &present, &measured,
+                                  score, previous_best, min_coverage);
+        let gate = GateDisplay {
+            character: card.character.clone(), passed: report.passed,
+            coverage: report.coverage, identity_score: report.identity_score,
+            reasons: report.reasons,
+        };
+        self.last_gate = Some(gate.clone());
+        Ok(gate)
+    }
+    /// Software preview of the editor UI from real state: toolbar,
+    /// outliner (selection highlighted), viewport (grid, projected
+    /// bounds, gizmo axes, breakdown tabs), inspector (transform
+    /// fields + clamp + gate banner). Any frontend blits this;
+    /// the CLI writes it as PNG for `viewport.preview`.
+    pub fn render_preview(&self, width: u32, height: u32) -> PreviewImage {
+        let (bg, panel, ink, dim, accent) = (
+            [16u8, 18, 26], [28u8, 32, 44], [235u8, 238, 245],
+            [150u8, 158, 175], [255u8, 176, 32]);
+        let mut img = PreviewImage::new(width, height, bg);
+        let regions = layout(width as f32, height as f32);
+        let get = |id: &str| regions.iter().find(|r| r.id == id).unwrap().rect;
+        for id in ["toolbar", "outliner", "inspector", "viewport"] {
+            let r = get(id);
+            img.rect(r.x as i32, r.y as i32, r.w as i32, r.h as i32,
+                     if id == "viewport" { [22, 26, 38] } else { panel });
+            img.frame(r.x as i32, r.y as i32, r.w as i32, r.h as i32, [70, 78, 98]);
+        }
+        let tb = get("toolbar");
+        img.text(tb.x as i32 + 12, tb.y as i32 + 10, "K-STUDIOS EDITOR", accent, 3);
+        let gizmo = match self.viewport.gizmo_mode {
+            GizmoMode::Translate => "MOVE", GizmoMode::Rotate => "ROTATE",
+            GizmoMode::Scale => "SCALE",
+        };
+        img.text(tb.x as i32 + 340, tb.y as i32 + 10,
+                 &format!("GIZMO {gizmo}  PASS {}", self.breakdown.name().to_uppercase()),
+                 ink, 2);
+        // Outliner rows.
+        let ol = get("outliner");
+        img.text(ol.x as i32 + 10, ol.y as i32 + 8, "HIERARCHY", accent, 2);
+        for (i, row) in self.hierarchy().iter().take(28).enumerate() {
+            let y = ol.y as i32 + 34 + i as i32 * 18;
+            if y + 14 > (ol.y + ol.h) as i32 { break; }
+            if row.selected {
+                img.rect(ol.x as i32 + 4, y - 3, ol.w as i32 - 8, 16, [92, 66, 16]);
+            }
+            let label = format!("{}{}", " ".repeat(row.depth * 2),
+                                row.name.to_uppercase());
+            img.text(ol.x as i32 + 10, y, &label,
+                     if row.visible { ink } else { dim }, 2);
+        }
+        // Viewport: grid + projected bounds + gizmo + pass tabs.
+        let vp = get("viewport");
+        let cam = &self.viewport.camera;
+        let vp_mat = cam.view_projection(vp.w / vp.h.max(1.0));
+        let project = |p: Vec3| -> Option<(i32, i32)> {
+            let c = &vp_mat.cols;
+            let w = c[0][3] * p.x + c[1][3] * p.y + c[2][3] * p.z + c[3][3];
+            if w <= 1e-4 { return None; } // behind camera
+            let clip = vp_mat.transform_point(p) * (1.0 / w);
+            if clip.z < 0.0 || clip.z > 1.0 { return None; }
+            Some((vp.x as i32 + ((clip.x * 0.5 + 0.5) * vp.w) as i32,
+                  vp.y as i32 + ((0.5 - clip.y * 0.5) * vp.h) as i32))
+        };
+        if self.viewport.show_grid {
+            for i in -6..=6 {
+                let a = project(Vec3::new(i as f32, 0.0, -6.0));
+                let b = project(Vec3::new(i as f32, 0.0, 6.0));
+                let c = project(Vec3::new(-6.0, 0.0, i as f32));
+                let d = project(Vec3::new(6.0, 0.0, i as f32));
+                if let (Some(a), Some(b)) = (a, b) { img.line(a.0, a.1, b.0, b.1, [44, 52, 72]); }
+                if let (Some(c), Some(d)) = (c, d) { img.line(c.0, c.1, d.0, d.1, [44, 52, 72]); }
+            }
+        }
+        for o in &self.objects {
+            if !o.node.visible { continue; }
+            if let Some((lo, hi)) = subtree_bounds(&o.node, Vec3::ZERO) {
+                let selected = self.viewport.selection.as_deref()
+                    == Some(o.node.name.as_str());
+                let col = if selected { accent } else { [110, 190, 255] };
+                let corners = [
+                    Vec3::new(lo.x, lo.y, lo.z), Vec3::new(hi.x, lo.y, lo.z),
+                    Vec3::new(hi.x, hi.y, lo.z), Vec3::new(lo.x, hi.y, lo.z),
+                    Vec3::new(lo.x, lo.y, hi.z), Vec3::new(hi.x, lo.y, hi.z),
+                    Vec3::new(hi.x, hi.y, hi.z), Vec3::new(lo.x, hi.y, hi.z),
+                ];
+                let pts: Vec<Option<(i32, i32)>> =
+                    corners.iter().map(|c| project(*c)).collect();
+                for (a, b) in [(0,1),(1,2),(2,3),(3,0),(4,5),(5,6),(6,7),(7,4),
+                               (0,4),(1,5),(2,6),(3,7)] {
+                    if let (Some(a), Some(b)) = (pts[a], pts[b]) {
+                        img.line(a.0, a.1, b.0, b.1, col);
+                    }
+                }
+                if selected {
+                    let c = (lo + hi) * 0.5;
+                    for (axis, col) in [(Vec3::new(1.0,0.0,0.0), [255,80,80]),
+                                        (Vec3::Y, [90,230,120]),
+                                        (Vec3::new(0.0,0.0,1.0), [90,140,255])] {
+                        if let (Some(a), Some(b)) =
+                            (project(c), project(c + axis * 1.2)) {
+                            img.line(a.0, a.1, b.0, b.1, col);
+                            img.rect(b.0 - 3, b.1 - 3, 7, 7, col);
+                        }
+                    }
+                }
+            }
+        }
+        // Breakdown pass tabs along the viewport top.
+        let mut tx = vp.x as i32 + 10;
+        for pass in BreakdownPass::ALL {
+            let label = pass.name().to_uppercase();
+            let w = PreviewImage::text_width(&label, 2) + 12;
+            let active = pass == self.breakdown;
+            img.rect(tx, vp.y as i32 + 8, w, 22,
+                     if active { [92, 66, 16] } else { [34, 40, 56] });
+            img.text(tx + 6, vp.y as i32 + 13, &label,
+                     if active { accent } else { dim }, 2);
+            tx += w + 6;
+        }
+        img.text(vp.x as i32 + 10, (vp.y + vp.h) as i32 - 24,
+                 &format!("CAM YAW {:.0} PITCH {:.0} DIST {:.1} LENS {:.0}MM",
+                          cam.yaw.to_degrees(), cam.pitch.to_degrees(),
+                          cam.distance, cam.lens_mm), dim, 2);
+        // Inspector: transform panel + clamp + gate.
+        let ins = get("inspector");
+        img.text(ins.x as i32 + 10, ins.y as i32 + 8, "TRANSFORM", accent, 2);
+        let mut y = ins.y as i32 + 36;
+        match self.transform_readout(None) {
+            Ok(r) => {
+                let lines = [
+                    r.name.to_uppercase(),
+                    format!("POS {:.2} {:.2} {:.2}", r.position.x, r.position.y, r.position.z),
+                    format!("ROT {:.0} {:.0} {:.0}", r.euler_deg.x, r.euler_deg.y, r.euler_deg.z),
+                    format!("SCALE {:.2} {:.2} {:.2}", r.scale.x, r.scale.y, r.scale.z),
+                    format!("CLAMP {}", if r.clamp_ok { "OK" } else { "OUT" }),
+                ];
+                for (i, line) in lines.iter().enumerate() {
+                    let col = if i == 4 {
+                        if r.clamp_ok { [90, 230, 120] } else { [255, 90, 90] }
+                    } else { ink };
+                    img.text(ins.x as i32 + 10, y, line, col, 2);
+                    y += 22;
+                }
+            }
+            Err(_) => { img.text(ins.x as i32 + 10, y, "NO SELECTION", dim, 2); y += 22; }
+        }
+        y += 10;
+        img.text(ins.x as i32 + 10, y, "IDENTITY GATE", accent, 2); y += 24;
+        match &self.last_gate {
+            Some(g) => {
+                let col = if g.passed { [90, 230, 120] } else { [255, 90, 90] };
+                img.rect(ins.x as i32 + 6, y - 4, ins.w as i32 - 12, 22,
+                         if g.passed { [20, 54, 32] } else { [64, 24, 24] });
+                img.text(ins.x as i32 + 10, y,
+                         &format!("{} {}", if g.passed { "PASS" } else { "FAIL" },
+                                  g.character.to_uppercase()), col, 2);
+                y += 24;
+                img.text(ins.x as i32 + 10, y,
+                         &format!("COVER {:.2} ID {:.2}", g.coverage, g.identity_score),
+                         ink, 2);
+            }
+            None => { img.text(ins.x as i32 + 10, y, "NOT RUN", dim, 2); }
+        }
+        img
     }
 
     /// Execute one editor command: `verb key=value key=value`.
@@ -1031,6 +1293,373 @@ impl Editor {
                 format!("node graph mix={:.3}, wgsl {} bytes",
                         self.node_graph_value, wgsl.len())
             }
+
+            // ---- Track 1: hierarchy / selection ----
+            "hierarchy.list" => {
+                let rows = self.hierarchy();
+                if rows.is_empty() { "hierarchy: empty".into() } else {
+                    format!("hierarchy {} rows: {}", rows.len(),
+                        rows.iter().map(|r| r.summary())
+                            .collect::<Vec<_>>().join(" | "))
+                }
+            }
+            "hierarchy.select" | "viewport.select_path" => {
+                let key = args.get("path").or_else(|| args.get("name"))
+                    .cloned().ok_or("path= or name= required")?;
+                let row = self.hierarchy().into_iter()
+                    .find(|r| r.path == key || r.name == key)
+                    .ok_or_else(|| format!("unknown object '{key}'"))?;
+                self.viewport.select(Some(row.path.clone()));
+                format!("selected {}", row.path)
+            }
+            "hierarchy.next" | "hierarchy.prev" => {
+                let rows = self.hierarchy();
+                if rows.is_empty() { return Err("hierarchy empty".into()); }
+                let cur = rows.iter().position(|r| r.selected).unwrap_or(0);
+                let n = rows.len();
+                let idx = if verb == "hierarchy.next" {
+                    (cur + 1) % n
+                } else { (cur + n - 1) % n };
+                self.viewport.select(Some(rows[idx].path.clone()));
+                format!("selected {}", rows[idx].path)
+            }
+            "hierarchy.visible" => {
+                let key = self.selected_name(&args)?;
+                let mode = args.get("mode").map(|v| v.as_str()).unwrap_or("toggle");
+                self.snapshot();
+                let node = self.node_mut_any(&key)
+                    .ok_or_else(|| format!("unknown object '{key}'"))?;
+                node.visible = match mode {
+                    "show" => true, "hide" => false,
+                    "toggle" => !node.visible,
+                    other => return Err(format!("unknown visible mode '{other}'")),
+                };
+                format!("{} {}", key, if node.visible { "visible" } else { "hidden" })
+            }
+            "hierarchy.parent" => {
+                // Move a top-level object under another node.
+                let name = args.get("name").cloned().ok_or("name= required")?;
+                let parent = args.get("parent").cloned().ok_or("parent= required")?;
+                if name == parent { return Err("cannot parent to itself".into()); }
+                let idx = self.objects.iter().position(|o| o.node.name == name)
+                    .ok_or_else(|| format!("'{name}' is not a top-level object"))?;
+                if find_node(&self.objects[idx].node, "", &parent).is_some() {
+                    return Err("cannot parent into own subtree".into());
+                }
+                if self.node_ref(&parent).is_none() {
+                    return Err(format!("unknown parent '{parent}'"));
+                }
+                self.snapshot();
+                let mut obj = self.objects.remove(idx);
+                let target = self.node_mut_any(&parent).unwrap();
+                // Preserve world position on parent (translation
+                // only; parent rotation/scale not compensated).
+                obj.node.transform.position = obj.node.transform.position
+                    - target.transform.position;
+                target.children.push(obj.node);
+                self.viewport.select(Some(format!("{parent}/{name}")));
+                format!("parented {name} under {parent}")
+            }
+            "hierarchy.unparent" => {
+                let key = self.selected_name(&args)?;
+                // Find the parent node holding this child.
+                fn take_child(node: &mut Node, key: &str, offset: Vec3)
+                    -> Option<Node> {
+                    let here = offset + node.transform.position;
+                    if let Some(i) = node.children.iter()
+                        .position(|c| c.name == key) {
+                        let mut child = node.children.remove(i);
+                        // Preserve world position on unparent.
+                        child.transform.position =
+                            child.transform.position + here;
+                        return Some(child);
+                    }
+                    node.children.iter_mut()
+                        .find_map(|c| take_child(c, key, here))
+                }
+                let leaf = key.rsplit('/').next().unwrap_or(&key).to_string();
+                if self.objects.iter().any(|o| o.node.name == leaf) {
+                    return Err(format!("'{leaf}' is already top-level"));
+                }
+                self.snapshot();
+                let mut taken = None;
+                for o in &mut self.objects {
+                    taken = take_child(&mut o.node, &leaf, Vec3::ZERO);
+                    if taken.is_some() { break; }
+                }
+                let node = taken.ok_or_else(|| format!("unknown object '{key}'"))?;
+                self.objects.push(EditorObject {
+                    node, texture: None, painted_pixels: 0 });
+                self.viewport.select(Some(leaf.clone()));
+                format!("unparented {leaf}")
+            }
+            // ---- Track 1: transform panel ----
+            "transform.get" => {
+                self.transform_readout(args.get("name").map(|v| v.as_str()))?
+                    .summary()
+            }
+            "transform.set" | "transform.move" | "transform.rotate"
+            | "transform.scale" | "transform.reset" => {
+                let key = self.selected_name(&args)?;
+                let snap = self.snap;
+                let enforce = args.get("enforce_clamp")
+                    .map(|v| v == "true").unwrap_or(false);
+                if self.node_ref(&key).is_none() {
+                    return Err(format!("unknown object '{key}'"));
+                }
+                self.snapshot();
+                let node = self.node_mut_any(&key).unwrap();
+                let cur = TransformReadout::of(node);
+                let t = &mut node.transform;
+                match verb.as_str() {
+                    "transform.reset" => {
+                        t.position = Vec3::ZERO;
+                        t.rotation = crate::math::Quat::IDENTITY;
+                        t.scale = Vec3::ONE;
+                    }
+                    "transform.move" => {
+                        t.position = t.position + Vec3::new(
+                            f(&args, "dx", 0.0), f(&args, "dy", 0.0),
+                            f(&args, "dz", 0.0));
+                        t.position = snap.snap_vec(t.position, snap.translate);
+                    }
+                    "transform.rotate" => {
+                        let axis = match args.get("axis").map(|v| v.as_str()) {
+                            Some("x") => Vec3::new(1.0, 0.0, 0.0),
+                            Some("z") => Vec3::new(0.0, 0.0, 1.0),
+                            _ => Vec3::Y,
+                        };
+                        let deg = snap.snap(f(&args, "deg", 15.0), snap.rotate_deg);
+                        t.rotation = (crate::math::Quat::from_axis_angle(
+                            axis, deg.to_radians()) * t.rotation).normalize();
+                    }
+                    "transform.scale" => {
+                        let factor = f(&args, "factor", 1.0);
+                        t.scale = Vec3::new(
+                            t.scale.x * f(&args, "sx", factor),
+                            t.scale.y * f(&args, "sy", factor),
+                            t.scale.z * f(&args, "sz", factor));
+                    }
+                    _ => { // transform.set: absolute panel fields
+                        t.position = Vec3::new(
+                            f(&args, "x", cur.position.x),
+                            f(&args, "y", cur.position.y),
+                            f(&args, "z", cur.position.z));
+                        t.position = snap.snap_vec(t.position, snap.translate);
+                        let e = Vec3::new(
+                            snap.snap(f(&args, "rx", cur.euler_deg.x), snap.rotate_deg),
+                            snap.snap(f(&args, "ry", cur.euler_deg.y), snap.rotate_deg),
+                            snap.snap(f(&args, "rz", cur.euler_deg.z), snap.rotate_deg));
+                        t.rotation = quat_from_euler_degrees(e);
+                        t.scale = Vec3::new(
+                            f(&args, "sx", cur.scale.x),
+                            f(&args, "sy", cur.scale.y),
+                            f(&args, "sz", cur.scale.z));
+                    }
+                }
+                // Safety floor + optional identity-clamp enforcement;
+                // out-of-clamp is always reported, never silent.
+                t.scale = Vec3::new(
+                    t.scale.x.clamp(0.05, 20.0), t.scale.y.clamp(0.05, 20.0),
+                    t.scale.z.clamp(0.05, 20.0));
+                if enforce {
+                    t.scale = Vec3::new(clamp_scale(t.scale.x),
+                                        clamp_scale(t.scale.y),
+                                        clamp_scale(t.scale.z));
+                }
+                TransformReadout::of(node).summary()
+            }
+            "gizmo.snap" => {
+                if let Some(v) = args.get("enabled") {
+                    self.snap.enabled = v == "true" || v == "on";
+                } else if args.contains_key("toggle") {
+                    self.snap.enabled = !self.snap.enabled;
+                }
+                self.snap.translate = f(&args, "translate", self.snap.translate)
+                    .clamp(0.001, 5.0);
+                self.snap.rotate_deg = f(&args, "rotate", self.snap.rotate_deg)
+                    .clamp(0.1, 90.0);
+                self.snap.scale = f(&args, "scale", self.snap.scale)
+                    .clamp(0.001, 1.0);
+                format!("snap {} translate={} rotate={}deg scale={}",
+                        if self.snap.enabled { "on" } else { "off" },
+                        self.snap.translate, self.snap.rotate_deg, self.snap.scale)
+            }
+            "gizmo.drag" => {
+                // Drag the selected node with the active gizmo mode.
+                let key = self.selected_name(&args)?;
+                let axis = match args.get("axis").map(|v| v.as_str()) {
+                    Some("x") => GizmoAxis::X, Some("y") => GizmoAxis::Y,
+                    Some("z") => GizmoAxis::Z, _ => GizmoAxis::Free,
+                };
+                let (dx, dy) = (f(&args, "dx", 40.0), f(&args, "dy", 0.0));
+                let height = f(&args, "height", 800.0);
+                let cam = self.viewport.camera;
+                let mode = self.viewport.gizmo_mode;
+                let snap = self.snap;
+                self.snapshot();
+                let node = self.node_mut_any(&key)
+                    .ok_or_else(|| format!("unknown object '{key}'"))?;
+                match mode {
+                    GizmoMode::Translate => {
+                        node.transform.position = node.transform.position
+                            + gizmo_translate(&cam, axis, dx, dy, height);
+                        node.transform.position = snap.snap_vec(
+                            node.transform.position, snap.translate);
+                    }
+                    GizmoMode::Rotate => {
+                        let deg = snap.snap(
+                            gizmo_rotate(dx).to_degrees(), snap.rotate_deg);
+                        let ax = if axis == GizmoAxis::Free {
+                            Vec3::Y
+                        } else { axis.vector() };
+                        node.transform.rotation =
+                            (crate::math::Quat::from_axis_angle(
+                                ax, deg.to_radians())
+                             * node.transform.rotation).normalize();
+                    }
+                    GizmoMode::Scale => {
+                        let factor = gizmo_scale(dx);
+                        let s = node.transform.scale * factor;
+                        node.transform.scale = Vec3::new(
+                            snap.snap(s.x, snap.scale).clamp(0.05, 20.0),
+                            snap.snap(s.y, snap.scale).clamp(0.05, 20.0),
+                            snap.snap(s.z, snap.scale).clamp(0.05, 20.0));
+                    }
+                }
+                TransformReadout::of(node).summary()
+            }
+            // ---- Track 1: camera / viewport controls ----
+            "viewport.grid" | "viewport.axes" => {
+                let mode = args.get("mode").map(|v| v.as_str()).unwrap_or("toggle");
+                let flag = if verb == "viewport.grid" {
+                    &mut self.viewport.show_grid
+                } else { &mut self.viewport.show_axes };
+                *flag = match mode {
+                    "show" | "on" => true, "hide" | "off" => false,
+                    _ => !*flag,
+                };
+                format!("{} {}", verb, if *flag { "on" } else { "off" })
+            }
+            "viewport.fly" => {
+                self.viewport.camera.fly(f(&args, "forward", 0.0),
+                                         f(&args, "right", 0.0),
+                                         f(&args, "up", 0.0));
+                format!("fly target=({:.2},{:.2},{:.2})",
+                        self.viewport.camera.target.x,
+                        self.viewport.camera.target.y,
+                        self.viewport.camera.target.z)
+            }
+            "viewport.lens" => {
+                let mm = f(&args, "mm", self.prop(&args, "lens", "viewport.lens"))
+                    .clamp(8.0, 300.0);
+                self.viewport.camera.lens_mm = mm;
+                format!("lens {mm:.0}mm fov {:.1}deg",
+                        self.viewport.camera.fov_degrees())
+            }
+            "viewport.frame_all" => {
+                let (lo, hi) = self.all_bounds()
+                    .ok_or("nothing to frame (no meshes)")?;
+                self.viewport.camera.frame_bounds(lo, hi, f(&args, "aspect", 1.6));
+                format!("framed all: target=({:.2},{:.2},{:.2}) dist={:.2}",
+                        self.viewport.camera.target.x,
+                        self.viewport.camera.target.y,
+                        self.viewport.camera.target.z,
+                        self.viewport.camera.distance)
+            }
+            "viewport.pick" => {
+                // Click selection: NDC ray vs object bounds spheres.
+                let aspect = f(&args, "aspect", 1.6);
+                let ray = self.viewport.camera.ray_from_ndc(
+                    f(&args, "ndc_x", 0.0), f(&args, "ndc_y", 0.0), aspect);
+                let spheres: Vec<(&str, Vec3, f32)> = self.objects.iter()
+                    .filter(|o| o.node.visible)
+                    .filter_map(|o| subtree_bounds(&o.node, Vec3::ZERO)
+                        .map(|(lo, hi)| (o.node.name.as_str(), (lo + hi) * 0.5,
+                                         ((hi - lo).length() * 0.5).max(0.05))))
+                    .collect();
+                match pick_spheres(&ray, &spheres) {
+                    Some((name, dist)) => {
+                        let name = name.to_string();
+                        self.viewport.select(Some(name.clone()));
+                        format!("picked {name} at {dist:.2}")
+                    }
+                    None => { self.viewport.select(None); "picked nothing".into() }
+                }
+            }
+            "viewport.breakdown" => {
+                let pass = args.get("pass").map(|v| v.as_str()).unwrap_or("cycle");
+                self.breakdown = if pass == "cycle" || pass == "next" {
+                    self.breakdown.next()
+                } else { BreakdownPass::parse(pass)? };
+                self.viewport.shading = self.breakdown.shading();
+                format!("breakdown pass {} (shading {:?})",
+                        self.breakdown.name(), self.viewport.shading)
+            }
+            "viewport.state" => {
+                let cam = &self.viewport.camera;
+                format!("viewport sel={} gizmo={:?} pass={} shading={:?}                          grid={} axes={} yaw={:.1} pitch={:.1} dist={:.2}                          target=({:.2},{:.2},{:.2}) lens={:.0}mm",
+                        self.viewport.selection.as_deref().unwrap_or("-"),
+                        self.viewport.gizmo_mode, self.breakdown.name(),
+                        self.viewport.shading, self.viewport.show_grid,
+                        self.viewport.show_axes, cam.yaw.to_degrees(),
+                        cam.pitch.to_degrees(), cam.distance,
+                        cam.target.x, cam.target.y, cam.target.z, cam.lens_mm)
+            }
+            "viewport.preview" => {
+                let w = f(&args, "width", 1280.0).clamp(320.0, 2560.0) as u32;
+                let h = f(&args, "height", 800.0).clamp(240.0, 1600.0) as u32;
+                let img = self.render_preview(w, h);
+                let ink = img.ink_ratio([16, 18, 26]);
+                self.last_preview = Some(img);
+                format!("editor preview {w}x{h} ink={ink:.3}")
+            }
+            // ---- Track 1: identity / clamp gate display ----
+            "identity.card" => {
+                let character = args.get("character").cloned()
+                    .unwrap_or_else(|| "Hero".into());
+                let mut card = IdentityCard::new(&character);
+                for item in args.get("require").map(|v| v.as_str())
+                    .unwrap_or("").split(',').filter(|v| !v.is_empty()) {
+                    card.require(item);
+                }
+                for item in args.get("forbid").map(|v| v.as_str())
+                    .unwrap_or("").split(',').filter(|v| !v.is_empty()) {
+                    card.forbid(item);
+                }
+                let summary = format!("identity card {character}: {} must-haves, {} must-nots",
+                                      card.must_haves.len(), card.must_nots.len());
+                self.identity = Some(card);
+                summary
+            }
+            "identity.pin" => {
+                let part = args.get("part").cloned().ok_or("part= required")?;
+                let card = self.identity.as_mut()
+                    .ok_or("identity.card first")?;
+                card.pin(&part, f(&args, "x", 0.0), f(&args, "y", 0.0),
+                         f(&args, "z", 0.0), f(&args, "scale", 1.0));
+                format!("pinned {part} ({} pins)", card.pins.len())
+            }
+            "identity.gate" => {
+                let score = f(&args, "score", 0.0);
+                let gate = self.evaluate_identity_gate(
+                    score, f(&args, "previous", score),
+                    f(&args, "min_coverage", 0.8))?;
+                gate.summary()
+            }
+            "identity.show" => {
+                match (&self.identity, &self.last_gate) {
+                    (Some(card), Some(gate)) => format!(
+                        "identity {} must={:?} forbid={:?} pins={} | {}",
+                        card.character, card.must_haves, card.must_nots,
+                        card.pins.len(), gate.summary()),
+                    (Some(card), None) => format!(
+                        "identity {} must={:?} forbid={:?} pins={} | gate not run",
+                        card.character, card.must_haves, card.must_nots,
+                        card.pins.len()),
+                    _ => "no identity card".into(),
+                }
+            }
             "undo" => if self.undo() { "undo".into() } else { return Err("nothing to undo".into()) },
             "redo" => if self.redo() { "redo".into() } else { return Err("nothing to redo".into()) },
             other => return Err(format!("unknown editor command '{other}'")),
@@ -1077,7 +1706,7 @@ mod tests {
     #[test]
     fn panels_declare_all_controls() {
         let defs = panel_definitions();
-        assert_eq!(defs.len(), 11);
+        assert_eq!(defs.len(), 12);
         for d in &defs { assert!(d.controls.len() >= 4, "{}", d.title); }
         // Every button/choice command is a real editor verb.
         let mut ed = Editor::default();
@@ -1139,6 +1768,114 @@ mod tests {
         assert!(q.fur_strands >= 250, "strands {}", q.fur_strands);
         assert!(q.painted_pixels > 100);
         assert_eq!(q.degenerate, 0);
+    }
+
+
+    #[test]
+    fn hierarchy_selection_parent_visibility() {
+        let mut ed = Editor::default();
+        ed.execute("model.add name=Hero op=sphere size=1.8 color=melon x=0").unwrap();
+        ed.execute("model.add name=Eye op=sphere size=0.4 color=black x=0.3 y=1.2").unwrap();
+        ed.execute("hierarchy.parent name=Eye parent=Hero").unwrap();
+        let rows = ed.hierarchy();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].path, "Hero/Eye");
+        assert!(rows[1].selected && rows[1].depth == 1);
+        assert!(ed.execute("hierarchy.list").unwrap().contains("Hero/Eye"));
+        ed.execute("hierarchy.prev").unwrap();
+        assert_eq!(ed.viewport.selection.as_deref(), Some("Hero"));
+        ed.execute("hierarchy.next").unwrap();
+        assert_eq!(ed.viewport.selection.as_deref(), Some("Hero/Eye"));
+        // Transform edits reach nested children by path.
+        ed.execute("transform.move dx=0.5").unwrap();
+        assert!((ed.transform_readout(None).unwrap().position.x - 0.8).abs() < 1e-4);
+        ed.execute("hierarchy.visible mode=hide").unwrap();
+        assert!(!ed.hierarchy()[1].visible);
+        ed.execute("hierarchy.unparent").unwrap();
+        assert_eq!(ed.objects.len(), 2);
+        assert!(ed.execute("hierarchy.select path=Ghost").is_err());
+        assert!(ed.execute("hierarchy.parent name=Hero parent=Hero").is_err());
+    }
+
+    #[test]
+    fn transform_panel_clamp_and_gizmo_drag() {
+        let mut ed = Editor::default();
+        ed.execute("model.add name=Crate op=box size=1.2 color=gold").unwrap();
+        let s = ed.execute("transform.set x=1.5 y=0.6 z=-0.5 ry=35 sx=1.6").unwrap();
+        assert!(s.contains("clamp") && s.contains("OUT"), "{s}");
+        let r = ed.transform_readout(None).unwrap();
+        assert!((r.euler_deg.y - 35.0).abs() < 0.5, "{r:?}");
+        // Enforced clamp lands inside the planning range.
+        let s = ed.execute("transform.set sx=1.6 enforce_clamp=true").unwrap();
+        assert!(s.contains("OK"), "{s}");
+        assert!(ed.transform_readout(None).unwrap().scale.x <= 1.30 + 1e-4);
+        ed.execute("transform.rotate axis=y deg=15").unwrap();
+        assert!((ed.transform_readout(None).unwrap().euler_deg.y - 50.0).abs() < 0.5);
+        ed.execute("transform.scale factor=0.5").unwrap();
+        assert!(ed.transform_readout(None).unwrap().scale.x < 0.7);
+        // Gizmo drag: translate moves, rotate turns, scale grows.
+        ed.execute("transform.reset").unwrap();
+        ed.execute("viewport.gizmo mode=translate").unwrap();
+        ed.execute("gizmo.drag axis=x dx=100 dy=0").unwrap();
+        assert!(ed.transform_readout(None).unwrap().position.x > 0.1);
+        ed.execute("viewport.gizmo mode=rotate").unwrap();
+        ed.execute("gizmo.drag axis=y dx=100").unwrap();
+        assert!(ed.transform_readout(None).unwrap().euler_deg.y.abs() > 10.0);
+        ed.execute("viewport.gizmo mode=scale").unwrap();
+        ed.execute("gizmo.drag dx=100").unwrap();
+        assert!(ed.transform_readout(None).unwrap().scale.x > 1.2);
+        // Snap rounds panel fields to increments.
+        ed.execute("gizmo.snap enabled=true translate=0.25 rotate=15").unwrap();
+        ed.execute("transform.set x=1.31 ry=37").unwrap();
+        let r = ed.transform_readout(None).unwrap();
+        assert!((r.position.x - 1.25).abs() < 1e-4, "{r:?}");
+        assert!((r.euler_deg.y - 30.0).abs() < 0.5, "{r:?}");
+        ed.execute("undo").unwrap();
+        assert!(ed.execute("transform.set name=Ghost x=1").is_err());
+    }
+
+    #[test]
+    fn viewport_camera_pick_breakdown_gate_preview() {
+        let mut ed = Editor::default();
+        ed.execute("model.add name=Hero op=sphere size=1.8 color=melon x=0 y=0.9").unwrap();
+        ed.execute("model.add name=Crate op=box size=1.0 color=gold x=2.4 y=0.5").unwrap();
+        ed.execute("viewport.frame_all").unwrap();
+        ed.execute("viewport.orbit dx=30 dy=8").unwrap();
+        ed.execute("viewport.pan dx=10 dy=5").unwrap();
+        ed.execute("viewport.zoom steps=1").unwrap();
+        ed.execute("viewport.fly forward=0.5 up=0.2").unwrap();
+        assert!(ed.execute("viewport.lens mm=50").unwrap().contains("50mm"));
+        assert!(ed.execute("viewport.grid mode=off").unwrap().contains("off"));
+        assert!(ed.execute("viewport.axes mode=off").unwrap().contains("off"));
+        // Pick at frame centre after framing the hero selects it.
+        ed.execute("viewport.view view=perspective").unwrap();
+        ed.execute("viewport.frame name=Hero").unwrap();
+        let picked = ed.execute("viewport.pick ndc_x=0 ndc_y=0 aspect=1.6").unwrap();
+        assert!(picked.contains("Hero"), "{picked}");
+        // Breakdown toggle cycles all passes + syncs shading.
+        for pass in ["rig", "clay", "normals", "textures", "final"] {
+            let s = ed.execute(&format!("viewport.breakdown pass={pass}")).unwrap();
+            assert!(s.contains(pass), "{s}");
+        }
+        assert_eq!(ed.viewport.shading, ShadingMode::Rendered);
+        assert!(ed.execute("viewport.breakdown pass=nope").is_err());
+        assert!(ed.execute("viewport.state").unwrap().contains("pass=final"));
+        // Identity/clamp gate: pass in-clamp, fail out-of-clamp.
+        ed.execute("hierarchy.select path=Hero").unwrap();
+        ed.execute("transform.set x=0 y=0.9 z=0 sx=1.0 sy=1.0 sz=1.0").unwrap();
+        ed.execute("identity.card character=Hero require=Hero,Crate forbid=Ghost").unwrap();
+        ed.execute("identity.pin part=Hero x=0 y=0.9 z=0 scale=1.0").unwrap();
+        let s = ed.execute("identity.gate score=8 previous=8").unwrap();
+        assert!(s.contains("GATE PASS"), "{s}");
+        ed.execute("transform.set sx=1.6 sy=1.6 sz=1.6").unwrap();
+        let s = ed.execute("identity.gate score=8 previous=8").unwrap();
+        assert!(s.contains("GATE FAIL") && s.contains("clamp"), "{s}");
+        assert!(ed.execute("identity.show").unwrap().contains("GATE FAIL"));
+        // Preview renders real UI state, not a blank canvas.
+        let s = ed.execute("viewport.preview width=1280 height=800").unwrap();
+        assert!(s.contains("1280x800"), "{s}");
+        let img = ed.last_preview.as_ref().unwrap();
+        assert!(img.ink_ratio([16, 18, 26]) > 0.05);
     }
 
     #[test]

@@ -1,0 +1,68 @@
+// K-Studios editor viewport UI demo (Track 1).
+// Hierarchy/selection, transform panel, gizmo drag + snap,
+// camera orbit/pan/zoom/fly/lens/pick, breakdown pass toggle,
+// identity/clamp gate, and a UI preview PNG
+// (output/editor_viewport.png) — all from Killer.
+// Run: cargo run --release -- examples/editor_viewport_demo.killer --frames 2
+let studio = ClickNMixStudio()
+studio.title("K STUDIOS: Editor Viewport")
+studio.environment("magic_forest")
+let hero = studio.watermelon_hero()
+
+// Scene objects in the editor hierarchy.
+studio.editor("panel name=viewport")
+studio.editor("model.add name=HeroBall op=sphere size=1.9 color=melon x=-1.6 y=0.95 z=0")
+studio.editor("model.add name=Eye op=sphere size=0.42 color=black x=-1.6 y=1.35 z=0.8")
+studio.editor("hierarchy.parent name=Eye parent=HeroBall")
+studio.editor("model.add name=Crate op=beveled_box size=1.4 bevel=0.16 color=gold x=1.7 y=0.7 z=0.2")
+studio.editor("model.add name=Ball op=sphere size=1.1 color=purple x=0.2 y=0.55 z=1.1")
+studio.editor("hierarchy.list")
+
+// Transform panel: absolute fields, clamp shown in the summary.
+studio.editor("panel name=transform")
+studio.editor("hierarchy.select path=Crate")
+studio.editor("transform.set x=1.7 y=0.7 z=0.2 ry=32 sx=1.1 sy=1.1 sz=1.1")
+studio.editor("transform.get")
+
+// Gizmo drag with snapping on the selected crate.
+studio.editor("gizmo.snap enabled=true translate=0.25 rotate=15 scale=0.05")
+studio.editor("viewport.gizmo mode=translate")
+studio.editor("gizmo.drag axis=x dx=60 dy=0")
+studio.editor("viewport.gizmo mode=rotate")
+studio.editor("gizmo.drag axis=y dx=50")
+
+// Camera controls model: orbit / pan / zoom / fly / lens / pick.
+studio.editor("viewport.frame_all")
+studio.editor("viewport.orbit dx=42 dy=10")
+studio.editor("viewport.pan dx=12 dy=6")
+studio.editor("viewport.zoom steps=0.8")
+studio.editor("viewport.fly forward=0.3 up=0.15")
+studio.editor("viewport.lens mm=50")
+studio.editor("viewport.grid mode=show")
+studio.editor("viewport.axes mode=show")
+studio.editor("viewport.pick ndc_x=0 ndc_y=0 aspect=1.6")
+
+// Breakdown pass toggle: rig -> clay -> normals -> textures -> final.
+studio.editor("viewport.breakdown pass=rig")
+studio.editor("viewport.breakdown pass=clay")
+studio.editor("viewport.breakdown pass=normals")
+studio.editor("viewport.breakdown pass=textures")
+studio.editor("viewport.breakdown pass=final")
+studio.editor("viewport.state")
+
+// Identity/clamp gate over the live hierarchy.
+studio.editor("gizmo.snap enabled=false")
+studio.editor("hierarchy.select path=HeroBall")
+studio.editor("transform.set x=-1.6 y=0.95 z=0 sx=1.1 sy=1.1 sz=1.1")
+studio.editor("identity.card character=HeroBall require=HeroBall,Eye,Crate forbid=Ghost")
+studio.editor("identity.pin part=HeroBall x=-1.6 y=0.95 z=0 scale=1.1")
+studio.editor("identity.gate score=8 previous=8")
+studio.editor("identity.show")
+
+// UI preview image + beauty frames through the viewport camera.
+studio.editor("viewport.preview width=1280 height=800")
+// Pull back for the beauty frames through the viewport camera.
+studio.editor("viewport.zoom steps=-4.5")
+studio.editor("viewport.orbit dx=-20 dy=-4")
+studio.play(hero, "idle", 2.0, "Editor viewport!")
+studio.render_movie("output", 30)

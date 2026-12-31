@@ -357,6 +357,11 @@ pub struct Cloth {
     pub positions: Vec<Vec3>,
     prev: Vec<Vec3>,
     pub wind: Vec3,
+    /// Extra verlet pins (A7 cape pins): (particle index, offset
+    /// from the anchor). Pinned particles are held at anchor+offset
+    /// every step, like the shoulder row — e.g. cape corners pinned
+    /// to the wrists so the cape spreads when arms raise.
+    pub pins: Vec<(usize, Vec3)>,
     pub stiffness: f32,
     pub damping: f32,
     rest_x: f32,
@@ -382,11 +387,46 @@ impl Cloth {
             }
         }
         Cloth { cols, rows, prev: positions.clone(), positions,
-                wind: Vec3::new(0.6, 0.0, -2.2), stiffness: 0.92,
+                wind: Vec3::new(0.6, 0.0, -2.2), pins: Vec::new(),
+                stiffness: 0.92,
                 damping: 0.985, rest_x, rest_y, time: 0.0 }
     }
 
     fn idx(&self, c: usize, r: usize) -> usize { r * self.cols + c }
+
+    /// Pin the particle at grid (col, row) to `anchor + offset`
+    /// (A7). Re-pinning the same particle replaces its offset.
+    /// Out-of-grid pins are ignored by the solver (Killer API
+    /// validates fractions before they reach here).
+    pub fn pin(&mut self, col: usize, row: usize, offset: Vec3) {
+        if col >= self.cols || row >= self.rows { return; }
+        let i = self.idx(col, row);
+        match self.pins.iter_mut().find(|(p, _)| *p == i) {
+            Some(slot) => slot.1 = offset,
+            None => self.pins.push((i, offset)),
+        }
+    }
+
+    /// Pin by grid fractions (0..=1 across / down the cape), the
+    /// form Killer authors (`hero.cape_pin(0, 1, ox, oy, oz)` =
+    /// bottom-left corner).
+    pub fn pin_frac(&mut self, col_frac: f32, row_frac: f32, offset: Vec3) {
+        let col = (col_frac.clamp(0.0, 1.0) * (self.cols - 1) as f32).round() as usize;
+        let row = (row_frac.clamp(0.0, 1.0) * (self.rows - 1) as f32).round() as usize;
+        self.pin(col, row, offset);
+    }
+
+    fn is_pinned(&self, i: usize) -> bool {
+        i < self.cols || self.pins.iter().any(|(p, _)| *p == i)
+    }
+
+    fn apply_pins(&mut self, anchor: Vec3) {
+        let pins = self.pins.clone();
+        for (i, offset) in pins {
+            self.positions[i] = anchor + offset;
+            self.prev[i] = self.positions[i];
+        }
+    }
 
     /// Simulate to absolute time `t` from rest, anchor moving with
     /// `anchor_at(time)`. Deterministic: fixed steps from t=0.
@@ -409,12 +449,14 @@ impl Cloth {
             self.positions[i] = Vec3::new(x, anchor.y, anchor.z - 0.12);
             self.prev[i] = self.positions[i];
         }
+        self.apply_pins(anchor);
         // Gusting wind (deterministic).
         let gust = 1.0 + 0.45 * (now * 2.1).sin() + 0.25 * (now * 5.3).sin();
         let wind = self.wind * gust;
         for r in 1..self.rows {
             for c in 0..self.cols {
                 let i = self.idx(c, r);
+                if self.is_pinned(i) { continue; }
                 let p = self.positions[i];
                 let vel = (p - self.prev[i]) * self.damping;
                 self.prev[i] = p;
@@ -445,6 +487,7 @@ impl Cloth {
                 let x = anchor.x + (c as f32 / (self.cols - 1) as f32 - 0.5) * width;
                 self.positions[i] = Vec3::new(x, anchor.y, anchor.z - 0.12);
             }
+            self.apply_pins(anchor);
         }
         // Self-collision approx + ground.
         let min_d = self.rest_x.min(self.rest_y) * 0.55;
@@ -457,11 +500,13 @@ impl Cloth {
                 let d = delta.length();
                 if d > 1e-6 && d < min_d {
                     let push = delta * ((min_d - d) / d * 0.5);
-                    if ri > 0 { self.positions[i] = self.positions[i] - push; }
-                    if rj > 0 { self.positions[j] = self.positions[j] + push; }
+                    if !self.is_pinned(i) { self.positions[i] = self.positions[i] - push; }
+                    if !self.is_pinned(j) { self.positions[j] = self.positions[j] + push; }
                 }
             }
-            if self.positions[i].y < 0.04 { self.positions[i].y = 0.04; }
+            if !self.is_pinned(i) && self.positions[i].y < 0.04 {
+                self.positions[i].y = 0.04;
+            }
         }
     }
 
@@ -469,8 +514,8 @@ impl Cloth {
         let delta = self.positions[b] - self.positions[a];
         let dist = delta.length().max(1e-6);
         let diff = (dist - rest) / dist * self.stiffness;
-        let a_pinned = a < self.cols;
-        let b_pinned = b < self.cols;
+        let a_pinned = self.is_pinned(a);
+        let b_pinned = self.is_pinned(b);
         match (a_pinned, b_pinned) {
             (true, true) => {}
             (true, false) => { self.positions[b] = self.positions[b] - delta * diff; }
@@ -718,6 +763,37 @@ mod tests {
         assert!(node.mesh.as_ref().unwrap().indices.len() > 200);
     }
 
+
+    #[test]
+    fn cape_pins_hold_corners_against_wind() {
+        // A7: bottom corners pinned out wide (wrist pins) stay
+        // exactly at anchor+offset while the free hem blows back.
+        let anchor = Vec3::new(0.0, 2.6, 0.0);
+        let mut cloth = Cloth::cape(anchor, 1.7, 2.3, 9, 11);
+        cloth.pin_frac(0.0, 1.0, Vec3::new(-1.05, -2.0, 0.25));
+        cloth.pin_frac(1.0, 1.0, Vec3::new(1.05, -2.0, 0.25));
+        // Re-pin replaces, out-of-grid ignored.
+        cloth.pin_frac(0.0, 1.0, Vec3::new(-1.08, -2.0, 0.25));
+        cloth.pin(99, 99, Vec3::ZERO);
+        assert_eq!(cloth.pins.len(), 2);
+        cloth.simulate_to(2.0, |_| anchor);
+        let bl = cloth.positions[(cloth.rows - 1) * cloth.cols];
+        let br = cloth.positions[cloth.positions.len() - 1];
+        assert!((bl - Vec3::new(-1.08, 0.6, 0.25)).length() < 1e-5, "pin {bl:?}");
+        assert!((br - Vec3::new(1.05, 0.6, 0.25)).length() < 1e-5, "pin {br:?}");
+        // Free centre hem is pulled toward the pinned corners
+        // (forward, spread) instead of blowing straight back.
+        let hem = cloth.positions[cloth.positions.len() - 5];
+        assert!(hem.z > -0.3, "pins spread the hem: z={}", hem.z);
+        assert!(cloth.max_stretch() < 1.6, "stretch {}", cloth.max_stretch());
+        assert!(cloth.positions.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
+        // No pins = original cape, byte-identical positions.
+        let mut plain = Cloth::cape(anchor, 1.7, 2.3, 9, 11);
+        plain.simulate_to(1.0, |_| anchor);
+        let mut plain2 = Cloth::cape(anchor, 1.7, 2.3, 9, 11);
+        plain2.simulate_to(1.0, |_| anchor);
+        assert_eq!(plain.positions, plain2.positions);
+    }
 
     #[test]
     fn debris_blast_and_settle() {

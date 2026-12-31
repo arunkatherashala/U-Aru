@@ -304,3 +304,90 @@ Demo: `examples/cinematic_demo.killer` (Watermelon Fighter
 dolly/orbit/low-angle/close-up/crane shot list, scope
 letterbox, rich grade); TitanX cinematic sequence in
 `examples/titanx.killer`.
+
+## Contact depth (Track 3): foot plant, hit contact, weight, muscle, cape pins
+
+Contact is authored in Killer; Rust is only the solver
+(`crates/killer-core/src/contact.rs`). A hero with no contact
+authored renders byte-identical. Movie only; posters never see it.
+
+```killer
+banana.contact_point("kick_foot", "RightShoe", "kick", 0.34)
+banana.contact_point("left_foot", "LeftShoe", "foot", 0.12, 0, 0.12, 0)
+banana.ground_clamp("left_foot", 0)
+banana.foot_lock("dance_plant", "left_foot", 0.25, 1.55, -2.05, 0.17)
+banana.hit_contact("kickhit", "kick_foot", durian, "Body", 1.0, 0.15, 1.05, 1.75, 1.25)
+banana.weight_transfer("kickhit", 0.15, 1.05, 1.75, 0.3, 0)
+banana.muscle_flex("kickhit", "RightLegMesh", 0.15, 1.05, 1.75, 0.95)
+strawberry.cloth(0.5, -3.2, "cape_red")
+strawberry.cape_pin(0, 1, -0.62, -1.15, 0.08)
+strawberry.cape_pin(1, 1, 0.62, -1.15, 0.08)
+```
+
+- `hero.contact_point(name, part, kind [, radius [, ox, oy, oz]])`
+  — a named sphere on a part that actually touches the world.
+  Kinds: `foot` (shoe), `hand` (palm), `fist` (punch), `kick`,
+  `body` (target). Radius `0`/absent = kind default
+  (0.30/0.22/0.26/0.34/0.90), max 3. Duplicate names, unknown
+  part/kind are script errors.
+- `hero.foot_lock(clip, point, start, end, plant_x, plant_z
+  [, ground_y])` — during the clip window the contact centre is
+  world-fixed at the plant (sole on `ground_y`), blending in/out
+  at the edges; inside the blend slide is exactly 0. The hero
+  root compensates, so the body/dance bounce moves *over* the
+  planted foot (visible weight transfer). Composes with
+  `hero.ik_plant(...)` keys: IK poses the limb, the lock holds
+  the foot. Plant is world x/z — author it at the shoe's staged
+  position.
+- `hero.ground_clamp(point [, ground_y])` — the contact sphere
+  never sinks below `ground_y` in any movie frame; the root
+  lifts by the penetration. Above ground is an exact no-op.
+- `hero.hit_contact(clip, point, target_hero, target_part,
+  target_radius, start, contact, end [, power])` — anticipation
+  → contact → recover. Anticipation pulls the striker root back
+  along the hit normal and loads the muscle; at the contact
+  moment the hit-stop hold pins impact at 1 (≤0.09s) and the
+  solver measures striker/target spheres: POW (burst +
+  shockwave + star pop) ignites at the solved surface point on
+  the contact frame **only if the spheres actually touch**
+  (frame-sampling tolerance 0.30) — a whiffed kick fires nothing.
+  Penetration is resolved every frame: striker stops at the
+  surface (45% of the correction), target recoils along the
+  normal (55%). Power 0.1..=3 scales drive/POW/camera kick.
+  `CONTACT_DEBUG=1` prints distance/reach/penetration near the
+  contact frame for tuning.
+- `hero.weight_transfer(clip, start, contact, end, shift_x,
+  shift_z)` — centre of mass (Body/Hips) shifts on the ACR
+  curve: anticipation dips and loads opposite, contact commits
+  over the support foot, recover settles. Shift within ±2.
+  The core `weight_transfer` solver also reports left/right
+  support weights (always summing to 1) for tooling.
+- `hero.muscle_flex(clip, part, start, contact, end, amount)` —
+  A9 bulge on flex/contact: the part swells radially (x/z) with
+  a slight length squash on the contact curve (anticipation
+  loads, contact peaks, recover releases). Amount 0..=1. This is
+  the per-frame limb-scale form; mesh-level deformation remains
+  `studio.muscle(...)` / `muscle::Muscle`.
+- `hero.cape_pin(col_frac, row_frac, ox, oy, oz)` — A7 verlet
+  pins: the cape cloth particle at that grid fraction
+  (`0,1` = bottom-left corner) is held at shoulder anchor +
+  offset every step, composing with wind/gravity/self-collision.
+  Needs `hero.cloth(...)`. Cloth anchor and cape size now follow
+  hero scale, so a 0.62x fruit hero gets a fruit-sized cape.
+
+Timing invariant for hit/weight/muscle: `0 <= start < contact <
+end <= clip duration`, validated in Killer. Curves are exact
+zeros at the window edges, so contacts never pop the pose.
+
+Demo: `examples/contact_demo.killer` (dance foot plant for
+Banana + Strawberry, Banana kick contact POW on Durian, weight
+transfer, muscle flex, ground clamp, Strawberry cape pins;
+54 frames, contact sheet `output/contact_demo_sheet.png`).
+
+Honest limits: contact shapes are spheres (no capsule/mesh
+collision), the plant is world-authored (no automatic step
+detection from locomotion), hit-stop is a pose/impact hold +
+camera kick (not a timeline time-remap), and muscle flex is
+limb scale, not skin deformation. Next levers: capsule contact
+along limbs, auto foot-lock windows from locomotion phase, and
+target hit-reaction clips driven by the solved impulse.

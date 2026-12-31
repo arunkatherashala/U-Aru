@@ -10,7 +10,11 @@
 //! scripts.
 
 pub mod gpu;
+pub mod raster;
 pub mod sdf;
+
+pub use raster::{Command, CommandBuffer, DrawCall, FramebufferFormat,
+    RasterProfile, RasterStats, RenderPath, TileBins};
 
 use std::path::Path;
 
@@ -296,6 +300,16 @@ pub struct SoftwareRenderer {
     /// Edge-aware denoise strength 0..1 (bilateral approx using
     /// luminance + depth edges). ULTRA raises to at least 0.55.
     pub denoise: f32,
+    /// Track 2 raster path: legacy bands (default) or the
+    /// GPU-ready tiled path (binning + depth prepass + early-z
+    /// + command buffer), CPU fallback, identical output.
+    /// Killer: `studio.render_path("tiled" [, tile_px])`.
+    pub raster_profile: RasterProfile,
+    /// Measured counters from the last native render.
+    pub raster_stats: RasterStats,
+    /// Command buffer recorded for the last native render
+    /// (the draw list a GPU backend would replay).
+    pub last_command_buffer: Option<CommandBuffer>,
 }
 
 impl Default for SoftwareRenderer {
@@ -311,7 +325,10 @@ impl SoftwareRenderer {
                supersample: 2, stats: RenderStats::default(),
                composite: CompositeSettings::default(),
                capture_passes: false, passes: None,
-               tone_curve: ToneCurve::Aces, softbox: 0.0, denoise: 0.0 }
+               tone_curve: ToneCurve::Aces, softbox: 0.0, denoise: 0.0,
+               raster_profile: RasterProfile::default(),
+               raster_stats: RasterStats::default(),
+               last_command_buffer: None }
     }
     pub fn with_quality(supersample: u32) -> Self {
         Self { zbuffer: Vec::new(), normal_buffer: Vec::new(), emission_buffer: Vec::new(),
@@ -319,7 +336,10 @@ impl SoftwareRenderer {
                supersample: supersample.clamp(1, 3), stats: RenderStats::default(),
                composite: CompositeSettings::default(),
                capture_passes: false, passes: None,
-               tone_curve: ToneCurve::Aces, softbox: 0.0, denoise: 0.0 }
+               tone_curve: ToneCurve::Aces, softbox: 0.0, denoise: 0.0,
+               raster_profile: RasterProfile::default(),
+               raster_stats: RasterStats::default(),
+               last_command_buffer: None }
     }
     /// Effective native-quality settings for a scene: the ULTRA
     /// profile (studio.quality("ultra") in Killer) turns on
@@ -759,6 +779,7 @@ impl SoftwareRenderer {
 
 impl SoftwareRenderer {
     fn render_native(&mut self, scene: &Scene, width: u32, height: u32) -> Frame {
+        let frame_start = std::time::Instant::now();
         let (tone, softbox, denoise) = self.quality_for(scene);
         let mut frame = Frame::new(width, height);
         // Background: radial studio gradient or sky gradient.
@@ -914,21 +935,34 @@ impl SoftwareRenderer {
             }
         });
         self.stats.triangles_drawn = projected.len();
-        let bands = 4usize.min(height as usize).max(1);
-        let band_h = (height as usize).div_ceil(bands);
-        // Roadmap step 2: two raster phases. Phase 0 draws the
-        // opaque scene; we snapshot it; phase 1 draws transparent
-        // + transmissive parts back-to-front, and transmissive
-        // materials sample that snapshot with a normal offset
-        // (screen-space refraction). Without the snapshot a
-        // crystal could only alpha-blend the pixel under itself.
-        // Pass 7 multi-layer transmission: opaque phase, then
-        // one phase per distinct transparent layer (ascending).
-        // The refraction snapshot refreshes before every layer,
-        // so inner cores (layer 1) are IN the snapshot the outer
-        // shell (layer 2) refracts — previously one snapshot of
-        // the opaque scene meant inner shards were overwritten.
-        // Scenes with only layer 0 keep the exact old two phases.
+        // ---- Track 2: raster path (legacy bands | tiled GPU-ready) ----
+        // Both paths visit, for any pixel, its triangles in the
+        // same projected order and run the same shading math, so
+        // output is pixel-identical; the tiled path additionally
+        // bins triangles into screen tiles (empty tiles culled),
+        // runs a depth prepass, rejects occluded opaque fragments
+        // with early-z before shading, and records the command
+        // buffer a GPU backend would replay. CPU fallback only —
+        // no GPU device is claimed (see raster.rs).
+        let profile = self.raster_profile;
+        let tiled = profile.path == RenderPath::TiledGpuReady;
+        let tile = profile.tile_size.clamp(8, 256);
+        let (bands, band_h) = if tiled {
+            // Band height aligned to whole tile rows so each band
+            // thread owns complete tiles (disjoint pixels).
+            let raw = (height as usize).div_ceil(4).max(1);
+            let bh = raw.div_ceil(tile as usize) * tile as usize;
+            ((height as usize).div_ceil(bh).max(1), bh)
+        } else {
+            let b = 4usize.min(height as usize).max(1);
+            (b, (height as usize).div_ceil(b))
+        };
+        let bboxes: Vec<(f32, f32, f32, f32)> = projected.iter().map(|(_, sc)| {
+            (sc.iter().map(|p| p.0).fold(f32::INFINITY, f32::min),
+             sc.iter().map(|p| p.1).fold(f32::INFINITY, f32::min),
+             sc.iter().map(|p| p.0).fold(f32::NEG_INFINITY, f32::max),
+             sc.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max))
+        }).collect();
         let mut layers: Vec<f32> = projected.iter()
             .filter(|(t, _)| t.material.alpha < 0.99)
             .map(|(t, _)| t.material.layer).collect();
@@ -936,33 +970,202 @@ impl SoftwareRenderer {
         layers.dedup();
         let phases: Vec<Option<f32>> = std::iter::once(None)
             .chain(layers.iter().map(|l| Some(*l))).collect();
+        let phase_indices = |phase: Option<f32>| -> Vec<usize> {
+            projected.iter().enumerate().filter(|(_, (tri, _))| match phase {
+                None => tri.material.alpha >= 0.99,
+                Some(l) => tri.material.alpha < 0.99 && tri.material.layer == l,
+            }).map(|(i, _)| i).collect()
+        };
+        // Record the command buffer / draw list for this frame.
+        {
+            let mut cb = CommandBuffer::new();
+            let opaque = phase_indices(None);
+            let prepass_tris = opaque.iter()
+                .filter(|&&i| projected[i].0.carves.is_none()).count();
+            if tiled && profile.depth_prepass {
+                cb.push(Command::BeginRenderPass {
+                    label: "depth_prepass".into(), color: None,
+                    depth: Some(FramebufferFormat::Depth32Float),
+                    clear_depth: Some(1.0) });
+                cb.push(Command::SetPipeline("depth_only"));
+                cb.push(Command::SetBindGroup { group: 0, label: "frame_uniforms" });
+                cb.push(Command::DrawIndexed(DrawCall {
+                    label: "opaque_noncarve".into(), pipeline: "depth_only",
+                    index_count: (prepass_tris * 3) as u32,
+                    first_index: 0, vertex_offset: 0 }));
+                cb.push(Command::EndRenderPass);
+            }
+            cb.push(Command::BeginRenderPass {
+                label: "opaque".into(),
+                color: Some(FramebufferFormat::Rgba8UnormSrgb),
+                depth: Some(FramebufferFormat::Depth32Float),
+                clear_depth: if tiled && profile.depth_prepass { None }
+                             else { Some(1.0) } });
+            cb.push(Command::SetPipeline("opaque_pbr"));
+            cb.push(Command::SetBindGroup { group: 0, label: "frame_uniforms" });
+            cb.push(Command::DrawIndexed(DrawCall {
+                label: "opaque".into(), pipeline: "opaque_pbr",
+                index_count: (opaque.len() * 3) as u32,
+                first_index: 0, vertex_offset: 0 }));
+            cb.push(Command::EndRenderPass);
+            for layer in &layers {
+                let n = phase_indices(Some(*layer)).len();
+                cb.push(Command::BeginRenderPass {
+                    label: format!("transparent_layer_{layer}"),
+                    color: Some(FramebufferFormat::Rgba8UnormSrgb),
+                    depth: Some(FramebufferFormat::Depth32Float),
+                    clear_depth: None });
+                cb.push(Command::SetPipeline("transparent_blend"));
+                cb.push(Command::SetBindGroup { group: 0, label: "frame_uniforms" });
+                cb.push(Command::DrawIndexed(DrawCall {
+                    label: format!("transparent_layer_{layer}"),
+                    pipeline: "transparent_blend",
+                    index_count: (n * 3) as u32,
+                    first_index: 0, vertex_offset: 0 }));
+                cb.push(Command::EndRenderPass);
+            }
+            if tiled {
+                let bins = TileBins::build(width, height, tile, &bboxes,
+                                           opaque.iter().copied());
+                cb.push(Command::DispatchTiles {
+                    tiles_total: bins.tiles_total(),
+                    tiles_touched: bins.tiles_touched(),
+                    bin_entries: bins.bin_entries(), tile_size: tile });
+            }
+            cb.push(Command::DispatchPost {
+                label: "ssao_bloom_grade", width, height });
+            cb.push(Command::Submit);
+            debug_assert!(cb.validate().is_ok(), "{:?}", cb.validate());
+            self.last_command_buffer = Some(cb);
+        }
+        let mut counters = raster::FragmentCounters::default();
+        let mut raster_stats = RasterStats {
+            path: profile.path, tile_size: if tiled { tile } else { 0 },
+            width, height, triangles_submitted: projected.len(),
+            ..RasterStats::default() };
+        // Depth prepass (tiled opaque): nearest non-carve depth
+        // per pixel. Carve triangles are excluded — their
+        // effective depth is the cavity wall — and bypass
+        // early-z in the shading pass, keeping output identical.
+        // Per-tile farthest prepass depth (Hi-Z analogue): a
+        // non-carve triangle whose nearest vertex is behind it
+        // is occluded at every pixel of the tile and its whole
+        // tile-draw is culled without scanning its bbox.
+        let mut tile_depth_max: Vec<f32> = Vec::new();
+        let prepass_depth: Option<Vec<f32>> =
+            if tiled && profile.depth_prepass && profile.early_z {
+                let opaque = phase_indices(None);
+                let bins = TileBins::build(width, height, tile, &bboxes,
+                    opaque.iter().copied()
+                        .filter(|&i| projected[i].0.carves.is_none()));
+                raster_stats.tiles_total = bins.tiles_total();
+                raster_stats.tiles_touched = bins.tiles_touched();
+                raster_stats.tiles_culled_empty = bins.tiles_culled_empty();
+                raster_stats.bin_entries = bins.bin_entries();
+                raster_stats.max_bin = bins.max_bin();
+                let mut depth = vec![f32::INFINITY;
+                                      (width * height) as usize];
+                let projected_ref = &projected;
+                let bins_ref = &bins;
+                let pre_counters: Vec<raster::FragmentCounters> =
+                    std::thread::scope(|scope| {
+                        let handles: Vec<_> = depth
+                            .chunks_mut(width as usize * band_h)
+                            .enumerate().map(|(band_idx, band_depth)| {
+                                scope.spawn(move || {
+                                    let mut c = raster::FragmentCounters::default();
+                                    let y_offset = (band_idx * band_h) as i32;
+                                    let ty0 = band_idx * band_h / tile as usize;
+                                    let ty1 = ((band_idx + 1) * band_h)
+                                        .div_ceil(tile as usize)
+                                        .min(bins_ref.tiles_y);
+                                    for ty in ty0..ty1 {
+                                        for tx in 0..bins_ref.tiles_x {
+                                            let clip = bins_ref.tile_rect(
+                                                tx, ty, width, height);
+                                            for &idx in &bins_ref.bins[
+                                                ty * bins_ref.tiles_x + tx] {
+                                                rasterize_depth(
+                                                    band_depth, width,
+                                                    y_offset, clip,
+                                                    projected_ref[idx].1,
+                                                    &mut c);
+                                            }
+                                        }
+                                    }
+                                    c
+                                })
+                            }).collect();
+                        handles.into_iter().map(|h| h.join().unwrap()).collect()
+                    });
+                for c in pre_counters { counters.add(c); }
+                tile_depth_max = vec![0.0f32; bins.tiles_total()];
+                for ty in 0..bins.tiles_y {
+                    for tx in 0..bins.tiles_x {
+                        let (x0, y0, x1, y1) =
+                            bins.tile_rect(tx, ty, width, height);
+                        let mut mx = 0.0f32;
+                        for y in y0..=y1 {
+                            for x in x0..=x1 {
+                                let d = depth[(y as u32 * width
+                                               + x as u32) as usize];
+                                if d > mx { mx = d; }
+                            }
+                        }
+                        tile_depth_max[ty * bins.tiles_x + tx] = mx;
+                    }
+                }
+                Some(depth)
+            } else { None };
         for phase in phases {
             let want_transparent = phase.is_some();
             let background: Option<Vec<u8>> = if want_transparent {
                 Some(frame.pixels.clone())
             } else { None };
-            // Bin triangles into the row bands they overlap so each
-            // band thread scans only its own triangles.
-            let mut band_tris: Vec<Vec<usize>> = vec![Vec::new(); bands];
-            for (idx, (tri, screen)) in projected.iter().enumerate() {
-                let in_phase = match phase {
-                    None => tri.material.alpha >= 0.99,
-                    Some(l) => tri.material.alpha < 0.99
-                        && tri.material.layer == l,
-                };
-                if !in_phase { continue; }
-                let min_y = screen.iter().map(|p| p.1).fold(f32::INFINITY, f32::min).floor() as i32;
-                let max_y = screen.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max).ceil() as i32;
-                let b0 = (min_y.max(0) as usize / band_h).min(bands - 1);
-                let b1 = (max_y.max(0) as usize / band_h).min(bands - 1);
-                for b in b0..=b1 { band_tris[b].push(idx); }
-            }
+            let indices = phase_indices(phase);
+            // Legacy: bin triangles into row bands. Tiled: bin
+            // into screen tiles (empty tiles culled/scheduled
+            // never); band threads own whole tile rows.
+            let band_tris: Vec<Vec<usize>> = if tiled {
+                Vec::new()
+            } else {
+                let mut bt: Vec<Vec<usize>> = vec![Vec::new(); bands];
+                for &idx in &indices {
+                    let screen = projected[idx].1;
+                    let min_y = screen.iter().map(|p| p.1)
+                        .fold(f32::INFINITY, f32::min).floor() as i32;
+                    let max_y = screen.iter().map(|p| p.1)
+                        .fold(f32::NEG_INFINITY, f32::max).ceil() as i32;
+                    let b0 = (min_y.max(0) as usize / band_h).min(bands - 1);
+                    let b1 = (max_y.max(0) as usize / band_h).min(bands - 1);
+                    for b in b0..=b1 { bt[b].push(idx); }
+                }
+                bt
+            };
+            let tile_bins: Option<TileBins> = if tiled {
+                let bins = TileBins::build(width, height, tile, &bboxes,
+                                           indices.iter().copied());
+                if want_transparent {
+                    raster_stats.bin_entries += bins.bin_entries();
+                    raster_stats.max_bin =
+                        raster_stats.max_bin.max(bins.max_bin());
+                }
+                Some(bins)
+            } else { None };
             let shadow_ref = shadow.as_ref();
             let caustics = &caustics;
             let cam_pos = cam.position;
             let (cam_right, cam_up) = (right, up);
             let bg_ref = background.as_deref();
-            std::thread::scope(|scope| {
+            // Early-z depth only for the opaque phase.
+            let prepass_ref: Option<&[f32]> = if want_transparent {
+                None
+            } else { prepass_depth.as_deref() };
+            let tile_depth_ref: &[f32] = if want_transparent {
+                &[]
+            } else { &tile_depth_max };
+            let phase_counters: Vec<raster::FragmentCounters> =
+                std::thread::scope(|scope| {
                 let pixel_bands: Vec<&mut [u8]> = frame.pixels.chunks_mut(width as usize * 3 * band_h).collect();
                 let z_bands: Vec<&mut [f32]> = self.zbuffer.chunks_mut(width as usize * band_h).collect();
                 let n_bands: Vec<&mut [u8]> = self.normal_buffer.chunks_mut(width as usize * 3 * band_h).collect();
@@ -970,25 +1173,93 @@ impl SoftwareRenderer {
                 let a_bands: Vec<&mut [u8]> = self.albedo_buffer.chunks_mut(width as usize * 3 * band_h).collect();
                 let s_bands: Vec<&mut [u8]> = self.shadow_buffer.chunks_mut(width as usize * 3 * band_h).collect();
                 let uv_bands: Vec<&mut [u8]> = self.uv_buffer.chunks_mut(width as usize * 3 * band_h).collect();
+                let pre_bands: Vec<Option<&[f32]>> = match prepass_ref {
+                    Some(pre) => pre.chunks(width as usize * band_h)
+                        .map(Some).collect(),
+                    None => vec![None; bands],
+                };
                 let exposure = self.exposure;
                 let (tone, softbox) = (tone, softbox);
-                for (band_idx, ((((((pixels, zbuf), nbuf), ebuf), abuf), sbuf), uvbuf)) in pixel_bands.into_iter()
-                    .zip(z_bands).zip(n_bands).zip(e_bands).zip(a_bands).zip(s_bands).zip(uv_bands).enumerate() {
-                    let projected = &projected;
-                    let indices = &band_tris[band_idx];
+                let projected_ref = &projected;
+                let band_tris_ref = &band_tris;
+                let tile_bins_ref = &tile_bins;
+                let handles: Vec<_> = pixel_bands.into_iter()
+                    .zip(z_bands).zip(n_bands).zip(e_bands).zip(a_bands)
+                    .zip(s_bands).zip(uv_bands).zip(pre_bands).enumerate()
+                    .map(|(band_idx, (((((((pixels, zbuf), nbuf), ebuf),
+                            abuf), sbuf), uvbuf), pre))| {
                     scope.spawn(move || {
+                        let mut c = raster::FragmentCounters::default();
                         let y_offset = (band_idx * band_h) as i32;
-                        for &idx in indices {
-                            let (tri, screen) = &projected[idx];
-                            rasterize(pixels, width, height, y_offset, zbuf, nbuf, ebuf,
-                                      abuf, sbuf, uvbuf, exposure, tone, softbox,
-                                      scene, tri, *screen, cam_pos, shadow_ref,
-                                      bg_ref, cam_right, cam_up, &caustics);
+                        if let Some(bins) = tile_bins_ref {
+                            let ty0 = band_idx * band_h / tile as usize;
+                            let ty1 = ((band_idx + 1) * band_h)
+                                .div_ceil(tile as usize).min(bins.tiles_y);
+                            for ty in ty0..ty1 {
+                                for tx in 0..bins.tiles_x {
+                                    let clip = bins.tile_rect(tx, ty, width, height);
+                                    for &idx in &bins.bins[ty * bins.tiles_x + tx] {
+                                        let (tri, screen) = &projected_ref[idx];
+                                        // Hi-Z tile cull (opaque
+                                        // non-carve only): nearest
+                                        // vertex behind the tile's
+                                        // farthest prepass depth =>
+                                        // every fragment occluded.
+                                        if !tile_depth_ref.is_empty()
+                                            && tri.carves.is_none()
+                                            && tri.material.alpha >= 0.99 {
+                                            let nearest = screen.iter()
+                                                .map(|p| p.2)
+                                                .fold(f32::INFINITY, f32::min);
+                                            if nearest > tile_depth_ref[
+                                                ty * bins.tiles_x + tx] {
+                                                c.tile_culled += 1;
+                                                continue;
+                                            }
+                                        }
+                                        rasterize(pixels, width, height, y_offset,
+                                                  clip, pre, &mut c,
+                                                  zbuf, nbuf, ebuf,
+                                                  abuf, sbuf, uvbuf, exposure,
+                                                  tone, softbox,
+                                                  scene, tri, *screen, cam_pos,
+                                                  shadow_ref, bg_ref, cam_right,
+                                                  cam_up, caustics);
+                                    }
+                                }
+                            }
+                        } else {
+                            let clip = (0, y_offset, width as i32 - 1,
+                                        (y_offset + band_h as i32 - 1)
+                                            .min(height as i32 - 1));
+                            for &idx in &band_tris_ref[band_idx] {
+                                let (tri, screen) = &projected_ref[idx];
+                                rasterize(pixels, width, height, y_offset,
+                                          clip, pre, &mut c,
+                                          zbuf, nbuf, ebuf,
+                                          abuf, sbuf, uvbuf, exposure, tone,
+                                          softbox, scene, tri, *screen, cam_pos,
+                                          shadow_ref, bg_ref, cam_right, cam_up,
+                                          caustics);
+                            }
                         }
-                    });
-                }
+                        c
+                    })
+                }).collect();
+                handles.into_iter().map(|h| h.join().unwrap()).collect()
             });
+            for c in phase_counters { counters.add(c); }
         }
+        raster_stats.raster_ms =
+            frame_start.elapsed().as_secs_f32() * 1000.0;
+        raster_stats.depth_prepass_fragments = counters.prepass;
+        raster_stats.fragments_tested = counters.tested;
+        raster_stats.early_z_rejected = counters.early_z_rejected;
+        raster_stats.tile_culled_draws = counters.tile_culled;
+        raster_stats.pixels_shaded = counters.shaded;
+        raster_stats.covered_pixels = self.zbuffer.iter()
+            .filter(|z| z.is_finite()).count() as u64;
+        self.raster_stats = raster_stats;
         // Native denoise approximation (ULTRA): edge-aware 3x3
         // bilateral filter — luminance + depth edges stop the
         // blur so micro-detail speckle smooths without melting
@@ -1303,7 +1574,44 @@ impl SoftwareRenderer {
                 uv: Frame { width, height, pixels: self.uv_buffer.clone() },
             });
         }
+        self.raster_stats.frame_ms =
+            frame_start.elapsed().as_secs_f32() * 1000.0;
         frame
+    }
+}
+
+/// Depth-only rasterization for the tiled path's depth prepass.
+/// Same coverage test and depth interpolation as [`rasterize`],
+/// so prepass depth is exactly the shading pass's nearest depth.
+fn rasterize_depth(depth: &mut [f32], frame_w: u32, y_offset: i32,
+                   clip: (i32, i32, i32, i32),
+                   screen: [(f32, f32, f32); 3],
+                   counters: &mut raster::FragmentCounters) {
+    let width = frame_w as i32;
+    let min_x = screen.iter().map(|p| p.0).fold(f32::INFINITY, f32::min).floor() as i32;
+    let max_x = screen.iter().map(|p| p.0).fold(f32::NEG_INFINITY, f32::max).ceil() as i32;
+    let min_y = screen.iter().map(|p| p.1).fold(f32::INFINITY, f32::min).floor() as i32;
+    let max_y = screen.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max).ceil() as i32;
+    let (x0, x1) = (min_x.clamp(clip.0, clip.2), max_x.clamp(clip.0, clip.2));
+    let (y0, y1) = (min_y.clamp(clip.1, clip.3), max_y.clamp(clip.1, clip.3));
+    if x0 > x1 || y0 > y1 { return; }
+    let (a, b, c) = (screen[0], screen[1], screen[2]);
+    let denom = (b.1 - c.1) * (a.0 - c.0) + (c.0 - b.0) * (a.1 - c.1);
+    if denom.abs() < 1e-9 { return; }
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let w0 = ((b.1 - c.1) * (px - c.0) + (c.0 - b.0) * (py - c.1)) / denom;
+            let w1 = ((c.1 - a.1) * (px - c.0) + (a.0 - c.0) * (py - c.1)) / denom;
+            let w2 = 1.0 - w0 - w1;
+            if w0 < -0.001 || w1 < -0.001 || w2 < -0.001 { continue; }
+            let iz = w0 / a.2 + w1 / b.2 + w2 / c.2;
+            if iz <= 0.0 { continue; }
+            counters.prepass += 1;
+            let z = 1.0 / iz;
+            let idx = ((y - y_offset) * width + x) as usize;
+            if z < depth[idx] { depth[idx] = z; }
+        }
     }
 }
 
@@ -2331,11 +2639,17 @@ fn caustic_pool(world: Vec3, caustics: &[Caustic],
     (tint, (total * 0.50).clamp(0.0, 0.60))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn rasterize(
     pixels: &mut [u8],
     frame_w: u32,
     frame_h: u32,
     y_offset: i32,
+    // Inclusive pixel clip rect: full band (legacy) or one tile.
+    clip: (i32, i32, i32, i32),
+    // Depth-prepass band slice for early-z (tiled opaque only).
+    prepass: Option<&[f32]>,
+    counters: &mut raster::FragmentCounters,
     zbuffer: &mut [f32],
     normal_buffer: &mut [u8],
     emission_buffer: &mut [u8],
@@ -2360,9 +2674,9 @@ fn rasterize(
     let max_x = screen.iter().map(|p| p.0).fold(f32::NEG_INFINITY, f32::max).ceil() as i32;
     let min_y = screen.iter().map(|p| p.1).fold(f32::INFINITY, f32::min).floor() as i32;
     let max_y = screen.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max).ceil() as i32;
-    let (x0, x1) = (min_x.clamp(0, width - 1), max_x.clamp(0, width - 1));
-    let band_h = (zbuffer.len() / width.max(1) as usize) as i32;
-    let (y0, y1) = (min_y.clamp(y_offset, y_offset + band_h - 1), max_y.clamp(y_offset, y_offset + band_h - 1));
+    let (x0, x1) = (min_x.clamp(clip.0.max(0), clip.2.min(width - 1)),
+                    max_x.clamp(clip.0.max(0), clip.2.min(width - 1)));
+    let (y0, y1) = (min_y.clamp(clip.1, clip.3), max_y.clamp(clip.1, clip.3));
     let _ = height;
     if x0 > x1 || y0 > y1 {
         return;
@@ -2406,6 +2720,18 @@ fn rasterize(
             }
             let mut z = 1.0 / iz;
             let idx = ((y - y_offset) * width + x) as usize;
+            counters.tested += 1;
+            // Early-z (tiled path): occluded opaque fragments are
+            // rejected before normal interpolation / shading.
+            // Carve triangles bypass: their effective depth is
+            // the cavity wall, deeper than the prepass surface.
+            if let Some(pre) = prepass {
+                if tri.carves.is_none() && tri.material.alpha >= 0.99
+                    && z > pre[idx] {
+                    counters.early_z_rejected += 1;
+                    continue;
+                }
+            }
             let (pw0, pw1, pw2) = (w0 / a.2 * z, w1 / b.2 * z, w2 / c.2 * z);
             let mut base_normal = if tri.material.flat_shading {
                 face_normal
@@ -2435,6 +2761,7 @@ fn rasterize(
             if z >= zbuffer[idx] {
                 continue;
             }
+            counters.shaded += 1;
             // Seamless cyclorama (heroes jump): the studio floor is
             // shaded with the EXACT backdrop gradient function at
             // this screen pixel, so floor and backdrop are one
@@ -3172,6 +3499,65 @@ mod tests {
         // Deterministic: same scene renders byte-identical.
         let again = r.render(&scene_with(true), 240, 240);
         assert_eq!(carved.pixels, again.pixels);
+    }
+
+    #[test]
+    fn tiled_path_pixel_identical_to_legacy_with_early_z() {
+        use killer_core::scene::{Mesh, Node};
+        // Overlapping opaque spheres (real overdraw), a carved
+        // hero (carve bypass), and a transparent shell layer.
+        let mut scene = Scene::studio(C::rgb(0.55, 0.35, 0.85),
+            C::rgb(0.20, 0.08, 0.40), C::rgb(0.30, 0.15, 0.50));
+        scene.root.children.push(watermelon_superhero());
+        for (i, (x, y, z, r)) in [(-1.1, 1.5, 0.9, 0.85),
+                                  (1.15, 1.9, 0.7, 0.75),
+                                  (0.0, 1.2, -1.2, 1.1)].iter().enumerate() {
+            scene.root.children.push(Node::new(&format!("Ball{i}"))
+                .with_mesh(Mesh::sphere(*r, 36, 26),
+                    Material::shiny(C::rgb(0.85, 0.25 + 0.2 * i as f32, 0.30)))
+                .at(Vec3::new(*x, *y, *z)));
+        }
+        let mut shell_mat = Material::shiny(C::rgb(0.35, 0.75, 0.95));
+        shell_mat.alpha = 0.45;
+        scene.root.children.push(Node::new("Shell")
+            .with_mesh(Mesh::sphere(1.45, 36, 26), shell_mat)
+            .at(Vec3::new(0.0, 1.8, 0.4)));
+        scene.camera.target = Vec3::new(0.0, 1.7, 0.0);
+        scene.camera.orbit(0.25, 8.5, 0.18);
+
+        let mut legacy = SoftwareRenderer::with_quality(1);
+        let legacy_frame = legacy.render(&scene, 320, 240);
+        let legacy_stats = legacy.raster_stats;
+        assert_eq!(legacy_stats.path, RenderPath::LegacyBands);
+        assert_eq!(legacy_stats.early_z_rejected, 0);
+        assert!(legacy_stats.pixels_shaded > legacy_stats.covered_pixels,
+                "scene must have shading overdraw: {}", legacy_stats.summary());
+
+        for tile in [16u32, 32, 64] {
+            let mut tiled = SoftwareRenderer::with_quality(1);
+            tiled.raster_profile = RasterProfile::tiled(tile);
+            let frame = tiled.render(&scene, 320, 240);
+            assert_eq!(frame.pixels, legacy_frame.pixels,
+                       "tiled({tile}) must be pixel-identical to legacy");
+            let st = tiled.raster_stats;
+            assert_eq!(st.path, RenderPath::TiledGpuReady);
+            assert!(st.tiles_total > 0 && st.tiles_touched > 0);
+            assert!(st.bin_entries >= st.triangles_submitted);
+            assert!(st.depth_prepass_fragments > 0);
+            assert!(st.early_z_rejected > 0,
+                    "early-z must reject occluded fragments: {}", st.summary());
+            assert!(st.pixels_shaded < legacy_stats.pixels_shaded,
+                    "early-z must cut shading work: tiled {} vs legacy {}",
+                    st.pixels_shaded, legacy_stats.pixels_shaded);
+            assert!(st.overdraw() < legacy_stats.overdraw());
+            assert!(st.frame_ms > 0.0 && st.raster_ms > 0.0);
+            let cb = tiled.last_command_buffer.as_ref().expect("command buffer");
+            assert!(cb.validate().is_ok(), "{:?}", cb.validate());
+            let trace = cb.trace();
+            assert!(trace.contains("depth_prepass"), "{trace}");
+            assert!(trace.contains("DispatchTiles"), "{trace}");
+            assert!(cb.triangles_submitted() >= st.triangles_submitted);
+        }
     }
 
     #[test]
