@@ -528,7 +528,7 @@ fn parse_pcm16_wav(bytes: &[u8], want_rate: u32)
     let u16le = |o: usize| u16::from_le_bytes([bytes[o], bytes[o + 1]]);
     let u32le = |o: usize| u32::from_le_bytes(
         [bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]);
-    let (mut fmt_ok, mut data) = (false, None);
+    let (mut fmt_ok, mut data, mut src_rate) = (false, None, 0u32);
     let mut o = 12usize;
     while o + 8 <= bytes.len() {
         let size = u32le(o + 4) as usize;
@@ -543,8 +543,9 @@ fn parse_pcm16_wav(bytes: &[u8], want_rate: u32)
                     || u16le(body_start + 14) != 16 {
                     return Err(bad("backend WAV must be PCM16 mono"));
                 }
-                if u32le(body_start + 4) != want_rate {
-                    return Err(bad("backend WAV sample rate mismatch"));
+                src_rate = u32le(body_start + 4);
+                if src_rate == 0 {
+                    return Err(bad("backend WAV sample rate is 0"));
                 }
                 fmt_ok = true;
             }
@@ -557,17 +558,36 @@ fn parse_pcm16_wav(bytes: &[u8], want_rate: u32)
     let data = data.ok_or_else(|| bad("no data chunk"))?;
     let pcm: Vec<i16> = data.chunks_exact(2)
         .map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
-    if pcm.len() < (want_rate as usize / 20).max(1) {
+    if pcm.len() < (src_rate as usize / 20).max(1) {
         return Err(bad("backend audio too short (<50ms)"));
     }
-    if pcm.len() > want_rate as usize * 120 {
+    if pcm.len() > src_rate as usize * 120 {
         return Err(bad("backend audio too long (>120s)"));
     }
     let peak = pcm.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
     if peak < 100 {
         return Err(bad("backend audio is silent"));
     }
-    Ok(pcm)
+    Ok(resample_pcm(&pcm, src_rate, want_rate))
+}
+
+/// Linear-interpolation resample (Piper 22050Hz -> movie
+/// 44100Hz). Why not reject: rate mismatch made every real
+/// Piper line fall back to robotic formant.
+pub fn resample_pcm(pcm: &[i16], src_rate: u32, dst_rate: u32) -> Vec<i16> {
+    if src_rate == dst_rate || pcm.is_empty() || src_rate == 0 {
+        return pcm.to_vec();
+    }
+    let out_len = ((pcm.len() as u64 * dst_rate as u64)
+        / src_rate as u64).max(1) as usize;
+    (0..out_len).map(|i| {
+        let pos = i as f64 * src_rate as f64 / dst_rate as f64;
+        let idx = pos.floor() as usize;
+        let frac = (pos - idx as f64) as f32;
+        let a = pcm[idx.min(pcm.len() - 1)] as f32;
+        let b = pcm[(idx + 1).min(pcm.len() - 1)] as f32;
+        (a + (b - a) * frac).round() as i16
+    }).collect()
 }
 
 /// Result of [`synthesize_best_report`]: which engine really
@@ -607,7 +627,7 @@ pub fn synthesize_best_with(neural: &NeuralTts, text: &str,
 
 pub fn synthesize_best_report(text: &str, voice: VoiceProfile,
                               sample_rate: u32) -> TtsOutcome {
-    synthesize_best_with(&NeuralTts::from_env(), text, voice, sample_rate)
+    synthesize_best_with(&NeuralTts::from_env_preset(), text, voice, sample_rate)
 }
 
 /// Best available voice: neural when configured and working,
@@ -615,6 +635,16 @@ pub fn synthesize_best_report(text: &str, voice: VoiceProfile,
 /// manifests never claim neural audio that is really formant.
 /// Prefer [`synthesize_best_report`] — it also says *why* a
 /// configured neural backend fell back.
+/// Language-aware best voice: per-language Piper model when
+/// set (KILLER_PIPER_MODEL_TE etc.), else generic preset.
+pub fn synthesize_best_lang(text: &str, lang: &str,
+                            voice: VoiceProfile,
+                            sample_rate: u32) -> TtsOutcome {
+    let neural = NeuralTts::piper_for_lang(lang)
+        .unwrap_or_else(NeuralTts::from_env_preset);
+    synthesize_best_with(&neural, text, voice, sample_rate)
+}
+
 pub fn synthesize_best(text: &str, voice: VoiceProfile,
                        sample_rate: u32) -> (&'static str, Vec<i16>) {
     let out = synthesize_best_report(text, voice, sample_rate);
@@ -637,6 +667,21 @@ impl NeuralTts {
         Self { command: Some(format!(
             "piper --model {quoted} --output_file -")) }
     }
+    /// Per-language model: KILLER_PIPER_MODEL_TE / _HI / _EN
+    /// wins for that language, else generic KILLER_PIPER_MODEL.
+    /// Why: one Piper voice cannot speak English, Telugu and
+    /// Hindi; Fruit Fight ships all three.
+    pub fn piper_for_lang(lang: &str) -> Option<Self> {
+        let key = format!("KILLER_PIPER_MODEL_{}",
+                          lang.trim().to_ascii_uppercase());
+        if let Ok(m) = std::env::var(&key) {
+            if !m.trim().is_empty() { return Some(Self::piper(m.trim())); }
+        }
+        if let Ok(m) = std::env::var("KILLER_PIPER_MODEL") {
+            if !m.trim().is_empty() { return Some(Self::piper(m.trim())); }
+        }
+        None
+    }
     /// Env preset: KILLER_PIPER_MODEL wins, else generic
     /// KILLER_NEURAL_TTS_CMD.
     pub fn from_env_preset() -> Self {
@@ -653,6 +698,8 @@ pub struct TtsDoctor {
     pub piper_on_path: bool,
     pub piper_model_set: bool,
     pub piper_model_exists: bool,
+    /// Languages (en/te/hi) with an existing Piper model file.
+    pub languages_ready: Vec<&'static str>,
     pub summary: String,
 }
 
@@ -682,9 +729,19 @@ pub fn tts_doctor() -> TtsDoctor {
         format!("neural TTS not ready: {}; formant fallback in use",
                 missing.join(", "))
     };
+    let languages_ready: Vec<&'static str> = ["en", "te", "hi"]
+        .into_iter().filter(|lang| {
+            let key = format!("KILLER_PIPER_MODEL_{}",
+                              lang.to_ascii_uppercase());
+            std::env::var(&key).ok()
+                .filter(|m| !m.trim().is_empty())
+                .or_else(|| model.clone())
+                .is_some_and(|m| std::path::Path::new(m.trim()).is_file())
+        }).collect();
     TtsDoctor { neural_configured, piper_on_path,
                 piper_model_set: model.is_some(),
-                piper_model_exists: model_exists, summary }
+                piper_model_exists: model_exists,
+                languages_ready, summary }
 }
 
 
@@ -918,7 +975,10 @@ mod tests {
         let pcm = synthesize_pcm("hello", VoiceProfile::neutral(), 44100);
         let wav = wav_bytes(&pcm, 44100);
         assert_eq!(parse_pcm16_wav(&wav, 44100).unwrap(), pcm);
-        assert!(parse_pcm16_wav(&wav, 22050).is_err(), "rate mismatch");
+        // Rate mismatch now resamples (Piper 22050 vs movie 44100)
+        // instead of rejecting real neural audio.
+        assert_eq!(parse_pcm16_wav(&wav, 22050).unwrap().len(),
+                   pcm.len() / 2);
         assert!(parse_pcm16_wav(b"not a wav at all........", 44100).is_err());
         assert!(parse_pcm16_wav(&[], 44100).is_err());
     }
@@ -936,5 +996,49 @@ mod tests {
             assert!(d.piper_on_path && d.piper_model_exists);
         }
         assert!(!d.summary.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod neural_setup_tests {
+    use super::*;
+    fn wav(rate: u32, samples: &[i16]) -> Vec<u8> {
+        let mut b = Vec::new();
+        let data_len = (samples.len() * 2) as u32;
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data_len).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&rate.to_le_bytes());
+        b.extend_from_slice(&(rate * 2).to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&data_len.to_le_bytes());
+        for s in samples { b.extend_from_slice(&s.to_le_bytes()); }
+        b
+    }
+    #[test]
+    fn piper_rate_wav_is_resampled_not_rejected() {
+        // Piper voice rate 22050, movie wants 44100.
+        let samples: Vec<i16> = (0..2205)
+            .map(|i| ((i % 100) as i16 - 50) * 200).collect();
+        let out = parse_pcm16_wav(&wav(22050, &samples), 44100).unwrap();
+        assert_eq!(out.len(), 4410);
+        assert!(out.iter().any(|s| s.unsigned_abs() > 1000));
+        // Same rate passes through unchanged.
+        let same = parse_pcm16_wav(&wav(44100, &samples), 44100).unwrap();
+        assert_eq!(same, samples);
+    }
+    #[test]
+    fn resample_edges() {
+        assert_eq!(resample_pcm(&[100, -100], 22050, 22050),
+                   vec![100, -100]);
+        assert!(resample_pcm(&[], 22050, 44100).is_empty());
+        let down = resample_pcm(&vec![1000; 4410], 44100, 22050);
+        assert_eq!(down.len(), 2205);
+        assert!(down.iter().all(|&s| s == 1000));
     }
 }

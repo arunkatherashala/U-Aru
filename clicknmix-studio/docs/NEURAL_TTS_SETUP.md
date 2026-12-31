@@ -11,7 +11,14 @@ needs a real local model — none is bundled or auto-downloaded.
 3. Set the model:
    `export KILLER_PIPER_MODEL=/path/to/voice.onnx`
    (Windows: `set KILLER_PIPER_MODEL=C:\path\voice.onnx`)
-4. Killer then uses piper behind `hero.speak(...)` unchanged.
+4. Per language (Fruit Fight EN/TE/HI): set
+   `KILLER_PIPER_MODEL_EN`, `KILLER_PIPER_MODEL_TE`,
+   `KILLER_PIPER_MODEL_HI` to each voice model; the matching
+   one wins, generic `KILLER_PIPER_MODEL` is the fallback.
+   `tts_doctor().languages_ready` reports which are present.
+5. Piper WAV rate (usually 22050Hz) is resampled to the
+   movie rate (44100Hz) automatically.
+6. Killer then uses piper behind `hero.speak(...)` unchanged.
    If piper/model is missing or fails, formant fallback is
    used and the manifest reports the fallback reason.
 
