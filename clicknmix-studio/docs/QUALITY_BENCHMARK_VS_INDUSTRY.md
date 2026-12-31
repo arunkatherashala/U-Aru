@@ -1,0 +1,204 @@
+# K-Studio Quality Benchmark vs Industry — Honest Comparison
+
+Date: 2026-12-31. Requested by Sai: compare K-Studio/Killer
+honestly with Blender, Unreal Engine, Unity and Pixar
+RenderMan, and bring that quality. This document is the truth
+version, not marketing.
+
+## The one-sentence truth
+
+K-Studio today is a **CPU software renderer written in Rust**
+(a few tens of thousands of lines, one project, no GPU
+execution on this machine). Blender, Unreal, Unity and
+RenderMan are **decades-old, GPU-accelerated, full production
+pipelines** built by hundreds to thousands of engineers.
+K-Studio is far behind every one of them in rendering,
+geometry, animation, materials, performance and ecosystem.
+Nothing in this pass changes that ranking. What this pass
+does is close specific, measured defects (below) and make
+the reviewer able to *measure* two gaps it previously could
+not see. "Bring that quality" is a multi-year roadmap, not a
+single pass — the roadmap at the end is ordered by impact.
+
+## Measured gaps (numbers, not adjectives)
+
+| Measure | K-Studio | Reference / industry | Source |
+|---|---|---|---|
+| Reviewer detail/edge density | **7.3%** edge pixels | **23.6%** in Sai's original reference art (~3.2x more detail) | Reviewer Engine vs `workspace/user/files/` originals |
+| Reviewer score vs reference | ~75-77/100 | 100 = matches reference on measured metrics only | Reviewer Engine (metrics, not artistry) |
+| Movie resolution | 720p (720x1280) | 1080p+ standard; Blender/RenderMan render 4K+ routinely | Current K-Studio exports |
+| Anti-aliasing at quality 1 | Visible stair aliasing (no AA at q1; supersampling only at q2/q3) | Unreal/Unity: TAA/MSAA every frame; Blender/RenderMan: many samples/pixel | Renderer code (`supersample` 1-3) |
+| Frame time, 540x675, q1 | **503.9 ms/frame** (CPU) | Unreal/Unity target 16.7 ms/frame at 1080p+ on GPU (60 fps realtime) | `benchmark_report.md` |
+| Frame time, 640x360, q1 | **818.4 ms avg** | Realtime engines: ~50x faster at higher resolution | `benchmark_report.md` |
+| Frame time, 1080p still | **1648.8 ms** | Blender Cycles/Eevee and RenderMan use GPU path tracing / RIS with denoising at far higher sample counts | `benchmark_report.md` |
+| Voice | Robotic formant synth; neural TTS is an interface stub (`KILLER_NEURAL_TTS_CMD`), no model bundled | Industry: neural TTS / recorded voice actors | `crates/killer-voice` |
+
+Frame-time honesty note: K-Studio numbers are CPU-only on a
+shared VM with no GPU device (`/dev/dri` absent, see
+`crates/killer-render/src/gpu.rs`). They are not comparable
+to a GPU workstation — which is exactly the point: the
+industry tools all assume a GPU.
+
+## Area-by-area comparison
+
+Severity: **CRITICAL** = blocks professional-looking output,
+**HIGH** = clearly visible gap, **MEDIUM** = noticeable,
+**LOW** = roughly comparable for our use.
+
+### Rendering (path tracing / GPU / PBR / shadows / GI)
+
+| | K-Studio | Blender | Unreal | Unity | RenderMan |
+|---|---|---|---|---|---|
+| Core renderer | CPU rasterizer, GGX PBR, clearcoat, SSS wrap approx, PCF soft shadows, one-bounce GI probe approx, ACES/AgX-like tone, bloom/AO post | Cycles: GPU/CPU path tracing; Eevee: realtime raster | Realtime raster + Lumen GI/reflections, Nanite virtual geometry, hardware ray tracing | URP/HDRP realtime raster, ray tracing in HDRP | RIS path tracing, film-proven (Pixar features) |
+| Path tracing | Toy sphere-only Monte-Carlo module (`pathtrace.rs`), **not** connected to scene rendering | Full production | Path tracer mode for cinematics | Limited | The reference standard |
+| GPU | wgpu buffers/shaders prepared, **never executed** (no device) | CUDA/OptiX/HIP/Metal | DirectX/Vulkan, full GPU pipeline | DirectX/Vulkan/Metal | GPU (XPU) + CPU |
+| Shadows/GI | PCF from key light, probe GI approx, contact darkening | Path-traced, physically correct | Lumen dynamic GI, virtual shadow maps | Baked + realtime, SSAO/SSGI | Path-traced, production volumetrics |
+
+**Gap: CRITICAL.** Our shading model has the right *names*
+(GGX, clearcoat, SSS) but approximate, CPU, single-bounce
+implementations. Industry GI/shadows/reflections are
+physically based and GPU-accelerated.
+
+### Geometry / sculpt
+
+| | K-Studio | Industry |
+|---|---|---|
+| Modelling | Procedural primitives, SDF shapes, carves, drape/taper/profile ops authored in Killer code | Blender/Unreal/Unity: full mesh editing, booleans, subdivision, retopology tools |
+| Sculpting | Phase-1 brushes over `Mesh` (grab/smooth/crease/flatten/pinch/twist/inflate) | Blender Sculpt Mode / ZBrush-class: dynamic topology, multires, millions of polygons |
+| Detail density | Heroes read boxy/pastel vs reference; edge density 7.3% vs 23.6% | Sculpted muscle/skin detail, displacement, normal maps from high-res sculpts |
+
+**Gap: CRITICAL** for hero quality. This is the single
+biggest visual gap vs Sai's glossy muscular originals: the
+geometry itself lacks modelled form detail, and no material
+or lighting trick fully hides that.
+
+### Rigging / animation
+
+| | K-Studio | Industry |
+|---|---|---|
+| Rig | Bones as scene nodes, FK hierarchy, rigid part binding; fractional skinning weights recorded but do not deform yet | Full skeletal skinning, IK/FK switching, constraints, control rigs (Unreal Control Rig, Blender Rigify) |
+| Animation | Keyframed part/bone clips, easing, layers, breathing, facial blendshape-ish expressions | Graph editor, NLA, motion capture retargeting, physics-based secondary motion, MetaHuman-level facial |
+| Simulation | Basic cloth/debris/fluid prototypes in core modules | Production cloth/hair/fluid solvers (Blender Mantaflow, Unreal Chaos) |
+
+**Gap: HIGH.** Enough for simple fruit-hero clips; far from
+character-animation production.
+
+### Materials / textures
+
+| | K-Studio | Industry |
+|---|---|---|
+| Materials | PBR parameter presets per fruit, procedural UV patterns (stripes, pores, seeds, scales), variation/noise | Node-based shader graphs, layered materials, scanned PBR texture sets |
+| Textures | Procedural patterns + basic UV paint; no image-texture pipeline in the hero path, no UDIM, no texture streaming | 4K-8K texture maps, UDIM, virtual texturing (Unreal), Substance-style authoring |
+| SSS/hair/eyes | SSS wrap approximation, fresnel rim; eye parts modelled | True subsurface scattering, hair strand rendering, physically correct cornea/iris |
+
+**Gap: HIGH.** Procedural fruit patterns are a real strength
+for this project, but there is no path to scanned/painted
+production texture detail today.
+
+### Lighting
+
+| | K-Studio | Industry |
+|---|---|---|
+| Rigs | 3-point studio rig, rich presets (vinyl/studio/hero/cinematic), area-radius softness approx | HDRI environment lighting, area lights with correct falloff, light linking, volumetrics |
+| Environment | Gradient env probe approx, cyclorama backdrop | Image-based lighting from HDRIs, reflection captures, sky atmosphere systems |
+
+**Gap: HIGH.** Lighting *direction* is right (key/fill/rim,
+rich presets); physical correctness and environment
+reflection quality are not close.
+
+### Post / VFX
+
+| | K-Studio | Industry |
+|---|---|---|
+| Post | Bloom, glare, vignette, grain, fog, AO, denoise approx, caption burn-in, render passes (depth/normal/albedo/shadow/clay/rig/texture/uv) | Full compositors (Blender Compositor, Nuke-class), motion blur, depth of field, lens effects |
+| VFX | Particles/magic glow, transmission/refraction approx, caustic pool approx | Production particle systems (Niagara, Houdini-class), volumetrics, destruction |
+
+**Gap: MEDIUM-HIGH.** Render passes and basic post exist and
+are genuinely useful; quality/depth are basic.
+
+### Performance
+
+| | K-Studio | Industry |
+|---|---|---|
+| Frame time | 0.5-1.6 s/frame CPU at 540p-1080p, q1 | 16.7 ms/frame realtime (Unreal/Unity on GPU); Blender/RenderMan offline but GPU-accelerated with denoising |
+| Resolution | 720p movies; 1080p stills ~1.6 s | 1080p-4K realtime or offline |
+
+**Gap: CRITICAL.** Roughly 30-100x slower per frame at lower
+resolution. GPU execution is the unlock; until then every
+quality increase costs seconds per frame.
+
+### Ecosystem
+
+| | K-Studio | Industry |
+|---|---|---|
+| Assets/import | Killer-authored scenes; OBJ export; no glTF/FBX import pipeline in hero path | glTF/FBX/USD import-export, asset stores with millions of assets |
+| Community/docs | This repo's docs, one user | Millions of users, tutorials, add-ons, studio pipelines |
+| Unique strengths | Killer language simplicity, identity-card planning gates, reviewer metrics, .kore data, quantum simulator, voice-command grammar — none of the four has this exact combination for Sai's workflow | Everything else |
+
+**Gap: CRITICAL** as a general tool; **the niche workflow**
+(script-to-movie in a simple language, measured quality
+gates, Sai's characters) is the reason K-Studio exists at
+all. It should not try to out-Blender Blender.
+
+## What this pass actually fixed (2026-12-31, code+tests, no renders)
+
+1. **Rich gloss now reaches fruit heroes.** Root cause:
+   fruit-skin presets author clearcoat 0.06-0.18 and rich
+   gloss only scaled that / gated roughness at clearcoat
+   > 0.15, so `studio.rich("vinyl")` barely touched apple,
+   melon, banana, orange. `effective_clearcoat()` lifts
+   fruit-like materials (subsurface >= 0.35, non-metal) when
+   rich gloss > 1; cloth/metal/no-rich unchanged. Test proof:
+   highlight pixels on an apple-skin sphere grow >33% with
+   gloss 1.0 -> 1.4, same lights.
+2. **Tent-filter supersampling resolve** for the beauty pass
+   (box filter kept for depth/normal/uv data passes). Test
+   proof: step-edge max jump 255 -> 191 with intermediate
+   edge values; flat fields resolve exactly. This improves
+   q2/q3 edge quality; **q1 still has no AA** — honest gap.
+3. **Reviewer measures gloss + form shading.** New reference
+   metrics: `ref: gloss highlight` (centre specular-highlight
+   %) and `ref: local contrast` (mean gradient = muscle/form
+   shading below the hard-edge threshold). Reference gap is
+   now the mean of 6 metrics. Flat pastel heroes can no
+   longer pass on saturation alone.
+4. **Neural voice interface hardened.** Input validation,
+   silent/truncated/too-short backend audio rejected (falls
+   back instead of shipping a silent "neural" line), backend
+   stderr surfaced, chunk-walk WAV parsing, and
+   `synthesize_best_report()` reports *why* a configured
+   neural backend fell back. Still no neural model — voice
+   remains robotic formant until a backend is configured.
+5. **Planning P2 API completed** (pre-existing build break):
+   `identity_part` / `present_terms` / `rollback_decision` /
+   `Ledger::best_entry` implemented in killer-core so the
+   killer-vm measured-gate/rollback API compiles and its
+   tests run; `examples/heroes_p2_demo.killer` added.
+
+## Roadmap — top fixes in impact order (not done, honest)
+
+1. **GPU execution** (wgpu device path already prepared):
+   unlocks 1080p, q2/q3 supersampling always-on, and every
+   other quality item. Without it, quality costs seconds.
+2. **Hero geometry detail**: sculpted/modelled muscle form,
+   subdivision + displacement/normal detail. Target: edge
+   density 7.3% -> toward 23.6% reference.
+3. **Real image textures** (painted/scanned PBR maps, normal
+   maps) alongside procedural patterns.
+4. **1080p default movie export** once frame time allows.
+5. **True skinning deformation** (weights already recorded)
+   + IK, for believable limb bending.
+6. **Neural TTS backend** configured behind the existing
+   interface; lip-sync after that.
+7. **Environment lighting**: HDRI-style image-based lighting
+   instead of gradient probe.
+8. **glTF import/export** for ecosystem compatibility.
+
+## Bottom line for Sai
+
+K-Studio is not close to Blender/Unreal/Unity/RenderMan
+today, and this document will not pretend otherwise. It is
+a working, tested, CPU movie engine with a simple language,
+measured quality gates and Sai's own characters — and each
+pass should close one measured gap at a time, with the
+reviewer numbers to prove it.

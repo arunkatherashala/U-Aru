@@ -1,0 +1,61 @@
+// ClickNMix Studio — Fruit Heroes framing/detail v4 SHORT test.
+// Same castle_arena + heroes + camera as fruit_heroes.killer,
+// trimmed to solo + team finale (3.6s) so a 720x1280 quality-1
+// test renders fast and can be scored vs the reference image.
+// Run: cargo run --release -- examples/fruit_heroes_framing_v4.killer
+//        --width 720 --height 1280 --quality 1 --mp4 <out.mp4>
+
+let studio = ClickNMixStudio()
+studio.title("Fruit Heroes Framing V4")
+studio.environment("castle_arena")
+studio.quality("ultra")
+studio.rich("vinyl", 1.15)
+studio.composite(0.28, 0.14, 0.06, 0.08, 0.08, 1.62)
+
+include("../killer/characters/grapes_hero2.killer")
+include("../killer/characters/watermelon_fighter.killer")
+include("../killer/characters/banana_ninja.killer")
+include("../killer/characters/strawberry_hero.killer")
+
+grape.place(-2.45, -0.55)
+grape.scale(1.02)
+grape.expression("determined")
+melon.place(-0.82, 0.35)
+melon.scale(1.08)
+banana.place(0.82, 0.35)
+banana.scale(1.05)
+strawberry.place(2.45, -0.55)
+strawberry.scale(1.05)
+grape.breathe(3.2, 0.5)
+melon.breathe(2.8, 0.6)
+banana.breathe(3.0, 0.45)
+strawberry.breathe(3.1, 0.5)
+melon.blink(3.6)
+banana.blink(3.9)
+strawberry.blink(3.4)
+
+// Solo: heroes big in frame, castle/crowd behind.
+studio.camera("cinematic", 10.0)
+studio.background("castle_arena")
+studio.focus(melon)
+studio.orbit(18)
+studio.play(melon, "flex", 1.2, "Watermelon Fighter! Never give up!")
+
+studio.background("castle_arena")
+studio.focus(strawberry)
+studio.orbit(-16)
+studio.play(strawberry, "cape_landing", 1.2, "Strawberry Hero! You can do it!")
+
+// Team finale: closer than v3 (13.5 -> 9.4, tighter team placement) so
+// heroes fill the frame instead of tiny over empty sand.
+studio.background("castle_arena")
+studio.focus_at(0, 2.15)
+studio.camera("cinematic", 9.4)
+studio.orbit(-6)
+studio.play(melon, "flex", 1.6, "Fruit Heroes together!")
+studio.also(grape, "poster")
+studio.also(banana, "ninja_stance")
+studio.also(strawberry, "cape_landing")
+
+studio.fps(30)
+studio.render_movie("output_v4_framing", 108, 30)

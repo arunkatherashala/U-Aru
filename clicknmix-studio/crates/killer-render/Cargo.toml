@@ -8,3 +8,4 @@ description = "ClickNMix Studio rendering (software renderer now, wgpu later)"
 [dependencies]
 killer-core = { path = "../killer-core" }
 png = "0.17"
+jpeg-decoder = "0.3"

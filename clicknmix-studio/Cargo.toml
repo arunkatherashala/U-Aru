@@ -5,6 +5,9 @@ members = [
     "crates/killer-render",
     "crates/killer-vm",
     "crates/killer-cli",
+    "crates/killer-quantum",
+    "crates/killer-voice",
+    "crates/killer-kore",
 ]
 
 [workspace.package]

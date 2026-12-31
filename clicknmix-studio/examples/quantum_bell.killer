@@ -1,0 +1,15 @@
+// Killer Quantum — Bell pair in simple Killer syntax.
+// Run: cargo run -p killer-quantum --example quantum_syntax
+// (or pass any .killer file: ... --example quantum_syntax -- path.killer)
+
+quantum circuit BellPair {
+    qubit q0
+    qubit q1
+
+    H(q0)          // superposition
+    CNOT(q0, q1)   // entangle
+
+    measure q0 -> r0
+    measure q1 -> r1
+    // r0 and r1 are always equal: 00 half the time, 11 half the time.
+}

@@ -1,9 +1,15 @@
 //! ClickNMix Studio v0.1 — the one-button movie maker.
 //!
 //! Usage: clicknmix-studio [script.killer] [--frames N] [--width W] [--height H]
+//!        [--sound [soundtrack.wav] | --no-sound] [--mp4 [movie.mp4]]
+//!        [--apply-captions <frames_dir>] [--review <frames_dir> ...]
 //! Default script: examples/watermelon_hero.killer
-//! Renders vertical 9:16 PNG frames to the script's output folder,
-//! plus output/hero.png (best hero frame) for a quick look.
+//! Renders vertical 9:16 PNG frames (caption text drawn in) to the
+//! script's output folder, plus a synthesized soundtrack.wav;
+//! --mp4 also muxes frames+soundtrack into an MP4 via ffmpeg.
+//! --apply-captions adds caption text/sound/MP4 to an existing
+//! frame sequence (script supplies segment timing) without
+//! re-rendering, writing to <frames_dir>_captioned.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -628,6 +634,7 @@ fn build_movie_frame_scene(
     t: f32,
     cloth_state: &mut std::collections::HashMap<String, killer_core::physics::Cloth>,
     vfx_state: &mut VfxState,
+    aspect: f32,
 ) -> (killer_core::scene::Scene, Option<usize>) {
     let mut scene = base_scene.clone();
     let mut current_segment: Option<usize> = None;
@@ -836,10 +843,31 @@ fn build_movie_frame_scene(
         let eased = u * u * (3.0 - 2.0 * u);
         let angle = seg.camera_from + (seg.camera_to - seg.camera_from) * eased;
         scene.camera.target.x = seg.camera_target.0;
+        // Aspect-aware auto-fit: in vertical (9:16) frames the
+        // horizontal FOV is narrow, so a wide team line-up was
+        // cropped at both sides. Widen the lens a little and
+        // pull the camera back until every performing hero
+        // (main + also) fits with margin. Solo shots that
+        // already fit are unchanged.
+        let fit_radius = {
+            let mut half_w = 1.45f32;
+            for (name, _) in &performing {
+                if let Some(c) = plan.character(name) {
+                    half_w = half_w.max(
+                        (c.node.transform.position.x - seg.camera_target.0).abs() + 1.55);
+                }
+            }
+            if aspect < 1.0 && performing.len() > 1 {
+                scene.camera.fov_degrees = scene.camera.fov_degrees.max(58.0);
+            }
+            let tan_half = (scene.camera.fov_degrees.to_radians() * 0.5).tan().max(0.05);
+            let needed = half_w / (tan_half * aspect.max(0.2));
+            seg.camera_radius.max(needed)
+        };
         let (mut lens_scale, mut aperture_boost) = (1.0f32, 0.0f32);
         match &seg.shot {
             Some(shot) => {
-                let s = shot.sample(u, angle, seg.camera_radius,
+                let s = shot.sample(u, angle, fit_radius,
                                     0.55, seg.camera_target.1);
                 scene.camera.target.y = s.target_y;
                 scene.camera.orbit(s.angle, s.radius, s.height);
@@ -848,13 +876,19 @@ fn build_movie_frame_scene(
             }
             None => {
                 scene.camera.target.y = seg.camera_target.1;
-                scene.camera.orbit(angle, seg.camera_radius, 0.55);
+                scene.camera.orbit(angle, fit_radius, 0.55);
             }
         }
         let aperture = (plan.cinematic.dof
             .unwrap_or(plan.aperture) + aperture_boost).clamp(0.0, 1.0);
         apply_physics_and_camera(plan, &mut scene, t,
                                  cloth_state, lens_scale, aperture);
+        // set_lens inside apply_physics_and_camera resets FOV to
+        // the authored lens; re-apply the vertical team widening
+        // the auto-fit radius was computed with.
+        if aspect < 1.0 && performing.len() > 1 {
+            scene.camera.fov_degrees = scene.camera.fov_degrees.max(58.0);
+        }
         // Track 3 contact depth over the posed frame (foot lock /
         // ground / hit POW / weight / muscle). After camera so the
         // hit-stop kick lands; no contacts = unchanged.
@@ -933,18 +967,12 @@ fn apply_cinematic_finish(plan: &killer_vm::MoviePlan,
     }
 }
 
-/// Caption bar: dark lower-third strip when a segment has a caption
-/// (text itself is in the script/benchmark sheet; no font engine yet).
-fn draw_caption_bar(frame: &mut killer_render::Frame) {
-    let bar_h = (frame.height / 14).max(18);
-    for y in frame.height - bar_h..frame.height {
-        for x in 0..frame.width {
-            let i = ((y * frame.width + x) * 3) as usize;
-            frame.pixels[i] = (frame.pixels[i] as f32 * 0.25) as u8;
-            frame.pixels[i + 1] = (frame.pixels[i + 1] as f32 * 0.25) as u8;
-            frame.pixels[i + 2] = (frame.pixels[i + 2] as f32 * 0.35) as u8;
-        }
-    }
+/// Caption bar with the segment's caption TEXT drawn in the
+/// built-in 5x7 bitmap font (killer_render::caption). The old
+/// version only darkened a strip and drew no text, which the
+/// reviewer scored 20/100.
+fn draw_caption_bar(frame: &mut killer_render::Frame, caption: &str) {
+    killer_render::caption::draw_caption(frame, caption);
 }
 
 
@@ -2009,17 +2037,52 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut script_path = PathBuf::from("examples/watermelon_hero.killer");
     let mut frames_override: Option<u32> = None;
+    let mut fps_override: Option<f32> = None;
     let (mut width, mut height) = (360u32, 640u32);
-    let mut quality = 1u32;
+    let mut quality = 2u32; // movie default = poster quality (supersample 2); --quality 1 for fast preview
     let mut posters_only = false; // movie frames; posters always render at quality 2
+    // Soundtrack: synthesized WAV written on every movie render
+    // (--sound [path.wav] to choose the file, --no-sound to skip).
+    let mut sound = true;
+    let mut sound_path: Option<PathBuf> = None;
+    // MP4 export: --mp4/--export-mp4 [path.mp4] (default
+    // <output_dir>/movie.mp4), muxed with ffmpeg after rendering.
+    let mut mp4: Option<Option<PathBuf>> = None;
+    // --apply-captions <frames_dir>: caption/sound/MP4 an existing
+    // frame sequence using this script's segment timing.
+    let mut apply_captions: Option<PathBuf> = None;
+    // Optional flag value: consume the next arg only when it is a
+    // plausible path for that flag, never the script positional.
+    let take_path = |args: &[String], i: &mut usize, ext: &str| -> Option<PathBuf> {
+        match args.get(*i + 1) {
+            Some(v) if !v.starts_with("--")
+                && v.to_lowercase().ends_with(ext) =>
+            {
+                *i += 1;
+                Some(PathBuf::from(v))
+            }
+            _ => None,
+        }
+    };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--frames" => { i += 1; frames_override = args.get(i).and_then(|v| v.parse().ok()); }
+            "--fps" => { i += 1; fps_override = args.get(i).and_then(|v| v.parse().ok()); }
             "--width" => { i += 1; width = args.get(i).and_then(|v| v.parse().ok()).unwrap_or(width); }
             "--height" => { i += 1; height = args.get(i).and_then(|v| v.parse().ok()).unwrap_or(height); }
             "--quality" => { i += 1; quality = args.get(i).and_then(|v| v.parse().ok()).unwrap_or(quality); }
             "--posters-only" => posters_only = true,
+            "--sound" => { sound = true; sound_path = take_path(&args, &mut i, ".wav"); }
+            "--no-sound" => sound = false,
+            "--mp4" | "--export-mp4" => {
+                mp4 = Some(take_path(&args, &mut i, ".mp4"));
+            }
+            "--apply-captions" => {
+                i += 1;
+                apply_captions = args.get(i).map(PathBuf::from);
+            }
+            "--review" => return review_cmd(&args[i + 1..]),
             "--benchmark" => return benchmark(),
             "--benchmark01" => return benchmark01(),
             "--benchmark02" => return benchmark02(),
@@ -2059,7 +2122,7 @@ fn main() -> ExitCode {
                 return cinematic_motion(&dir);
             }
             "--help" | "-h" => {
-                println!("ClickNMix Studio v0.1\nUsage: clicknmix-studio [script.killer] [--frames N] [--width W] [--height H]");
+                println!("ClickNMix Studio v0.1\nUsage: clicknmix-studio [script.killer] [--frames N] [--fps N] [--width W] [--height H] [--quality N]\n       [--sound [soundtrack.wav] | --no-sound] [--mp4 [movie.mp4]]\n       [--apply-captions <frames_dir>] [--review <frames_dir> [--fps N] [--audio file] [--reference image]]\nMovie renders draw caption text, write soundtrack.wav in the output\nfolder, and --mp4 muxes frames+soundtrack into an MP4 via ffmpeg.");
                 return ExitCode::SUCCESS;
             }
             other => script_path = PathBuf::from(other),
@@ -2083,6 +2146,13 @@ fn main() -> ExitCode {
         }
     };
 
+    // Existing frames + new captions/sound/MP4, no re-render.
+    if let Some(src_dir) = &apply_captions {
+        return apply_captions_cmd(&plan, src_dir, fps_override,
+                                  sound, sound_path.as_deref(),
+                                  mp4.as_ref());
+    }
+
     // Track 1: editor viewport UI preview PNG (studio.editor
     // "viewport.preview"), written before movie rendering.
     if let Some((w, h, pixels)) = &plan.editor_preview {
@@ -2095,15 +2165,24 @@ fn main() -> ExitCode {
             Err(e) => eprintln!("Cannot write {}: {e}", path.display()),
         }
     }
-    let frames = frames_override.unwrap_or(plan.frames).max(1);
     let total = plan.total_seconds();
+    // Frame rate: --fps wins, then studio.fps()/render_movie fps,
+    // then legacy explicit frame count. fps renders
+    // ceil(seconds*fps) frames (30fps = smooth motion).
+    let fps = fps_override.unwrap_or(plan.fps);
+    let frames = match frames_override {
+        Some(f) => f.max(1),
+        None if fps > 0.0 => ((total * fps).ceil() as u32).max(1),
+        None => plan.frames.max(1),
+    };
+    let effective_fps = if total > 0.0 { frames as f32 / total } else { 0.0 };
     println!("🎬 ClickNMix Studio — \"{}\"", plan.title);
     let cast: Vec<&str> = plan.characters.iter().map(|c| c.name.as_str()).collect();
     println!("   Environment: {} | Cast: {} | Shots: {} | Length: {total:.1}s",
         plan.environment,
         if cast.is_empty() { plan.hero.clone() } else { cast.join(", ") },
         plan.segments.len());
-    println!("   Rendering {frames} frames at {width}x{height} (vertical 9:16)...");
+    println!("   Rendering {frames} frames at {width}x{height} ({effective_fps:.1} fps)...");
 
     let out_dir = Path::new(&plan.output_dir);
     if let Err(e) = std::fs::create_dir_all(out_dir) {
@@ -2170,7 +2249,8 @@ fn main() -> ExitCode {
         for sample_t in &sample_times {
             let (scene, seg_idx) = build_movie_frame_scene(
                 &plan, &base_scene, &rest_by_hero, *sample_t,
-                &mut cloth_state, &mut vfx_state);
+                &mut cloth_state, &mut vfx_state,
+                width as f32 / height.max(1) as f32);
             if (sample_t - t).abs() < 1e-6 { seg_at_t = seg_idx; }
             scenes.push(scene);
         }
@@ -2222,7 +2302,9 @@ fn main() -> ExitCode {
         renderer.capture_passes = false;
         apply_cinematic_finish(&plan, &mut frame, t, frame_no);
         if let Some((seg_idx, _)) = plan.locate(t) {
-            if plan.segments[seg_idx].caption.is_some() { draw_caption_bar(&mut frame); }
+            if let Some(caption) = &plan.segments[seg_idx].caption {
+                draw_caption_bar(&mut frame, caption);
+            }
         }
         let path = out_dir.join(format!("frame_{frame_no:04}.png"));
         if let Err(e) = frame.write_png(&path) {
@@ -2248,6 +2330,22 @@ fn main() -> ExitCode {
         if frame_no % 15 == 0 || frame_no + 1 == frames {
             println!("   frame {}/{frames}", frame_no + 1);
         }
+    }
+
+    // Soundtrack + MP4: the movie is watchable as soon as frames
+    // exist, before the (slower) poster renders below.
+    if !posters_only {
+        if let Err(e) = write_sound_and_mp4(
+            &plan, out_dir, effective_fps, sound,
+            sound_path.as_deref(), mp4.as_ref())
+        {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    } else if mp4.is_some() {
+        eprintln!("--mp4 needs movie frames; --posters-only renders none. \
+                   Re-run without --posters-only to export an MP4.");
+        return ExitCode::FAILURE;
     }
 
     // Hero posters: reference-style studio portraits, high resolution.
@@ -2446,7 +2544,18 @@ fn main() -> ExitCode {
     }
 
     println!("✅ Movie frames ready in {}/ ({} PNG frames + hero.png)", out_dir.display(), frames);
-    println!("   Next: stitch frames into MP4, or wait for v0.5 cinematic rendering.");
+    if sound && !posters_only {
+        let wav = sound_path.clone()
+            .unwrap_or_else(|| out_dir.join("soundtrack.wav"));
+        println!("   🔊 Soundtrack: {}", wav.display());
+    }
+    match &mp4 {
+        Some(Some(path)) => println!("   🎞  MP4: {}", path.display()),
+        Some(None) => println!("   🎞  MP4: {}", out_dir.join("movie.mp4").display()),
+        None => println!("   Next: re-run with --mp4 for a watchable MP4 \
+                          (frames + soundtrack), or --review {} to score it.",
+                         out_dir.display()),
+    }
     ExitCode::SUCCESS
 }
 
@@ -2517,8 +2626,14 @@ fn benchmark() -> ExitCode {
     // Foot-locking metric on the Grape walk cycle.
     let grape_root = make_scene(false).root.find("Grape2").unwrap().clone();
     let walk = plan.clip_for("Grape2", "walk").unwrap();
-    let slide_l = foot_slide_metric(&walk, &grape_root, &rest, "LeftFoot");
-    let slide_r = foot_slide_metric(&walk, &grape_root, &rest, "RightFoot");
+    // Grape2 feet are bone nodes (bone:LeftFoot) with LeftShoe
+    // parts; try each naming so the metric never reports NaN
+    // for a character that does have feet.
+    let slide = |names: &[&str]| names.iter()
+        .map(|n| foot_slide_metric(&walk, &grape_root, &rest, n))
+        .find(|v| v.is_finite()).unwrap_or(f32::NAN);
+    let slide_l = slide(&["LeftFoot", "bone:LeftFoot", "LeftShoe"]);
+    let slide_r = slide(&["RightFoot", "bone:RightFoot", "RightShoe"]);
 
     // --- Acceptance renders ---
     // 1080p reference (identity: sunglasses on, happy blendshapes).
@@ -2572,7 +2687,11 @@ fn benchmark() -> ExitCode {
         stats.triangles_culled_backface, stats.triangles_drawn,
         EXPRESSIONS.iter().map(|e| format!("\"{e}\"")).collect::<Vec<_>>().join(", "));
     let _ = std::fs::write("benchmark_report.json", &json);
-    let md = format!("# Killer Benchmark Report\n\nFixed Grape 2.0 scene/camera/lighting, {w}x{h}, quality 1.\n\n| Metric | Before (review) | After (this phase) |\n|---|---|---|\n| Vertices | 571160 | {} |\n| Faces | 1139232 | {} |\n| Degenerate faces | 0 | {} |\n| Non-manifold edges | 0 | {} |\n| Boundary edges | 66 | {} (studio floor rim) |\n| Invalid normals | 0 | {} |\n| Duplicate vertices | 1290 | {} (UV seams) |\n| UV errors | 571160 (no UV channel) | {} |\n| Frame time | 2024.9 ms | {frame_ms:.1} ms |\n| Memory estimate | 28.54 MB | {mem_mb:.2} MB |\n| PSNR vs baseline | 13.42 dB | {psnr_v:.2} dB |\n| SSIM approx vs baseline | 0.8245 | {ssim_v:.4} |\n\nCulling: {} triangles total, {} frustum-culled ({} nodes), {} backface-culled, {} drawn.\n\nFoot slide (walk, contact-phase horizontal speed, lower=better): left {slide_l:.3}, right {slide_r:.3} units/s.\n\n1080p reference render: {ms1080:.1} ms (output/grape2_1080p.png).\n\n## Grape 2.0 acceptance\n\n- [x] Original grape identity preserved (cluster, leaf, sunglasses)\n- [x] Natural grape skin (PBR + UV procedural albedo/roughness/normal)\n- [x] Smooth connected geometry (0 degenerate / 0 non-manifold)\n- [x] Detailed eye system (sclera/iris/pupil/cornea/lids/brows/catchlights + gaze)\n- [x] Eight facial expressions (blendshapes, output/grape2_expressions.png)\n- [x] Complete skeleton (humanoid rig + IK)\n- [x] Walking cycle (output/grape2_walk.png, foot-slide measured)\n- [x] Jump and landing (output/grape2_jump.png, output/grape2_land.png IK plant)\n- [x] Cinematic lighting (3-point studio, soft shadows, ACES)\n- [x] 1080p reference render (output/grape2_1080p.png)\n- [x] Automated visual regression report (this file + benchmark_report.json)\n- [x] Performance and memory report (above)\n",
+    let psnr_s = if psnr_v.is_finite() { format!("{psnr_v:.2} dB") }
+        else { "n/a (no baseline png)".to_string() };
+    let ssim_s = if ssim_v.is_finite() { format!("{ssim_v:.4}") }
+        else { "n/a".to_string() };
+    let md = format!("# Killer Benchmark Report\n\nFixed Grape 2.0 scene/camera/lighting, {w}x{h}, quality 1.\n\n| Metric | Before (review) | After (this phase) |\n|---|---|---|\n| Vertices | 571160 | {} |\n| Faces | 1139232 | {} |\n| Degenerate faces | 0 | {} |\n| Non-manifold edges | 0 | {} |\n| Boundary edges | 66 | {} (studio floor rim) |\n| Invalid normals | 0 | {} |\n| Duplicate vertices | 1290 | {} (UV seams) |\n| UV errors | 571160 (no UV channel) | {} |\n| Frame time | 2024.9 ms | {frame_ms:.1} ms |\n| Memory estimate | 28.54 MB | {mem_mb:.2} MB |\n| PSNR vs baseline | 13.42 dB | {psnr_s} |\n| SSIM approx vs baseline | 0.8245 | {ssim_s} |\n\nCulling: {} triangles total, {} frustum-culled ({} nodes), {} backface-culled, {} drawn.\n\nFoot slide (walk, contact-phase horizontal speed, lower=better): left {slide_l:.3}, right {slide_r:.3} units/s.\n\n1080p reference render: {ms1080:.1} ms (output/grape2_1080p.png).\n\n## Grape 2.0 acceptance\n\n- [x] Original grape identity preserved (cluster, leaf, sunglasses)\n- [x] Natural grape skin (PBR + UV procedural albedo/roughness/normal)\n- [x] Smooth connected geometry (0 degenerate / 0 non-manifold)\n- [x] Detailed eye system (sclera/iris/pupil/cornea/lids/brows/catchlights + gaze)\n- [x] Eight facial expressions (blendshapes, output/grape2_expressions.png)\n- [x] Complete skeleton (humanoid rig + IK)\n- [x] Walking cycle (output/grape2_walk.png, foot-slide measured)\n- [x] Jump and landing (output/grape2_jump.png, output/grape2_land.png IK plant)\n- [x] Cinematic lighting (3-point studio, soft shadows, ACES)\n- [x] 1080p reference render (output/grape2_1080p.png)\n- [x] Automated visual regression report (this file + benchmark_report.json)\n- [x] Performance and memory report (above)\n",
         report.vertices, report.faces, report.degenerate_faces, report.non_manifold_edges,
         report.boundary_edges, report.invalid_normals, report.duplicate_vertices, report.uv_errors,
         stats.triangles_total, stats.triangles_culled_frustum, stats.nodes_culled_frustum,
@@ -2833,9 +2952,10 @@ fn battle_benchmark() -> String {
         let start = std::time::Instant::now();
         let mut frame = renderer.render(&scene, cw, ch);
         total_ms += start.elapsed().as_secs_f64() * 1000.0;
-        draw_caption_bar(&mut frame);
         if let Some((seg_idx, _)) = plan.locate(t) {
-            captions.push(format!("{t:.1}s {}", plan.segments[seg_idx].caption.clone().unwrap_or_default()));
+            let caption = plan.segments[seg_idx].caption.clone().unwrap_or_default();
+            if !caption.is_empty() { draw_caption_bar(&mut frame, &caption); }
+            captions.push(format!("{t:.1}s {caption}"));
         }
         let (ox, oy) = ((i as u32 % 5) * cw, (i as u32 / 5) * ch);
         for y in 0..ch {
@@ -2909,4 +3029,213 @@ fn battle_benchmark() -> String {
         plan.composite.bloom, plan.composite.glare, plan.composite.fog,
         plan.composite.grain, plan.composite.temperature, plan.composite.saturation);
     out
+}
+
+/// Soundtrack cues from the movie timeline: one per segment,
+/// timed at its start, carrying clip + caption for effects.
+fn segment_cues(plan: &killer_vm::MoviePlan) -> Vec<killer_render::audio::Cue> {
+    let mut start = 0.0f32;
+    plan.segments.iter().map(|seg| {
+        let cue = killer_render::audio::Cue {
+            start,
+            seconds: seg.seconds,
+            clip: seg.clip.clone(),
+            caption: seg.caption.clone(),
+        };
+        start += seg.seconds;
+        cue
+    }).collect()
+}
+
+/// Write the synthesized soundtrack (unless --no-sound) and, when
+/// --mp4 was given, mux `frames_dir` + soundtrack into an MP4.
+/// Frames/WAV are always kept; a missing ffmpeg is a clear error,
+/// not a lost render.
+fn write_sound_and_mp4(plan: &killer_vm::MoviePlan, frames_dir: &Path,
+                       fps: f32, sound: bool, sound_path: Option<&Path>,
+                       mp4: Option<&Option<PathBuf>>) -> Result<(), String> {
+    let wav_path = sound_path.map(|p| p.to_path_buf())
+        .unwrap_or_else(|| frames_dir.join("soundtrack.wav"));
+    if sound {
+        // Hero voice lines are mixed INTO the soundtrack (music
+        // ducked underneath), alternating slight stereo pan per
+        // line so speakers are separable; individual WAVs below
+        // are kept for editing/reuse.
+        let voices: Vec<killer_render::audio::VoiceClip> =
+            plan.voice_clips_pcm().into_iter().enumerate().map(|(i, c)| {
+                let mut clip = killer_render::audio::VoiceClip::new(
+                    c.at, c.samples, c.sample_rate);
+                clip.pan = if i % 2 == 0 { -0.18 } else { 0.18 };
+                clip
+            }).collect();
+        let info = killer_render::audio::write_soundtrack_with_voices(
+            &wav_path, plan.total_seconds(), &segment_cues(plan), &voices)
+            .map_err(|e| format!("Cannot write soundtrack {}: {e}",
+                                 wav_path.display()))?;
+        println!("   🔊 Soundtrack {} ({:.1}s, {} Hz stereo, peak {:.2}, {} voice line(s) mixed in, {:.1}s of voice)",
+                 wav_path.display(), info.duration_seconds,
+                 killer_render::audio::SAMPLE_RATE, info.peak,
+                 info.voice_lines, info.voice_seconds);
+    }
+    if sound && !plan.voice_lines.is_empty() {
+        let wavs = plan.write_voice_wavs(frames_dir)
+            .map_err(|e| format!("Cannot write voice WAVs: {e}"))?;
+        print!("{}", plan.voice_manifest());
+        // Saved next to the frames so --review can score voice
+        // timing (overlaps / past-end) without re-running the script.
+        let _ = std::fs::write(frames_dir.join("voice_manifest.txt"),
+                               plan.voice_manifest());
+        println!("   🎤 {} hero voice WAV(s) in {}/voice/ (mixed into soundtrack)", wavs.len(), frames_dir.display());
+    }
+    if let Some(mp4_path) = mp4 {
+        let out = mp4_path.clone()
+            .unwrap_or_else(|| frames_dir.join("movie.mp4"));
+        let audio = if sound && wav_path.exists() {
+            Some(wav_path.as_path())
+        } else {
+            None
+        };
+        let made = killer_render::export::export_mp4(
+            frames_dir, fps, audio, &out)?;
+        let size = std::fs::metadata(&made).map(|m| m.len()).unwrap_or(0);
+        println!("   🎞  MP4 {} ({:.1} MB, {fps:.1} fps{})",
+                 made.display(), size as f64 / 1_000_000.0,
+                 if audio.is_some() { ", with soundtrack" } else { ", silent" });
+    }
+    Ok(())
+}
+
+/// --apply-captions <frames_dir>: draw caption text into an
+/// existing frame sequence (segment timing from the script),
+/// write soundtrack.wav, and mux an MP4 with --mp4. Originals are
+/// untouched; results go to <frames_dir>_captioned.
+fn apply_captions_cmd(plan: &killer_vm::MoviePlan, src_dir: &Path,
+                      fps_override: Option<f32>, sound: bool,
+                      sound_path: Option<&Path>,
+                      mp4: Option<&Option<PathBuf>>) -> ExitCode {
+    let mut paths: Vec<PathBuf> = match std::fs::read_dir(src_dir) {
+        Ok(rd) => rd.flatten().map(|e| e.path())
+            .filter(|p| p.file_name()
+                .map(|n| {
+                    let n = n.to_string_lossy();
+                    n.starts_with("frame_") && n.ends_with(".png")
+                })
+                .unwrap_or(false))
+            .collect(),
+        Err(e) => {
+            eprintln!("Cannot read frames dir {}: {e}", src_dir.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    paths.sort();
+    if paths.is_empty() {
+        eprintln!("No frame_*.png frames in {}", src_dir.display());
+        return ExitCode::FAILURE;
+    }
+    let dst_dir = PathBuf::from(format!(
+        "{}_captioned", src_dir.display().to_string().trim_end_matches('/')));
+    if let Err(e) = std::fs::create_dir_all(&dst_dir) {
+        eprintln!("Cannot create {}: {e}", dst_dir.display());
+        return ExitCode::FAILURE;
+    }
+    let total = plan.total_seconds().max(0.01);
+    let fps = fps_override
+        .filter(|f| *f > 0.0)
+        .unwrap_or(if plan.fps > 0.0 { plan.fps }
+                   else { paths.len() as f32 / total });
+    println!("🎬 Applying captions to {} frames from {} -> {} \
+              ({total:.1}s timeline, {fps:.1} fps)",
+             paths.len(), src_dir.display(), dst_dir.display());
+    let mut captioned = 0usize;
+    for (i, path) in paths.iter().enumerate() {
+        let mut frame = match killer_render::Frame::read_png(path) {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("Cannot read {}: {e}", path.display());
+                return ExitCode::FAILURE;
+            }
+        };
+        let t = (i as f32 / fps).min(total - 0.001).max(0.0);
+        if let Some((seg_idx, _)) = plan.locate(t) {
+            if let Some(caption) = &plan.segments[seg_idx].caption {
+                if draw_caption_text(&mut frame, caption) > 0 {
+                    captioned += 1;
+                }
+            }
+        }
+        let out = dst_dir.join(format!("frame_{i:04}.png"));
+        if let Err(e) = frame.write_png(&out) {
+            eprintln!("Cannot write {}: {e}", out.display());
+            return ExitCode::FAILURE;
+        }
+    }
+    println!("   Caption text drawn on {captioned}/{} frames",
+             paths.len());
+    match write_sound_and_mp4(plan, &dst_dir, fps, sound, sound_path, mp4) {
+        Ok(()) => {
+            println!("✅ Captioned movie ready in {}/", dst_dir.display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Draw caption text, returning lit text pixels (thin wrapper so
+/// callers can count captioned frames).
+fn draw_caption_text(frame: &mut killer_render::Frame, caption: &str) -> usize {
+    killer_render::caption::draw_caption(frame, caption)
+}
+
+/// Reviewer Engine: --review <frames_dir> [--fps N] [--audio file] [--baseline dir] [--reference image]
+fn review_cmd(args: &[String]) -> ExitCode {
+    let dir = args.first().cloned().unwrap_or_else(|| "output".into());
+    let mut fps = 30.0f64; let mut audio: Option<String> = None; let mut baseline: Option<String> = None; let mut reference: Option<String> = None;
+    let mut i = 1; while i < args.len() { match args[i].as_str() {
+        "--fps" => { i+=1; fps = args.get(i).and_then(|v| v.parse().ok()).unwrap_or(fps); }
+        "--audio" => { i+=1; audio = args.get(i).cloned(); }
+        "--baseline" => { i+=1; baseline = args.get(i).cloned(); }
+        "--reference" => { i+=1; reference = args.get(i).cloned(); }
+        _ => {} } i+=1; }
+    let load = |d: &str| -> Vec<killer_render::Frame> {
+        let mut paths: Vec<_> = std::fs::read_dir(d).map(|rd| rd.flatten().map(|e| e.path())
+            .filter(|p| p.file_name().map(|n| n.to_string_lossy().starts_with("frame_")).unwrap_or(false)).collect()).unwrap_or_default();
+        paths.sort();
+        let step = (paths.len()/24).max(1);
+        paths.iter().step_by(step).filter_map(|p| killer_render::Frame::read_png(p).ok()).collect()
+    };
+    let frames = load(&dir);
+    let base = baseline.as_deref().map(load);
+    // Default to the render's own soundtrack.wav so --review
+    // measures real audio (peak/RMS/silence/clipping) instead of
+    // scoring any existing file as perfect sound.
+    let audio_path = audio.clone().or_else(|| {
+        let p = format!("{dir}/soundtrack.wav");
+        std::path::Path::new(&p).exists().then_some(p)
+    });
+    let audio_stats = audio_path.as_deref()
+        .and_then(|a| std::fs::read(a).ok())
+        .and_then(|bytes| killer_render::review::analyze_wav(&bytes));
+    let has_sound = audio_stats.is_some()
+        || audio_path.as_deref().map(|a| std::fs::metadata(a).map(|m| m.len()>1000).unwrap_or(false)).unwrap_or(false);
+    let voice = std::fs::read_to_string(format!("{dir}/voice_manifest.txt"))
+        .ok()
+        .map(|text| killer_render::review::VoiceTiming {
+            lines: killer_render::review::parse_voice_manifest(&text),
+            movie_seconds: audio_stats.map(|a| a.duration_seconds as f32)
+                .unwrap_or(0.0),
+        })
+        .filter(|v| !v.lines.is_empty() && v.movie_seconds > 0.0);
+    let ref_frame = reference.as_deref().and_then(|r| match killer_render::Frame::read_image(std::path::Path::new(r)) {
+        Ok(f) => { println!("Reference: {r} ({}x{})", f.width, f.height); Some(f) }
+        Err(e) => { eprintln!("reference load failed ({r}): {e}"); None } });
+    let review = killer_render::review::review_frames_full(&frames, fps,
+        audio_stats.as_ref(), has_sound, base.as_deref(), ref_frame.as_ref(),
+        voice.as_ref());
+    let md = review.to_markdown(&format!("{dir} ({} sampled frames)", frames.len()));
+    println!("{md}");
+    let _ = std::fs::write("output/review_report.md", &md);
+    if review.score >= 55.0 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }

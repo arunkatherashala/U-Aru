@@ -9,8 +9,12 @@
 //! v0.5 wgpu/Vulkan GPU renderer replaces it without touching Killer
 //! scripts.
 
+pub mod audio;
+pub mod caption;
+pub mod export;
 pub mod gpu;
 pub mod raster;
+pub mod review;
 pub mod sdf;
 
 pub use raster::{Command, CommandBuffer, DrawCall, FramebufferFormat,
@@ -63,7 +67,60 @@ impl Frame {
         w.write_image_data(&self.pixels)?;
         Ok(())
     }
-    /// Box-filter downscale by integer factor (supersampling resolve).
+    /// Tent-filter downscale by integer factor (beauty-pass
+    /// supersampling resolve). The old box filter weights every
+    /// subpixel in the block equally and ignores neighbours, so
+    /// a diagonal edge resolves to hard 0/50/100% steps —
+    /// visible stair aliasing even at quality 2. A tent kernel
+    /// (radius = factor, centre-weighted, reaching one block
+    /// into each neighbour) spreads the edge over intermediate
+    /// values like a real reconstruction filter. Flat fields
+    /// resolve exactly (weights renormalise). Data passes
+    /// (depth/normal/uv) keep the box filter below: tent would
+    /// bleed values across silhouettes.
+    fn downscale_tent(&self, factor: u32) -> Frame {
+        if factor <= 1 {
+            return self.clone();
+        }
+        let (w, h) = (self.width / factor, self.height / factor);
+        let mut out = Frame::new(w, h);
+        let f = factor as f32;
+        for y in 0..h {
+            for x in 0..w {
+                let cx = x as f32 * f + (f - 1.0) / 2.0;
+                let cy = y as f32 * f + (f - 1.0) / 2.0;
+                let (mut acc, mut wsum) = ([0f32; 3], 0f32);
+                let x0 = (cx - f).ceil() as i32;
+                let x1 = (cx + f).floor() as i32;
+                let y0 = (cy - f).ceil() as i32;
+                let y1 = (cy + f).floor() as i32;
+                for sy in y0..=y1 {
+                    let wy = (1.0 - (sy as f32 - cy).abs() / f).max(0.0);
+                    if wy <= 0.0 { continue; }
+                    for sx in x0..=x1 {
+                        let wx = (1.0 - (sx as f32 - cx).abs() / f).max(0.0);
+                        if wx <= 0.0 { continue; }
+                        // Edge replicate: renormalising over the
+                        // clamped sample keeps borders exact.
+                        let px = sx.clamp(0, self.width as i32 - 1) as u32;
+                        let py = sy.clamp(0, self.height as i32 - 1) as u32;
+                        let p = self.pixel(px, py);
+                        let wgt = wx * wy;
+                        for c in 0..3 { acc[c] += p[c] as f32 * wgt; }
+                        wsum += wgt;
+                    }
+                }
+                out.set(x, y, [
+                    (acc[0] / wsum).round().clamp(0.0, 255.0) as u8,
+                    (acc[1] / wsum).round().clamp(0.0, 255.0) as u8,
+                    (acc[2] / wsum).round().clamp(0.0, 255.0) as u8,
+                ]);
+            }
+        }
+        out
+    }
+    /// Box-filter downscale by integer factor (data-pass
+    /// supersampling resolve; beauty uses tent, above).
     fn downscale(&self, factor: u32) -> Frame {
         if factor <= 1 {
             return self.clone();
@@ -264,6 +321,24 @@ impl Default for CompositeSettings {
                saturation: 1.0, fog_density: 0.0, fog_color: [90, 70, 130],
                grain: 0.0, vignette: 0.55, seed: 0 }
     }
+}
+
+/// Effective clearcoat under a rich preset. Root cause of the
+/// flat/pastel hero read: fruit-skin presets author clearcoat
+/// 0.06-0.18 (apple 0.08, melon 0.06, banana 0.12, orange
+/// 0.10), and rich gloss only *scaled* that small number and
+/// only tightened roughness above a 0.15 gate — so
+/// `studio.rich("vinyl")` barely touched most heroes while
+/// Sai's originals are glossy. When a rich preset asks for
+/// gloss > 1, fruit-like materials (strong subsurface, not
+/// metal) gain a clearcoat floor proportional to the gloss
+/// request; cloth/skin/metal keep their authored read, and
+/// no rich preset (gloss = 1) changes nothing.
+fn effective_clearcoat(mat: &Material, rich_gloss: f32) -> f32 {
+    if rich_gloss <= 1.001 || mat.metallic > 0.05 || mat.subsurface < 0.35 {
+        return mat.clearcoat;
+    }
+    (mat.clearcoat + (rich_gloss - 1.0) * 0.35).clamp(0.0, 0.85)
 }
 
 /// Native tone curve (own renderer — NOT Blender/Cycles).
@@ -741,7 +816,7 @@ impl Renderer for SoftwareRenderer {
     fn render(&mut self, scene: &Scene, width: u32, height: u32) -> Frame {
         let ss = self.supersample.max(1);
         let frame = self.render_native(scene, width * ss, height * ss);
-        let out = frame.downscale(ss);
+        let out = frame.downscale_tent(ss);
         if self.capture_passes {
             if let Some(p) = &mut self.passes {
                 p.beauty = out.clone();
@@ -3006,7 +3081,8 @@ fn rasterize(
             // Rich gloss: tighter specular lobe on glossy
             // materials only (matte cloth/skin keep their read).
             let rich_gloss = scene.rich.map(|r| r.gloss).unwrap_or(1.0);
-            if rich_gloss > 1.001 && mat.clearcoat > 0.15 {
+            let eff_coat = effective_clearcoat(&mat, rich_gloss);
+            if rich_gloss > 1.001 && eff_coat > 0.15 {
                 roughness = (roughness / rich_gloss).clamp(0.06, 1.0);
             }
             if scene.profile == killer_core::QualityProfile::Ultra {
@@ -3135,7 +3211,7 @@ fn rasterize(
                      // roughness (was fixed 0.14 = hard plastic glint).
                      if i == 0 { ggx(0.22 + roughness * 0.35,
                                      Color::rgb(0.04, 0.04, 0.04)).r
-                                 * mat.clearcoat * 0.9 * rich_gloss
+                                 * eff_coat * 0.9 * rich_gloss
                                  * (1.0 - roughness * 0.35) } else { 0.0 })
                 };
                 let shadowed = if i == 0 { shadow_factor } else { 1.0 };
@@ -3180,14 +3256,14 @@ fn rasterize(
                 let env_fres = 0.04 + 0.96 * (1.0 - ndv).powf(5.0);
                 let strength = env_fres * (1.0 - roughness * 0.82)
                     * scene.env_intensity * rich_gloss
-                    * (0.22 + 0.78 * mat.clearcoat.max(metallic));
+                    * (0.22 + 0.78 * eff_coat.max(metallic));
                 // COSTUME pass shoe-tint fix: saturated vinyl
                 // clearcoat reflects the cyclorama color (green
                 // backdrop turned red shoes salmon, yellow turned
                 // black shoes grey). Tint the env term toward
                 // the albedo by clearcoat so shoes keep their
                 // authored color; whites stay white.
-                let coat_tint = mat.clearcoat * 0.85;
+                let coat_tint = eff_coat * 0.85;
                 let tint = Color::rgb(
                     1.0 - metallic + metallic * base_color.r * 1.8
                         - coat_tint * (1.0 - base_color.r),
@@ -3202,7 +3278,7 @@ fn rasterize(
             // Fresnel rim light: separates hero from backdrop.
             // VQ3.6 rim tinted by subsurface color on fruit (white
             // rim read as plastic edge); metals/eyes keep neutral.
-            let rim = fresnel * (0.035 + 0.09 * mat.clearcoat)
+            let rim = fresnel * (0.035 + 0.09 * eff_coat)
                 * scene.rich.map(|r| 0.7 + 0.45 * r.rim).unwrap_or(1.0)
                 * (1.0 - mat.subsurface * 0.35);
             let rim_tint = srgb_to_linear(mat.sss_color);
@@ -3387,6 +3463,29 @@ impl Frame {
             other => return Err(format!("unsupported PNG color type {other:?}").into()),
         }
         Ok(Frame { width: w, height: h, pixels })
+    }
+    /// Read PNG or JPEG (Sai reference images are JPEG data with
+    /// .png names) by magic bytes, not extension.
+    pub fn read_image(path: &Path) -> Result<Frame, Box<dyn std::error::Error>> {
+        let bytes = std::fs::read(path)?;
+        if bytes.starts_with(&[0xFF, 0xD8]) {
+            let mut dec = jpeg_decoder::Decoder::new(std::io::Cursor::new(bytes));
+            let pixels = dec.decode()?;
+            let info = dec.info().ok_or("jpeg: no info")?;
+            let (w, h) = (info.width as u32, info.height as u32);
+            let mut out = vec![0u8; (w * h * 3) as usize];
+            match info.pixel_format {
+                jpeg_decoder::PixelFormat::RGB24 => { let n = out.len(); out.copy_from_slice(&pixels[..n]); }
+                jpeg_decoder::PixelFormat::L8 => for i in 0..(w*h) as usize { out[i*3]=pixels[i]; out[i*3+1]=pixels[i]; out[i*3+2]=pixels[i]; },
+                jpeg_decoder::PixelFormat::L16 => for i in 0..(w*h) as usize { let v=pixels[i*2]; out[i*3]=v; out[i*3+1]=v; out[i*3+2]=v; },
+                jpeg_decoder::PixelFormat::CMYK32 => for i in 0..(w*h) as usize {
+                    let (c,m,y,k)=(pixels[i*4] as u32,pixels[i*4+1] as u32,pixels[i*4+2] as u32,pixels[i*4+3] as u32);
+                    out[i*3]=((255-c)*(255-k)/255) as u8; out[i*3+1]=((255-m)*(255-k)/255) as u8; out[i*3+2]=((255-y)*(255-k)/255) as u8;
+                },
+            }
+            return Ok(Frame { width: w, height: h, pixels: out });
+        }
+        Frame::read_png(path)
     }
     pub fn downscale_to(&self, w: u32, h: u32) -> Frame {
         let mut out = Frame::new(w, h);
@@ -3754,6 +3853,82 @@ mod tests {
         // fully displaced frame is.
         let displaced = r.render(&scenes[0], 240, 320);
         assert!(psnr(&blurred, &sharp) > psnr(&displaced, &sharp));
+    }
+
+    #[test]
+    fn tent_resolve_smooths_step_edge_and_keeps_flat_exact() {
+        // Vertical step edge at native res, downscale 2x.
+        let mut src = Frame::new(16, 4);
+        for y in 0..4 { for x in 0..16 {
+            let v = if x < 8 { 0 } else { 255 };
+            src.set(x, y, [v, v, v]);
+        } }
+        let tent = src.downscale_tent(2);
+        let bx = src.downscale(2);
+        assert_eq!((tent.width, tent.height), (8, 2));
+        let row: Vec<i32> = (0..8).map(|x| tent.pixel(x, 0)[0] as i32).collect();
+        let brow: Vec<i32> = (0..8).map(|x| bx.pixel(x, 0)[0] as i32).collect();
+        // Box: one hard 0 -> 255 jump (stair aliasing).
+        let box_jump = brow.windows(2).map(|w| w[1] - w[0]).max().unwrap();
+        let tent_jump = row.windows(2).map(|w| w[1] - w[0]).max().unwrap();
+        assert_eq!(box_jump, 255, "{brow:?}");
+        assert!(tent_jump * 4 <= box_jump * 3, "tent {row:?} vs box {brow:?}");
+        // Monotonic with intermediate edge values, ends exact.
+        assert!(row.windows(2).all(|w| w[1] >= w[0]), "{row:?}");
+        assert_eq!((row[0], row[7]), (0, 255));
+        assert!(row.iter().any(|v| *v > 20 && *v < 235), "{row:?}");
+        // Flat field resolves exactly at any factor.
+        let mut flat = Frame::new(12, 12);
+        for y in 0..12 { for x in 0..12 { flat.set(x, y, [90, 140, 200]); } }
+        for f in [2, 3] {
+            let out = flat.downscale_tent(f);
+            assert!(out.pixels.chunks_exact(3)
+                .all(|p| p == [90, 140, 200]), "factor {f}");
+        }
+    }
+
+    #[test]
+    fn rich_gloss_lifts_fruit_skin_clearcoat_and_highlight() {
+        // Preset-level: apple/melon/banana skins were below
+        // the old 0.15 gloss gate; vinyl gloss (1.40) now
+        // lifts them, cloth/metal/no-rich stay authored.
+        let apple = Material::preset("apple_skin", C::rgb(0.9, 0.1, 0.1));
+        let melon = Material::preset("melon_rind", C::rgb(0.1, 0.7, 0.2));
+        let cloth = Material::preset("cloth", C::rgb(0.5, 0.5, 0.9));
+        let metal = Material::preset("metal", C::rgb(0.8, 0.8, 0.85));
+        assert!(apple.clearcoat < 0.15 && melon.clearcoat < 0.15);
+        assert!(effective_clearcoat(&apple, 1.40) > 0.20);
+        assert!(effective_clearcoat(&melon, 1.40) > 0.18);
+        assert_eq!(effective_clearcoat(&apple, 1.0), apple.clearcoat);
+        assert_eq!(effective_clearcoat(&cloth, 1.40), cloth.clearcoat);
+        assert_eq!(effective_clearcoat(&metal, 1.40), metal.clearcoat);
+        // Render-level: same scene/lights, only rich gloss
+        // differs; glossy highlight pixels must measurably grow.
+        use killer_core::scene::{Mesh, Node, RichSettings};
+        let scene_with_gloss = |gloss: f32| {
+            let mut scene = Scene::studio(C::rgb(0.62, 0.35, 0.95),
+                C::rgb(0.32, 0.08, 0.62), C::rgb(0.40, 0.14, 0.72));
+            scene.apply_rich(RichSettings::preset("vinyl", Some(1.0)).unwrap());
+            if let Some(r) = &mut scene.rich { r.gloss = gloss; }
+            scene.root.children.push(Node::new("Apple")
+                .with_mesh(Mesh::sphere(1.05, 48, 36),
+                    Material::preset("apple_skin", C::rgb(0.92, 0.12, 0.10)))
+                .at(Vec3::new(0.0, 1.8, 0.0)));
+            scene.camera.target = Vec3::new(0.0, 1.8, 0.0);
+            scene.camera.orbit(0.0, 5.2, 0.15);
+            scene
+        };
+        let highlight_px = |f: &Frame| f.pixels.chunks_exact(3)
+            .filter(|p| {
+                let luma = 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32
+                    + 0.0722 * p[2] as f32;
+                luma > 190.0
+            }).count();
+        let mut r = SoftwareRenderer::with_quality(1);
+        let plain = r.render(&scene_with_gloss(1.0), 240, 240);
+        let glossy = r.render(&scene_with_gloss(1.40), 240, 240);
+        let (a, b) = (highlight_px(&plain), highlight_px(&glossy));
+        assert!(b * 3 > a * 4, "highlight px gloss1.0={a} gloss1.4={b}");
     }
 
     #[test]

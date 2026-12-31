@@ -1,0 +1,8 @@
+[package]
+name = "killer-voice"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Killer Voice Agents Phase 0: deterministic voice-command parser + formant speech synth (offline fallback). No external dependencies."
+
+[dependencies]

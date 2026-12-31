@@ -1,0 +1,8 @@
+[package]
+name = "killer-kore"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "KORE Phase 0: RAG-ready data engine prototype - .kore file store, chunking, BM25 + hash-embedding hybrid search, ranking, grounded answers, evals. Zero dependencies."
+
+[dependencies]

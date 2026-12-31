@@ -1,0 +1,27 @@
+// ClickNMix Studio — Watermelon Superhero, sound/caption/MP4 test
+// Same movie as watermelon_hero.killer, rendered to
+// output_sound_test/ so the main output/ frames stay untouched.
+//
+// Run:  cargo run --release -- examples/watermelon_sound_test.killer \
+//         --width 360 --height 640 --quality 1 --frames 114 --mp4
+// Writes caption-text frames + soundtrack.wav + movie.mp4.
+
+let studio = ClickNMixStudio()
+studio.title("Watermelon Superhero")
+studio.environment("magic_forest")
+
+// The hero and his moves are defined in Killer files:
+include("../killer/characters/watermelon_hero.killer")
+include("../killer/animations/hero_moves.killer")
+
+studio.camera("cinematic", 9.0)
+studio.play(hero, "idle", 1.0, "I am Watermelon Hero!")
+studio.orbit(35)
+studio.play(hero, "jump", 1.0, "Jump!")
+studio.play(hero, "flying_kick", 1.2, "Flying kick!")
+studio.play(hero, "spin", 1.0, "Spin!")
+studio.orbit(-35)
+studio.play(hero, "superhero_landing", 1.4, "Superhero landing!")
+studio.play(hero, "dance", 2.0, "Yummy yummy, never give up!")
+
+studio.render_movie("output_sound_test", 90)

@@ -1,0 +1,27 @@
+// Killer Quantum — Grover search, 4 items, marked item is |11>.
+// Run: cargo run -p killer-quantum --example quantum_syntax -- examples/quantum_grover.killer
+// One Grover iteration finds |11> with probability exactly 1.
+
+quantum circuit Grover4 {
+    qubit q0
+    qubit q1
+
+    H(q0)          // superposition of all 4 items
+    H(q1)
+
+    CZ(q0, q1)     // oracle: flip phase of marked |11>
+
+    H(q0)          // diffusion: reflect about the mean
+    X(q0)
+    H(q1)
+    X(q1)
+    CZ(q0, q1)
+    X(q0)
+    H(q0)
+    X(q1)
+    H(q1)
+
+    measure q0 -> r0
+    measure q1 -> r1
+    // Always r0=1, r1=1: the marked item, every shot.
+}

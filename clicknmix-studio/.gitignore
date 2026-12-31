@@ -1,3 +1,6 @@
 /target
-/output/*.png
-!output/hero.png
+/output/
+/output_*/
+*.mp4
+*.webm
+*.wav

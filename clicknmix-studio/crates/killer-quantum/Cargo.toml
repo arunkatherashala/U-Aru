@@ -1,0 +1,6 @@
+[package]
+name = "killer-quantum"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Killer Quantum Phase 1: state-vector quantum simulator (no external deps)"

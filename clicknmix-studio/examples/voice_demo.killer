@@ -1,0 +1,24 @@
+// Voice demo — heroes speak, and a spoken command drives the shot.
+//   hero.speak("...") / studio.say(hero, "..." [, at])
+//     records a voice line in MoviePlan (per-hero formant voice,
+//     voice/NN_hero.wav) AND mixed into soundtrack.wav / movie.mp4
+//     with the music ducked underneath (MoviePlan::voice_clips_pcm
+//     -> killer-render audio mixer). --review scores the measured
+//     audio + voice timing from voice_manifest.txt.
+//   studio.voice_command("banana dance cheyyi")
+//     EN + Roman Telugu: Play appends a segment, "camera zoom in"
+//     moves the next shot, "render cheyyi" is recorded.
+// Honest limit: formant synth is a robotic offline voice, not
+// neural TTS and not singing.
+let studio = ClickNMixStudio()
+studio.title("Voice Demo")
+let banana = studio.character("BananaNinja")
+banana.clip("idle", 1.0)
+studio.background("yellow")
+studio.play(banana, "idle", 3.0, "Banana Ninja!")
+banana.speak("Banana Ninja! Focus mama!", 0.3)
+studio.voice_command("camera zoom in")
+studio.voice_command("banana dance cheyyi")
+studio.say(banana, "Yummy yummy! Dance cheyyi!", 2.9)
+studio.voice_command("render cheyyi")
+studio.render_movie("output_voice_demo", 150)

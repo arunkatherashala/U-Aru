@@ -7,3 +7,4 @@ description = "Killer language integration for ClickNMix Studio"
 
 [dependencies]
 killer-core = { path = "../killer-core" }
+killer-voice = { path = "../killer-voice" }

@@ -4814,6 +4814,450 @@ impl Scene {
         scene
     }
 
+    /// FRUIT FIGHT castle arena (Sai reference images): bright
+    /// daytime sky, cream castle with pink roofs + flags behind,
+    /// tiered arena stands with colourful crowd, sandy arena floor,
+    /// banners, trees, clouds. Authored as
+    /// studio.background("castle_arena") / environment("castle_arena").
+    pub fn castle_arena() -> Scene {
+        let mut scene = Scene::new();
+        scene.sky_top = Color::rgb(0.04, 0.40, 0.98);
+        scene.sky_bottom = Color::rgb(0.42, 0.76, 1.0);
+        scene.env_top = Color::rgb(0.45, 0.68, 1.0);
+        scene.env_horizon = Color::rgb(0.95, 0.90, 0.78);
+        scene.env_bottom = Color::rgb(0.55, 0.42, 0.28);
+        scene.env_intensity = 0.75;
+        scene.ambient = 0.42;
+        scene.lights = vec![
+            Light { direction: Vec3::new(-0.40, -0.85, -0.45).normalize(),
+                    color: Color::rgb(1.0, 0.97, 0.90), intensity: 1.20, area_radius: 0.35, position: None },
+            Light { direction: Vec3::new(0.65, -0.35, -0.70).normalize(),
+                    color: Color::rgb(0.85, 0.92, 1.0), intensity: 0.50, area_radius: 0.30, position: None },
+            Light { direction: Vec3::new(0.20, -0.50, 0.85).normalize(),
+                    color: Color::rgb(1.0, 0.90, 0.75), intensity: 0.45, area_radius: 0.25, position: None },
+        ];
+        // V4 detail: castle_stone/roof_tile procedural patterns
+        // instead of flat matte cream (flat walls gave the
+        // reviewer almost no edge density or color buckets, and
+        // read as blank pillars vs the reference castle).
+        let cream = Material::preset("castle_stone", Color::rgb(0.99, 0.88, 0.66));
+        let cream_dark = Material::preset("castle_stone", Color::rgb(0.92, 0.76, 0.52));
+        let roof = Material::preset("roof_tile", Color::rgb(0.96, 0.22, 0.38));
+        let roof2 = Material::preset("roof_tile", Color::rgb(0.80, 0.10, 0.34));
+        let window = Material::glowing(Color::rgb(0.35, 0.55, 0.85), Color::rgb(0.05, 0.10, 0.25));
+        let wood = Material::matte(Color::rgb(0.52, 0.34, 0.18));
+        let leaf = Material::preset("leaf", Color::rgb(0.10, 0.72, 0.22));
+        let leaf_dark = Material::preset("leaf", Color::rgb(0.04, 0.52, 0.16));
+        // Sandy arena floor + centre ring + scattered stones/leaves
+        scene.root.children.push(
+            Node::new("ArenaGround")
+                .with_mesh(Mesh::disc(30.0, 56), Material::preset("ground_rock", Color::rgb(0.82, 0.66, 0.44))),
+        );
+        scene.root.children.push(
+            Node::new("ArenaDisc")
+                .with_mesh(Mesh::cylinder(5.4, 0.16, 48), Material::preset("ground_rock", Color::rgb(0.90, 0.74, 0.52)))
+                .at(Vec3::new(0.0, 0.04, 0.0)),
+        );
+        scene.root.children.push(
+            Node::new("ArenaRing")
+                .with_mesh(Mesh::torus(4.9, 0.09, 64, 8), Material::shiny(Color::rgb(0.92, 0.30, 0.25)))
+                .at(Vec3::new(0.0, 0.14, 0.0)).scaled(Vec3::new(1.0, 0.35, 1.0)),
+        );
+        for i in 0..26 {
+            let a = i as f32 * 2.399; // golden angle scatter
+            let r = 2.2 + (i % 7) as f32 * 0.55;
+            let (x, z) = (a.cos() * r, a.sin() * r * 0.7 + 1.2);
+            if z < -2.6 { continue; }
+            // Mostly stones; occasional dark leaf litter (bright
+            // green flattened spheres read as slime puddles).
+            let m = if i % 4 == 0 { leaf_dark } else { Material::matte(Color::rgb(0.62, 0.55, 0.48)) };
+            scene.root.children.push(
+                Node::new(&format!("ArenaScatter{i}"))
+                    .with_mesh(Mesh::sphere(0.13 + (i % 4) as f32 * 0.05, 10, 8), m)
+                    .at(Vec3::new(x, 0.10, z)).scaled(Vec3::new(1.3, 0.55, 1.0)),
+            );
+        }
+        // V4 foreground detail: paving rings + radial inlay on the
+        // arena disc, confetti/pebbles across the sand, and leafy
+        // foreground props at the bottom corners (reference has
+        // rocks/leaves framing the bottom; ours was empty sand,
+        // which also read as empty foreground in the reviewer).
+        for (i, r) in [1.8f32, 3.0, 4.15].iter().enumerate() {
+            scene.root.children.push(
+                Node::new(&format!("ArenaPavingRing{i}"))
+                    .with_mesh(Mesh::torus(*r, 0.045, 64, 6),
+                               Material::matte(Color::rgb(0.78, 0.58, 0.38)))
+                    .at(Vec3::new(0.0, 0.135, 0.0)).scaled(Vec3::new(1.0, 0.22, 1.0)),
+            );
+        }
+        let confetti_cols = [
+            Color::rgb(0.95,0.25,0.30), Color::rgb(0.20,0.55,0.98), Color::rgb(0.98,0.80,0.15),
+            Color::rgb(0.25,0.85,0.40), Color::rgb(0.72,0.35,0.98), Color::rgb(0.98,0.55,0.80),
+            Color::rgb(0.15,0.85,0.85), Color::rgb(0.98,0.50,0.15),
+        ];
+        for i in 0..110 {
+            let a = i as f32 * 2.399963; // golden angle
+            let r = 1.4 + (i % 23) as f32 * 0.24;
+            let (x, z) = (a.cos() * r, a.sin() * r * 0.72 + 1.6);
+            if z < -3.2 { continue; }
+            scene.root.children.push(
+                Node::new(&format!("ArenaConfetti{i}"))
+                    .with_mesh(Mesh::box_mesh(Vec3::new(0.16, 0.025, 0.10)),
+                               Material::shiny(confetti_cols[i % confetti_cols.len()]))
+                    .at(Vec3::new(x, 0.16, z))
+                    .rotated(Quat::from_euler(0.0, a, 0.0)),
+            );
+        }
+        for (side, bx) in [(-1.0f32, -4.35f32), (1.0, 4.35)] {
+            for j in 0..6 {
+                let a = j as f32 * 1.05;
+                scene.root.children.push(
+                    Node::new(&format!("ForegroundLeaf{side}_{j}"))
+                        .with_mesh(Mesh::cone(0.30, 0.82, 8),
+                                   if j % 2 == 0 { leaf } else { leaf_dark })
+                        .at(Vec3::new(bx + a.cos() * 0.5, 0.30, 3.35 + a.sin() * 0.4))
+                        .rotated(Quat::from_euler(0.35, 0.0, side * -0.45))
+                        .scaled(Vec3::new(1.0, 1.0, 0.35)),
+                );
+            }
+            scene.root.children.push(
+                Node::new(&format!("ForegroundRock{side}"))
+                    .with_mesh(Mesh::sphere(0.55, 14, 10),
+                               Material::preset("ground_rock", Color::rgb(0.62, 0.52, 0.44)))
+                    .at(Vec3::new(bx * 1.08, 0.16, 4.15)).scaled(Vec3::new(1.35, 0.55, 1.0)),
+            );
+            for j in 0..5 {
+                scene.root.children.push(
+                    Node::new(&format!("ForegroundFlower{side}_{j}"))
+                        .with_mesh(Mesh::sphere(0.13, 10, 8),
+                                   Material::shiny(confetti_cols[(j + if side > 0.0 { 3 } else { 0 }) % confetti_cols.len()]))
+                        .at(Vec3::new(bx + (j as f32 - 2.0) * 0.42, 0.30 + (j % 2) as f32 * 0.16, 3.25)),
+                );
+            }
+        }
+        // Castle: centre keep + 4 towers, pink cone roofs, flags,
+        // arched windows, gate, battlements.
+        let towers = [(-6.2f32, 4.3f32, 1.05f32), (-3.2, 5.7, 1.25), (0.0, 6.8, 1.55), (3.2, 5.7, 1.25), (6.2, 4.3, 1.05)];
+        for (i, (x, h, r)) in towers.iter().enumerate() {
+            let z = -13.8 - (i % 2) as f32 * 0.8;
+            scene.root.children.push(
+                Node::new(&format!("CastleTower{i}"))
+                    .with_mesh(Mesh::cylinder(*r, *h, 24), if i % 2 == 0 { cream } else { cream_dark })
+                    .at(Vec3::new(*x, h * 0.5, z)),
+            );
+            scene.root.children.push(
+                Node::new(&format!("CastleRoof{i}"))
+                    .with_mesh(Mesh::cone(r * 1.35, 2.2, 24), if i % 2 == 0 { roof } else { roof2 })
+                    .at(Vec3::new(*x, h + 1.05, z)),
+            );
+            // Flag pole + pennant
+            scene.root.children.push(
+                Node::new(&format!("CastlePole{i}"))
+                    .with_mesh(Mesh::cylinder(0.045, 1.3, 8), wood)
+                    .at(Vec3::new(*x, h + 2.6, z)),
+            );
+            scene.root.children.push(
+                Node::new(&format!("CastleFlag{i}"))
+                    .with_mesh(Mesh::cone(0.34, 0.95, 4), Material::shiny(Color::rgb(0.95, 0.25, 0.30)))
+                    .at(Vec3::new(*x + 0.48, h + 2.95, z))
+                    .rotated(Quat::from_euler(0.0, 0.0, -std::f32::consts::FRAC_PI_2))
+                    .scaled(Vec3::new(1.0, 1.0, 0.22)),
+            );
+            // Stone trim rings break up the tower silhouette.
+            for (k, fy) in [0.34f32, 0.62, 0.88].iter().enumerate() {
+                scene.root.children.push(
+                    Node::new(&format!("CastleTrim{i}_{k}"))
+                        .with_mesh(Mesh::torus(r * 1.02, 0.09, 36, 8), cream_dark)
+                        .at(Vec3::new(*x, h * fy, z)).scaled(Vec3::new(1.0, 0.55, 1.0)),
+                );
+            }
+            for j in 0..4 {
+                let (wx, wy) = (*x + ((j % 2) as f32 - 0.5) * r * 0.85,
+                                h * (0.30 + (j / 2) as f32 * 0.34 + (j % 2) as f32 * 0.10));
+                scene.root.children.push(
+                    Node::new(&format!("CastleWindowFrame{i}_{j}"))
+                        .with_mesh(Mesh::rounded_box_lod(Vec3::new(0.52, 0.84, 0.10), 0.4, 8, 6), cream_dark)
+                        .at(Vec3::new(wx, wy, z + r * 0.90)),
+                );
+                scene.root.children.push(
+                    Node::new(&format!("CastleWindow{i}_{j}"))
+                        .with_mesh(Mesh::rounded_box_lod(Vec3::new(0.38, 0.68, 0.12), 0.4, 8, 6), window)
+                        .at(Vec3::new(wx, wy, z + r * 0.94)),
+                );
+            }
+        }
+        // Curtain walls between towers + battlements + gate
+        for (i, x) in [-4.25f32, -1.45, 1.45, 4.25].iter().enumerate() {
+            scene.root.children.push(
+                Node::new(&format!("CastleWall{i}"))
+                    .with_mesh(Mesh::box_mesh(Vec3::new(3.1, 3.6, 0.9)), cream_dark)
+                    .at(Vec3::new(*x, 1.8, -14.2)),
+            );
+            for j in 0..5 {
+                scene.root.children.push(
+                    Node::new(&format!("Battlement{i}_{j}"))
+                        .with_mesh(Mesh::box_mesh(Vec3::new(0.42, 0.55, 0.95)), cream)
+                        .at(Vec3::new(x - 1.2 + j as f32 * 0.6, 3.85, -14.2)),
+                );
+            }
+        }
+        // Colourful hanging banners on the curtain walls.
+        let banner_cols = [Color::rgb(0.92,0.22,0.28), Color::rgb(0.98,0.75,0.15),
+                           Color::rgb(0.55,0.30,0.95), Color::rgb(0.15,0.70,0.85)];
+        for (i, x) in [-4.7f32, -1.6, 1.6, 4.7].iter().enumerate() {
+            scene.root.children.push(
+                Node::new(&format!("CastleBanner{i}"))
+                    .with_mesh(Mesh::box_mesh(Vec3::new(0.85, 2.0, 0.08)),
+                               Material::preset("cloth", banner_cols[i % banner_cols.len()]))
+                    .at(Vec3::new(*x, 2.35, -13.68)),
+            );
+            scene.root.children.push(
+                Node::new(&format!("CastleBannerTip{i}"))
+                    .with_mesh(Mesh::cone(0.42, 0.7, 4),
+                               Material::shiny(Color::rgb(0.98, 0.82, 0.20)))
+                    .at(Vec3::new(*x, 1.05, -13.68))
+                    .rotated(Quat::from_euler(std::f32::consts::PI, 0.0, 0.0))
+                    .scaled(Vec3::new(1.0, 1.0, 0.20)),
+            );
+        }
+        scene.root.children.push(
+            Node::new("CastleGate")
+                .with_mesh(Mesh::rounded_box_lod(Vec3::new(1.7, 2.6, 0.3), 0.45, 10, 8), wood)
+                .at(Vec3::new(0.0, 1.3, -13.65)),
+        );
+        // Tiered arena stands left/right with colourful crowd.
+        // V4: stands were at |x|>=7.6, outside the vertical
+        // (720x1280) frame, so the crowd barely existed on
+        // screen. Bring them in to |x|~5.4+, two rows per tier
+        // with head+body, denser along z: the reference crowd
+        // fills both sides of the frame with speckled colour.
+        let crowd_cols = [
+            Color::rgb(0.95,0.30,0.30), Color::rgb(0.20,0.50,0.98), Color::rgb(0.98,0.80,0.18),
+            Color::rgb(0.25,0.85,0.40), Color::rgb(0.72,0.35,0.98), Color::rgb(0.98,0.55,0.75),
+            Color::rgb(0.98,0.95,0.90), Color::rgb(0.15,0.85,0.85), Color::rgb(0.98,0.50,0.15),
+            Color::rgb(0.55,0.30,0.15), Color::rgb(0.98,0.75,0.55), Color::rgb(0.20,0.25,0.55),
+        ];
+        for side in [-1.0f32, 1.0] {
+            for tier in 0..5 {
+                let y = 0.55 + tier as f32 * 0.78;
+                let x = side * (5.35 + tier as f32 * 0.72);
+                scene.root.children.push(
+                    Node::new(&format!("Stand{side}_{tier}"))
+                        .with_mesh(Mesh::box_mesh(Vec3::new(1.55, 0.78, 13.5)),
+                                   Material::preset("stone", if tier % 2 == 0 {
+                                       Color::rgb(0.90, 0.78, 0.60) } else {
+                                       Color::rgb(0.84, 0.68, 0.50) }))
+                        .at(Vec3::new(x, y, -5.2)),
+                );
+                for row in 0..2 {
+                    for j in 0..15 {
+                        let z = -11.2 + j as f32 * 0.88 + row as f32 * 0.42;
+                        let seed = j * 7 + tier * 13 + row * 29 + if side > 0.0 { 5 } else { 0 };
+                        let c = crowd_cols[seed % crowd_cols.len()];
+                        let cx = x - side * (0.42 - row as f32 * 0.55);
+                        let bob = ((seed % 5) as f32 - 2.0) * 0.045;
+                        scene.root.children.push(
+                            Node::new(&format!("CrowdBody{side}_{tier}_{row}_{j}"))
+                                .with_mesh(Mesh::capsule(0.17, 0.34, 10), Material::matte(c))
+                                .at(Vec3::new(cx, y + 0.62 + bob, z)),
+                        );
+                        scene.root.children.push(
+                            Node::new(&format!("Crowd{side}_{tier}_{row}_{j}"))
+                                .with_mesh(Mesh::sphere(0.155, 10, 8),
+                                           Material::matte(crowd_cols[(seed + 7) % crowd_cols.len()]))
+                                .at(Vec3::new(cx, y + 1.02 + bob, z)),
+                        );
+                    }
+                }
+            }
+            // Banner poles flanking the arena (inside vertical frame)
+            for (j, z) in [-7.5f32, -3.0].iter().enumerate() {
+                let x = side * 5.0;
+                scene.root.children.push(
+                    Node::new(&format!("BannerPole{side}_{j}"))
+                        .with_mesh(Mesh::cylinder(0.07, 5.6, 10), wood)
+                        .at(Vec3::new(x, 2.8, *z)),
+                );
+                scene.root.children.push(
+                    Node::new(&format!("Banner{side}_{j}"))
+                        .with_mesh(Mesh::box_mesh(Vec3::new(0.08, 2.4, 1.05)),
+                                   Material::preset("cloth", if j == 0 { Color::rgb(0.92,0.22,0.28) } else { Color::rgb(0.98,0.72,0.14) }))
+                        .at(Vec3::new(x, 4.15, *z + 0.55)),
+                );
+                scene.root.children.push(
+                    Node::new(&format!("BannerBall{side}_{j}"))
+                        .with_mesh(Mesh::sphere(0.16, 12, 10),
+                                   Material::preset("gold_metal", Color::rgb(0.98, 0.80, 0.25)))
+                        .at(Vec3::new(x, 5.72, *z)),
+                );
+            }
+        }
+        // Bunting: two sagging pennant strings across the arena
+        // (colour + edges in the upper frame, like reference flags).
+        for (row, (y0, z)) in [(6.4f32, -8.6f32), (7.3, -11.0)].iter().enumerate() {
+            for i in 0..19 {
+                let t = i as f32 / 18.0;
+                let x = -6.8 + t * 13.6;
+                let sag = (t * std::f32::consts::PI).sin() * 0.8;
+                scene.root.children.push(
+                    Node::new(&format!("ArenaBunting{row}_{i}"))
+                        .with_mesh(Mesh::cone(0.26, 0.58, 4),
+                                   Material::shiny(crowd_cols[(i + row * 3) % crowd_cols.len()]))
+                        .at(Vec3::new(x, y0 - sag, *z))
+                        .rotated(Quat::from_euler(std::f32::consts::PI, 0.0, 0.0))
+                        .scaled(Vec3::new(1.0, 1.0, 0.25)),
+                );
+            }
+        }
+        // Trees + clouds + sun glow
+        for (i, (x, z)) in [(-6.4f32,-9.5f32),(6.4,-9.5),(-7.4,-4.0),(7.4,-4.0)].iter().enumerate() {
+            scene.root.children.push(
+                Node::new(&format!("ArenaTrunk{i}"))
+                    .with_mesh(Mesh::capsule(0.26, 1.9, 12), wood)
+                    .at(Vec3::new(*x, 1.2, *z)),
+            );
+            for j in 0..3 {
+                scene.root.children.push(
+                    Node::new(&format!("ArenaCanopy{i}_{j}"))
+                        .with_mesh(Mesh::sphere(1.25 - j as f32 * 0.22, 20, 14), if j % 2 == 0 { leaf } else { leaf_dark })
+                        .at(Vec3::new(x + (j as f32 - 1.0) * 0.75, 3.1 + j as f32 * 0.55, *z)),
+                );
+            }
+        }
+        for (i, (x, y, z)) in [(-6.5f32,9.5f32,-14.0f32),(5.5,10.5,-15.0),(0.5,11.5,-16.0),(-11.0,8.0,-12.0),(11.0,8.5,-12.0)].iter().enumerate() {
+            for j in 0..3 {
+                scene.root.children.push(
+                    Node::new(&format!("Cloud{i}_{j}"))
+                        .with_mesh(Mesh::sphere(1.15 - j as f32 * 0.2, 16, 12), Material::matte(Color::rgb(1.0, 1.0, 1.0)))
+                        .at(Vec3::new(x + (j as f32 - 1.0) * 1.15, *y + (j % 2) as f32 * 0.35, *z))
+                        .scaled(Vec3::new(1.35, 0.62, 0.8)),
+                );
+            }
+        }
+        scene
+    }
+
+
+    /// OPEN GROUND RING (Sai: 17 warriors, open ground, one big
+    /// ring in the middle): wide grass field, sandy centre disc,
+    /// one large red/white fighting ring with corner posts and
+    /// ropes, team banners, distant hills/trees, clouds, daylight.
+    /// studio.background("open_ground_ring")
+    pub fn open_ground_ring() -> Scene {
+        let mut scene = Scene::new();
+        scene.sky_top = Color::rgb(0.05, 0.42, 0.98);
+        scene.sky_bottom = Color::rgb(0.55, 0.82, 1.0);
+        scene.env_top = Color::rgb(0.45, 0.68, 1.0);
+        scene.env_horizon = Color::rgb(0.85, 0.95, 0.75);
+        scene.env_bottom = Color::rgb(0.25, 0.55, 0.22);
+        scene.env_intensity = 0.80;
+        scene.ambient = 0.45;
+        scene.lights = vec![
+            Light { direction: Vec3::new(-0.40, -0.85, -0.45).normalize(),
+                    color: Color::rgb(1.0, 0.97, 0.90), intensity: 1.25, area_radius: 0.35, position: None },
+            Light { direction: Vec3::new(0.65, -0.35, -0.70).normalize(),
+                    color: Color::rgb(0.85, 0.92, 1.0), intensity: 0.50, area_radius: 0.30, position: None },
+            Light { direction: Vec3::new(0.20, -0.50, 0.85).normalize(),
+                    color: Color::rgb(1.0, 0.90, 0.75), intensity: 0.45, area_radius: 0.25, position: None },
+        ];
+        let grass = Material::preset("leaf", Color::rgb(0.16, 0.72, 0.24));
+        let grass_dark = Material::preset("leaf", Color::rgb(0.08, 0.52, 0.18));
+        let sand = Material::preset("ground_rock", Color::rgb(0.90, 0.74, 0.50));
+        let wood = Material::matte(Color::rgb(0.52, 0.34, 0.18));
+        // Open grass ground stretching to horizon
+        scene.root.children.push(Node::new("OpenGround")
+            .with_mesh(Mesh::disc(42.0, 56), grass));
+        for i in 0..90 {
+            let a = i as f32 * 2.399963;
+            let r = 7.0 + (i % 19) as f32 * 0.85;
+            scene.root.children.push(Node::new(&format!("GrassPatch{i}"))
+                .with_mesh(Mesh::disc(0.7 + (i % 4) as f32 * 0.25, 14),
+                           if i % 2 == 0 { grass_dark } else { grass })
+                .at(Vec3::new(a.cos() * r, 0.02, a.sin() * r * 0.75 - 2.0)));
+        }
+        // Sandy centre + ONE BIG RING in the middle
+        scene.root.children.push(Node::new("RingGround")
+            .with_mesh(Mesh::disc(6.6, 56), sand)
+            .at(Vec3::new(0.0, 0.12, 0.0)));
+        scene.root.children.push(Node::new("BigRingOuter")
+            .with_mesh(Mesh::torus(5.9, 0.16, 72, 10), Material::shiny(Color::rgb(0.92, 0.16, 0.20)))
+            .at(Vec3::new(0.0, 0.18, 0.0)).scaled(Vec3::new(1.0, 0.45, 1.0)));
+        scene.root.children.push(Node::new("BigRingInner")
+            .with_mesh(Mesh::torus(5.35, 0.10, 72, 8), Material::shiny(Color::rgb(1.0, 1.0, 1.0)))
+            .at(Vec3::new(0.0, 0.18, 0.0)).scaled(Vec3::new(1.0, 0.45, 1.0)));
+        scene.root.children.push(Node::new("BigRingGold")
+            .with_mesh(Mesh::torus(3.2, 0.07, 64, 8), Material::preset("gold_metal", Color::rgb(0.98, 0.80, 0.22)))
+            .at(Vec3::new(0.0, 0.17, 0.0)).scaled(Vec3::new(1.0, 0.4, 1.0)));
+        // Ring posts + ropes around (team colours)
+        let team_cols = [Color::rgb(0.92,0.18,0.22), Color::rgb(0.15,0.45,0.98),
+                         Color::rgb(0.98,0.78,0.12), Color::rgb(0.55,0.28,0.95)];
+        for i in 0..12 {
+            let a = i as f32 / 12.0 * std::f32::consts::TAU;
+            let (x, z) = (a.cos() * 6.25, a.sin() * 6.25);
+            scene.root.children.push(Node::new(&format!("RingPost{i}"))
+                .with_mesh(Mesh::cylinder(0.11, 1.55, 12), Material::shiny(team_cols[i % 4]))
+                .at(Vec3::new(x, 0.85, z)));
+            scene.root.children.push(Node::new(&format!("RingPostBall{i}"))
+                .with_mesh(Mesh::sphere(0.19, 14, 10), Material::preset("gold_metal", Color::rgb(0.98,0.80,0.22)))
+                .at(Vec3::new(x, 1.72, z)));
+            // rope segment to next post (thin cylinder approximated by box)
+            let a2 = (i + 1) as f32 / 12.0 * std::f32::consts::TAU;
+            let (x2, z2) = (a2.cos() * 6.25, a2.sin() * 6.25);
+            let len = ((x2-x)*(x2-x) + (z2-z)*(z2-z)).sqrt();
+            scene.root.children.push(Node::new(&format!("RingRope{i}"))
+                .with_mesh(Mesh::box_mesh(Vec3::new(len, 0.07, 0.07)),
+                           Material::shiny(team_cols[i % 4]))
+                .at(Vec3::new((x+x2)*0.5, 1.42, (z+z2)*0.5))
+                .rotated(Quat::from_euler(0.0, -(z2-z).atan2(x2-x), 0.0)));
+        }
+        // Team banner poles behind ring
+        for (i, x) in [-6.8f32, -3.4, 0.0, 3.4, 6.8].iter().enumerate() {
+            scene.root.children.push(Node::new(&format!("TeamPole{i}"))
+                .with_mesh(Mesh::cylinder(0.07, 5.8, 10), wood)
+                .at(Vec3::new(*x, 2.9, -8.2)));
+            scene.root.children.push(Node::new(&format!("TeamBanner{i}"))
+                .with_mesh(Mesh::box_mesh(Vec3::new(1.15, 2.3, 0.08)),
+                           Material::preset("cloth", team_cols[i % 4]))
+                .at(Vec3::new(*x, 4.35, -8.1)));
+        }
+        // Distant hills + trees + clouds (open ground, no castle)
+        for (i, (x, z, r)) in [(-13.0f32,-16.0f32,7.0f32),(0.0,-19.0,9.0),(13.0,-16.0,7.0)].iter().enumerate() {
+            scene.root.children.push(Node::new(&format!("Hill{i}"))
+                .with_mesh(Mesh::sphere(*r, 24, 16), grass_dark)
+                .at(Vec3::new(*x, -r*0.55, *z)).scaled(Vec3::new(1.3, 0.75, 1.0)));
+        }
+        for (i, (x, z)) in [(-8.5f32,-6.0f32),(8.5,-6.0),(-9.5,-1.0),(9.5,-1.0),(-7.5,3.5),(7.5,3.5)].iter().enumerate() {
+            scene.root.children.push(Node::new(&format!("OpenTrunk{i}"))
+                .with_mesh(Mesh::capsule(0.26, 1.9, 12), wood)
+                .at(Vec3::new(*x, 1.2, *z)));
+            for j in 0..3 {
+                scene.root.children.push(Node::new(&format!("OpenCanopy{i}_{j}"))
+                    .with_mesh(Mesh::sphere(1.25 - j as f32 * 0.22, 20, 14),
+                               if j % 2 == 0 { grass } else { grass_dark })
+                    .at(Vec3::new(x + (j as f32 - 1.0) * 0.75, 3.1 + j as f32 * 0.55, *z)));
+            }
+        }
+        for (i, (x, y, z)) in [(-7.0f32,9.5f32,-14.0f32),(6.0,10.5,-15.0),(0.0,11.5,-16.0)].iter().enumerate() {
+            for j in 0..3 {
+                scene.root.children.push(Node::new(&format!("OpenCloud{i}_{j}"))
+                    .with_mesh(Mesh::sphere(1.15 - j as f32 * 0.2, 16, 12), Material::matte(Color::rgb(1.0,1.0,1.0)))
+                    .at(Vec3::new(x + (j as f32 - 1.0) * 1.15, *y + (j % 2) as f32 * 0.35, *z))
+                    .scaled(Vec3::new(1.35, 0.62, 0.8)));
+            }
+        }
+        // Confetti on sand for detail
+        for i in 0..80 {
+            let a = i as f32 * 2.399963;
+            let r = 1.0 + (i % 17) as f32 * 0.30;
+            scene.root.children.push(Node::new(&format!("RingConfetti{i}"))
+                .with_mesh(Mesh::box_mesh(Vec3::new(0.16, 0.025, 0.10)),
+                           Material::shiny(team_cols[i % 4]))
+                .at(Vec3::new(a.cos()*r, 0.17, a.sin()*r))
+                .rotated(Quat::from_euler(0.0, a, 0.0)));
+        }
+        scene
+    }
+
     /// FRUIT WARS battlefield: dark castle, storm clouds, lightning,
     /// glowing windows, broken tower — original cinematic environment.
     pub fn dark_castle() -> Scene {

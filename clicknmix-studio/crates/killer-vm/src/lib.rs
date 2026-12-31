@@ -12,6 +12,16 @@
 //! [`StudioApi`] trait + [`MoviePlan`]: when the real Killer VM is linked
 //! as a crate, it registers the same native functions (`studio.*`,
 //! `hero.*`) and produces the same `MoviePlan` — scripts do not change.
+//!
+//! Voice (killer-voice): `studio.say(hero, "text" [, at])` and
+//! `hero.speak("text" [, at])` record a [`VoiceLineDef`] in the plan
+//! (per-hero formant voice, `voice/NN_hero.wav`); the CLI writes the
+//! WAVs with [`MoviePlan::write_voice_wavs`]. `studio.voice_command(
+//! "banana dance cheyyi")` parses an EN/Roman-Telugu utterance and
+//! applies it: Play appends a segment, Camera moves the builder
+//! camera for the next segment, Render/Review/Stop are recorded in
+//! [`MoviePlan::voice_commands`], Unknown is a script error (no LLM
+//! brain is linked in the VM, so it must not silently no-op).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -246,6 +256,46 @@ pub struct CharacterDef {
     pub config: CharacterConfig,
 }
 
+/// One spoken line authored in Killer: studio.say(hero, "text")
+/// / hero.speak("text"). Recorded, not rendered into frames; the
+/// CLI writes `file` (relative to the output dir) as a formant-
+/// synth WAV in the hero's voice (killer_voice::hero_voice).
+/// Honest limit: robotic offline voice, not neural TTS/singing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VoiceLineDef {
+    pub hero: String,
+    pub text: String,
+    /// Timeline start (seconds). Default at authoring time was
+    /// the end of the segments written so far.
+    pub at: f32,
+    /// Estimated spoken duration (killer_voice timing).
+    pub seconds: f32,
+    /// Output-relative WAV path, e.g. "voice/01_banana_ninja.wav".
+    pub file: String,
+    /// Voice profile name: hero/ninja/bright/cool/neutral.
+    pub voice: String,
+}
+
+/// One voice line synthesized to PCM for soundtrack mixing.
+#[derive(Clone, Debug)]
+pub struct VoiceClipPcm {
+    pub hero: String,
+    pub at: f32,
+    pub seconds: f32,
+    pub samples: Vec<i16>,
+    pub sample_rate: u32,
+}
+
+/// One applied studio.voice_command("...") utterance.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VoiceCommandDef {
+    /// Utterance as authored (transcribed speech or typed text).
+    pub text: String,
+    /// Canonical action: "play:BananaNinja:dance",
+    /// "camera:zoom_in", "render", "review", "stop".
+    pub action: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct MoviePlan {
     pub title: String,
@@ -254,6 +304,11 @@ pub struct MoviePlan {
     pub segments: Vec<Segment>,
     pub output_dir: String,
     pub frames: u32,
+    /// Authored frame rate (studio.fps / render_movie 3rd arg);
+    /// 0 = legacy explicit frame count. When >0 the CLI renders
+    /// ceil(total_seconds * fps) frames so motion is smooth at
+    /// a real frame rate instead of ~12fps frame-count math.
+    pub fps: f32,
     /// All characters defined in Killer code (killer/characters/*.killer).
     pub characters: Vec<CharacterDef>,
     /// Legacy poster frame: (file name, time in seconds).
@@ -331,6 +386,11 @@ pub struct MoviePlan {
     /// Track 1 editor viewport UI preview (studio.editor
     /// "viewport.preview"): RGB8 + size, CLI writes the PNG.
     pub editor_preview: Option<(u32, u32, Vec<u8>)>,
+    /// Spoken lines (studio.say / hero.speak). Empty = existing
+    /// movies byte-identical; CLI writes the WAVs separately.
+    pub voice_lines: Vec<VoiceLineDef>,
+    /// Applied studio.voice_command(...) utterances, in order.
+    pub voice_commands: Vec<VoiceCommandDef>,
 }
 
 /// A vehicle after its Killer-scripted drive (studio.vehicle).
@@ -422,6 +482,7 @@ impl Default for MoviePlan {
             segments: Vec::new(),
             output_dir: "output".into(),
             frames: 90,
+            fps: 0.0,
             characters: Vec::new(),
             poster: None,
             posters: Vec::new(),
@@ -457,6 +518,8 @@ impl Default for MoviePlan {
             ledger: Ledger::default(),
             episode: None,
             editor_preview: None,
+            voice_lines: Vec::new(),
+            voice_commands: Vec::new(),
         }
     }
 }
@@ -464,6 +527,65 @@ impl Default for MoviePlan {
 impl MoviePlan {
     pub fn total_seconds(&self) -> f32 {
         self.segments.iter().map(|s| s.seconds).sum()
+    }
+
+    /// Write every authored voice line as a WAV under `dir`
+    /// (creating `dir/voice/`), in the hero's formant voice.
+    /// Returns the written paths in line order; empty when the
+    /// script authored no lines. This is the CLI wiring point:
+    /// one call next to the soundtrack write.
+    pub fn write_voice_wavs(&self, dir: &std::path::Path)
+        -> std::io::Result<Vec<std::path::PathBuf>> {
+        let mut written = Vec::new();
+        for line in &self.voice_lines {
+            let path = dir.join(&line.file);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let (_, profile) = killer_voice::hero_voice(&line.hero);
+            std::fs::write(&path,
+                killer_voice::synthesize_wav(&line.text, profile))?;
+            written.push(path);
+        }
+        Ok(written)
+    }
+
+    /// Synthesized PCM for every voice line, ready for the
+    /// soundtrack mixer (killer-render audio::VoiceClip). Mono
+    /// PCM16 at 44.1 kHz in each hero's formant voice. This is
+    /// what puts hero.speak() INTO soundtrack.wav / movie.mp4
+    /// instead of only beside it as voice/NN_hero.wav files.
+    pub fn voice_clips_pcm(&self) -> Vec<VoiceClipPcm> {
+        self.voice_lines.iter().map(|line| {
+            let (_, profile) = killer_voice::hero_voice(&line.hero);
+            // Neural TTS when configured (KILLER_NEURAL_TTS_CMD),
+            // formant fallback otherwise — same hero.speak syntax.
+            let (_engine, samples) = killer_voice::synthesize_best(
+                &line.text, profile, 44_100);
+            VoiceClipPcm {
+                hero: line.hero.clone(),
+                at: line.at,
+                seconds: samples.len() as f32 / 44_100.0,
+                samples,
+                sample_rate: 44_100,
+            }
+        }).collect()
+    }
+
+    /// Human-readable voice track listing (CLI print / manifest):
+    /// one "at  hero  file  text" row per line, plus commands.
+    pub fn voice_manifest(&self) -> String {
+        let mut out = String::new();
+        for line in &self.voice_lines {
+            out.push_str(&format!("{:.2}s {:<20} {} ({:.2}s, {}) {:?}\n",
+                line.at, line.hero, line.file, line.seconds,
+                line.voice, line.text));
+        }
+        for cmd in &self.voice_commands {
+            out.push_str(&format!("command {:?} -> {}\n",
+                cmd.text, cmd.action));
+        }
+        out
     }
 
     /// Builds the scene for this plan (environment + hero).
@@ -1161,6 +1283,74 @@ fn mesh_named_lod(shape: &str, size: f32, lod: u32) -> Mesh {
 /// Hex and "white" backdrops are display-exact: the authored color
 /// reaches the frame unchanged, so "#FFFFFF" is seamless white,
 /// not filmic grey. Unknown names are script errors.
+
+/// Decorative stage set for named color backdrops: glowing arch,
+/// side pillars with orb lights, floating confetti orbs and a
+/// floor ring, so hero shots have depth instead of a plain
+/// gradient void. Hex/white/poster backdrops stay clean.
+fn add_stage_props(scene: &mut Scene, accent: Color) {
+    let gold = Color::rgb(1.0, 0.82, 0.30);
+    let white = Color::rgb(1.0, 0.98, 0.92);
+    // Back arch (torus rotated into XY plane, behind heroes)
+    scene.root.children.push(
+        Node::new("StageArch")
+            .with_mesh(Mesh::torus(4.6, 0.14, 72, 10),
+                       Material::glowing(gold, gold.scaled(0.35)))
+            .at(Vec3::new(0.0, 2.4, -4.8))
+            .rotated(Quat::from_euler(std::f32::consts::FRAC_PI_2, 0.0, 0.0)),
+    );
+    scene.root.children.push(
+        Node::new("StageArchInner")
+            .with_mesh(Mesh::torus(3.9, 0.07, 72, 8),
+                       Material::glowing(white, accent.scaled(0.30)))
+            .at(Vec3::new(0.0, 2.4, -4.6))
+            .rotated(Quat::from_euler(std::f32::consts::FRAC_PI_2, 0.0, 0.0)),
+    );
+    // Side pillars + glowing orbs
+    for (i, x) in [-5.4f32, 5.4].iter().enumerate() {
+        scene.root.children.push(
+            Node::new(&format!("StagePillar{i}"))
+                .with_mesh(Mesh::cylinder(0.42, 6.4, 20),
+                           Material::shiny(accent.scaled(0.75)))
+                .at(Vec3::new(*x, 3.2, -3.6)),
+        );
+        scene.root.children.push(
+            Node::new(&format!("StageOrb{i}"))
+                .with_mesh(Mesh::sphere(0.55, 20, 14),
+                           Material::glowing(gold, gold.scaled(0.40)))
+                .at(Vec3::new(*x, 6.7, -3.6)),
+        );
+    }
+    // Floating confetti orbs at varied depth
+    let orbs = [(-3.6,5.6,-3.0,0.22),(3.8,5.9,-3.2,0.26),(-2.2,6.4,-4.0,0.18),
+                (2.4,6.6,-4.2,0.20),(0.0,7.1,-4.5,0.24),(-4.6,4.2,-2.4,0.16),
+                (4.7,4.4,-2.6,0.16)];
+    for (i,(x,y,z,r)) in orbs.iter().enumerate() {
+        let c = if i % 2 == 0 { gold } else { white };
+        scene.root.children.push(
+            Node::new(&format!("StageConfetti{i}"))
+                .with_mesh(Mesh::sphere(*r, 14, 10),
+                           Material::glowing(c, c.scaled(0.35)))
+                .at(Vec3::new(*x, *y, *z)),
+        );
+    }
+    // Floor ring under the heroes
+    scene.root.children.push(
+        Node::new("StageFloorRing")
+            .with_mesh(Mesh::torus(3.4, 0.07, 72, 8),
+                       Material::glowing(gold, gold.scaled(0.30)))
+            .at(Vec3::new(0.0, 0.05, 0.0))
+            .scaled(Vec3::new(1.0, 0.35, 1.0)),
+    );
+}
+
+
+fn staged_studio(center: Color, edge: Color, floor: Color) -> Scene {
+    let mut scene = Scene::studio(center, edge, floor);
+    add_stage_props(&mut scene, center);
+    scene
+}
+
 pub fn parse_backdrop(spec: &str) -> Result<Scene> {
     let spec = spec.trim();
     if spec.starts_with('#') {
@@ -1177,15 +1367,15 @@ pub fn parse_backdrop(spec: &str) -> Result<Scene> {
         return Ok(Scene::studio_display_exact(center, edge, floor));
     }
     Ok(match spec {
-        "purple" => Scene::studio(
+        "purple" => staged_studio(
             Color::rgb(0.72, 0.38, 1.0), Color::rgb(0.34, 0.06, 0.68), Color::rgb(0.44, 0.14, 0.80)),
-        "green" => Scene::studio(
+        "green" => staged_studio(
             Color::rgb(0.48, 0.90, 0.32), Color::rgb(0.08, 0.54, 0.10), Color::rgb(0.18, 0.70, 0.17)),
-        "yellow" => Scene::studio(
+        "yellow" => staged_studio(
             Color::rgb(1.0, 0.82, 0.25), Color::rgb(0.96, 0.55, 0.04), Color::rgb(0.98, 0.66, 0.10)),
-        "red" => Scene::studio(
+        "red" => staged_studio(
             Color::rgb(1.0, 0.42, 0.38), Color::rgb(0.78, 0.05, 0.10), Color::rgb(0.88, 0.16, 0.18)),
-        "team" => Scene::studio(
+        "team" => staged_studio(
             Color::rgb(0.42, 0.30, 0.95), Color::rgb(0.10, 0.06, 0.42), Color::rgb(0.20, 0.14, 0.58)),
         // FRUIT WARS: solar red-gold vs void magenta-dark, and the
         // dark castle battlefield environment.
@@ -1194,6 +1384,8 @@ pub fn parse_backdrop(spec: &str) -> Result<Scene> {
         "dark_king" => Scene::studio(
             Color::rgb(0.55, 0.18, 0.72), Color::rgb(0.10, 0.02, 0.24), Color::rgb(0.24, 0.06, 0.40)),
         "dark_castle" => Scene::dark_castle(),
+        "castle_arena" | "arena" => Scene::castle_arena(),
+        "open_ground_ring" | "open_ground" | "ring" => Scene::open_ground_ring(),
         "white" => Scene::studio_display_exact(
             Color::rgb(1.0, 1.0, 1.0), Color::rgb(0.94, 0.95, 0.97), Color::rgb(0.97, 0.97, 0.98)),
         "titan" => Scene::studio(
@@ -1463,6 +1655,133 @@ fn rig_humanoid(c: &mut CharacterDef) -> Result<()> {
         }
     }
     Ok(())
+}
+
+impl PlanBuilder {
+    /// Resolve a say/speak hero: a defined character (canonical
+    /// name, case-insensitive) or the plan's main hero (e.g. the
+    /// built-in "watermelon" with no character definition).
+    fn resolve_voice_hero(&self, name: &str) -> Result<String> {
+        if let Some(c) = self.plan.characters.iter()
+            .find(|c| c.name.eq_ignore_ascii_case(name)) {
+            return Ok(c.name.clone());
+        }
+        if name.eq_ignore_ascii_case(&self.plan.hero) {
+            return Ok(self.plan.hero.clone());
+        }
+        Err(ScriptError(format!(
+            "voice: unknown character '{name}' (define it with \
+             studio.character(\"{name}\") first)")))
+    }
+
+    /// studio.say / hero.speak shared path. Returns the WAV path
+    /// recorded in the plan so scripts can capture it.
+    fn add_voice_line(&mut self, hero: &str, text: &str,
+                      at: Option<f32>) -> Result<Value> {
+        let hero = self.resolve_voice_hero(hero)?;
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(ScriptError("say/speak text must not be empty".into()));
+        }
+        if text.chars().count() > 500 {
+            return Err(ScriptError(format!(
+                "say/speak text is {} chars, max 500 per line",
+                text.chars().count())));
+        }
+        let at = at.unwrap_or_else(|| self.plan.total_seconds());
+        if !at.is_finite() || at < 0.0 {
+            return Err(ScriptError(format!(
+                "say/speak at {at} must be a finite time >= 0")));
+        }
+        let (voice, _) = killer_voice::hero_voice(&hero);
+        let file = format!("voice/{:02}_{}.wav",
+            self.plan.voice_lines.len() + 1, hero_slug(&hero));
+        self.plan.voice_lines.push(VoiceLineDef {
+            hero, text: text.to_string(), at,
+            seconds: killer_voice::estimated_seconds(text) as f32,
+            file: file.clone(), voice: voice.to_string(),
+        });
+        Ok(Value::Str(file))
+    }
+
+    /// Append a segment exactly as studio.play does (pending
+    /// shot/transition consumed), for voice-command Play.
+    fn push_voice_segment(&mut self, hero: String, clip: &str)
+        -> Result<()> {
+        let clip_def = self.plan.clip_for(&hero, clip)
+            .ok_or_else(|| ScriptError(format!(
+                "voice_command: {hero} has no '{clip}' clip \
+                 (define it in Killer or use a stdlib clip: \
+                 idle/jump/dance/spin/flying_kick/\
+                 superhero_landing/walk/run)")))?;
+        let from = self.plan.segments.last()
+            .map(|s: &Segment| s.camera_to).unwrap_or(0.0);
+        self.plan.segments.push(Segment {
+            hero,
+            clip: clip.to_lowercase().replace([' ', '-'], "_"),
+            also: Vec::new(),
+            camera_target: self.camera_target,
+            seconds: clip_def.duration,
+            camera_from: from,
+            camera_to: self.camera_angle,
+            camera_radius: self.camera_radius,
+            caption: None,
+            background: self.background.clone(),
+            fade: 0.0,
+            shot: self.pending_shot.take(),
+            transition: self.pending_transition.take().unwrap_or_default(),
+        });
+        Ok(())
+    }
+
+    /// studio.voice_command("banana dance cheyyi"): parse with
+    /// killer-voice and apply to this plan/builder. Returns the
+    /// canonical action string.
+    fn apply_voice_command(&mut self, text: &str) -> Result<Value> {
+        use killer_voice::VoiceCommand;
+        let cmd = killer_voice::parse_command(text);
+        match &cmd {
+            VoiceCommand::Play { hero, clip } => {
+                let hero = self.resolve_voice_hero(hero).map_err(|_| {
+                    ScriptError(format!(
+                        "voice_command {text:?}: character '{hero}' \
+                         is not defined (studio.character(\"{hero}\") \
+                         first, then speak)"))
+                })?;
+                self.push_voice_segment(hero, clip)?;
+            }
+            VoiceCommand::Camera { move_name } => match move_name.as_str() {
+                "zoom_in" => self.camera_radius =
+                    (self.camera_radius * 0.75).max(3.0),
+                "zoom_out" => self.camera_radius =
+                    (self.camera_radius * 1.33).min(16.0),
+                "close_up" => self.camera_radius = 4.5,
+                "orbit_left" => self.camera_angle -= 25.0f32.to_radians(),
+                "orbit_right" => self.camera_angle += 25.0f32.to_radians(),
+                "pan_left" => self.camera_target.0 -= 0.5,
+                "pan_right" => self.camera_target.0 += 0.5,
+                other => return Err(ScriptError(format!(
+                    "voice_command: unhandled camera move '{other}'"))),
+            },
+            VoiceCommand::Render | VoiceCommand::Review
+            | VoiceCommand::Stop => {
+                // Recorded below; rendering/reviewing is the CLI's
+                // job once the script finishes, stop ends nothing
+                // mid-script (authoring is not playback).
+            }
+            VoiceCommand::Unknown(t) => {
+                return Err(ScriptError(format!(
+                    "voice_command: did not understand {t:?} \
+                     (try \"banana dance cheyyi\", \"camera zoom \
+                     in\", \"render cheyyi\")")));
+            }
+        }
+        let action = cmd.action();
+        self.plan.voice_commands.push(VoiceCommandDef {
+            text: text.trim().to_string(), action: action.clone(),
+        });
+        Ok(Value::Str(action))
+    }
 }
 
 impl StudioApi for PlanBuilder {
@@ -2027,6 +2346,21 @@ impl StudioApi for PlanBuilder {
                 if let Some(frames) = args.get(1) {
                     self.plan.frames = frames.as_f32()? as u32;
                 }
+                if let Some(fps) = args.get(2) {
+                    let fps = fps.as_f32()?;
+                    if !(1.0..=120.0).contains(&fps) {
+                        return Err(ScriptError("render_movie fps must be 1..=120".into()));
+                    }
+                    self.plan.fps = fps;
+                }
+                Ok(Value::None)
+            }
+            ("studio", "fps") => {
+                let fps = args.first().ok_or_else(|| ScriptError("fps(rate)".into()))?.as_f32()?;
+                if !(1.0..=120.0).contains(&fps) {
+                    return Err(ScriptError("fps must be 1..=120".into()));
+                }
+                self.plan.fps = fps;
                 Ok(Value::None)
             }
             ("studio", "character") => {
@@ -6831,6 +7165,35 @@ impl StudioApi for PlanBuilder {
                     Ok(Value::Num(if report.passed { report.identity_score as f64 } else { 0.0 }))
                 }
             }
+            ("studio", "say") => {
+                // say(hero, "text" [, at_seconds]) — record a
+                // spoken line in the hero's voice; returns the
+                // WAV path ("voice/01_banana_ninja.wav"). Hero may
+                // be a hero object or a character name string.
+                // Distinct from studio.voice(...) which authors
+                // episode-pipeline lines (needs studio.episode).
+                let hero = match args.first() {
+                    Some(Value::Object(o)) => hero_name(o),
+                    Some(v) => v.as_str()?,
+                    None => return Err(ScriptError(
+                        "say(hero, text [, at])".into())),
+                };
+                let text = args.get(1)
+                    .ok_or_else(|| ScriptError(
+                        "say(hero, text [, at])".into()))?.as_str()?;
+                let at = args.get(2).map(|v| v.as_f32()).transpose()?;
+                self.add_voice_line(&hero, &text, at)
+            }
+            ("studio", "voice_command") => {
+                // voice_command("banana dance cheyyi") — parse an
+                // EN/Roman-Telugu utterance and apply it (Play
+                // appends a segment, Camera moves the next shot's
+                // camera); returns "play:BananaNinja:dance" etc.
+                let text = args.first()
+                    .ok_or_else(|| ScriptError(
+                        "voice_command(text)".into()))?.as_str()?;
+                self.apply_voice_command(&text)
+            }
             ("studio", "measured_gate") | ("studio", "measured_report") => {
                 // P2: studio.measured_gate(hero, score[, floor])
                 // Pins measured from built part mesh centres
@@ -6938,6 +7301,16 @@ impl StudioApi for PlanBuilder {
             }
             ("studio", "ledger_text") => {
                 Ok(Value::Str(self.plan.ledger.to_text()))
+            }
+            (obj, "speak") | (obj, "say") if obj.starts_with("hero:") => {
+                // hero.speak("text" [, at_seconds]) — same as
+                // studio.say(hero, ...); returns the WAV path.
+                let hero = hero_name(obj);
+                let text = args.first()
+                    .ok_or_else(|| ScriptError(
+                        "speak(text [, at])".into()))?.as_str()?;
+                let at = args.get(1).map(|v| v.as_f32()).transpose()?;
+                self.add_voice_line(&hero, &text, at)
             }
             (obj, "cape") if obj.starts_with("hero:") => Ok(Value::None),
             (obj, m) => Err(ScriptError(format!("unknown Studio call {obj}.{m}()"))),
@@ -7201,19 +7574,19 @@ mod tests {
         let script = std::fs::read_to_string(root.join("examples/fruit_heroes.killer")).unwrap();
         let plan = run_killer_script_in(&script, &root.join("examples")).unwrap();
         let names: Vec<&str> = plan.characters.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["GrapesHero", "WatermelonFighter", "BananaNinja", "StrawberryHero"]);
+        assert_eq!(names, ["Grape2", "WatermelonFighter", "BananaNinja", "StrawberryHero"]);
         // Signature costume parts per hero.
         let parts = |hero: &str| {
             let node = &plan.character(hero).unwrap().node;
             ["Body", "LeftArm", "RightArm", "LeftLeg", "RightLeg"]
                 .iter().all(|p| node.find(p).is_some())
         };
-        for hero in names.iter() {
+        for hero in names.iter().skip(1) {
             assert!(parts(hero), "{hero} rig");
             assert!(plan.character(hero).unwrap().node.count_nodes() > 35, "{hero} detail");
         }
-        assert!(plan.character("GrapesHero").unwrap().node.find("Shades").is_some());
-        assert!(plan.character("GrapesHero").unwrap().node.find("LeftHand").is_some());
+        assert!(plan.character("Grape2").unwrap().node.count_nodes() > 35, "Grape2 detail");
+        assert!(plan.character("Grape2").unwrap().node.find("bone:LeftHand").is_some());
         assert!(plan.character("WatermelonFighter").unwrap().node.find("LeftWristband").is_some());
         assert!(plan.character("WatermelonFighter").unwrap().node.find("SashTail0").is_some());
         // Reference-range quality push: sculpted flex parts + rind
@@ -7238,7 +7611,7 @@ mod tests {
         // below bloom (white gloves blew out in posters).
         for (hero, part) in [("StrawberryHero","Cape"),("StrawberryHero","LeftArmMesh"),
                              ("BananaNinja","LeftHand"),("BananaNinja","NinjaBelt"),
-                             ("GrapesHero","LeafStem"),("GrapesHero","RightHand")] { // PushB leaf.veins=false
+                             ("Grape2","Leaf0"),("Grape2","bone:RightHand")] { // PushB leaf.veins=false
             assert!(plan.character(hero).unwrap().node.find(part).is_some(), "{hero} missing {part}");
         }
         // Match17: banana V straps deleted, grin teeth back,
@@ -7250,15 +7623,15 @@ mod tests {
             && banana.find("LeftWristband").is_some()
             && banana.find("RightWristband").is_some(),
             "match17 banana straps/grin/wristbands");
-        assert!(plan.character("GrapesHero").unwrap().node
+        assert!(plan.character("Grape2").unwrap().node
             .find("LeafVeins").is_none(), "PushB veins off");
-        let grape_mat = plan.character("GrapesHero").unwrap().node
-            .find("Cluster").unwrap().material.unwrap();
+        let grape_mat = plan.character("Grape2").unwrap().node
+            .find("Grape0_1").unwrap().material.unwrap();
         assert_ne!(grape_mat.pattern, 0, "grape_skin pattern");
         assert!(color_named("glove_cream").r < 0.7, "glove cream below bloom");
         // Hero clips + team finale with simultaneous poses.
         for (hero, clip) in [
-            ("GrapesHero", "thumbs_up"),
+            ("Grape2", "poster"),
             ("WatermelonFighter", "flex"),
             ("WatermelonFighter", "hero_introduction"),
             ("BananaNinja", "ninja_stance"),
@@ -7270,8 +7643,8 @@ mod tests {
         let finale = plan.segments.last().unwrap();
         assert_eq!(finale.also.len(), 3);
         // Quality pass: studio backdrops per shot + hero/team posters.
-        assert_eq!(plan.segments[0].background, "purple");
-        assert_eq!(finale.background, "team");
+        assert_eq!(plan.segments[0].background, "castle_arena");
+        assert_eq!(finale.background, "castle_arena");
         assert_eq!(plan.posters.len(), 5);
         assert_eq!(plan.posters[0].file, "poster_grapes.png");
         assert_eq!(plan.posters[0].background, "#9B30FF");
@@ -7285,7 +7658,7 @@ mod tests {
             assert!(mesh.positions.len() > 300, "{part} sculpt verts {}", mesh.positions.len());
         }
         assert!(plan.posters[4].hero.is_none());
-        assert!(backdrop_scene("purple").studio_backdrop);
+        assert!(backdrop_scene("castle_arena").root.find("CastleTower2").is_some());
         let scene = plan.build_scene();
         for hero in names {
             assert!(scene.root.find(hero).is_some());
@@ -9253,6 +9626,95 @@ studio.play(hero, "idle", 1.0)
             assert!(run_killer_script(&bad_script).is_err(), "{bad}");
         }
     }
+    #[test]
+    fn voice_say_speak_and_command_apply_to_plan() {
+        let script = "let studio = ClickNMixStudio()\n\
+            let banana = studio.character(\"BananaNinja\")\n\
+            banana.clip(\"idle\", 1.0)\n\
+            studio.play(banana, \"idle\", 1.0)\n\
+            let wav = banana.speak(\"Banana Ninja! Focus mama!\")\n\
+            studio.say(banana, \"Dance cheyyi!\", 2.5)\n\
+            studio.say(\"BananaNinja\", \"Yummy yummy!\")\n\
+            let action = studio.voice_command(\"banana dance cheyyi\")\n\
+            studio.voice_command(\"camera zoom in\")\n\
+            studio.voice_command(\"banana jump\")\n\
+            studio.voice_command(\"render cheyyi\")";
+        let plan = run_killer_script(script).unwrap();
+        // speak/say recorded with per-hero voice + sequential files.
+        assert_eq!(plan.voice_lines.len(), 3);
+        assert_eq!(plan.voice_lines[0].hero, "BananaNinja");
+        assert_eq!(plan.voice_lines[0].voice, "ninja");
+        assert_eq!(plan.voice_lines[0].file, "voice/01_banana_ninja.wav");
+        // Default `at` = timeline end when authored (1.0s segment).
+        assert!((plan.voice_lines[0].at - 1.0).abs() < 1e-4);
+        assert!(plan.voice_lines[0].seconds > 0.5);
+        assert!((plan.voice_lines[1].at - 2.5).abs() < 1e-4);
+        assert_eq!(plan.voice_lines[2].file, "voice/03_banana_ninja.wav");
+        // Play commands appended real segments; camera zoom applied
+        // to the segment after it (radius 7.5 -> 5.625).
+        assert_eq!(plan.segments.len(), 3);
+        assert_eq!(plan.segments[1].clip, "dance");
+        assert_eq!(plan.segments[1].hero, "BananaNinja");
+        assert_eq!(plan.segments[2].clip, "jump");
+        assert!((plan.segments[2].camera_radius - 5.625).abs() < 1e-3);
+        assert_eq!(plan.voice_commands.len(), 4);
+        assert_eq!(plan.voice_commands[0].action, "play:BananaNinja:dance");
+        assert_eq!(plan.voice_commands[1].action, "camera:zoom_in");
+        assert_eq!(plan.voice_commands[3].action, "render");
+        assert!(plan.voice_manifest().contains("01_banana_ninja.wav"));
+        // PCM clips for soundtrack mixing: same lines, audible,
+        // duration matches the authored estimate.
+        let clips = plan.voice_clips_pcm();
+        assert_eq!(clips.len(), 3);
+        assert_eq!(clips[0].sample_rate, 44_100);
+        assert!((clips[0].at - 1.0).abs() < 1e-4);
+        let secs = clips[0].samples.len() as f32 / 44_100.0;
+        assert!((secs - clips[0].seconds).abs() < 0.05, "{secs} vs {}", clips[0].seconds);
+        assert!(clips[0].samples.iter().any(|v| v.unsigned_abs() > 1000));
+        // WAVs actually write (what the CLI will call).
+        let dir = std::env::temp_dir()
+            .join(format!("killer_voice_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let written = plan.write_voice_wavs(&dir).unwrap();
+        assert_eq!(written.len(), 3);
+        let wav = std::fs::read(&written[0]).unwrap();
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert!(wav.len() > 44 + 4000, "voice wav too small: {}", wav.len());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn voice_errors_are_clear_and_old_scripts_unchanged() {
+        // No voice authored -> empty tracks (backward compatible).
+        let plan = run_killer_script(DEMO).unwrap();
+        assert!(plan.voice_lines.is_empty());
+        assert!(plan.voice_commands.is_empty());
+        assert_eq!(plan.voice_manifest(), "");
+        let base = "let studio = ClickNMixStudio()\n\
+            let banana = studio.character(\"BananaNinja\")\n\
+            banana.clip(\"idle\", 1.0)\n\
+            studio.play(banana, \"idle\", 1.0)\n";
+        for bad in [
+            "banana.speak(\"\")",                       // empty line
+            "banana.speak(\"hi\", -1)",                 // negative at
+            "studio.say(\"Nobody\", \"hi\")",          // unknown hero
+            "studio.voice_command(\"quantum ante enti\")", // unknown
+            "studio.voice_command(\"melon dance\")",    // hero not defined
+            "studio.voice_command(\"banana flex\")",    // clip not defined
+        ] {
+            let script = format!("{base}{bad}");
+            assert!(run_killer_script(&script).is_err(), "{bad}");
+        }
+        // Built-in watermelon hero can speak without a character def.
+        let script = "let studio = ClickNMixStudio()\n\
+            let hero = studio.watermelon_hero()\n\
+            hero.speak(\"Never give up!\")\n\
+            studio.play(hero, \"idle\", 1.0)";
+        let plan = run_killer_script(script).unwrap();
+        assert_eq!(plan.voice_lines[0].voice, "hero");
+        assert_eq!(plan.voice_lines[0].at, 0.0);
+    }
+
     #[test]
     fn hero_finish_api_runs_mesh_finish_pass() {
         let script = "let studio = ClickNMixStudio()\n\

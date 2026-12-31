@@ -1,0 +1,75 @@
+// ClickNMix Studio — Voice demo FIXED (Sai: old demo bad).
+// Old: 360x640, plain yellow, one hero, 5s. This: castle arena,
+// 4 heroes (Grape 2.0 best path), ultra/vinyl, big framing,
+// each hero speaks a short clear line, caption = spoken words,
+// voice mixed into soundtrack with music ducked.
+// Render: cargo run --release -- examples/voice_demo_fixed.killer
+//   --width 720 --height 1280 --quality 1
+//   --mp4 ~/workspace/your_files/kstudio-voice-demo-fixed.mp4
+// Honest limit: formant voice (robotic), not neural TTS/singing.
+// Neural plugs in via KILLER_NEURAL_TTS_CMD (killer-voice TtsEngine).
+
+let studio = ClickNMixStudio()
+studio.title("Fruit Heroes Voice Demo")
+studio.environment("castle_arena")
+studio.quality("ultra")
+studio.rich("vinyl", 1.15)
+studio.composite(0.28, 0.14, 0.06, 0.08, 0.08, 1.62)
+
+include("../killer/characters/grapes_hero2.killer")
+include("../killer/characters/watermelon_fighter.killer")
+include("../killer/characters/banana_ninja.killer")
+include("../killer/characters/strawberry_hero.killer")
+
+grape.place(-2.45, -0.55)
+grape.scale(1.02)
+grape.expression("determined")
+melon.place(-0.82, 0.35)
+melon.scale(1.08)
+banana.place(0.82, 0.35)
+banana.scale(1.05)
+strawberry.place(2.45, -0.55)
+strawberry.scale(1.05)
+grape.breathe(3.2, 0.5)
+melon.breathe(2.8, 0.6)
+banana.breathe(3.0, 0.45)
+strawberry.breathe(3.1, 0.5)
+melon.blink(3.6)
+banana.blink(3.9)
+strawberry.blink(3.4)
+
+// 1) Melon solo, big in frame. Voice at 0.3s.
+studio.camera("cinematic", 10.0)
+studio.background("castle_arena")
+studio.focus(melon)
+studio.orbit(18)
+studio.play(melon, "flex", 2.0, "Never give up!")
+melon.speak("Never give up!", 0.3)
+
+// 2) Banana solo. Voice at 2.3s.
+studio.background("castle_arena")
+studio.focus(banana)
+studio.orbit(-14)
+studio.play(banana, "ninja_stance", 2.0, "Focus mama!")
+banana.speak("Focus mama!", 2.3)
+
+// 3) Strawberry solo. Voice at 4.3s.
+studio.background("castle_arena")
+studio.focus(strawberry)
+studio.orbit(-16)
+studio.play(strawberry, "cape_landing", 2.0, "You can do it!")
+strawberry.speak("You can do it!", 4.3)
+
+// 4) Team finale, all 4 heroes. Voice at 6.3s.
+studio.background("castle_arena")
+studio.focus_at(0, 2.15)
+studio.camera("cinematic", 9.4)
+studio.orbit(-6)
+studio.play(melon, "flex", 2.2, "Fruit Heroes together!")
+studio.also(grape, "poster")
+studio.also(banana, "ninja_stance")
+studio.also(strawberry, "cape_landing")
+melon.speak("Fruit Heroes together!", 6.3)
+
+studio.fps(30)
+studio.render_movie("output_voice_fixed", 246, 30)
