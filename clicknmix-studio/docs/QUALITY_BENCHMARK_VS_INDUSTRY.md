@@ -202,3 +202,44 @@ a working, tested, CPU movie engine with a simple language,
 measured quality gates and Sai's own characters — and each
 pass should close one measured gap at a time, with the
 reviewer numbers to prove it.
+
+## Fix pass 2026-12-31 (Sai: fix ALL gaps, no K-Studio videos)
+
+Done, code+tests only, no videos created:
+
+1. **Geometry**: true Loop subdivision (odd 3/8+1/8, even valence
+   beta, boundary 3/4+1/8+1/8) replaces midpoint+bulge hack.
+   Proof: mean face-normal angle falls after 2 levels; open-sheet
+   boundary extent kept >0.95. Still not sculpted hero geometry.
+2. **Textures**: real image albedo end-to-end — PNG/JPEG load
+   (`Frame::load_texture`), `Node::with_texture`, trilinear mip
+   sampling in shading, texture-luminance normal detail.
+   Bilinear+mip chain in killer-core (checker shimmer spread
+   cut >75% at high LOD in test).
+3. **Aliasing**: FXAA at quality 1 (was no AA), flat areas exact,
+   specular peaks preserved. q2/q3 tent resolve unchanged.
+4. **1080p**: CLI default now 720x1280 q1+FXAA (same shaded
+   pixels as old 360x640 q2, 4x output pixels); `--1080p`
+   preset 1080x1920, `--preview` old default.
+5. **CPU speed**: adaptive bands (2/core, was fixed 4),
+   parallel background, tiled+early-z default (pixel-identical),
+   fast_pow_pos replacing per-fragment libm powf.
+   Measured raster-bench 960x540 legacy median 1531 -> 1468 ms
+   (~4%); tiled ~neutral wall-clock on this VM (prepass cost
+   offsets early-z), identical pixels. Still CPU, ~30-100x
+   behind GPU realtime. GPU execution still not done (no device).
+6. **Lighting**: HDRI-style equirect env texture on renderer
+   (`env_texture`), roughness selects mip (prefiltered env).
+   Gradient probe remains default. No true GI/path tracing.
+7. **Voice**: sentence pitch contour (declination, question
+   rise, exclamation lift) + lip-sync viseme track aligned to
+   synth timing (`viseme_track`/`viseme_at`). Still robotic
+   formant, no neural model bundled.
+8. **Other issues found**: u8-overflow panics in render tests
+   (debug) fixed; all compiler warnings fixed (zero warnings).
+
+Remaining honest gaps: GPU execution, sculpted hero geometry /
+detail density vs reference, true skinning+IK quality, neural
+TTS/STT, HDRI authoring in Killer syntax, glTF, 1080p frame
+time on CPU, artistic quality judgement. No K-Studio videos
+until Sai says quality feels good.

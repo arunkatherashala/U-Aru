@@ -119,6 +119,41 @@ impl Frame {
         }
         out
     }
+    /// FXAA-style edge anti-aliasing for quality-1 renders.
+    /// q1 previously had NO AA (stair edges) and q2 costs 4x
+    /// pixels; industry realtime engines (Unreal/Unity) run
+    /// FXAA/TAA every frame instead. Luma-edge directed: only
+    /// pixels on a strong luma edge blend toward the average
+    /// along the edge direction; flat/detail areas are exact.
+    pub fn fxaa(&self) -> Frame {
+        let (w, h) = (self.width, self.height);
+        if w < 3 || h < 3 { return self.clone(); }
+        let luma = |p: [u8;3]| 0.2126*p[0] as f32 + 0.7152*p[1] as f32 + 0.0722*p[2] as f32;
+        let mut out = self.clone();
+        for y in 1..h-1 { for x in 1..w-1 {
+            let c = self.pixel(x, y);
+            let (n, s_, e, wst) = (self.pixel(x,y-1), self.pixel(x,y+1),
+                                   self.pixel(x+1,y), self.pixel(x-1,y));
+            let (lc, ln, ls, le, lw) = (luma(c), luma(n), luma(s_), luma(e), luma(wst));
+            let range = lc.max(ln).max(ls).max(le).max(lw)
+                      - lc.min(ln).min(ls).min(le).min(lw);
+            if range < 32.0 { continue; } // not an edge: keep exact
+            // Blend along the edge: if vertical gradient dominates,
+            // edge runs horizontally -> average left/right, else up/down.
+            let (a, b) = if (ln - ls).abs() > (le - lw).abs() { (wst, e) } else { (n, s_) };
+            let mut k = ((range - 32.0) / 220.0).clamp(0.0, 0.35);
+            if lc > 200.0 { k *= 0.3; } // preserve specular peaks
+            out.set(x, y, [0,1,2].map(|i|
+                (c[i] as f32 * (1.0-k) + (a[i] as f32 + b[i] as f32) * 0.5 * k)
+                    .round().clamp(0.0,255.0) as u8));
+        }}
+        out
+    }
+    /// This frame as an image albedo texture (mips built).
+    pub fn to_texture(&self) -> Option<killer_core::texture::Texture> {
+        killer_core::texture::Texture::from_rgb8(
+            self.width as usize, self.height as usize, &self.pixels)
+    }
     /// Box-filter downscale by integer factor (data-pass
     /// supersampling resolve; beauty uses tent, above).
     fn downscale(&self, factor: u32) -> Frame {
@@ -349,6 +384,14 @@ fn effective_clearcoat(mat: &Material, rich_gloss: f32) -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToneCurve { Aces, AgxLike }
 
+/// Worker threads for band raster + background + post.
+/// Was hard-coded 4 bands: on Sai's machine (more cores) that
+/// left CPU idle; 2 bands/core balances uneven triangle load.
+pub fn render_threads() -> usize {
+    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4)
+        .clamp(1, 32)
+}
+
 pub struct SoftwareRenderer {
     zbuffer: Vec<f32>,
     normal_buffer: Vec<u8>,
@@ -361,6 +404,13 @@ pub struct SoftwareRenderer {
     pub exposure: f32,
     /// Supersampling factor: 1 = off, 2 = quality, 3 = poster.
     pub supersample: u32,
+    /// FXAA at quality 1 (no supersampling): edge AA without
+    /// the 4x pixel cost. Default on; q2/q3 already resolve AA.
+    pub fxaa: bool,
+    /// HDRI-style equirect environment image for reflections/GI
+    /// probe. None = gradient probe (legacy). Roughness selects
+    /// mip level, like prefiltered env maps in Unreal/Unity.
+    pub env_texture: Option<std::sync::Arc<killer_core::texture::Texture>>,
     pub stats: RenderStats,
     pub composite: CompositeSettings,
     /// Capture depth/normal/emission passes on the next renders.
@@ -397,7 +447,7 @@ impl SoftwareRenderer {
     pub fn new() -> Self {
         Self { zbuffer: Vec::new(), normal_buffer: Vec::new(), emission_buffer: Vec::new(),
                albedo_buffer: Vec::new(), shadow_buffer: Vec::new(), uv_buffer: Vec::new(), exposure: 0.82,
-               supersample: 2, stats: RenderStats::default(),
+               supersample: 2, fxaa: true, env_texture: None, stats: RenderStats::default(),
                composite: CompositeSettings::default(),
                capture_passes: false, passes: None,
                tone_curve: ToneCurve::Aces, softbox: 0.0, denoise: 0.0,
@@ -408,7 +458,7 @@ impl SoftwareRenderer {
     pub fn with_quality(supersample: u32) -> Self {
         Self { zbuffer: Vec::new(), normal_buffer: Vec::new(), emission_buffer: Vec::new(),
                albedo_buffer: Vec::new(), shadow_buffer: Vec::new(), uv_buffer: Vec::new(), exposure: 0.82,
-               supersample: supersample.clamp(1, 3), stats: RenderStats::default(),
+               supersample: supersample.clamp(1, 3), fxaa: true, env_texture: None, stats: RenderStats::default(),
                composite: CompositeSettings::default(),
                capture_passes: false, passes: None,
                tone_curve: ToneCurve::Aces, softbox: 0.0, denoise: 0.0,
@@ -451,6 +501,8 @@ struct Tri {
     /// Carve volumes on the owning node (None for almost all
     /// triangles; Arc so per-triangle clone stays cheap).
     carves: Option<std::sync::Arc<[WorldCarve]>>,
+    /// Image albedo texture from the owning node (Arc clone).
+    texture: Option<std::sync::Arc<killer_core::texture::Texture>>,
     /// Pass 3: far-side facet of a transmissive part, kept
     /// through backface culling so internal reflections show
     /// through the front surface. False for everything else.
@@ -566,6 +618,7 @@ fn collect(node: &Node, parent: Mat4, frustum: &Frustum,
                 uvs: [mesh.uv(tri[0] as usize), mesh.uv(tri[1] as usize), mesh.uv(tri[2] as usize)],
                 material: *material,
                 carves: carves.clone(),
+                texture: node.texture.clone(),
                 backface: false,
             };
             // Visual Quality 2.0 root-cause fix: emissive geometry
@@ -697,13 +750,23 @@ impl ShadowMap {
 /// Authored colors are sRGB; lighting math is linear (review fix:
 /// previously sRGB values were shaded as linear, then ACES output was
 /// written without sRGB encoding — double error, washed/dark result).
+/// Fast positive pow for per-fragment shading: libm powf was
+/// called ~10x per shaded pixel (sRGB, fresnel, diffuse) and
+/// dominated CPU frame time. exp2/log2 are single instructions
+/// on most targets; accuracy <0.1% (unit-tested vs powf).
+#[inline]
+pub fn fast_pow_pos(x: f32, y: f32) -> f32 {
+    if x <= 0.0 { return 0.0; }
+    (y * x.log2()).exp2()
+}
+
 pub fn srgb_to_linear(c: Color) -> Color {
-    let f = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    let f = |v: f32| if v <= 0.04045 { v / 12.92 } else { fast_pow_pos((v + 0.055) / 1.055, 2.4) };
     Color::rgb(f(c.r.clamp(0.0,1.0)), f(c.g.clamp(0.0,1.0)), f(c.b.clamp(0.0,1.0)))
 }
 fn linear_to_srgb(v: f32) -> f32 {
     let v = v.clamp(0.0, 1.0);
-    if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0/2.4) - 0.055 }
+    if v <= 0.0031308 { v * 12.92 } else { 1.055 * fast_pow_pos(v, 1.0/2.4) - 0.055 }
 }
 /// ACES filmic approximation with exposure + highlight roll-off
 /// (Visual Quality 2.0). The shoulder compresses HDR magic
@@ -816,7 +879,7 @@ impl Renderer for SoftwareRenderer {
     fn render(&mut self, scene: &Scene, width: u32, height: u32) -> Frame {
         let ss = self.supersample.max(1);
         let frame = self.render_native(scene, width * ss, height * ss);
-        let out = frame.downscale_tent(ss);
+        let out = if ss == 1 && self.fxaa { frame.fxaa() } else { frame.downscale_tent(ss) };
         if self.capture_passes {
             if let Some(p) = &mut self.passes {
                 p.beauty = out.clone();
@@ -858,28 +921,40 @@ impl SoftwareRenderer {
         let (tone, softbox, denoise) = self.quality_for(scene);
         let mut frame = Frame::new(width, height);
         // Background: radial studio gradient or sky gradient.
-        for y in 0..height {
-            for x in 0..width {
-                let u = x as f32 / width.max(1) as f32;
-                let v = y as f32 / height.max(1) as f32;
-                let c = if scene.studio_backdrop {
-                    backdrop_color(scene, u, v)
-                } else {
-                    Color::rgb(
-                        scene.sky_top.r + (scene.sky_bottom.r - scene.sky_top.r) * v,
-                        scene.sky_top.g + (scene.sky_bottom.g - scene.sky_top.g) * v,
-                        scene.sky_top.b + (scene.sky_bottom.b - scene.sky_top.b) * v,
-                    )
-                };
-                // Display-exact backdrop: authored sRGB color goes
-                // to the frame unchanged — the filmic grade below
-                // is what turned a white cyclorama grey.
-                if scene.studio_backdrop && scene.backdrop_display_exact {
-                    frame.set(x, y, c.to_u8());
-                } else {
-                    frame.set(x, y, grade_tone(srgb_to_linear(c).scaled(0.85), 0.82, tone));
+        // Parallel row bands (was single-thread full frame —
+        // at 1080p that alone cost tens of ms before any geometry).
+        {
+            let band_rows = (height as usize).div_ceil(render_threads() * 2).max(1);
+            let scene_ref = scene;
+            std::thread::scope(|scope| {
+                for (band, rows) in frame.pixels
+                    .chunks_mut(width as usize * 3 * band_rows).enumerate() {
+                    scope.spawn(move || {
+                        let y0 = band * band_rows;
+                        for (i, px) in rows.chunks_exact_mut(3).enumerate() {
+                            let (x, y) = (i % width as usize, y0 + i / width as usize);
+                            let u = x as f32 / width.max(1) as f32;
+                            let v = y as f32 / height.max(1) as f32;
+                            let c = if scene_ref.studio_backdrop {
+                                backdrop_color(scene_ref, u, v)
+                            } else {
+                                Color::rgb(
+                                    scene_ref.sky_top.r + (scene_ref.sky_bottom.r - scene_ref.sky_top.r) * v,
+                                    scene_ref.sky_top.g + (scene_ref.sky_bottom.g - scene_ref.sky_top.g) * v,
+                                    scene_ref.sky_top.b + (scene_ref.sky_bottom.b - scene_ref.sky_top.b) * v,
+                                )
+                            };
+                            let out = if scene_ref.studio_backdrop
+                                && scene_ref.backdrop_display_exact {
+                                c.to_u8()
+                            } else {
+                                grade_tone(srgb_to_linear(c).scaled(0.85), 0.82, tone)
+                            };
+                            px.copy_from_slice(&out);
+                        }
+                    });
                 }
-            }
+            });
         }
         self.zbuffer = vec![f32::INFINITY; (width * height) as usize];
         self.normal_buffer = vec![128u8; (width * height * 3) as usize];
@@ -974,6 +1049,7 @@ impl SoftwareRenderer {
                     uvs: [poly[0].2, poly[i].2, poly[i + 1].2],
                     material: tri.material,
                     carves: tri.carves.clone(),
+                    texture: tri.texture.clone(),
                     backface,
                 };
                 let (Some(a), Some(b), Some(c)) =
@@ -1025,11 +1101,11 @@ impl SoftwareRenderer {
         let (bands, band_h) = if tiled {
             // Band height aligned to whole tile rows so each band
             // thread owns complete tiles (disjoint pixels).
-            let raw = (height as usize).div_ceil(4).max(1);
+            let raw = (height as usize).div_ceil(render_threads() * 2).max(1);
             let bh = raw.div_ceil(tile as usize) * tile as usize;
             ((height as usize).div_ceil(bh).max(1), bh)
         } else {
-            let b = 4usize.min(height as usize).max(1);
+            let b = (render_threads() * 2).min(height as usize).max(1);
             (b, (height as usize).div_ceil(b))
         };
         let bboxes: Vec<(f32, f32, f32, f32)> = projected.iter().map(|(_, sc)| {
@@ -1232,6 +1308,7 @@ impl SoftwareRenderer {
             let cam_pos = cam.position;
             let (cam_right, cam_up) = (right, up);
             let bg_ref = background.as_deref();
+            let env_ref = self.env_texture.as_deref();
             // Early-z depth only for the opaque phase.
             let prepass_ref: Option<&[f32]> = if want_transparent {
                 None
@@ -1299,7 +1376,7 @@ impl SoftwareRenderer {
                                                   tone, softbox,
                                                   scene, tri, *screen, cam_pos,
                                                   shadow_ref, bg_ref, cam_right,
-                                                  cam_up, caustics);
+                                                  cam_up, caustics, env_ref);
                                     }
                                 }
                             }
@@ -1315,7 +1392,7 @@ impl SoftwareRenderer {
                                           abuf, sbuf, uvbuf, exposure, tone,
                                           softbox, scene, tri, *screen, cam_pos,
                                           shadow_ref, bg_ref, cam_right, cam_up,
-                                          caustics);
+                                          caustics, env_ref);
                             }
                         }
                         c
@@ -2121,7 +2198,16 @@ fn trim_sample(trim: u8, uv: [f32; 2], repeats: f32) -> f32 {
 }
 
 /// Gradient environment probe sample (linear color).
-fn sample_env(scene: &Scene, dir: Vec3, roughness: f32) -> Color {
+fn sample_env(scene: &Scene, env_tex: Option<&killer_core::texture::Texture>,
+              dir: Vec3, roughness: f32) -> Color {
+    if let Some(tex) = env_tex {
+        // Equirect HDRI sample; roughness -> mip (prefiltered env).
+        let d = dir.normalize();
+        let u = 0.5 + d.z.atan2(d.x) / (2.0 * std::f32::consts::PI);
+        let v = d.y.clamp(-1.0, 1.0).acos() / std::f32::consts::PI;
+        let lod = roughness.clamp(0.0, 1.0) * tex.mips.len() as f32;
+        return srgb_to_linear(tex.sample_lod(u, v, lod));
+    }
     let t = (dir.y * 0.5 + 0.5).clamp(0.0, 1.0);
     let (top, hor, bot) = (srgb_to_linear(scene.env_top),
                            srgb_to_linear(scene.env_horizon),
@@ -2387,8 +2473,8 @@ fn pattern_sample(pattern: u8, uv: [f32; 2], n1: f32, n3: f32, detail: f32, base
         PATTERN_PINEAPPLE_DIAMOND => {
             // Crossed diagonal grooves = diamond scales, raised
             // golden centre with a darker eye dot per cell.
-            let a = frac((uv[0] * 14.0 + uv[1] * 9.0));
-            let b = frac((uv[0] * 14.0 - uv[1] * 9.0));
+            let a = frac(uv[0] * 14.0 + uv[1] * 9.0);
+            let b = frac(uv[0] * 14.0 - uv[1] * 9.0);
             let groove = (1.0 - (a.min(1.0-a).min(b.min(1.0-b)) * 7.0).clamp(0.0,1.0)) * d;
             let eye = dots(uv[0], uv[1], 14.0, 9.0);
             let dot = ((0.16 - eye) * 6.0).clamp(0.0,1.0) * d;
@@ -2628,7 +2714,7 @@ fn carve_eval(carves: &[WorldCarve], cam_pos: Vec3, surf: Vec3,
 /// head-on glass reflects ~4%, grazing angles approach 100%.
 fn fresnel_schlick(ndv: f32, ior: f32) -> f32 {
     let f0 = ((ior - 1.0) / (ior + 1.0)).powi(2);
-    f0 + (1.0 - f0) * (1.0 - ndv.clamp(0.0, 1.0)).powf(5.0)
+    f0 + (1.0 - f0) * { let t = 1.0 - ndv.clamp(0.0, 1.0); let t2 = t*t; t2*t2*t }
 }
 
 /// Screen-space refraction offset in pixels: the view-space
@@ -2743,6 +2829,7 @@ fn rasterize(
     cam_right: Vec3,
     cam_up: Vec3,
     caustics: &[Caustic],
+    env_tex: Option<&killer_core::texture::Texture>,
 ) {
     let (width, height) = (frame_w as i32, frame_h as i32);
     let min_x = screen.iter().map(|p| p.0).fold(f32::INFINITY, f32::min).floor() as i32;
@@ -2955,6 +3042,20 @@ fn rasterize(
                         sat(base_color.g), sat(base_color.b));
                 }
             }
+            // Real image texture: trilinear (mip) sample replaces
+            // most of the procedural albedo; pattern/variation
+            // already applied above stay as surface breakup.
+            // LOD from camera distance (footprint approx): near =
+            // full detail, far = prefiltered, no shimmer.
+            if let Some(tex) = &tri.texture {
+                let lod = ((cam_dist0 - 3.0).max(0.0) * 0.45).clamp(0.0, 6.0);
+                let t = srgb_to_linear(tex.sample_lod(uv[0], uv[1], lod));
+                let k = 0.88f32;
+                base_color = Color::rgb(
+                    base_color.r * (1.0-k) + t.r * k,
+                    base_color.g * (1.0-k) + t.g * k,
+                    base_color.b * (1.0-k) + t.b * k);
+            }
             // Roadmap step 3 weathering: edge wear / scratches /
             // chips reveal bare metal (albedo + metallic rise),
             // panel groove + rivets + grime shade the paint.
@@ -3059,6 +3160,19 @@ fn rasterize(
                 + bitangent * (gy * 2.2 + ph.y)) * mat.normal_strength
                 * (0.9 + mat.height * 2.7)
                 * (0.65 + mat.pore * detail + (pat_height - 0.5).abs() * detail);
+            // Image-texture detail density: luminance gradient of
+            // the real texture perturbs the normal (painted pores /
+            // scales / brushwork catch light, not just albedo).
+            if let Some(tex) = &tri.texture {
+                let lum = |c: Color| 0.2126*c.r + 0.7152*c.g + 0.0722*c.b;
+                let te = 1.5 / tex.w.max(1) as f32;
+                let lod = ((cam_dist0 - 3.0).max(0.0) * 0.45).clamp(0.0, 6.0);
+                let c0 = lum(tex.sample_lod(uv[0], uv[1], lod));
+                let tx = lum(tex.sample_lod(uv[0] + te, uv[1], lod)) - c0;
+                let ty = lum(tex.sample_lod(uv[0], uv[1] + te, lod)) - c0;
+                perturb = perturb + (tangent * tx + bitangent * ty)
+                    * mat.normal_strength * 1.6;
+            }
             let plen = perturb.length();
             if plen > 0.38 { perturb = perturb * (0.38 / plen); }
             let normal = if mat.flat_shading
@@ -3144,7 +3258,7 @@ fn rasterize(
                 .unwrap_or(1.0);
             let shadow_factor = 0.30 + 0.70 * shadow_lit;
 
-            let fresnel = (1.0 - normal.dot(view).max(0.0)).powf(3.0);
+            let fresnel = { let t = 1.0 - normal.dot(view).max(0.0); t*t*t };
             // GGX microfacet PBR (Killer 3.0): D (GGX) * G (Smith)
             // * F (Schlick), area-light widened roughness, wrap +
             // transmission subsurface, env-probe reflections.
@@ -3169,11 +3283,11 @@ fn rasterize(
                 // around the terminator (key light only).
                 let wrap = mat.subsurface * 0.85
                     + if i == 0 { softbox * 0.30 } else { 0.0 };
-                let diffuse = ((ndl + wrap) / (1.0 + wrap)).clamp(0.0, 1.0).powf(1.25);
+                let diffuse = fast_pow_pos(((ndl + wrap) / (1.0 + wrap)).clamp(0.0, 1.0), 1.25);
                 // Subsurface transmission: light shining through the
                 // fruit toward camera (backlit glow), thickness approx
                 // by fresnel (thin at silhouette edges).
-                let transmission = (view.dot(l * -1.0).max(0.0)).powf(2.5)
+                let transmission = fast_pow_pos(view.dot(l * -1.0).max(0.0), 2.5)
                     * mat.subsurface * 1.15 * scene.rich.map(|r| r.sss).unwrap_or(1.0)
                     * (0.35 + 0.65 * fresnel);
                 let half = (l + view).normalize();
@@ -3196,7 +3310,7 @@ fn rasterize(
                             ndx / (ndx * (1.0 - k) + k)
                         };
                         let g = g1(ndl.max(0.001)) * g1(ndv);
-                        let fres = (1.0 - vdh).powf(5.0);
+                        let fres = { let t = 1.0 - vdh; let t2 = t*t; t2*t2*t };
                         let f = Color::rgb(
                             f0.r + (1.0 - f0.r) * fres,
                             f0.g + (1.0 - f0.g) * fres,
@@ -3252,8 +3366,8 @@ fn rasterize(
             // toward horizon color. FAST spec disables reflections.
             if scene.profile.spec().reflections {
                 let refl = normal * (2.0 * ndv) - view;
-                let env = sample_env(scene, refl, roughness);
-                let env_fres = 0.04 + 0.96 * (1.0 - ndv).powf(5.0);
+                let env = sample_env(scene, env_tex, refl, roughness);
+                let env_fres = 0.04 + 0.96 * { let t = 1.0 - ndv; let t2 = t*t; t2*t2*t };
                 let strength = env_fres * (1.0 - roughness * 0.82)
                     * scene.env_intensity * rich_gloss
                     * (0.22 + 0.78 * eff_coat.max(metallic));
@@ -3466,6 +3580,14 @@ impl Frame {
     }
     /// Read PNG or JPEG (Sai reference images are JPEG data with
     /// .png names) by magic bytes, not extension.
+    /// Load a PNG/JPEG file as a mipmapped albedo texture —
+    /// the real-image-texture path (Sai's painted/original art
+    /// can now skin a hero, not only procedural patterns).
+    pub fn load_texture(path: &Path)
+        -> Result<killer_core::texture::Texture, Box<dyn std::error::Error>> {
+        Self::read_image(path)?.to_texture()
+            .ok_or_else(|| "texture: bad dimensions".into())
+    }
     pub fn read_image(path: &Path) -> Result<Frame, Box<dyn std::error::Error>> {
         let bytes = std::fs::read(path)?;
         if bytes.starts_with(&[0xFF, 0xD8]) {
@@ -3589,8 +3711,8 @@ mod tests {
             if a.iter().zip(b).any(|(x, y)| (*x as i32 - *y as i32).abs() > 24) {
                 changed += 1;
             }
-            if b[0] > b[1] + 12 && b[0] < 130 && b[1] < 70 { dark_red += 1; }
-            if b[0] > 150 && b[1] < 130 && b[0] > b[1] + 60 { tongue_px += 1; }
+            if b[0] as u16 > b[1] as u16 + 12 && b[0] < 130 && b[1] < 70 { dark_red += 1; }
+            if b[0] > 150 && b[1] < 130 && b[0] as u16 > b[1] as u16 + 60 { tongue_px += 1; }
         }
         assert!(changed > 800, "carve changed px {changed}");
         assert!(dark_red > 300, "dark red interior px {dark_red}");
@@ -3625,6 +3747,7 @@ mod tests {
         scene.camera.orbit(0.25, 8.5, 0.18);
 
         let mut legacy = SoftwareRenderer::with_quality(1);
+        legacy.raster_profile = RasterProfile::legacy();
         let legacy_frame = legacy.render(&scene, 320, 240);
         let legacy_stats = legacy.raster_stats;
         assert_eq!(legacy_stats.path, RenderPath::LegacyBands);
@@ -3715,6 +3838,65 @@ mod tests {
         let (neutral, _, _) = pattern_sample(
             PATTERN_ORANGE_PORES, [0.5 / 18.0, 0.5 / 14.0], 0.5, 0.5, 0.0, Color::rgb(1.0,1.0,1.0));
         assert!((neutral.r - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn fast_pow_matches_powf() {
+        for x in [0.01f32, 0.1, 0.25, 0.5, 0.8, 1.0] {
+            for y in [0.4167f32, 1.25, 2.4, 2.5] {
+                let (a, b) = (fast_pow_pos(x, y), x.powf(y));
+                assert!((a - b).abs() <= b * 0.002 + 1e-6, "{x}^{y}: {a} vs {b}");
+            }
+        }
+        assert_eq!(fast_pow_pos(0.0, 2.4), 0.0);
+    }
+
+    #[test]
+    fn fxaa_smooths_diagonal_keeps_flat_exact() {
+        // Hard diagonal black/white: FXAA must create intermediate
+        // edge values (less stair) and leave flat areas exact.
+        let mut f = Frame::new(64, 64);
+        for y in 0..64 { for x in 0..64 {
+            f.set(x, y, if x + y > 64 { [240,240,240] } else { [10,10,10] });
+        }}
+        let out = f.fxaa();
+        let intermediate = out.pixels.chunks_exact(3)
+            .filter(|p| p[0] > 40 && p[0] < 210).count();
+        assert!(intermediate > 20, "intermediate edge px {intermediate}");
+        assert_eq!(out.pixel(2, 2), [10,10,10]);
+        assert_eq!(out.pixel(61, 61), [240,240,240]);
+        let flat = Frame { width: 16, height: 16, pixels: vec![77u8; 16*16*3] };
+        assert_eq!(flat.fxaa().pixels, flat.pixels);
+    }
+
+    #[test]
+    fn image_texture_skins_node() {
+        // White material + solid red image texture must render red;
+        // same node without texture stays pale. Proves node ->
+        // triangle -> shading texture wiring end to end.
+        let make = |textured: bool| {
+            let mut scene = Scene::studio(Color::rgb(0.9,0.9,0.95), Color::rgb(0.4,0.4,0.55), Color::rgb(0.5,0.5,0.6));
+            let mut node = Node::new("ball")
+                .with_mesh(killer_core::scene::Mesh::sphere(1.0, 24, 18),
+                           Material::matte(Color::rgb(0.95, 0.95, 0.95)))
+                .at(killer_core::math::Vec3::new(0.0, 1.4, 0.0));
+            if textured {
+                node = node.with_texture(
+                    killer_core::texture::Texture::from_rgb8(4, 4,
+                        &[220u8, 20, 20].repeat(16)).unwrap());
+            }
+            scene.root.children.push(node);
+            scene.camera.target = killer_core::math::Vec3::new(0.0, 1.4, 0.0);
+            scene.camera.orbit(0.0, 6.0, 0.3);
+            scene
+        };
+        let mut r = SoftwareRenderer::with_quality(1);
+        let red_px = |f: &Frame| f.pixels.chunks_exact(3)
+            .filter(|p| p[0] as u16 > p[1] as u16 + 60 && p[0] > 90).count();
+        let plain = r.render(&make(false), 200, 200);
+        let textured = r.render(&make(true), 200, 200);
+        assert!(red_px(&textured) > red_px(&plain) + 500,
+            "textured red {} vs plain {}", red_px(&textured), red_px(&plain));
     }
 
     #[test]
@@ -4339,8 +4521,8 @@ mod tests {
                     + (a[1] as i32 - b[1] as i32).abs()
                     + (a[2] as i32 - b[2] as i32).abs();
                 if d > 36 { changed += 1; }
-                if b[0] > 110 && b[0] > b[2] + 25 { red_in += 1; }
-                if b[2] > 110 && b[2] > b[0] + 25 { blue_in += 1; }
+                if b[0] > 110 && b[0] as u16 > b[2] as u16 + 25 { red_in += 1; }
+                if b[2] > 110 && b[2] as u16 > b[0] as u16 + 25 { blue_in += 1; }
             }
         }
         assert!(changed > 400, "changed {changed}");
@@ -4478,7 +4660,7 @@ assert!(changed > 200 && darkened > 80,
         let (mut blue_trim, mut black) = (0, 0);
         for y in 20..300 { for x in 20..300 {
             let p = frame.pixel(x, y);
-            if p[2] > 90 && p[2] > p[0] + 40 { blue_trim += 1; }
+            if p[2] > 90 && p[2] as u16 > p[0] as u16 + 40 { blue_trim += 1; }
             if p == [0, 0, 0] { black += 1; }
         } }
         assert!(blue_trim > 120, "blue trim px {blue_trim}");

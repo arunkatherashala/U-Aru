@@ -181,6 +181,66 @@ pub fn estimated_seconds(text: &str) -> f64 {
     text.to_lowercase().chars().map(char_seconds).sum()
 }
 
+/// One mouth-shape key for lip-sync, timed to the synth.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Viseme {
+    pub start: f64, pub dur: f64,
+    /// Jaw/mouth openness 0..1 (a = wide, m/b/p = closed).
+    pub open: f32,
+    /// Mouth width 0..1 (i/e = wide smile shape).
+    pub width: f32,
+    /// Lip rounding 0..1 (o/u).
+    pub round: f32,
+}
+
+/// Lip-sync track for `text`, aligned with `synthesize_pcm`
+/// timing (same per-char durations). Renderer/animator samples
+/// the viseme at frame time and drives mouth blendshapes —
+/// previously voice had no mouth timing at all.
+pub fn viseme_track(text: &str) -> Vec<Viseme> {
+    let mut t = 0.0f64;
+    let mut out = Vec::new();
+    for ch in text.to_lowercase().chars() {
+        let dur = char_seconds(ch);
+        let (open, width, round) = match ch {
+            'a' => (0.95, 0.55, 0.0),
+            'e' => (0.55, 0.95, 0.0),
+            'i' | 'y' => (0.32, 1.0, 0.0),
+            'o' => (0.72, 0.35, 0.95),
+            'u' | 'w' => (0.42, 0.25, 1.0),
+            'm' | 'b' | 'p' => (0.0, 0.45, 0.0),
+            'f' | 'v' => (0.18, 0.7, 0.0),
+            's' | 'z' | 'x' | 'c' => (0.22, 0.85, 0.0),
+            c if c.is_alphabetic() => (0.30, 0.55, 0.0),
+            _ => (0.05, 0.45, 0.0),
+        };
+        out.push(Viseme { start: t, dur, open, width, round });
+        t += dur;
+    }
+    out
+}
+
+/// Sample the mouth shape at `time` seconds (smooth blend
+/// between neighbouring visemes, no popping).
+pub fn viseme_at(track: &[Viseme], time: f64) -> Viseme {
+    if track.is_empty() {
+        return Viseme { start: 0.0, dur: 0.0, open: 0.0, width: 0.45, round: 0.0 };
+    }
+    let idx = track.iter().rposition(|v| v.start <= time).unwrap_or(0);
+    let cur = track[idx];
+    if let Some(next) = track.get(idx + 1) {
+        let blend_start = cur.start + cur.dur * 0.6;
+        if time > blend_start && next.start > blend_start {
+            let k = ((time - blend_start) / (next.start - blend_start)).clamp(0.0, 1.0) as f32;
+            return Viseme { start: cur.start, dur: cur.dur,
+                open: cur.open + (next.open - cur.open) * k,
+                width: cur.width + (next.width - cur.width) * k,
+                round: cur.round + (next.round - cur.round) * k };
+        }
+    }
+    cur
+}
+
 /// Vowel formants (F1, F2) — rough textbook values.
 fn formants(ch: char) -> Option<(f64, f64)> {
     match ch {
@@ -209,7 +269,10 @@ pub fn synthesize_pcm(text: &str, voice: VoiceProfile, sample_rate: u32) -> Vec<
         noise_state ^= noise_state << 17;
         (noise_state >> 40) as f64 / (1u64 << 24) as f64 - 0.5
     };
-    for ch in text.to_lowercase().chars() {
+    let total_chars = text.chars().count().max(1) as f64;
+    let question = text.trim_end().ends_with('?');
+    let exclaim = text.trim_end().ends_with('!');
+    for (ci, ch) in text.to_lowercase().chars().enumerate() {
         let dur = char_seconds(ch);
         let kind = if formants(ch).is_some() {
             1
@@ -222,8 +285,15 @@ pub fn synthesize_pcm(text: &str, voice: VoiceProfile, sample_rate: u32) -> Vec<
         let (f1, f2) = formants(ch).unwrap_or((500.0, 1500.0));
         for i in 0..n {
             let t = i as f64 / sample_rate as f64;
-            // Gentle pitch contour: slight fall across the segment.
-            let f0 = voice.base_hz * (1.0 - 0.08 * (i as f64 / n.max(1) as f64));
+            // Sentence pitch contour (was flat per segment — the
+            // main robotic tell): declination across the line,
+            // final rise for questions, lift for exclamations.
+            let pos = (ci as f64 + i as f64 / n.max(1) as f64) / total_chars;
+            let contour = 1.06 - 0.16 * pos
+                + if question && pos > 0.8 { (pos - 0.8) * 1.1 } else { 0.0 }
+                + if exclaim { 0.07 } else { 0.0 };
+            let f0 = voice.base_hz * contour
+                * (1.0 - 0.04 * (i as f64 / n.max(1) as f64));
             phase += std::f64::consts::TAU * f0 / sample_rate as f64;
             // Envelope with a floor: full sine dips made every
             // character pulse and blurred word boundaries.
@@ -413,10 +483,15 @@ impl TtsEngine for NeuralTts {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .map_err(|e| TtsError::Backend(e.to_string()))?;
-        child.stdin.take()
-            .ok_or_else(|| TtsError::Backend("no stdin".into()))?
-            .write_all(text.as_bytes())
-            .map_err(|e| TtsError::Backend(e.to_string()))?;
+        // Backend may exit before reading stdin (bad command):
+        // BrokenPipe there must not mask its stderr reason.
+        if let Some(mut stdin) = child.stdin.take() {
+            match stdin.write_all(text.as_bytes()) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
+                Err(e) => return Err(TtsError::Backend(e.to_string())),
+            }
+        }
         let out = child.wait_with_output()
             .map_err(|e| TtsError::Backend(e.to_string()))?;
         if !out.status.success() {
@@ -549,6 +624,33 @@ pub fn synthesize_best(text: &str, voice: VoiceProfile,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn viseme_track_aligns_with_synth_timing() {
+        let text = "Mama focus!";
+        let track = viseme_track(text);
+        let total: f64 = track.iter().map(|v| v.dur).sum();
+        assert!((total - estimated_seconds(text)).abs() < 1e-9);
+        // 'M' closed, 'a' wide open, 'o' rounded.
+        assert_eq!(track[0].open, 0.0);
+        assert!(track[1].open > 0.9);
+        let o = track.iter().find(|v| v.round > 0.9).unwrap();
+        assert!(o.open > 0.6);
+        // Sampling blends, never pops outside 0..1.
+        for i in 0..50 {
+            let v = viseme_at(&track, total * i as f64 / 49.0);
+            assert!((0.0..=1.0).contains(&v.open));
+        }
+        assert_eq!(viseme_at(&[], 1.0).open, 0.0);
+    }
+
+    #[test]
+    fn pitch_contour_question_differs_from_statement() {
+        let a = synthesize_pcm("banana dance.", VoiceProfile::ninja(), 22050);
+        let b = synthesize_pcm("banana dance?", VoiceProfile::ninja(), 22050);
+        assert_eq!(a.len(), b.len());
+        assert_ne!(a, b, "question contour must change audio");
+    }
 
     #[test]
     fn parses_hero_clip_english_and_telugu_mix() {

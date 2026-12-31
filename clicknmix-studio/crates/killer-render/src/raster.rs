@@ -76,13 +76,19 @@ pub struct RasterProfile {
 
 impl Default for RasterProfile {
     fn default() -> Self {
-        Self { path: RenderPath::LegacyBands, tile_size: 32,
-               depth_prepass: false, early_z: false }
+        // Tiled + depth prepass + early-z is the default now:
+        // proven pixel-identical to legacy bands, occluded
+        // fragments are rejected before shading (CPU speed gap).
+        Self { path: RenderPath::TiledGpuReady, tile_size: 32,
+               depth_prepass: true, early_z: true }
     }
 }
 
 impl RasterProfile {
-    pub fn legacy() -> Self { Self::default() }
+    pub fn legacy() -> Self {
+        Self { path: RenderPath::LegacyBands, tile_size: 32,
+               depth_prepass: false, early_z: false }
+    }
     pub fn tiled(tile_size: u32) -> Self {
         Self { path: RenderPath::TiledGpuReady,
                tile_size: tile_size.clamp(8, 256),
@@ -470,7 +476,7 @@ mod tests {
         assert_eq!(RasterProfile::tiled(1).tile_size, 8);
         assert_eq!(RasterProfile::tiled(9999).tile_size, 256);
         assert!(RasterProfile::parse("vulkan", None).is_none());
-        assert_eq!(RasterProfile::default().path, RenderPath::LegacyBands);
+        assert_eq!(RasterProfile::default().path, RenderPath::TiledGpuReady);
     }
 
     #[test]

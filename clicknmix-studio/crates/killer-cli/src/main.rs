@@ -2038,8 +2038,11 @@ fn main() -> ExitCode {
     let mut script_path = PathBuf::from("examples/watermelon_hero.killer");
     let mut frames_override: Option<u32> = None;
     let mut fps_override: Option<f32> = None;
-    let (mut width, mut height) = (360u32, 640u32);
-    let mut quality = 2u32; // movie default = poster quality (supersample 2); --quality 1 for fast preview
+    // Default 720x1280 quality 1 + FXAA: same shaded-pixel count
+    // as the old 360x640 supersample-2 default, 4x the output
+    // pixels. --1080p = 1080x1920, --preview = old fast default.
+    let (mut width, mut height) = (720u32, 1280u32);
+    let mut quality = 1u32;
     let mut posters_only = false; // movie frames; posters always render at quality 2
     // Soundtrack: synthesized WAV written on every movie render
     // (--sound [path.wav] to choose the file, --no-sound to skip).
@@ -2072,6 +2075,9 @@ fn main() -> ExitCode {
             "--width" => { i += 1; width = args.get(i).and_then(|v| v.parse().ok()).unwrap_or(width); }
             "--height" => { i += 1; height = args.get(i).and_then(|v| v.parse().ok()).unwrap_or(height); }
             "--quality" => { i += 1; quality = args.get(i).and_then(|v| v.parse().ok()).unwrap_or(quality); }
+            "--1080p" => { width = 1080; height = 1920; quality = 1; }
+            "--720p" => { width = 720; height = 1280; quality = 1; }
+            "--preview" => { width = 360; height = 640; quality = 2; }
             "--posters-only" => posters_only = true,
             "--sound" => { sound = true; sound_path = take_path(&args, &mut i, ".wav"); }
             "--no-sound" => sound = false,
@@ -2122,7 +2128,7 @@ fn main() -> ExitCode {
                 return cinematic_motion(&dir);
             }
             "--help" | "-h" => {
-                println!("ClickNMix Studio v0.1\nUsage: clicknmix-studio [script.killer] [--frames N] [--fps N] [--width W] [--height H] [--quality N]\n       [--sound [soundtrack.wav] | --no-sound] [--mp4 [movie.mp4]]\n       [--apply-captions <frames_dir>] [--review <frames_dir> [--fps N] [--audio file] [--reference image]]\nMovie renders draw caption text, write soundtrack.wav in the output\nfolder, and --mp4 muxes frames+soundtrack into an MP4 via ffmpeg.");
+                println!("ClickNMix Studio v0.1\nUsage: clicknmix-studio [script.killer] [--frames N] [--fps N] [--width W] [--height H] [--quality N] [--1080p|--720p|--preview]\n       [--sound [soundtrack.wav] | --no-sound] [--mp4 [movie.mp4]]\n       [--apply-captions <frames_dir>] [--review <frames_dir> [--fps N] [--audio file] [--reference image]]\nMovie renders draw caption text, write soundtrack.wav in the output\nfolder, and --mp4 muxes frames+soundtrack into an MP4 via ffmpeg.");
                 return ExitCode::SUCCESS;
             }
             other => script_path = PathBuf::from(other),

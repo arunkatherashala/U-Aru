@@ -457,7 +457,7 @@ impl Mesh {
         let mut mesh = Mesh::default();
         // One convex polygon, auto-oriented outward (centroid dot
         // normal), flat normal, fan triangulation.
-        let mut poly = |mesh: &mut Mesh, pts: Vec<(Vec3, [f32; 2])>| {
+        let poly = |mesh: &mut Mesh, pts: Vec<(Vec3, [f32; 2])>| {
             let centroid = pts.iter().fold(Vec3::ZERO, |a, p| a + p.0)
                 * (1.0 / pts.len() as f32);
             let mut n = Vec3::ZERO;
@@ -545,7 +545,7 @@ impl Mesh {
         };
         let mut mesh = Mesh::default();
         // One convex polygon, auto-oriented outward, flat normal.
-        let mut poly = |mesh: &mut Mesh, pts: Vec<(Vec3, [f32; 2])>| {
+        let poly = |mesh: &mut Mesh, pts: Vec<(Vec3, [f32; 2])>| {
             let centroid = pts.iter().fold(Vec3::ZERO, |a, p| a + p.0)
                 * (1.0 / pts.len() as f32);
             let mut n = Vec3::ZERO;
@@ -703,39 +703,91 @@ impl Mesh {
         mesh
     }
 
-    /// Midpoint subdivision with smoothing (Loop-style approximation):
-    /// each triangle -> 4, new vertices projected toward the smooth
-    /// surface. UVs interpolate with the same weights.
+    /// Loop subdivision (Charles Loop 1987 — the scheme Blender's
+    /// Subdivision Surface and Pixar/OpenSubdiv implement):
+    /// odd (edge) vertices 3/8+3/8 endpoints + 1/8+1/8 opposite
+    /// corners, even (original) vertices relaxed by valence beta,
+    /// boundary edges use the 3/4+1/8+1/8 boundary rule so open
+    /// sheets (capes, leaves) keep their silhouette instead of
+    /// shrinking. Replaces the old midpoint+0.06-bulge hack, which
+    /// inflated curved parts and never relaxed original vertices,
+    /// so heroes kept a faceted/lumpy read at any level.
+    /// UVs: odd = endpoint average, even = unchanged (seams stay).
     pub fn subdivided(&self, levels: u32) -> Mesh {
         let mut mesh = self.clone();
-        for _ in 0..levels.min(2) {
-            let mut positions = mesh.positions.clone();
-            let mut normals = mesh.normals.clone();
-            let mut uvs = mesh.uvs.clone();
-            if uvs.len() != positions.len() { uvs = vec![[0.5,0.5]; positions.len()]; }
-            let mut cache: std::collections::HashMap<(u32,u32),u32> = Default::default();
-            let mut indices = Vec::new();
+        for _ in 0..levels.min(3) {
+            if mesh.indices.is_empty() || mesh.positions.is_empty() { break; }
+            let n = mesh.positions.len();
+            // Neighbours + opposite corners per undirected edge.
+            let mut neighbours: Vec<Vec<u32>> = vec![Vec::new(); n];
+            let mut edge_opp: std::collections::HashMap<(u32,u32), Vec<u32>> = Default::default();
             for tri in &mesh.indices {
-                let (a,b,c) = (tri[0],tri[1],tri[2]);
-                let mut mid = |a: u32, b: u32| -> u32 {
+                for (a, b, c) in [(tri[0],tri[1],tri[2]),(tri[1],tri[2],tri[0]),(tri[2],tri[0],tri[1])] {
+                    if !neighbours[a as usize].contains(&b) { neighbours[a as usize].push(b); }
                     let key = if a < b { (a,b) } else { (b,a) };
-                    if let Some(&i) = cache.get(&key) { return i; }
-                    let pa = mesh.positions[a as usize]; let pb = mesh.positions[b as usize];
-                    let n = (mesh.normals[a as usize] + mesh.normals[b as usize]).normalize();
-                    let bulge = (pa - pb).length() * 0.06;
-                    positions.push((pa + pb) * 0.5 + n * bulge);
-                    normals.push(n);
-                    let (ua, ub) = (mesh.uv(a as usize), mesh.uv(b as usize));
-                    uvs.push([(ua[0]+ub[0])*0.5, (ua[1]+ub[1])*0.5]);
-                    let idx = positions.len() as u32 - 1;
-                    cache.insert(key, idx);
-                    idx
+                    edge_opp.entry(key).or_default().push(c);
+                }
+            }
+            let is_boundary_edge = |a: u32, b: u32| {
+                let key = if a < b { (a,b) } else { (b,a) };
+                edge_opp.get(&key).map(|v| v.len() < 2).unwrap_or(true)
+            };
+            // Even vertices.
+            let mut positions: Vec<Vec3> = Vec::with_capacity(n);
+            for i in 0..n {
+                let p = mesh.positions[i];
+                let bnd: Vec<u32> = neighbours[i].iter().copied()
+                    .filter(|&j| is_boundary_edge(i as u32, j)).collect();
+                let pos = if bnd.len() == 2 {
+                    p * 0.75 + (mesh.positions[bnd[0] as usize]
+                        + mesh.positions[bnd[1] as usize]) * 0.125
+                } else if neighbours[i].is_empty() {
+                    p
+                } else {
+                    let valence = neighbours[i].len() as f32;
+                    let beta = (1.0 / valence)
+                        * (0.625 - (0.375 + 0.25 * (2.0 * std::f32::consts::PI / valence).cos()).powi(2));
+                    let sum = neighbours[i].iter()
+                        .fold(Vec3::ZERO, |acc, &j| acc + mesh.positions[j as usize]);
+                    p * (1.0 - valence * beta) + sum * beta
                 };
-                let ab = mid(a,b); let bc = mid(b,c); let ca = mid(c,a);
+                positions.push(pos);
+            }
+            let mut uvs: Vec<[f32;2]> = (0..n).map(|i| mesh.uv(i)).collect();
+            // Odd vertices, cached per edge.
+            let mut cache: std::collections::HashMap<(u32,u32),u32> = Default::default();
+            let mut odd = |a: u32, b: u32,
+                           positions: &mut Vec<Vec3>, uvs: &mut Vec<[f32;2]>| -> u32 {
+                let key = if a < b { (a,b) } else { (b,a) };
+                if let Some(&i) = cache.get(&key) { return i; }
+                let (pa, pb) = (mesh.positions[a as usize], mesh.positions[b as usize]);
+                let opps = edge_opp.get(&key).cloned().unwrap_or_default();
+                let pos = if opps.len() >= 2 {
+                    (pa + pb) * 0.375
+                        + (mesh.positions[opps[0] as usize]
+                           + mesh.positions[opps[1] as usize]) * 0.125
+                } else {
+                    (pa + pb) * 0.5 // boundary edge: midpoint
+                };
+                positions.push(pos);
+                let (ua, ub) = (mesh.uv(a as usize), mesh.uv(b as usize));
+                uvs.push([(ua[0]+ub[0])*0.5, (ua[1]+ub[1])*0.5]);
+                let idx = positions.len() as u32 - 1;
+                cache.insert(key, idx);
+                idx
+            };
+            let mut indices = Vec::with_capacity(mesh.indices.len() * 4);
+            for tri in &mesh.indices {
+                let (a, b, c) = (tri[0], tri[1], tri[2]);
+                let ab = odd(a, b, &mut positions, &mut uvs);
+                let bc = odd(b, c, &mut positions, &mut uvs);
+                let ca = odd(c, a, &mut positions, &mut uvs);
                 indices.push([a,ab,ca]); indices.push([ab,b,bc]);
                 indices.push([ca,bc,c]); indices.push([ab,bc,ca]);
             }
+            let normals = vec![Vec3::Y; positions.len()];
             mesh = Mesh { positions, normals, uvs, indices };
+            mesh.recompute_smooth_normals();
         }
         mesh
     }
@@ -1167,7 +1219,7 @@ impl Mesh {
                     .filter(|&m| val(pts[m].0, pts[m].1, pts[m].2) < 0.0).collect();
                 let outside: Vec<usize> = (0..4)
                     .filter(|&m| val(pts[m].0, pts[m].1, pts[m].2) >= 0.0).collect();
-                let mut tri = |mesh: &mut Mesh, a: u32, b: u32, c: u32| {
+                let tri = |mesh: &mut Mesh, a: u32, b: u32, c: u32| {
                     // Orient outward using stored gradient normals.
                     let (pa, pb, pc) = (mesh.positions[a as usize],
                                         mesh.positions[b as usize],
@@ -3202,7 +3254,7 @@ impl Mesh {
         for i in 0..72 { // hair cards, FIX V3 direction.y<0.1:
             // short strands swept down/back, never up (horns).
             let a = i as f32 / 72.0 * std::f32::consts::TAU;
-            let front = (a.sin()*0.5+0.5);
+            let front = a.sin()*0.5+0.5;
             mesh.merge_rot(&Mesh::cone(r*0.032, r*(0.24+front*0.10), 6),
                 Vec3::new(a.cos()*r*0.62, r*(0.84-front*0.20), a.sin()*r*0.52-r*0.10),
                 Vec3::new(0.8,1.0,0.55),
@@ -3758,6 +3810,10 @@ pub struct Node {
     /// (children such as teeth/tongue inside a mouth cavity are
     /// not carved). Empty for almost every node.
     pub carves: Vec<Carve>,
+    /// Real image albedo texture (decoded PNG/JPEG via
+    /// killer-render, or painted/procedural Texture). None =
+    /// procedural pattern only, exactly the legacy look.
+    pub texture: Option<std::sync::Arc<crate::texture::Texture>>,
 }
 
 impl Node {
@@ -3771,10 +3827,15 @@ impl Node {
             visible: true,
             skin: None,
             carves: Vec::new(),
+            texture: None,
         }
     }
     pub fn with_skin(mut self, skin: Skin) -> Self {
         self.skin = Some(std::sync::Arc::new(skin));
+        self
+    }
+    pub fn with_texture(mut self, texture: crate::texture::Texture) -> Self {
+        self.texture = Some(std::sync::Arc::new(texture));
         self
     }
     pub fn with_carve(mut self, carve: Carve) -> Self {
@@ -5708,6 +5769,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn loop_subdivision_smooths_sphere_and_keeps_boundary() {
+        // Coarse sphere: Loop levels must reduce radial spread
+        // (faceting) without inflating like the old bulge hack.
+        let coarse = Mesh::sphere(1.0, 10, 8);
+        // Faceting = angle between neighbouring face normals.
+        // Loop's limit surface is smoother: that angle must fall
+        // (radius itself shrinks toward the limit surface, as in
+        // Blender — that is correct Loop behaviour, not a bug).
+        let spread = |m: &Mesh| {
+            let mut edge_faces: std::collections::HashMap<(u32,u32), Vec<Vec3>> = Default::default();
+            for t in &m.indices {
+                let (a,b,c) = (m.positions[t[0] as usize], m.positions[t[1] as usize], m.positions[t[2] as usize]);
+                let n = (b-a).cross(c-a).normalize();
+                for (x,y) in [(t[0],t[1]),(t[1],t[2]),(t[2],t[0])] {
+                    edge_faces.entry(if x<y {(x,y)} else {(y,x)}).or_default().push(n);
+                }
+            }
+            let (mut sum, mut cnt) = (0.0f32, 0usize);
+            for faces in edge_faces.values() {
+                if faces.len() == 2 {
+                    sum += faces[0].dot(faces[1]).clamp(-1.0,1.0).acos(); cnt += 1;
+                }
+            }
+            sum / cnt.max(1) as f32
+        };
+        let mean_r = |m: &Mesh| m.positions.iter().map(|p| p.length()).sum::<f32>()
+            / m.positions.len() as f32;
+        let sub = coarse.subdivided(2);
+        assert_eq!(sub.indices.len(), coarse.indices.len() * 16);
+        assert!(spread(&sub) < spread(&coarse) * 0.6,
+            "spread {} -> {}", spread(&coarse), spread(&sub));
+        assert!(mean_r(&sub) > 0.90 && mean_r(&sub) < 1.02,
+            "mean radius inflated/shrank: {}", mean_r(&sub));
+        assert!(sub.normals.iter().all(|n| (n.length() - 1.0).abs() < 0.01));
+        // Open sheet: boundary rule keeps the outline extent
+        // (midpoint-only subdivision shrinks capes/leaves).
+        let mut sheet = Mesh::default();
+        sheet.push(Vec3::new(-1.0,-1.0,0.0), Vec3::new(0.0,0.0,1.0), [0.0,0.0]);
+        sheet.push(Vec3::new( 1.0,-1.0,0.0), Vec3::new(0.0,0.0,1.0), [1.0,0.0]);
+        sheet.push(Vec3::new( 1.0, 1.0,0.0), Vec3::new(0.0,0.0,1.0), [1.0,1.0]);
+        sheet.push(Vec3::new(-1.0, 1.0,0.0), Vec3::new(0.0,0.0,1.0), [0.0,1.0]);
+        sheet.indices = vec![[0,1,2],[0,2,3]];
+        let s2 = sheet.subdivided(2);
+        let max_x = s2.positions.iter().map(|p| p.x).fold(0.0f32, f32::max);
+        assert!(max_x > 0.95, "boundary shrank to {max_x}");
+    }
+
+    #[test]
     fn mesh_finish_smooths_noise_keeps_volume_and_creases() {
         // Noisy sphere: finish must reduce radial variance without
         // shrinking the ball (Taubin, not plain Laplacian).
@@ -6458,7 +6567,6 @@ mod tests {
             hi.x - lo.x);
     }
 
-    #[test]
     #[test]
     fn feet_fix_solid_toe() {
         // Solid rounded toe + vamp: foot long, toe wide,
