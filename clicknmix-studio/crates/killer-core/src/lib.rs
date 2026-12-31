@@ -64,7 +64,9 @@ pub use modeling::{array_linear, array_radial, beveled_box, boolean_difference_b
                    boolean_intersect_box, boolean_union, extrude_face,
                    extrude_profile, mirror_x, point_in_mesh, signed_volume, weld};
 pub use sculpting::{apply_brush, Brush, SculptSession, BRUSHES};
-pub use hero_detail::{apply_muscle_detail, detail_density, sculpted_hero_mesh};
+pub use hero_detail::{apply_hero_detail_v3, apply_muscle_detail,
+    apply_normal_detail, detail_density, normal_detail_density,
+    sculpted_hero_mesh, sculpted_hero_mesh_v3};
 pub use ik::{fabrik_solve, fabrik_solve_pole, mirror_weights_x,
              normalize_weights, prune_weights,
              skin_weights_distance, smooth_weights, weight_report,

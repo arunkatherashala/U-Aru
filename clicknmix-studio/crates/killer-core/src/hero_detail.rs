@@ -193,3 +193,171 @@ mod v2_tests {
         assert!(v2.positions.iter().all(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite()));
     }
 }
+
+// ---- Detail v3 + normal detail ----
+// Why: v1/v2 used axis-aligned sine products, which read as
+// uniform ripples (orange-peel), not muscle form. v3 uses
+// domain-warped value-noise FBM so ridges bend organically,
+// masked down on downward-facing/crease areas. Normal detail
+// gives the same read at zero topology cost (Blender bump-map
+// equivalent) for per-frame hero meshes where subdividing
+// every frame is too slow.
+
+fn hash3(x: i32, y: i32, z: i32) -> f32 {
+    let mut h = (x as u32).wrapping_mul(0x8da6b343)
+        ^ (y as u32).wrapping_mul(0xd8163841)
+        ^ (z as u32).wrapping_mul(0xcb1ab31f);
+    h ^= h >> 13; h = h.wrapping_mul(0x165667b1); h ^= h >> 16;
+    (h & 0xffff) as f32 / 65535.0
+}
+
+fn value_noise(p: crate::math::Vec3) -> f32 {
+    let (x0, y0, z0) = (p.x.floor() as i32, p.y.floor() as i32,
+                        p.z.floor() as i32);
+    let (fx, fy, fz) = (p.x - x0 as f32, p.y - y0 as f32, p.z - z0 as f32);
+    let s = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (sx, sy, sz) = (s(fx), s(fy), s(fz));
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let c = |dx: i32, dy: i32, dz: i32| hash3(x0 + dx, y0 + dy, z0 + dz);
+    lerp(
+        lerp(lerp(c(0,0,0), c(1,0,0), sx), lerp(c(0,1,0), c(1,1,0), sx), sy),
+        lerp(lerp(c(0,0,1), c(1,0,1), sx), lerp(c(0,1,1), c(1,1,1), sx), sy),
+        sz)
+}
+
+fn fbm(p: crate::math::Vec3) -> f32 {
+    // Domain warp: sample noise at a noise-offset position so
+    // ridges curve instead of following the axes.
+    let warp = crate::math::Vec3::new(
+        value_noise(p * 0.9 + crate::math::Vec3::new(5.2, 1.3, 2.8)),
+        value_noise(p * 0.9 + crate::math::Vec3::new(1.7, 9.2, 3.1)),
+        value_noise(p * 0.9 + crate::math::Vec3::new(8.3, 2.8, 7.4)));
+    let q = p + (warp - crate::math::Vec3::new(0.5, 0.5, 0.5)) * 1.6;
+    let mut sum = 0.0f32;
+    let (mut amp, mut freq) = (0.55f32, 1.0f32);
+    for _ in 0..4 {
+        // Ridged: 1-|2n-1| gives crease-like crests.
+        sum += amp * (1.0 - (2.0 * value_noise(q * freq) - 1.0).abs());
+        amp *= 0.5; freq *= 2.13;
+    }
+    sum - 0.62 // roughly zero-mean
+}
+
+/// v3 displacement: warped-FBM ridges, masked by normal so
+/// undersides/creases stay calmer than muscle bellies.
+pub fn apply_hero_detail_v3(mesh: &mut Mesh, amount: f32, scale: f32) -> usize {
+    if amount == 0.0 || !amount.is_finite() || mesh.positions.is_empty() {
+        return 0;
+    }
+    if mesh.normals.len() != mesh.positions.len() {
+        mesh.recompute_smooth_normals();
+    }
+    let normals = mesh.normals.clone();
+    let s = scale.max(0.01);
+    let mut moved = 0;
+    for (i, p) in mesh.positions.iter_mut().enumerate() {
+        let mask = 0.45 + 0.55 * (normals[i].y * 0.5 + 0.5);
+        let d = fbm(*p * (5.0 * s)) * amount * 1.6 * mask;
+        if d.abs() > 1e-7 { *p = *p + normals[i] * d; moved += 1; }
+    }
+    if moved > 0 { mesh.recompute_smooth_normals(); }
+    moved
+}
+
+pub fn sculpted_hero_mesh_v3(base: &Mesh, levels: u32, amount: f32,
+                             scale: f32) -> Mesh {
+    let mut mesh = base.subdivided(levels);
+    apply_hero_detail_v3(&mut mesh, amount, scale);
+    mesh
+}
+
+/// Bump-equivalent: perturb vertex normals by the detail-field
+/// gradient. Positions/topology unchanged, so it is cheap
+/// enough per frame; shading reads the detail. Returns count.
+pub fn apply_normal_detail(mesh: &mut Mesh, strength: f32, scale: f32) -> usize {
+    if strength == 0.0 || !strength.is_finite() || mesh.positions.is_empty() {
+        return 0;
+    }
+    if mesh.normals.len() != mesh.positions.len() {
+        mesh.recompute_smooth_normals();
+    }
+    let s = scale.max(0.01) * 5.0;
+    let eps = 0.02f32;
+    let mut changed = 0;
+    for i in 0..mesh.positions.len() {
+        let p = mesh.positions[i] * s;
+        let grad = crate::math::Vec3::new(
+            fbm(p + crate::math::Vec3::new(eps, 0.0, 0.0))
+                - fbm(p - crate::math::Vec3::new(eps, 0.0, 0.0)),
+            fbm(p + crate::math::Vec3::new(0.0, eps, 0.0))
+                - fbm(p - crate::math::Vec3::new(0.0, eps, 0.0)),
+            fbm(p + crate::math::Vec3::new(0.0, 0.0, eps))
+                - fbm(p - crate::math::Vec3::new(0.0, 0.0, eps)));
+        let n = mesh.normals[i];
+        // Tangent component only: bump must not flip the normal.
+        let tangent = grad - n * grad.dot(n);
+        let perturbed = (n - tangent * strength * 12.5).normalize();
+        if perturbed.length() > 0.5 {
+            mesh.normals[i] = perturbed;
+            changed += 1;
+        }
+    }
+    changed
+}
+
+/// Mean angle between vertex normals and face normals (deg):
+/// normal-detail raises this without touching geometry.
+pub fn normal_detail_density(mesh: &Mesh) -> f32 {
+    if mesh.normals.len() != mesh.positions.len() || mesh.indices.is_empty() {
+        return 0.0;
+    }
+    let (mut sum, mut count) = (0.0f32, 0usize);
+    for t in &mesh.indices {
+        let (a, b, c) = (mesh.positions[t[0] as usize],
+                         mesh.positions[t[1] as usize],
+                         mesh.positions[t[2] as usize]);
+        let fn_ = (b - a).cross(c - a);
+        if fn_.length() < 1e-9 { continue; }
+        let fn_ = fn_.normalize();
+        for &vi in t {
+            sum += mesh.normals[vi as usize].dot(fn_)
+                .clamp(-1.0, 1.0).acos().to_degrees();
+            count += 1;
+        }
+    }
+    if count == 0 { 0.0 } else { sum / count as f32 }
+}
+
+#[cfg(test)]
+mod v3_tests {
+    use super::*;
+    #[test]
+    fn v3_beats_v2_density_and_keeps_volume() {
+        let base = Mesh::sphere(1.0, 48, 32);
+        let v2 = sculpted_hero_mesh_v2(&base, 1, 0.05, 2.2);
+        let v3 = sculpted_hero_mesh_v3(&base, 1, 0.05, 2.2);
+        let (d2, d3) = (detail_density(&v2), detail_density(&v3));
+        assert!(d3 > d2, "v3 {d3:.2} should beat v2 {d2:.2} deg");
+        let mean_r: f32 = v3.positions.iter().map(|p| p.length())
+            .sum::<f32>() / v3.positions.len() as f32;
+        assert!((mean_r - 1.0).abs() < 0.05, "mean radius {mean_r}");
+        assert!(v3.positions.iter().all(|p|
+            p.x.is_finite() && p.y.is_finite() && p.z.is_finite()));
+    }
+    #[test]
+    fn normal_detail_changes_shading_not_geometry() {
+        let mut m = Mesh::sphere(1.0, 48, 32);
+        m.recompute_smooth_normals();
+        let pos_before = m.positions.clone();
+        let before = normal_detail_density(&m);
+        let changed = apply_normal_detail(&mut m, 0.8, 2.2);
+        assert!(changed > 0);
+        assert_eq!(m.positions, pos_before, "geometry untouched");
+        let after = normal_detail_density(&m);
+        assert!(after > before + 1.0,
+            "normal detail {before:.2} -> {after:.2} deg");
+        assert!(m.normals.iter().all(|n|
+            (n.length() - 1.0).abs() < 0.01));
+        assert_eq!(apply_normal_detail(&mut m, 0.0, 2.2), 0);
+    }
+}
