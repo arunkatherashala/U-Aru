@@ -932,3 +932,6 @@ mod tests {
         assert_eq!(hero.find("Chest").unwrap().transform.scale.x, 1.16);
     }
 }
+
+pub fn dance_sample(t: f32, phase: f32) -> (f32, f32) { let s = ((t * 2.2 + phase * std::f32::consts::TAU).sin()).abs(); (s * 0.35, 1.0 - s * 0.12) }
+pub fn blob_shadow_scale(bounce: f32) -> f32 { (1.0 - bounce * 0.8).clamp(0.45, 1.0) }
