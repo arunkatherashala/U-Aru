@@ -251,6 +251,9 @@ pub struct ViewportRenderer {
     fallback: SoftwareRenderer,
     pub last_packed_triangles: usize,
     pub last_dirty_uploads: usize,
+    /// Backend that actually drew the last frame (honest).
+    pub last_backend: GpuBackend,
+    pub last_adapter_name: Option<String>,
 }
 impl Default for ViewportRenderer {
     fn default() -> Self { Self::new() }
@@ -260,7 +263,8 @@ impl ViewportRenderer {
         Self { viewport: Viewport::default(), backend: probe_backend(),
                cache: BufferCache::default(),
                fallback: SoftwareRenderer::with_quality(1),
-               last_packed_triangles: 0, last_dirty_uploads: 0 }
+               last_packed_triangles: 0, last_dirty_uploads: 0,
+               last_backend: GpuBackend::CpuFallback, last_adapter_name: None }
     }
     /// Render one viewport frame at adaptive internal resolution.
     /// Packs GPU staging buffers + uniforms every frame (the wgpu
@@ -274,6 +278,19 @@ impl ViewportRenderer {
         let _uniforms = uniform_bytes(&self.viewport, scene, aspect);
         let _vertex_bytes = packed.vertex_bytes();
         let _index_bytes = packed.index_bytes();
+        // GPU first when built with gpu-wgpu and a device exists;
+        // any error falls back to CPU and says so in last_backend.
+        #[cfg(feature = "gpu-wgpu")]
+        {
+            let (iw, ih) = self.viewport.internal_size(width, height);
+            if let Ok(gpu) = render_scene_wgpu(scene, &self.viewport, iw, ih) {
+                self.last_backend = GpuBackend::Wgpu;
+                self.last_adapter_name = Some(gpu.adapter_name);
+                self.viewport.record_frame(started.elapsed().as_secs_f32() * 1000.0);
+                return gpu.frame;
+            }
+        }
+        self.last_backend = GpuBackend::CpuFallback;
         // Draw: viewport camera overrides scene camera.
         let mut view_scene = scene.clone();
         view_scene.camera = self.viewport.camera.to_camera();
@@ -308,6 +325,177 @@ pub fn execute_comp_graph(passes: &crate::RenderPasses,
     let out = graph.evaluate(&core_passes)?;
     Ok(Frame { width: passes.width, height: passes.height,
                pixels: out.to_rgb8() })
+}
+
+/// Result of one real GPU execution attempt. `adapter_name` is
+/// what the driver reported — never invented; when no adapter
+/// exists the error says so and callers use the CPU fallback.
+#[cfg(feature = "gpu-wgpu")]
+pub struct WgpuFrame {
+    pub frame: Frame,
+    pub adapter_name: String,
+    pub triangles: usize,
+}
+
+/// Real GPU execution: packed scene -> wgpu vertex/index/uniform
+/// buffers -> VIEWPORT_WGSL pipeline -> offscreen RGBA8 + depth
+/// render target -> readback. This is the execution path that
+/// runs on Sai's GPU machine; in this VM (no /dev/dri, no Vulkan
+/// ICD) it returns Err("no wgpu adapter...") and nothing is
+/// claimed. Build with `--features gpu-wgpu`.
+#[cfg(feature = "gpu-wgpu")]
+pub fn render_scene_wgpu(scene: &Scene, viewport: &Viewport,
+                         width: u32, height: u32)
+    -> Result<WgpuFrame, String> {
+    use wgpu::util::DeviceExt;
+    let width = width.max(1); let height = height.max(1);
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::all(), ..Default::default() });
+    let adapter = pollster::block_on(instance.request_adapter(
+        &wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None, force_fallback_adapter: false,
+        })).ok_or_else(|| "no wgpu adapter on this machine \
+            (no GPU device/driver); CPU fallback required".to_string())?;
+    let adapter_name = adapter.get_info().name;
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("killer-gpu"), required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::default(),
+        }, None)).map_err(|e| format!("wgpu device request failed: {e}"))?;
+
+    let packed = pack_scene(scene);
+    let aspect = width as f32 / height as f32;
+    let uniforms = uniform_bytes(viewport, scene, aspect);
+    let vertex_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("vertices"), contents: &packed.vertex_bytes(),
+        usage: wgpu::BufferUsages::VERTEX });
+    let index_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("indices"), contents: &packed.index_bytes(),
+        usage: wgpu::BufferUsages::INDEX });
+    let uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("uniforms"), contents: &uniforms,
+        usage: wgpu::BufferUsages::UNIFORM });
+
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("viewport"), source: wgpu::ShaderSource::Wgsl(VIEWPORT_WGSL.into()) });
+    let bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: None, entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0, visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false, min_binding_size: None },
+            count: None }] });
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None, layout: &bind_layout,
+        entries: &[wgpu::BindGroupEntry { binding: 0,
+            resource: uniform_buf.as_entire_binding() }] });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: None, bind_group_layouts: &[&bind_layout], push_constant_ranges: &[] });
+    // 11-float vertex layout: pos3 normal3 uv2 color3 (stride 44).
+    let attrs = wgpu::vertex_attr_array![
+        0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x3];
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("viewport"), layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState { module: &shader, entry_point: "vs_main",
+            buffers: &[wgpu::VertexBufferLayout {
+                array_stride: 44, step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &attrs }],
+            compilation_options: Default::default() },
+        fragment: Some(wgpu::FragmentState { module: &shader,
+            entry_point: "fs_main",
+            targets: &[Some(wgpu::ColorTargetState { format,
+                blend: Some(wgpu::BlendState::REPLACE),
+                write_mask: wgpu::ColorWrites::ALL })],
+            compilation_options: Default::default() }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            cull_mode: None, ..Default::default() },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth24Plus,
+            depth_write_enabled: true, depth_compare: wgpu::CompareFunction::Less,
+            stencil: Default::default(), bias: Default::default() }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None, cache: None });
+
+    let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+    let color = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("color"), size, mip_level_count: 1, sample_count: 1,
+        dimension: wgpu::TextureDimension::D2, format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[] });
+    let depth = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("depth"), size, mip_level_count: 1, sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth24Plus,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[] });
+    // Readback rows padded to 256 bytes (wgpu requirement).
+    let row = (width * 4).div_ceil(256) * 256;
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("readback"), size: (row * height) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false });
+
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("viewport"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &color.create_view(&Default::default()),
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.08, g: 0.06, b: 0.14, a: 1.0 }),
+                    store: wgpu::StoreOp::Store } })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth.create_view(&Default::default()),
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                stencil_ops: None }),
+            timestamp_writes: None, occlusion_query_set: None });
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &bind_group, &[]);
+        pass.set_vertex_buffer(0, vertex_buf.slice(..));
+        pass.set_index_buffer(index_buf.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..packed.indices.len() as u32, 0, 0..1);
+    }
+    encoder.copy_texture_to_buffer(
+        wgpu::ImageCopyTexture { texture: &color, mip_level: 0,
+            origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        wgpu::ImageCopyBuffer { buffer: &readback,
+            layout: wgpu::ImageDataLayout { offset: 0,
+                bytes_per_row: Some(row), rows_per_image: Some(height) } },
+        size);
+    queue.submit([encoder.finish()]);
+
+    let slice = readback.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |r| { let _ = tx.send(r); });
+    device.poll(wgpu::Maintain::Wait);
+    rx.recv().map_err(|_| "wgpu readback channel closed".to_string())?
+        .map_err(|e| format!("wgpu readback map failed: {e:?}"))?;
+    let data = slice.get_mapped_range();
+    let mut pixels = Vec::with_capacity((width * height * 3) as usize);
+    for y in 0..height {
+        let start = (y * row) as usize;
+        for x in 0..width {
+            let i = start + (x * 4) as usize;
+            pixels.extend_from_slice(&data[i..i + 3]);
+        }
+    }
+    drop(data); readback.unmap();
+    Ok(WgpuFrame { frame: Frame { width, height, pixels },
+                   adapter_name, triangles: packed.triangle_count() })
+}
+
+/// Without the feature, the GPU path is explicitly unavailable —
+/// same error contract, so callers never branch on cfg.
+#[cfg(not(feature = "gpu-wgpu"))]
+pub fn render_scene_wgpu(_scene: &Scene, _viewport: &Viewport,
+                         _width: u32, _height: u32)
+    -> Result<Frame, String> {
+    Err("gpu-wgpu feature not built; CPU fallback required".into())
 }
 
 #[cfg(test)]
@@ -408,5 +596,27 @@ mod tests {
         // Film-look graph also executes end to end.
         let film = killer_core::compositing::film_look_graph();
         assert!(execute_comp_graph(passes, &film).is_ok());
+    }
+
+    #[test]
+    fn gpu_execution_attempt_is_honest() {
+        // With gpu-wgpu built, this really asks wgpu for an adapter:
+        // GPU machine -> frame + driver adapter name; this VM ->
+        // explicit Err, never a faked GPU frame. Without the
+        // feature, the stub Err names the missing feature.
+        let scene = test_scene();
+        #[cfg(feature = "gpu-wgpu")]
+        match render_scene_wgpu(&scene, &Viewport::default(), 64, 48) {
+            Ok(gpu) => {
+                assert_eq!((gpu.frame.width, gpu.frame.height), (64, 48));
+                assert!(!gpu.adapter_name.is_empty());
+                assert!(gpu.triangles > 100);
+            }
+            Err(e) => assert!(e.contains("no wgpu adapter")
+                || e.contains("device"), "{e}"),
+        }
+        #[cfg(not(feature = "gpu-wgpu"))]
+        assert!(render_scene_wgpu(&scene, &Viewport::default(), 64, 48)
+            .unwrap_err().contains("gpu-wgpu feature not built"));
     }
 }

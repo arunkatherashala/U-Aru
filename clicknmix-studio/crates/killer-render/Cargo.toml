@@ -9,3 +9,20 @@ description = "ClickNMix Studio rendering (software renderer now, wgpu later)"
 killer-core = { path = "../killer-core" }
 png = "0.17"
 jpeg-decoder = "0.3"
+
+[features]
+# Real GPU execution via wgpu (Vulkan/Metal/DX12/GL). Off by
+# default: this VM has no GPU device, so default builds stay
+# dependency-light and use the CPU fallback. On a GPU machine:
+#   cargo run --features gpu-wgpu
+gpu-wgpu = ["dep:wgpu", "dep:pollster"]
+
+[dependencies.wgpu]
+version = "22"
+optional = true
+default-features = false
+features = ["wgsl"]
+
+[dependencies.pollster]
+version = "0.4"
+optional = true

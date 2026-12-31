@@ -243,3 +243,23 @@ detail density vs reference, true skinning+IK quality, neural
 TTS/STT, HDRI authoring in Killer syntax, glTF, 1080p frame
 time on CPU, artistic quality judgement. No K-Studio videos
 until Sai says quality feels good.
+
+## Gap #1 — GPU execution path (2026-12-31, 1-by-1 order)
+
+Real wgpu execution implemented behind `--features gpu-wgpu`
+(`killer-render/src/gpu.rs::render_scene_wgpu`): adapter/device
+request, packed vertex/index/uniform buffers, VIEWPORT_WGSL
+pipeline (GGX/wrap/rim), offscreen RGBA8 + Depth24Plus target,
+256-byte-row readback to Frame. `ViewportRenderer` tries GPU
+first and records the backend/adapter that actually drew
+(`last_backend`, `last_adapter_name`); any error falls back to
+CPU and says so. Probe: `cargo run -p killer-render
+--features gpu-wgpu --example gpu_probe`.
+
+Honest status: compile-verified against wgpu 22.1 and the probe
+really requests an adapter; in this VM there is no GPU device
+(no /dev/dri, no Vulkan ICD), so it returns "no wgpu adapter"
+and CPU fallback runs — GPU execution itself is NOT yet proven
+on hardware. First run on Sai's GPU machine is the proof step;
+expected unlock is realtime viewport/1080p, not yet measured.
+Default build stays dependency-light (feature off).
