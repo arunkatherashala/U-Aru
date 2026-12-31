@@ -13,6 +13,7 @@ pub mod audio;
 pub mod caption;
 pub mod export;
 pub mod gpu;
+pub mod hdri;
 pub mod raster;
 pub mod review;
 pub mod sdf;
@@ -411,6 +412,9 @@ pub struct SoftwareRenderer {
     /// probe. None = gradient probe (legacy). Roughness selects
     /// mip level, like prefiltered env maps in Unreal/Unity.
     pub env_texture: Option<std::sync::Arc<killer_core::texture::Texture>>,
+    /// Multiplier for env_texture (studio.hdri(file, intensity)).
+    /// Env pixels are LINEAR HDR (may exceed 1.0) — see hdri.rs.
+    pub env_intensity: f32,
     pub stats: RenderStats,
     pub composite: CompositeSettings,
     /// Capture depth/normal/emission passes on the next renders.
@@ -447,7 +451,7 @@ impl SoftwareRenderer {
     pub fn new() -> Self {
         Self { zbuffer: Vec::new(), normal_buffer: Vec::new(), emission_buffer: Vec::new(),
                albedo_buffer: Vec::new(), shadow_buffer: Vec::new(), uv_buffer: Vec::new(), exposure: 0.82,
-               supersample: 2, fxaa: true, env_texture: None, stats: RenderStats::default(),
+               supersample: 2, fxaa: true, env_texture: None, env_intensity: 1.0, stats: RenderStats::default(),
                composite: CompositeSettings::default(),
                capture_passes: false, passes: None,
                tone_curve: ToneCurve::Aces, softbox: 0.0, denoise: 0.0,
@@ -458,7 +462,7 @@ impl SoftwareRenderer {
     pub fn with_quality(supersample: u32) -> Self {
         Self { zbuffer: Vec::new(), normal_buffer: Vec::new(), emission_buffer: Vec::new(),
                albedo_buffer: Vec::new(), shadow_buffer: Vec::new(), uv_buffer: Vec::new(), exposure: 0.82,
-               supersample: supersample.clamp(1, 3), fxaa: true, env_texture: None, stats: RenderStats::default(),
+               supersample: supersample.clamp(1, 3), fxaa: true, env_texture: None, env_intensity: 1.0, stats: RenderStats::default(),
                composite: CompositeSettings::default(),
                capture_passes: false, passes: None,
                tone_curve: ToneCurve::Aces, softbox: 0.0, denoise: 0.0,
@@ -1308,7 +1312,7 @@ impl SoftwareRenderer {
             let cam_pos = cam.position;
             let (cam_right, cam_up) = (right, up);
             let bg_ref = background.as_deref();
-            let env_ref = self.env_texture.as_deref();
+            let env_ref = self.env_texture.as_deref().map(|t| (t, self.env_intensity));
             // Early-z depth only for the opaque phase.
             let prepass_ref: Option<&[f32]> = if want_transparent {
                 None
@@ -2198,15 +2202,20 @@ fn trim_sample(trim: u8, uv: [f32; 2], repeats: f32) -> f32 {
 }
 
 /// Gradient environment probe sample (linear color).
-fn sample_env(scene: &Scene, env_tex: Option<&killer_core::texture::Texture>,
+fn sample_env(scene: &Scene,
+              env_tex: Option<(&killer_core::texture::Texture, f32)>,
               dir: Vec3, roughness: f32) -> Color {
-    if let Some(tex) = env_tex {
+    if let Some((tex, intensity)) = env_tex {
         // Equirect HDRI sample; roughness -> mip (prefiltered env).
         let d = dir.normalize();
         let u = 0.5 + d.z.atan2(d.x) / (2.0 * std::f32::consts::PI);
         let v = d.y.clamp(-1.0, 1.0).acos() / std::f32::consts::PI;
         let lod = roughness.clamp(0.0, 1.0) * tex.mips.len() as f32;
-        return srgb_to_linear(tex.sample_lod(u, v, lod));
+        // Linear HDR: do NOT sRGB-decode/clamp — sun texels
+        // above 1.0 are the whole point of an HDRI.
+        let c = tex.sample_lod(u, v, lod);
+        let k = intensity.max(0.0);
+        return Color::rgb(c.r * k, c.g * k, c.b * k);
     }
     let t = (dir.y * 0.5 + 0.5).clamp(0.0, 1.0);
     let (top, hor, bot) = (srgb_to_linear(scene.env_top),
@@ -2829,7 +2838,7 @@ fn rasterize(
     cam_right: Vec3,
     cam_up: Vec3,
     caustics: &[Caustic],
-    env_tex: Option<&killer_core::texture::Texture>,
+    env_tex: Option<(&killer_core::texture::Texture, f32)>,
 ) {
     let (width, height) = (frame_w as i32, frame_h as i32);
     let min_x = screen.iter().map(|p| p.0).fold(f32::INFINITY, f32::min).floor() as i32;

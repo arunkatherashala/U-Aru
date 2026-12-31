@@ -523,6 +523,24 @@ fn apply_composite(plan: &killer_vm::MoviePlan, renderer: &mut SoftwareRenderer,
 /// studio.render_path("tiled" [, tile_px]) selects the GPU-ready
 /// tiled path (binning + depth prepass + early-z + command
 /// buffer, CPU fallback, pixel-identical). Default legacy.
+/// studio.hdri(file, intensity) -> decoded env texture.
+/// Why: syntax parsed before but nothing loaded it, so HDRI
+/// lighting silently never happened. Failure is loud, not a
+/// silent gradient fallback.
+fn apply_hdri(plan: &killer_vm::MoviePlan, renderer: &mut SoftwareRenderer) {
+    if let Some((file, intensity)) = &plan.hdri {
+        match killer_render::hdri::load_env_texture(Path::new(file)) {
+            Ok(tex) => {
+                println!("   HDRI: {file} ({}x{}, intensity {intensity})",
+                         tex.w, tex.h);
+                renderer.env_texture = Some(std::sync::Arc::new(tex));
+                renderer.env_intensity = *intensity;
+            }
+            Err(e) => eprintln!("   HDRI failed: {e} (gradient env kept)"),
+        }
+    }
+}
+
 fn apply_raster_path(plan: &killer_vm::MoviePlan, renderer: &mut SoftwareRenderer) {
     if let Some(name) = &plan.raster_path {
         if let Some(profile) =
@@ -2226,6 +2244,7 @@ fn main() -> ExitCode {
     }
     let mut renderer = SoftwareRenderer::with_quality(quality);
     apply_raster_path(&plan, &mut renderer);
+    apply_hdri(&plan, &mut renderer);
     if plan.raster_path.is_some() {
         println!("   Raster path: {} (tile {})",
                  renderer.raster_profile.path.name(),
@@ -2357,6 +2376,7 @@ fn main() -> ExitCode {
     // Hero posters: reference-style studio portraits, high resolution.
     let mut poster_renderer = SoftwareRenderer::with_quality(2);
     apply_raster_path(&plan, &mut poster_renderer);
+    apply_hdri(&plan, &mut poster_renderer);
     for poster in &plan.posters {
         let mut scene = plan.build_scene_on(&poster.background);
         // Hero posters at CINEMATIC surface detail (full fruit-skin
