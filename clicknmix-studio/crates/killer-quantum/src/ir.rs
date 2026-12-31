@@ -18,8 +18,9 @@
 //!
 //! Honest limits: no commutation analysis beyond disjoint qubits, no
 //! gate fusion into arbitrary unitaries, no qubit mapping/routing, no
-//! noise-aware layout yet. OpenQASM export is one-way (no import yet)
-//! and has not been submitted to real quantum hardware.
+//! noise-aware layout yet. OpenQASM import lives in [`crate::qasm`]
+//! (2.0/3.0 subset); nothing has been submitted to real quantum
+//! hardware.
 
 use crate::syntax::{Circuit, Op, RunResult};
 use crate::{Register, Rng};
@@ -224,9 +225,9 @@ impl IrCircuit {
                 IrOp::Z(q) => s.push_str(&format!("z q[{q}];\n")),
                 IrOp::S(q) => s.push_str(&format!("s q[{q}];\n")),
                 IrOp::T(q) => s.push_str(&format!("t q[{q}];\n")),
-                IrOp::Rx(q, t) => s.push_str(&format!("rx({t:.15}) q[{q}];\n")),
-                IrOp::Ry(q, t) => s.push_str(&format!("ry({t:.15}) q[{q}];\n")),
-                IrOp::Rz(q, t) => s.push_str(&format!("rz({t:.15}) q[{q}];\n")),
+                IrOp::Rx(q, t) => s.push_str(&format!("rx({t}) q[{q}];\n")),
+                IrOp::Ry(q, t) => s.push_str(&format!("ry({t}) q[{q}];\n")),
+                IrOp::Rz(q, t) => s.push_str(&format!("rz({t}) q[{q}];\n")),
                 IrOp::Cnot(a, b) => s.push_str(&format!("cx q[{a}], q[{b}];\n")),
                 IrOp::Cz(a, b) => s.push_str(&format!("cz q[{a}], q[{b}];\n")),
                 IrOp::Swap(a, b) => s.push_str(&format!("swap q[{a}], q[{b}];\n")),
@@ -450,7 +451,7 @@ mod tests {
         assert!(qasm.contains("bit[2] c;"));
         assert!(qasm.contains("h q[0];"));
         assert!(qasm.contains("cx q[0], q[1];"));
-        assert!(qasm.contains("rz(1.570796326794897) q[1];"), "{qasm}");
+        assert!(qasm.contains("rz(1.5707963267948966) q[1];"), "{qasm}");
         assert!(qasm.contains("c[0] = measure q[0];"));
         assert!(qasm.contains("c[1] = measure q[1];"));
         // Gate order preserved: h before cx before measure.

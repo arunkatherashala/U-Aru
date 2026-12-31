@@ -17,7 +17,7 @@ format or the ranking model:
 |---|---|---|
 | Parse documents | `Document { id, title, text, tags }` in `.kore` JSON payload | PDF/HTML parsers |
 | Chunk | `chunk_text`: 60-word windows, 10-word overlap | semantic chunking |
-| Embed | 128-dim feature-hashing embedding, cosine | neural embedder (pluggable) |
+| Embed | 128-dim feature-hashing embedding + pluggable neural embedder interface (`search_best`, external program via `KILLER_NEURAL_EMBED_CMD`, hash fallback reported) | bundled neural model |
 | Store | single `.kore` file, in-memory store | vector index (HNSW), server |
 | Search + rerank | BM25 + vector hybrid, fused 0.6/0.4, best chunk per doc | cross-encoder reranker |
 | Answer or refuse | extractive grounded answer with `[doc:id]` citations, refuses on weak match | LLM generation over retrieved chunks |
@@ -76,12 +76,20 @@ Seed data file: `crates/killer-kore/data/fruit-fight-ranking.kore`
 `cargo test -p killer-kore` — round-trip bytes/JSON, corruption and
 bad-magic detection, JSON escaping, chunk overlap, hybrid search
 (warrior + rules), grounded cite/refuse, ranking points + validation,
-eval recall/MRR/precision, embedding cosine sanity.
+eval recall/MRR/precision, embedding cosine sanity, neural embedder
+validation/fallback/synonym-search via a fake backend script.
 
 ## Honest limits (Phase 0)
 
 - Hash embeddings match shared words only — **not** neural/semantic.
   "Ninja banana" works; a synonym with no shared words will not.
+  Neural search plug point is built (`crates/killer-kore/src/neural.rs`):
+  set `KILLER_NEURAL_EMBED_CMD` to an embedding program (one text per
+  stdin line, one float vector per stdout line; output validated +
+  normalised). `search_best` reports backend "neural" only when that
+  program really ran, else "hash" with the fallback reason.
+  `embed_doctor()` reports readiness. No model is bundled/downloaded
+  and KORE makes no network call itself.
 - No LLM: answers are extractive quotes with citations, by design.
 - In-memory + single file; no concurrent writers, no HNSW index,
   no access control, no server. Fine for one channel's ranking;

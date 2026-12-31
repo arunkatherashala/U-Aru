@@ -73,7 +73,8 @@ next phase, below; QIR export is still pending.)
 - **OpenQASM 3 export** (`IrCircuit::to_openqasm3()`): `OPENQASM 3.0;`,
   `stdgates.inc`, `qubit[n] q;`, `bit[m] c;`, index-mapped gates
   (`cx q[0], q[1];`), `c[r] = measure q[i];`. One-way export only —
-  no OpenQASM import, no QIR yet, never submitted to real hardware.
+  no QIR yet, never submitted to real hardware. (OpenQASM import
+  added later — see below.)
 - **Optimizer** (peephole, exact rewrites, to fixpoint): self-inverse
   cancellation H·H / X·X / Y·Y / Z·Z / CNOT·CNOT / CZ·CZ / SWAP·SWAP,
   including pairs separated only by disjoint-qubit ops, never across
@@ -232,7 +233,7 @@ CPU threads / GPU kernels        QPU providers (hardware backends)
 
 1. **Quantum Core** ✅ — qubit register, gates, measurement, simulator.
 2. **Quantum IR + compiler** — ✅ circuit IR in Rust, validation,
-   Killer syntax, OpenQASM 3 export. Remaining: OpenQASM import,
+   Killer syntax, OpenQASM 3 export + 2.0/3.0 import (subset). Remaining:
    QIR export, wiring into main Killer VM/type system.
 3. **Optimizer** — ✅ cancellation + rotation/phase merging (above).
    Remaining: gate fusion, commutation, depth reduction, qubit
@@ -255,3 +256,22 @@ CPU threads / GPU kernels        QPU providers (hardware backends)
 - Own IR; bridge to LLVM IR / MLIR / QIR / OpenQASM 3.1 for interop.
 - Benchmarks before claims: simulator speed/memory vs established
   simulators, circuit depth/gate count vs Qiskit/Cirq optimizers.
+
+
+### OpenQASM import (done)
+
+- `crates/killer-quantum/src/qasm.rs`: `IrCircuit::from_openqasm(src)`
+  / `parse_openqasm` — own zero-dependency parser for the OpenQASM
+  2.0/3.0 subset that maps onto Killer IR: qubit/bit registers
+  (`qubit[n]`, `qreg`, multiple registers concatenate), gates
+  h/x/y/z/s/t/sdg/tdg/id, rx/ry/rz with angle expressions
+  (`pi/2`, `-0.5`, `2*pi/3`), cx/cz/swap, whole-register broadcast,
+  both measure spellings, comments, barrier dropped.
+- Unsupported constructs (custom `gate`, classical control, `reset`,
+  gates outside the IR set like `ccx`/`u3`) fail with clear
+  line:col errors — never silent wrong results.
+- Export now prints full round-trip float precision, and
+  export → import reproduces identical ops/probabilities (tested).
+- Demo: `cargo run -p killer-quantum --example quantum_qasm`.
+- Still not done: QIR, custom gate definitions, classical control,
+  hardware submission.

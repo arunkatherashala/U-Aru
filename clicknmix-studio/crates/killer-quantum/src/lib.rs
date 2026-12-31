@@ -21,6 +21,7 @@
 pub mod algorithms;
 pub mod ir;
 pub mod noise;
+pub mod qasm;
 pub mod syntax;
 pub use algorithms::{
     grover_ir_2qubit, grover_iterations, grover_search, inverse_qft, iqft, qft, shor_factor,
@@ -28,6 +29,7 @@ pub use algorithms::{
 };
 pub use ir::{IrCircuit, IrError, IrOp, OptStats};
 pub use noise::{DensityMatrix, MitigationError, NoiseModel, ZneMethod};
+pub use qasm::{parse_openqasm, parse_openqasm_named, QasmError};
 pub use syntax::{parse, parse_program, run_source, Circuit, Op, ParseError, RunResult};
 
 use std::f64::consts::FRAC_1_SQRT_2;

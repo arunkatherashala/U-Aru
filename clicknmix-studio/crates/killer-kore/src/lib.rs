@@ -14,10 +14,21 @@
 //!   refuses when retrieval is too weak (RAG step: answer or refuse).
 //! - Evals: recall@k, precision@k, MRR over golden queries.
 //!
+//! Neural search: [`neural`] adds a pluggable embedder interface
+//! (external embedding program via `KILLER_NEURAL_EMBED_CMD`) with
+//! the hash embedder as honestly-reported fallback — see
+//! `KoreStore::search_best`. No neural model is bundled.
+//!
 //! Honest limits: hash embeddings are NOT neural embeddings (no
 //! semantic understanding beyond shared words), there is no LLM,
 //! no vector DB server, no access control, and the store is
 //! in-memory + single file. Those are later phases, not claims.
+
+pub mod neural;
+pub use neural::{
+    embed_doctor, parse_embedding_rows, EmbedDoctor, Embedder, HashEmbedder, NeuralEmbedder,
+    SearchReport,
+};
 
 use std::collections::HashMap;
 use std::fmt;
@@ -192,11 +203,46 @@ impl KoreStore {
 
     /// Hybrid search: BM25 (keyword) + hash-embedding cosine (vector),
     /// min-max normalised and fused 0.6/0.4. Returns best chunk per doc.
+    /// For neural embeddings see [`KoreStore::search_best`].
     pub fn search(&self, query: &str, top_k: usize) -> Vec<Hit> {
+        self.search_impl(None, query, top_k)
+            .expect("hash embedder never errors")
+            .0
+    }
+
+    /// Shared hybrid-search core. `embedder = None` uses the hash
+    /// embedding; `Some(e)` embeds query + chunks in one batch call.
+    pub(crate) fn search_impl(
+        &self,
+        embedder: Option<&dyn Embedder>,
+        query: &str,
+        top_k: usize,
+    ) -> Result<(Vec<Hit>, usize)> {
         let chunks = self.chunks();
-        if chunks.is_empty() || top_k == 0 { return Vec::new(); }
+        if chunks.is_empty() || top_k == 0 { return Ok((Vec::new(), 0)); }
         let q_tokens = tokenize(query);
-        let q_vec = embed(query);
+        // One batch: query first, then every chunk.
+        let vectors: Vec<Vec<f32>> = match embedder {
+            None => {
+                let mut v = vec![embed(query)];
+                v.extend(chunks.iter().map(|c| embed(&c.text)));
+                v
+            }
+            Some(e) => {
+                let mut texts: Vec<&str> = vec![query];
+                texts.extend(chunks.iter().map(|c| c.text.as_str()));
+                let rows = e.embed_batch(&texts)?;
+                if rows.len() != texts.len() {
+                    return Err(KoreError::Json(format!(
+                        "embedder returned {} rows for {} texts",
+                        rows.len(),
+                        texts.len()
+                    )));
+                }
+                rows
+            }
+        };
+        let q_vec = &vectors[0];
 
         // BM25 stats
         let n = chunks.len() as f32;
@@ -224,7 +270,7 @@ impl KoreStore {
                 let denom = f + k1 * (1.0 - b + b * toks.len() as f32 / avg_len.max(1.0));
                 bm25 += idf * f * (k1 + 1.0) / denom;
             }
-            let vector = cosine(&q_vec, &embed(&chunk.text)).max(0.0);
+            let vector = cosine(q_vec, &vectors[ci + 1]).max(0.0);
             let title = self.documents.iter().find(|d| d.id == chunk.doc_id)
                 .map(|d| d.title.clone()).unwrap_or_default();
             scored.push(Hit {
@@ -246,7 +292,7 @@ impl KoreStore {
             if seen.contains(&h.doc_id) { false } else { seen.push(h.doc_id.clone()); true }
         });
         scored.truncate(top_k);
-        scored
+        Ok((scored, q_vec.len()))
     }
 
     /// Grounded extractive answer with citations; refuses if weak.
