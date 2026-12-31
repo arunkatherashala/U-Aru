@@ -65,8 +65,15 @@ pub use modeling::{array_linear, array_radial, beveled_box, boolean_difference_b
                    extrude_profile, mirror_x, point_in_mesh, signed_volume, weld};
 pub use sculpting::{apply_brush, Brush, SculptSession, BRUSHES};
 pub use hero_detail::{apply_muscle_detail, detail_density, sculpted_hero_mesh};
-pub use ik::{fabrik_solve, skin_weights_distance, FabrikResult};
-pub use gltf::{export_gltf, import_gltf};
+pub use ik::{fabrik_solve, fabrik_solve_pole, mirror_weights_x,
+             normalize_weights, prune_weights,
+             skin_weights_distance, smooth_weights, weight_report,
+             FabrikResult, PaintMode, SkinWeights, WeightBrush,
+             WeightReport};
+pub use gltf::{export_gltf, export_gltf_full,
+               export_gltf_full_with_options, import_gltf,
+               import_gltf_full, validate_gltf, GltfExportOptions,
+               GltfFull};
 pub use hair::{HairStrand, HairSystem};
 pub use compositing::{film_look_graph, CompGraph, CompNode, CompStats, Image, RenderPasses};
 pub use viewport::{gizmo_rotate, gizmo_scale, gizmo_translate, look_at, orthographic,
