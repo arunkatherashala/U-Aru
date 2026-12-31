@@ -119,3 +119,77 @@ mod tests {
         assert!((mean_r - 1.0).abs() < 0.03, "mean radius {mean_r}");
     }
 }
+
+/// Detail report vs a target mean face angle (degrees).
+#[derive(Clone, Debug)]
+pub struct DetailReport {
+    pub density_deg: f32,
+    pub target_deg: f32,
+    pub ratio: f32,
+    pub vertices: usize,
+    pub faces: usize,
+}
+
+pub fn detail_report(mesh: &Mesh, target_deg: f32) -> DetailReport {
+    let d = detail_density(mesh);
+    DetailReport { density_deg: d, target_deg,
+        ratio: if target_deg > 0.0 { d / target_deg } else { 0.0 },
+        vertices: mesh.positions.len(), faces: mesh.indices.len() }
+}
+
+/// Stronger hero detail: two displacement passes at
+/// different scales (broad muscle + fine crease) with
+/// crease sharpening between passes. Raises detail_density
+/// further than a single pass at equal topology without
+/// blowing up volume (amounts split 60/40).
+pub fn apply_hero_detail_v2(mesh: &mut Mesh, amount: f32, scale: f32) -> usize {
+    let mut moved = apply_muscle_detail(mesh, amount * 0.6, scale);
+    // Sharpen: pull vertices toward local centroid inverse
+    // (unsharp mask on positions) to crisp ridges.
+    if amount != 0.0 && amount.is_finite() {
+        let orig = mesh.positions.clone();
+        let mut neigh: Vec<Vec<usize>> = vec![Vec::new(); orig.len()];
+        for t in &mesh.indices {
+            for k in 0..3 {
+                neigh[t[k] as usize].push(t[(k + 1) % 3] as usize);
+                neigh[t[k] as usize].push(t[(k + 2) % 3] as usize);
+            }
+        }
+        for (i, p) in mesh.positions.iter_mut().enumerate() {
+            if neigh[i].is_empty() { continue; }
+            let mut c = crate::math::Vec3::ZERO;
+            for &n in &neigh[i] { c = c + orig[n]; }
+            c = c * (1.0 / neigh[i].len() as f32);
+            *p = orig[i] + (orig[i] - c) * 0.35;
+        }
+        mesh.recompute_smooth_normals();
+    }
+    moved += apply_muscle_detail(mesh, amount * 0.4, scale * 2.7);
+    moved
+}
+
+pub fn sculpted_hero_mesh_v2(base: &Mesh, levels: u32, amount: f32, scale: f32) -> Mesh {
+    let mut mesh = base.subdivided(levels);
+    apply_hero_detail_v2(&mut mesh, amount, scale);
+    mesh
+}
+
+#[cfg(test)]
+mod v2_tests {
+    use super::*;
+    #[test]
+    fn v2_detail_beats_v1_and_report_tracks() {
+        let base = Mesh::sphere(1.0, 48, 32);
+        let v1 = sculpted_hero_mesh(&base, 1, 0.05, 2.2);
+        let v2 = sculpted_hero_mesh_v2(&base, 1, 0.05, 2.2);
+        let (d1, d2) = (detail_density(&v1), detail_density(&v2));
+        assert!(d2 > d1, "v2 {d2:.2} should beat v1 {d1:.2} deg");
+        let rep = detail_report(&v2, 12.0);
+        assert_eq!(rep.vertices, v2.positions.len());
+        assert!((rep.ratio - rep.density_deg / 12.0).abs() < 1e-5);
+        let mean_r: f32 = v2.positions.iter().map(|p| p.length()).sum::<f32>()
+            / v2.positions.len() as f32;
+        assert!((mean_r - 1.0).abs() < 0.05, "mean radius {mean_r}");
+        assert!(v2.positions.iter().all(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite()));
+    }
+}
