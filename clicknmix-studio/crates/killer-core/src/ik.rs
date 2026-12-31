@@ -146,10 +146,12 @@ mod tests {
             let sum: f32 = v.iter().map(|x| x.1).sum();
             assert!((sum - 1.0).abs() < 1e-4, "sum {sum}");
         }
-        // Topmost vertex should be dominated by the top joint.
+        // Topmost vertex sits on segment 1 (joint1->joint2) and
+        // at joint 2: those two must dominate, bottom joint ~0.
         let top = mesh.positions.iter().enumerate()
             .max_by(|a, b| a.1.y.partial_cmp(&b.1.y).unwrap()).unwrap().0;
-        assert_eq!(w[top][0].0, 2);
-        assert!(w[top][0].1 > 0.5);
+        let upper: f32 = w[top].iter().filter(|x| x.0 >= 1).map(|x| x.1).sum();
+        let lower: f32 = w[top].iter().filter(|x| x.0 == 0).map(|x| x.1).sum();
+        assert!(upper > 0.9 && lower < 0.1, "upper {upper} lower {lower}");
     }
 }
