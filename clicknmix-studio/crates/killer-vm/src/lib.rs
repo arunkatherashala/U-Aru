@@ -300,6 +300,9 @@ pub struct VoiceCommandDef {
 pub struct MoviePlan {
     pub title: String,
     pub environment: String,
+    /// HDRI env lighting: studio.hdri("sky.hdr", 1.2)
+    /// (file, intensity). Renderer loads equirect texture.
+    pub hdri: Option<(String, f32)>,
     pub hero: String,
     pub segments: Vec<Segment>,
     pub output_dir: String,
@@ -478,6 +481,7 @@ impl Default for MoviePlan {
         Self {
             title: "ClickNMix Movie".into(),
             environment: "magic_forest".into(),
+            hdri: None,
             hero: "watermelon".into(),
             segments: Vec::new(),
             output_dir: "output".into(),
@@ -1795,6 +1799,25 @@ impl StudioApi for PlanBuilder {
                 self.plan.environment = args.first().ok_or_else(|| ScriptError("environment(name)".into()))?.as_str()?;
                 parse_backdrop(&self.plan.environment)?;
                 self.background = self.plan.environment.clone();
+                Ok(Value::None)
+            }
+            ("studio", "hdri") => {
+                // hdri("sky.hdr", 1.2) — HDRI env lighting.
+                let file = args.first().ok_or_else(|| ScriptError(
+                    "hdri(file, intensity?) e.g. studio.hdri(\"sky.hdr\", 1.2)".into()))?.as_str()?;
+                let lower = file.to_ascii_lowercase();
+                if ![".hdr", ".exr", ".png", ".jpg", ".jpeg"].iter().any(|e| lower.ends_with(e)) {
+                    return Err(ScriptError(format!(
+                        "hdri file '{file}' must end .hdr/.exr/.png/.jpg")));
+                }
+                let intensity = match args.get(1) {
+                    Some(v) => v.as_f32()?,
+                    None => 1.0,
+                };
+                if !intensity.is_finite() || intensity <= 0.0 {
+                    return Err(ScriptError("hdri intensity must be > 0".into()));
+                }
+                self.plan.hdri = Some((file, intensity.clamp(0.05, 8.0)));
                 Ok(Value::None)
             }
             ("studio", "background") => {
@@ -5512,7 +5535,7 @@ impl StudioApi for PlanBuilder {
                     .ok_or_else(|| ScriptError(format!("define hero.clip(\"{clip_name}\", seconds) before locomotion")))?;
                 let code = match style.as_str(){"walk"=>0,"run"=>1,"fly"=>2,_=>3}; let amp = [0.55,0.95,0.35,0.8][code] * speed;
                 let mut tracks: Vec<Track> = Vec::new();
-                let mut push = |tracks: &mut Vec<Track>, node:&str, f:&dyn Fn(f32)->(Vec3,Vec3)| {
+                let push = |tracks: &mut Vec<Track>, node:&str, f:&dyn Fn(f32)->(Vec3,Vec3)| {
                     let keys = (0..=8).map(|i| { let ph=i as f32/8.0; let (pos,rot)=f(ph); Key::new(ph*dur,pos,rot) }).collect();
                     tracks.push(Track{node:node.to_string(),keys});
                 };
@@ -8195,6 +8218,22 @@ studio.play(hero, "idle", 1.0)
         assert_eq!(get("core_wgsl_mix"), 1.0);
         assert_eq!(get("core_terrain_faces"), 128.0);
         assert_eq!(get("core_manifest"), 1.0);
+    }
+
+
+    #[test]
+    fn hdri_syntax_parses_and_validates() {
+        let plan = run_killer_script(
+            "let studio = ClickNMixStudio()\nstudio.hdri(\"sky.hdr\", 1.2)\nlet h = studio.character(\"H\")\nh.clip(\"idle\", 1.0)\nstudio.play(h, \"idle\", 1.0)").unwrap();
+        assert_eq!(plan.hdri, Some(("sky.hdr".to_string(), 1.2)));
+        let plan = run_killer_script(
+            "let studio = ClickNMixStudio()\nstudio.hdri(\"env.exr\")\nlet h = studio.character(\"H\")\nh.clip(\"idle\", 1.0)\nstudio.play(h, \"idle\", 1.0)").unwrap();
+        assert_eq!(plan.hdri.unwrap().1, 1.0);
+        for bad in ["studio.hdri(\"sky.txt\")", "studio.hdri(\"sky.hdr\", 0)",
+                    "studio.hdri()"] {
+            let script = format!("let studio = ClickNMixStudio()\n{bad}");
+            assert!(run_killer_script(&script).is_err(), "{bad} must error");
+        }
     }
 
     #[test]
