@@ -301,9 +301,16 @@ fn ratio_score(ours: f64, reference: f64) -> f64 {
 pub fn artistic_composition(frames: &[Frame]) -> (f64, String) {
     if frames.is_empty() { return (0.0, "no frames".into()); }
     let (mut thirds, mut balance, mut harmony, mut focal) = (0.0, 0.0, 0.0, 0.0);
+    // New proxies: subject scale (heroes too small = empty
+    // frame, too big = cropped), value contrast (subject
+    // luminance vs background — heroes must pop), warm/cool
+    // separation (warm subject on cool bg, cinematic standard).
+    let (mut scale_s, mut value_s, mut temp_s) = (0.0, 0.0, 0.0);
+    let (mut fg_frames, mut harm_frames) = (0.0f64, 0.0f64);
     for f in frames {
         let bg = bg_color(f);
         let (mut sx, mut sy, mut fg_n) = (0f64, 0f64, 0f64);
+        let (mut fg_luma, mut fg_warm, mut sampled) = (0f64, 0f64, 0f64);
         let (mut left, mut right) = (0f64, 0f64);
         let mut hues = [0f64; 12];
         let (mut centre_sat, mut centre_n, mut edge_sat, mut edge_n) = (0.0f64,0.0f64,0.0f64,0.0f64);
@@ -325,8 +332,11 @@ pub fn artistic_composition(frames: &[Frame]) -> (f64, String) {
             if (0.25..0.75).contains(&fx) && (0.2..0.8).contains(&fy) {
                 centre_sat += sat; centre_n += 1.0;
             } else { edge_sat += sat; edge_n += 1.0; }
+            sampled += 1.0;
             if is_fg(p, bg) {
                 sx += fx; sy += fy; fg_n += 1.0;
+                fg_luma += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                fg_warm += r - b;
                 if fx < 0.5 { left += 1.0; } else { right += 1.0; }
             }
             x += step; } y += step; }
@@ -341,12 +351,28 @@ pub fn artistic_composition(frames: &[Frame]) -> (f64, String) {
             thirds += (100.0 - d * 260.0).clamp(0.0, 100.0);
             let tot = (left + right).max(1.0);
             balance += (100.0 - ((left-right).abs()/tot) * 130.0).clamp(0.0, 100.0);
+            fg_frames += 1.0;
+            // Subject scale: 15-60% foreground is the hero
+            // sweet spot; tiny heroes and frame-filling crops
+            // both lose points.
+            let frac = fg_n / sampled.max(1.0);
+            scale_s += if (0.15..=0.60).contains(&frac) { 95.0 }
+                else if frac < 0.15 { (frac / 0.15 * 95.0).clamp(0.0, 95.0) }
+                else { (95.0 - (frac - 0.60) * 160.0).clamp(0.0, 95.0) };
+            let bg_luma = (0.2126 * bg[0] as f64 + 0.7152 * bg[1] as f64
+                + 0.0722 * bg[2] as f64) / 255.0;
+            let dl = (fg_luma / fg_n - bg_luma).abs();
+            value_s += (dl * 320.0).clamp(0.0, 100.0);
+            let bg_warm = (bg[0] as f64 - bg[2] as f64) / 255.0;
+            let dt = (fg_warm / fg_n - bg_warm).abs();
+            temp_s += (45.0 + dt * 160.0).clamp(0.0, 100.0);
         }
         // Harmony: reward 2-5 dominant hue families, penalise
         // monochrome (1) and rainbow noise (many equal hues).
         let total_h: f64 = hues.iter().sum();
         if total_h > 0.0 {
             let dominant = hues.iter().filter(|&&h| h / total_h > 0.08).count();
+            harm_frames += 1.0;
             harmony += match dominant {
                 0|1 => 45.0, 2..=5 => 95.0, 6..=8 => 70.0, _ => 50.0 };
         }
@@ -356,9 +382,18 @@ pub fn artistic_composition(frames: &[Frame]) -> (f64, String) {
                  else { (70.0 - (es-cs)*180.0).clamp(0.0, 100.0) };
     }
     let n = frames.len() as f64;
-    let (t,b,h,fo) = (thirds/n, balance/n, harmony/n, focal/n);
-    ((t+b+h+fo)/4.0, format!(
-        "thirds {t:.0}, balance {b:.0}, hue harmony {h:.0}, focal contrast {fo:.0} (proxies, not taste)"))
+    // Per-metric denominators: a frame with no foreground must
+    // not drag thirds/balance toward 0 as if badly composed.
+    let fg_n = fg_frames.max(1.0);
+    let (t, b) = (thirds / fg_n, balance / fg_n);
+    let h = harmony / harm_frames.max(1.0);
+    let fo = focal / n;
+    let (sc, va, te) = (scale_s / fg_n, value_s / fg_n, temp_s / fg_n);
+    let score = if fg_frames > 0.0 {
+        (t + b + h + fo + sc + va + te) / 7.0
+    } else { (h + fo) / 4.0 }; // no subject: cannot score well
+    (score, format!(
+        "thirds {t:.0}, balance {b:.0}, hue harmony {h:.0}, focal {fo:.0}, subject scale {sc:.0}, value contrast {va:.0}, warm/cool {te:.0} (proxies, not taste)"))
 }
 
 pub fn review_frames_ref(frames: &[Frame], fps: f64, has_sound: bool, baseline: Option<&[Frame]>, reference: Option<&Frame>) -> Review {
@@ -532,7 +567,7 @@ pub fn review_frames_full(frames: &[Frame], fps: f64, audio: Option<&AudioStats>
     let (art_s, art_detail) = artistic_composition(frames);
     checks.push(Check{name:"artistic composition".into(),score:art_s,
         detail:art_detail,
-        fix:if art_s<70.0{"place heroes on thirds, balance frame, limit hue families, saturated subject vs calmer edges".into()}else{"-".into()}});
+        fix:if art_s<70.0{"place heroes on thirds, balance frame, limit hue families, subject 15-60% of frame, luminance + warm/cool separation from background".into()}else{"-".into()}});
     let weights=[("artistic composition",1.5),("resolution",1.0),("fps",1.0),("framing/crop",2.0),("background richness",1.5),("luminance/clipping",1.0),("caption",1.0),("sound",1.5),("motion smoothness",1.5),("voice timing",1.5),("PSNR/SSIM vs baseline",1.0),("reference gap",3.0)];
     let (mut tot,mut wsum)=(0.0,0.0);
     for c in &checks { let w=weights.iter().find(|(n,_)|*n==c.name).map(|(_,w)|*w).unwrap_or(1.0); tot+=c.score*w; wsum+=w; }
@@ -704,5 +739,38 @@ mod tests {
         assert!(colour_s > plain_s + 10.0, "{colour_s} vs {plain_s}: {detail}");
         let r = review_frames(&[Frame::new(720,1280)], 30.0, true, None);
         assert!(r.checks.iter().any(|c| c.name == "artistic composition"));
+    }
+}
+
+#[cfg(test)]
+mod artistic_v2_tests {
+    use super::*;
+    fn frame_with_subject(bg: [u8;3], subj: [u8;3],
+                          x0: u32, x1: u32, y0: u32, y1: u32) -> Frame {
+        let mut f = Frame::new(360, 640);
+        for y in 0..640u32 { for x in 0..360u32 {
+            let p = if (x0..x1).contains(&x) && (y0..y1).contains(&y)
+                { subj } else { bg };
+            let i = ((y * 360 + x) * 3) as usize;
+            f.pixels[i] = p[0]; f.pixels[i+1] = p[1]; f.pixels[i+2] = p[2];
+        } }
+        f
+    }
+    #[test]
+    fn hero_scale_and_warm_cool_beat_tiny_flat_subject() {
+        // Tiny pale subject on pale bg: scale+value+temp all weak.
+        let tiny = frame_with_subject([200,205,215],[215,200,190],
+                                      170,190,300,330);
+        let (tiny_s, tiny_d) = artistic_composition(&[tiny]);
+        // Hero-sized warm subject on cool bg.
+        let hero = frame_with_subject([60,90,170],[235,90,30],
+                                      90,270,180,500);
+        let (hero_s, hero_d) = artistic_composition(&[hero]);
+        assert!(hero_s > tiny_s + 8.0,
+            "hero {hero_s:.0} ({hero_d}) vs tiny {tiny_s:.0} ({tiny_d})");
+        assert!(hero_d.contains("subject scale"));
+        // No subject at all cannot score well.
+        let (empty_s, _) = artistic_composition(&[Frame::new(360,640)]);
+        assert!(empty_s < 40.0, "empty {empty_s:.0}");
     }
 }

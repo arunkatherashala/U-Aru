@@ -290,3 +290,22 @@ Default build stays dependency-light (feature off).
 - Hero detail v2: two-scale displacement + unsharp crease sharpening, `detail_report`.
 - HDRI syntax: `studio.hdri("sky.hdr", 1.2)` validated in Killer VM (renderer env texture exists; .hdr/.exr decoding still pending).
 - Reviewer artistic composition proxies: thirds, balance, hue harmony, focal contrast (proxies, not taste).
+
+## Update: keep-fixing pass (HDRI/hero/voice/artistic)
+- HDRI decode DONE: Radiance .hdr (RGBE flat+RLE) and OpenEXR
+  scanline (uncompressed/RLE, half/float/uint) in
+  `killer-render/src/hdri.rs`; linear HDR values >1 preserved,
+  `studio.hdri()` wired in CLI (movie + poster renderers),
+  loud failure instead of silent gradient. EXR ZIP/PIZ/DWA
+  and tiled EXR still rejected with clear error.
+- Hero detail v3: domain-warped FBM ridges (beats v2 detail
+  density at equal topology) + normal/bump detail at zero
+  topology cost. Still procedural, not a hand sculpt.
+- Neural voice setup fixes: Piper preset now actually used
+  by the best-voice path; Piper 22050Hz WAV resampled to
+  movie rate instead of rejected; per-language models
+  KILLER_PIPER_MODEL_EN/TE/HI + doctor languages_ready.
+  Still no model bundled; formant fallback until installed.
+- Artistic reviewer v2: subject scale (15-60%), value
+  contrast, warm/cool separation added to thirds/balance/
+  harmony/focal; per-metric denominators. Proxies, not taste.
