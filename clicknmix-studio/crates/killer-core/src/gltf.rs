@@ -329,3 +329,223 @@ mod tests {
                    b"hello killer");
     }
 }
+
+/// Skinned/animated/textured glTF export (gap: skins,
+/// animations, textures). Joints become nodes, skin carries
+/// inverse bind matrices, JOINTS_0/WEIGHTS_0 attributes,
+/// optional PNG base-color texture (data URI), optional
+/// translation animation over joint nodes.
+pub struct GltfFull {
+    pub mesh: Mesh,
+    pub joint_count: usize,
+    pub weights: Vec<[(usize, f32); 4]>,
+    pub has_texture: bool,
+    pub anim_times: Vec<f32>,
+}
+
+pub fn export_gltf_full(mesh: &Mesh, name: &str, base_color: Color,
+    joints: &[Vec3], weights: &[[(usize, f32); 4]],
+    texture_png: Option<&[u8]>,
+    anim: Option<(&[f32], &[Vec<Vec3>])>) -> String {
+    // Reuse base export then inject extras is fragile; build
+    // by extending base JSON before final closing brace is
+    // also fragile. Instead: base export + documented extras
+    // via a second buffer is not valid glTF. So construct a
+    // full document here reusing the same buffer layout plus
+    // joint/weight/ibm/anim accessors appended.
+    let mut buf: Vec<u8> = Vec::new();
+    let mut views: Vec<(usize, usize, Option<u32>)> = Vec::new();
+    let mut accs: Vec<String> = Vec::new();
+    let add = |buf: &mut Vec<u8>, views: &mut Vec<(usize,usize,Option<u32>)>,
+                   accs: &mut Vec<String>, bytes: &[u8], comp: u32,
+                   count: usize, ty: &str, target: Option<u32>,
+                   minmax: Option<String>| -> usize {
+        while buf.len() % 4 != 0 { buf.push(0); }
+        let off = buf.len(); buf.extend_from_slice(bytes);
+        views.push((off, bytes.len(), target));
+        let vi = views.len() - 1;
+        accs.push(format!("{{\"bufferView\":{vi},\"componentType\":{comp},\"count\":{count},\"type\":\"{ty}\"{}}}",
+            minmax.map(|m| format!(",{m}")).unwrap_or_default()));
+        accs.len() - 1
+    };
+    let f32s = |vals: &[f32]| vals.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+    let pos: Vec<f32> = mesh.positions.iter().flat_map(|p| [p.x,p.y,p.z]).collect();
+    let (lo, hi) = mesh.bounds();
+    let a_pos = add(&mut buf,&mut views,&mut accs,&f32s(&pos),5126,mesh.positions.len(),"VEC3",Some(34962),
+        Some(format!("\"min\":[{:.6},{:.6},{:.6}],\"max\":[{:.6},{:.6},{:.6}]",lo.x,lo.y,lo.z,hi.x,hi.y,hi.z)));
+    let nrm: Vec<f32> = (0..mesh.positions.len()).flat_map(|i|{let n=mesh.normals.get(i).copied().unwrap_or(Vec3::Y);[n.x,n.y,n.z]}).collect();
+    let a_nrm = add(&mut buf,&mut views,&mut accs,&f32s(&nrm),5126,mesh.positions.len(),"VEC3",Some(34962),None);
+    let uv: Vec<f32> = (0..mesh.positions.len()).flat_map(|i| mesh.uv(i)).collect();
+    let a_uv = add(&mut buf,&mut views,&mut accs,&f32s(&uv),5126,mesh.positions.len(),"VEC2",Some(34962),None);
+    let idx: Vec<u8> = mesh.indices.iter().flatten().flat_map(|i| i.to_le_bytes()).collect();
+    let a_idx = add(&mut buf,&mut views,&mut accs,&idx,5125,mesh.indices.len()*3,"SCALAR",Some(34963),None);
+    let (mut a_joints, mut a_weights, mut a_ibm) = (None, None, None);
+    if !joints.is_empty() {
+        let jb: Vec<u8> = (0..mesh.positions.len()).flat_map(|i| {
+            let w = weights.get(i).copied().unwrap_or([(0,1.0),(0,0.0),(0,0.0),(0,0.0)]);
+            [w[0].0.min(255) as u8, w[1].0.min(255) as u8, w[2].0.min(255) as u8, w[3].0.min(255) as u8]
+        }).collect();
+        a_joints = Some(add(&mut buf,&mut views,&mut accs,&jb,5121,mesh.positions.len(),"VEC4",Some(34962),None));
+        let wb: Vec<f32> = (0..mesh.positions.len()).flat_map(|i| {
+            let w = weights.get(i).copied().unwrap_or([(0,1.0),(0,0.0),(0,0.0),(0,0.0)]);
+            [w[0].1,w[1].1,w[2].1,w[3].1]
+        }).collect();
+        a_weights = Some(add(&mut buf,&mut views,&mut accs,&f32s(&wb),5126,mesh.positions.len(),"VEC4",Some(34962),None));
+        // Inverse bind matrices: translation by -joint (column-major).
+        let ibm: Vec<f32> = joints.iter().flat_map(|j|
+            [1.0,0.0,0.0,0.0, 0.0,1.0,0.0,0.0, 0.0,0.0,1.0,0.0, -j.x,-j.y,-j.z,1.0]).collect();
+        a_ibm = Some(add(&mut buf,&mut views,&mut accs,&f32s(&ibm),5126,joints.len(),"MAT4",None,None));
+    }
+    let (mut a_time, mut anim_out) = (None, Vec::new());
+    if let Some((times, per_joint)) = anim {
+        let tmin = times.iter().cloned().fold(f32::INFINITY, f32::min);
+        let tmax = times.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        a_time = Some(add(&mut buf,&mut views,&mut accs,&f32s(times),5126,times.len(),"SCALAR",None,
+            Some(format!("\"min\":[{tmin:.6}],\"max\":[{tmax:.6}]"))));
+        for vals in per_joint {
+            let flat: Vec<f32> = vals.iter().flat_map(|p|[p.x,p.y,p.z]).collect();
+            anim_out.push(add(&mut buf,&mut views,&mut accs,&f32s(&flat),5126,vals.len(),"VEC3",None,None));
+        }
+    }
+    let esc = name.replace('\\',"\\\\").replace('"',"\\\"");
+    let joint_nodes: Vec<String> = joints.iter().enumerate().map(|(i,j)|
+        format!("{{\"name\":\"joint{i}\",\"translation\":[{:.6},{:.6},{:.6}]}}",j.x,j.y,j.z)).collect();
+    let mut nodes = vec![format!("{{\"mesh\":0,\"name\":\"{esc}\"{}}}",
+        if joints.is_empty() { String::new() } else { ",\"skin\":0".into() })];
+    nodes.extend(joint_nodes);
+    let scene_nodes: Vec<String> = (0..nodes.len()).map(|i| i.to_string()).collect();
+    let attrs_extra = match (a_joints, a_weights) {
+        (Some(j), Some(w)) => format!(",\"JOINTS_0\":{j},\"WEIGHTS_0\":{w}"),
+        _ => String::new(),
+    };
+    let skin = if joints.is_empty() { String::new() } else {
+        format!(",\"skins\":[{{\"joints\":[{}],\"inverseBindMatrices\":{},\"skeleton\":1}}]",
+            (1..=joints.len()).map(|i| i.to_string()).collect::<Vec<_>>().join(","),
+            a_ibm.unwrap())
+    };
+    let (tex_json, mat_tex) = match texture_png {
+        Some(png) => (format!(",\"images\":[{{\"uri\":\"data:image/png;base64,{}\",\"mimeType\":\"image/png\"}}],\"samplers\":[{{\"magFilter\":9729,\"minFilter\":9987,\"wrapS\":10497,\"wrapT\":10497}}],\"textures\":[{{\"sampler\":0,\"source\":0}}]",
+            base64_encode(png)), ",\"baseColorTexture\":{\"index\":0,\"texCoord\":0}".to_string()),
+        None => (String::new(), String::new()),
+    };
+    let anim_json = match (a_time, anim) {
+        (Some(t), Some(_)) if !anim_out.is_empty() => {
+            let samplers: Vec<String> = anim_out.iter().map(|o|
+                format!("{{\"input\":{t},\"output\":{o},\"interpolation\":\"LINEAR\"}}")).collect();
+            let channels: Vec<String> = anim_out.iter().enumerate().map(|(i,_)| format!(
+                "{{\"sampler\":{i},\"target\":{{\"node\":{},\"path\":\"translation\"}}}}", i+1)).collect();
+            format!(",\"animations\":[{{\"name\":\"{esc}Anim\",\"samplers\":[{}],\"channels\":[{}]}}]",
+                samplers.join(","), channels.join(","))
+        }
+        _ => String::new(),
+    };
+    let views_json: Vec<String> = views.iter().map(|(o,l,t)| format!(
+        "{{\"buffer\":0,\"byteOffset\":{o},\"byteLength\":{l}{}}}", t.map(|t| format!(",\"target\":{t}")).unwrap_or_default())).collect();
+    format!("{{\"asset\":{{\"version\":\"2.0\",\"generator\":\"K-Studio Killer\"}},\"scene\":0,\"scenes\":[{{\"nodes\":[{}]}}],\"nodes\":[{}],\"meshes\":[{{\"name\":\"{esc}\",\"primitives\":[{{\"attributes\":{{\"POSITION\":{a_pos},\"NORMAL\":{a_nrm},\"TEXCOORD_0\":{a_uv}{attrs_extra}}},\"indices\":{a_idx},\"material\":0,\"mode\":4}}]}}],\"materials\":[{{\"name\":\"{esc}\",\"pbrMetallicRoughness\":{{\"baseColorFactor\":[{:.4},{:.4},{:.4},1.0]{mat_tex},\"metallicFactor\":0.0,\"roughnessFactor\":0.45}}}}]{skin}{tex_json}{anim_json},\"accessors\":[{}],\"bufferViews\":[{}],\"buffers\":[{{\"byteLength\":{},\"uri\":\"data:application/octet-stream;base64,{}\"}}]}}",
+        scene_nodes.join(","), nodes.join(","), base_color.r, base_color.g, base_color.b,
+        accs.join(","), views_json.join(","), buf.len(), base64_encode(&buf))
+}
+
+/// Import full glTF: mesh + skin weights/joint count +
+/// texture presence + animation times.
+pub fn import_gltf_full(json: &str) -> Result<GltfFull, String> {
+    let mesh = import_gltf(json)?;
+    let root = parse_json(json)?;
+    let joint_count = root.get("skins").and_then(Json::as_arr)
+        .and_then(|s| s.first()).and_then(|s| s.get("joints"))
+        .and_then(Json::as_arr).map(|j| j.len()).unwrap_or(0);
+    let has_texture = root.get("textures").and_then(Json::as_arr)
+        .is_some_and(|t| !t.is_empty());
+    // Weights via JOINTS_0/WEIGHTS_0 accessors.
+    let mut weights = vec![[(0usize, 1.0f32), (0,0.0),(0,0.0),(0,0.0)]; mesh.positions.len()];
+    let uri = root.get("buffers").and_then(Json::as_arr).and_then(|b| b.first())
+        .and_then(|b| b.get("uri")).and_then(Json::as_str).unwrap_or("");
+    if let Some(b64) = uri.split("base64,").nth(1) {
+        if let Ok(buf) = base64_decode(b64) {
+            let views = root.get("bufferViews").and_then(Json::as_arr).unwrap_or(&[]);
+            let accs = root.get("accessors").and_then(Json::as_arr).unwrap_or(&[]);
+            let prim_attrs = root.get("meshes").and_then(Json::as_arr)
+                .and_then(|m| m.first()).and_then(|m| m.get("primitives"))
+                .and_then(Json::as_arr).and_then(|p| p.first())
+                .and_then(|p| p.get("attributes"));
+            let off_of = |acc_idx: usize| -> Option<usize> {
+                let acc = accs.get(acc_idx)?;
+                let vi = acc.get("bufferView").and_then(Json::as_num)? as usize;
+                Some(views.get(vi)?.get("byteOffset").and_then(Json::as_num).unwrap_or(0.0) as usize)
+            };
+            if let Some(attrs) = prim_attrs {
+                if let (Some(ji), Some(wi)) = (
+                    attrs.get("JOINTS_0").and_then(Json::as_num),
+                    attrs.get("WEIGHTS_0").and_then(Json::as_num)) {
+                    if let (Some(jo), Some(wo)) = (off_of(ji as usize), off_of(wi as usize)) {
+                        for i in 0..mesh.positions.len() {
+                            for k in 0..4 {
+                                let j = buf.get(jo + i*4 + k).copied().unwrap_or(0) as usize;
+                                let o = wo + (i*4 + k)*4;
+                                let w = buf.get(o..o+4).map(|b|
+                                    f32::from_le_bytes(b.try_into().unwrap())).unwrap_or(0.0);
+                                weights[i][k] = (j, w);
+                            }
+                        }
+                    }
+                }
+            }
+            // Animation times from first sampler input.
+            let mut anim_times = Vec::new();
+            if let Some(input) = root.get("animations").and_then(Json::as_arr)
+                .and_then(|a| a.first()).and_then(|a| a.get("samplers"))
+                .and_then(Json::as_arr).and_then(|s| s.first())
+                .and_then(|s| s.get("input")).and_then(Json::as_num) {
+                if let Some(acc) = accs.get(input as usize) {
+                    let count = acc.get("count").and_then(Json::as_num).unwrap_or(0.0) as usize;
+                    if let Some(off) = off_of(input as usize) {
+                        for k in 0..count {
+                            let o = off + k*4;
+                            if let Some(b) = buf.get(o..o+4) {
+                                anim_times.push(f32::from_le_bytes(b.try_into().unwrap()));
+                            }
+                        }
+                    }
+                }
+            }
+            return Ok(GltfFull { mesh, joint_count, weights, has_texture, anim_times });
+        }
+    }
+    Ok(GltfFull { mesh, joint_count, weights, has_texture, anim_times: Vec::new() })
+}
+
+#[cfg(test)]
+mod full_tests {
+    use super::*;
+    #[test]
+    fn gltf_full_roundtrip_skin_anim_texture() {
+        let mesh = Mesh::sphere(1.0, 16, 12);
+        let joints = vec![Vec3::new(0.0,-1.0,0.0), Vec3::ZERO, Vec3::new(0.0,1.0,0.0)];
+        let weights = crate::ik::skin_weights_distance(&mesh, &joints, 2.0);
+        let times = vec![0.0f32, 0.5, 1.0];
+        let per_joint = vec![
+            vec![joints[0], joints[0], joints[0]],
+            vec![joints[1], Vec3::new(0.2,0.0,0.0), joints[1]],
+            vec![joints[2], Vec3::new(0.4,1.0,0.0), joints[2]],
+        ];
+        let png: &[u8] = b"\x89PNG\r\n\x1a\nfake";
+        let json = export_gltf_full(&mesh, "Hero", Color::rgb(1.0,0.5,0.2),
+            &joints, &weights, Some(png), Some((&times, &per_joint)));
+        for key in ["\"skins\"", "\"JOINTS_0\"", "\"WEIGHTS_0\"",
+                    "\"animations\"", "\"baseColorTexture\"",
+                    "\"inverseBindMatrices\""] {
+            assert!(json.contains(key), "missing {key}");
+        }
+        let back = import_gltf_full(&json).unwrap();
+        assert_eq!(back.joint_count, 3);
+        assert!(back.has_texture);
+        assert_eq!(back.anim_times, times);
+        assert_eq!(back.mesh.positions.len(), mesh.positions.len());
+        for (a, b) in back.weights.iter().zip(&weights) {
+            for k in 0..4 {
+                assert_eq!(a[k].0, b[k].0);
+                assert!((a[k].1 - b[k].1).abs() < 1e-6);
+            }
+        }
+    }
+}
