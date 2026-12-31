@@ -884,6 +884,120 @@ impl Mesh {
         moved
     }
 
+    /// DRAPE + TAPER (Planning P2 heroes lever): vest/armor/
+    /// strap/beard/cape slabs read as flat boards because their
+    /// mesh is a scaled sphere/box. One reusable pass for every
+    /// character: wrap the panel around the torso (edges curve
+    /// back in -z), taper it narrower toward the hem, and add a
+    /// soft fold wave that grows toward the hem. amount 0..1;
+    /// 0 is an exact no-op. Returns mean vertex movement.
+    pub fn drape_taper(&mut self, amount: f32) -> f32 {
+        let amount = amount.clamp(0.0, 1.0);
+        if amount <= 0.0 || self.positions.is_empty() { return 0.0; }
+        let (lo, hi) = self.bounds();
+        let ext = hi - lo;
+        if ext.y < 1e-5 { return 0.0; }
+        let cx = (lo.x + hi.x) * 0.5;
+        let half_w = (ext.x * 0.5).max(1e-5);
+        let before = self.positions.clone();
+        for p in &mut self.positions {
+            // yn: 0 at hem, 1 at top.
+            let yn = ((p.y - lo.y) / ext.y).clamp(0.0, 1.0);
+            let hem = 1.0 - yn;
+            // Taper: hem narrower than shoulders.
+            let taper = 1.0 - amount * 0.34 * hem * hem;
+            p.x = cx + (p.x - cx) * taper;
+            // Wrap: side edges curve back around the torso.
+            let u = ((p.x - cx) / half_w).clamp(-1.2, 1.2);
+            p.z -= amount * 0.42 * half_w * u * u;
+            // Fold wave, stronger at the free hem.
+            p.z += amount * 0.05 * half_w
+                * (u * 9.0).sin() * hem;
+            // Hem lifts slightly at the sides (cloth, not board).
+            p.y += amount * 0.06 * ext.y * u * u * hem;
+        }
+        self.crease_normals(55.0);
+        before.iter().zip(&self.positions)
+            .map(|(a, b)| (*b - *a).length()).sum::<f32>()
+            / self.positions.len().max(1) as f32
+    }
+
+    /// SILHOUETTE TAPER (Planning P2): sphere bodies read as
+    /// balls; reference warriors taper toward the waist/hem and
+    /// slightly toward the crown. Narrows x/z below centre
+    /// (strong) and above centre (gentle), amount 0..1.
+    /// Returns mean vertex movement; 0 is an exact no-op.
+    pub fn silhouette_taper(&mut self, amount: f32) -> f32 {
+        let amount = amount.clamp(0.0, 1.0);
+        if amount <= 0.0 || self.positions.is_empty() { return 0.0; }
+        let (lo, hi) = self.bounds();
+        let ext = hi - lo;
+        if ext.y < 1e-5 { return 0.0; }
+        let c = Vec3::new((lo.x + hi.x) * 0.5,
+                          (lo.y + hi.y) * 0.5,
+                          (lo.z + hi.z) * 0.5);
+        let before = self.positions.clone();
+        for p in &mut self.positions {
+            let yn = ((p.y - lo.y) / ext.y).clamp(0.0, 1.0);
+            // Below centre: waist taper. Above: crown taper.
+            let below = (0.5 - yn).max(0.0) * 2.0;
+            let above = (yn - 0.62).max(0.0) / 0.38;
+            let f = 1.0 - amount * (0.30 * below * below
+                                    + 0.14 * above * above);
+            p.x = c.x + (p.x - c.x) * f;
+            p.z = c.z + (p.z - c.z) * f;
+        }
+        self.crease_normals(55.0);
+        before.iter().zip(&self.positions)
+            .map(|(a, b)| (*b - *a).length()).sum::<f32>()
+            / self.positions.len().max(1) as f32
+    }
+
+    /// SILHOUETTE PROFILE: per-character body outline from five
+    /// width factors (hem, waist, chest, shoulder, crown),
+    /// smoothstep-interpolated along height, applied to x/z.
+    /// This is how a pineapple oval, kiwi squat round, cherry
+    /// bottom-point, coconut egg, mango pear and orange disc
+    /// stop sharing one sphere silhouette. Factors clamp to
+    /// the studio scale clamp [0.70, 1.30]; all-1.0 is a no-op.
+    /// Returns mean vertex movement.
+    pub fn silhouette_profile(&mut self, widths: [f32; 5]) -> f32 {
+        if self.positions.is_empty()
+            || widths.iter().all(|w| (*w - 1.0).abs() < 1e-6) {
+            return 0.0;
+        }
+        let w: [f32; 5] = widths.map(|v| v.clamp(0.70, 1.30));
+        let (lo, hi) = self.bounds();
+        let ext = hi - lo;
+        if ext.y < 1e-5 { return 0.0; }
+        let c = Vec3::new((lo.x + hi.x) * 0.5,
+                          (lo.y + hi.y) * 0.5,
+                          (lo.z + hi.z) * 0.5);
+        let before = self.positions.clone();
+        for p in &mut self.positions {
+            let yn = ((p.y - lo.y) / ext.y).clamp(0.0, 1.0);
+            // Control heights: hem .0 waist .28 chest .52
+            // shoulder .76 crown 1.0, smoothstep between.
+            let stops = [0.0f32, 0.28, 0.52, 0.76, 1.0];
+            let mut f = w[4];
+            for i in 0..4 {
+                if yn <= stops[i + 1] {
+                    let t = ((yn - stops[i])
+                        / (stops[i + 1] - stops[i])).clamp(0.0, 1.0);
+                    let s = t * t * (3.0 - 2.0 * t);
+                    f = w[i] + (w[i + 1] - w[i]) * s;
+                    break;
+                }
+            }
+            p.x = c.x + (p.x - c.x) * f;
+            p.z = c.z + (p.z - c.z) * f;
+        }
+        self.crease_normals(55.0);
+        before.iter().zip(&self.positions)
+            .map(|(a, b)| (*b - *a).length()).sum::<f32>()
+            / self.positions.len().max(1) as f32
+    }
+
     /// Smooth normals that respect creases: corners at one position
     /// are split into groups whose face normals agree within
     /// `crease_deg`; each group gets its own averaged normal.
@@ -3783,6 +3897,60 @@ impl Node {
     pub fn count_nodes(&self) -> usize {
         1 + self.children.iter().map(|c| c.count_nodes()).sum::<usize>()
     }
+    /// Planning P2 measured pin source: world-space centre +
+    /// size of one named part's OWN mesh (children excluded, so
+    /// a Body pin measures the body, not crown+cape+arms), plus
+    /// mean world scale. None when the part is missing, hidden,
+    /// or meshless — the gate then fails honestly instead of
+    /// trusting the authored card (P1 self-check).
+    pub fn measured_part(&self, part: &str)
+        -> Option<(Vec3, Vec3, f32)> {
+        fn walk(node: &Node, parent: Mat4, part: &str, pscale: Vec3)
+            -> Option<(Vec3, Vec3, f32)> {
+            if !node.visible { return None; }
+            let world = parent * node.transform.matrix();
+            let wscale = Vec3::new(pscale.x * node.transform.scale.x,
+                                   pscale.y * node.transform.scale.y,
+                                   pscale.z * node.transform.scale.z);
+            if node.name == part {
+                let mesh = node.mesh.as_ref()?;
+                if mesh.positions.is_empty() { return None; }
+                let (lo, hi) = mesh.bounds();
+                let (mut wlo, mut whi) = (Vec3::new(f32::MAX, f32::MAX, f32::MAX),
+                                          Vec3::new(f32::MIN, f32::MIN, f32::MIN));
+                for cx in [lo.x, hi.x] { for cy in [lo.y, hi.y] {
+                    for cz in [lo.z, hi.z] {
+                        let p = world.transform_point(Vec3::new(cx, cy, cz));
+                        wlo = Vec3::new(wlo.x.min(p.x), wlo.y.min(p.y), wlo.z.min(p.z));
+                        whi = Vec3::new(whi.x.max(p.x), whi.y.max(p.y), whi.z.max(p.z));
+                    }
+                } }
+                // Mean world scale from the transform chain
+                // (AABB ratio inflates under rotation — a yawed
+                // shoe measured 1.39 for a scale-1.0 part).
+                let we = whi - wlo;
+                let mean = (wscale.x.abs() + wscale.y.abs()
+                            + wscale.z.abs()) / 3.0;
+                return Some(((wlo + whi) * 0.5, we, mean));
+            }
+            node.children.iter().find_map(|c| walk(c, world, part, wscale))
+        }
+        walk(self, Mat4::IDENTITY, part, Vec3::ONE)
+    }
+    /// Names of every visible mesh-bearing part (identity
+    /// presence check source for Planning P2).
+    pub fn mesh_part_names(&self) -> Vec<String> {
+        fn walk(node: &Node, out: &mut Vec<String>) {
+            if !node.visible { return; }
+            if node.mesh.as_ref().is_some_and(|m| !m.positions.is_empty()) {
+                out.push(node.name.clone());
+            }
+            for c in &node.children { walk(c, out); }
+        }
+        let mut out = Vec::new();
+        walk(self, &mut out);
+        out
+    }
     /// World-space bounds of every visible mesh under this node
     /// (roadmap step 6 poster fit). The studio floor disc is
     /// excluded — it is set dressing, not subject; including its
@@ -5128,6 +5296,61 @@ mod tests {
             let a = [n.x.abs(), n.y.abs(), n.z.abs()];
             a.iter().filter(|&&c| c > 0.9).count() == 1
         }), "box normals blurred across crease");
+    }
+
+    #[test]
+    fn drape_taper_wraps_panel_and_tapers_silhouette() {
+        // Vest slab: drape narrows hem, wraps edges back.
+        let mut vest = Mesh::sphere(0.55, 24, 18);
+        let width_at = |m: &Mesh, y: f32| {
+            m.positions.iter().filter(|p| (p.y - y).abs() < 0.12)
+                .map(|p| p.x).fold(f32::MIN, f32::max)
+        };
+        let (hem0, top0) = (width_at(&vest, -0.35), width_at(&vest, 0.35));
+        assert_eq!(vest.drape_taper(0.0), 0.0);
+        let moved = vest.drape_taper(0.8);
+        assert!(moved > 0.005, "drape moved {moved}");
+        assert!(width_at(&vest, -0.35) < hem0 * 0.92,
+            "hem not tapered {} vs {hem0}", width_at(&vest, -0.35));
+        assert!(width_at(&vest, 0.35) > top0 * 0.9, "shoulders kept");
+        let edge_z = vest.positions.iter()
+            .filter(|p| p.x.abs() > 0.35).map(|p| p.z)
+            .fold(f32::MAX, f32::min);
+        assert!(edge_z < -0.15, "edges not wrapped back: {edge_z}");
+        // Body ball: silhouette taper narrows waist vs equator.
+        let mut body = Mesh::sphere(1.0, 28, 20);
+        assert_eq!(body.silhouette_taper(0.0), 0.0);
+        assert!(body.silhouette_taper(0.7) > 0.005);
+        let waist = width_at(&body, -0.75);
+        let equator = width_at(&body, 0.0);
+        assert!(waist < equator * 0.68,
+            "waist {waist} vs equator {equator}");
+        // Silhouette profile: cherry bottom-point narrows hem,
+        // chest stays wide; all-1.0 is an exact no-op.
+        let mut cherry = Mesh::sphere(1.0, 28, 20);
+        assert_eq!(cherry.silhouette_profile([1.0; 5]), 0.0);
+        assert!(cherry.silhouette_profile(
+            [0.72, 0.92, 1.05, 1.02, 0.88]) > 0.005);
+        assert!(width_at(&cherry, -0.75) < width_at(&cherry, 0.0) * 0.75,
+            "profile hem not narrowed");
+        // Measured part: own mesh only, world centre + scale.
+        let mut root = Node::new("Hero");
+        let mut body_node = Node::new("Body")
+            .with_mesh(Mesh::sphere(1.0, 16, 12),
+                       Material::pbr(Color::rgb(1.0, 0.0, 0.0), 0.5, 0.0, 0.5, 0.0, 0.0))
+            .at(Vec3::new(0.0, 1.98, 0.0))
+            .scaled(Vec3::new(0.92, 1.08, 0.90));
+        body_node.children.push(Node::new("Crown")
+            .with_mesh(Mesh::sphere(0.5, 12, 8),
+                       Material::pbr(Color::rgb(0.0, 1.0, 0.0), 0.5, 0.0, 0.5, 0.0, 0.0))
+            .at(Vec3::new(0.0, 1.6, 0.0)));
+        root.children.push(body_node);
+        let (centre, size, mean) = root.measured_part("Body").unwrap();
+        assert!((centre.y - 1.98).abs() < 0.01, "centre {centre:?}");
+        assert!((size.y - 2.16).abs() < 0.02, "size {size:?}");
+        assert!((mean - 0.97).abs() < 0.03, "mean scale {mean}");
+        assert!(root.measured_part("Missing").is_none());
+        assert_eq!(root.mesh_part_names(), vec!["Body", "Crown"]);
     }
 
     #[test]

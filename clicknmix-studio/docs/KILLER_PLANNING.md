@@ -50,3 +50,24 @@ start, end)`, `studio.voice(character, line, at)`,
 validated (no gaps/overlaps), voice files named 01_character.wav,
 SRT subtitles + ffmpeg stitch command in the manifest.
 Demo: `examples/episode1_pipeline.killer` (45s, 6 scenes).
+
+## P2 (2026-12-30): measured pins + presence + rollback, drape/taper
+Gate no longer trusts the authored card. Pins are measured
+from built part mesh centres (relative Body centre, /2 hero
+units); identity terms are proven by mapped parts existing
+in the built character; regression rolls back in the ledger.
+```killer
+pineapple.identity_part("diamond_skin", "Body")
+pineapple.pin("LeftHand", -0.76, 0.24, 0.24, 1.00)
+let score = studio.measured_gate(pineapple, 0.68)
+let report = studio.measured_report(pineapple, 0.68)
+let decision = studio.rollback(pineapple, 0.68)  // SHIP/ROLLBACK
+```
+Heroes drape/taper lever (vest/armor slabs + ball bodies):
+```killer
+pineapple.drape("VestL", 0.75)   // wrap + hem taper + folds
+pineapple.taper("Body", 0.55)    // waist/crown silhouette
+pineapple.finish(0.45)
+```
+Demo: `examples/heroes_p2_demo.killer` (7 warriors, all
+measured gates pass). Next: P3 planner decomposition.

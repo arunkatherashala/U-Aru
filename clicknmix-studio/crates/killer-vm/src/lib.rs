@@ -30,7 +30,7 @@ use killer_core::vfx::{build_vfx_node_tinted, fx_duration, FxSpec};
 use killer_core::camera::{CameraKey, CameraPath, CinematicSettings,
     GradeSpec, ShotSpec, TransitionSpec};
 use killer_core::watermelon_superhero;
-use killer_core::planning::{apply_step, compare_gate, evaluate_gate, IdentityCard, Ledger, LedgerEntry, Plan};
+use killer_core::planning::{apply_step, compare_gate, evaluate_gate, present_terms, rollback_decision, IdentityCard, Ledger, LedgerEntry, Pin, Plan};
 use killer_core::production::Episode;
 use killer_core::compositing::CompGraph;
 use killer_core::hair::HairSystem;
@@ -2639,6 +2639,16 @@ impl StudioApi for PlanBuilder {
                                 0.12, 0.30, 1.52, true),
                     "roar" => (0.98, 0.38, 0.58, 0.54, 2.35, 1.04,
                                 0.03, 0.28, 1.50, true),
+                    // Identity expressions: each warrior reads
+                    // as himself, not the same generic face.
+                    "king" => (1.08, 0.26, 0.42, 0.58, 2.45, 1.16,
+                                0.10, 0.24, 1.48, true),
+                    "blade" => (0.86, 0.52, 0.72, 0.46, 2.15, 0.92,
+                                0.0, 0.20, 1.46, true),
+                    "elder" => (1.00, 0.14, 0.10, 0.62, 2.55, 1.34,
+                                0.20, 0.38, 1.54, true),
+                    "champion" => (1.12, 0.16, 0.30, 0.48, 2.40, 1.22,
+                                0.18, 0.30, 1.52, true),
                     "happy" => (1.08, 0.12, 0.04, 0.34, 2.4, 1.38,
                                 0.22, 0.32, 1.55, true),
                     "cute" => (1.20, 0.05, 0.02, 0.28, 2.1, 1.48,
@@ -2650,7 +2660,7 @@ impl StudioApi for PlanBuilder {
                     "shades" => (1.0, 0.0, 0.0, 0.0, 0.0, 0.0,
                                  0.0, 0.0, 0.0, false),
                     other => return Err(ScriptError(format!(
-                        "face expression '{other}' unknown (angry|determined|gritted|grin|smirk|roar|happy|cute|philosopher|cat|shades)"))),
+                        "face expression '{other}' unknown (angry|determined|gritted|grin|smirk|roar|king|blade|elder|champion|happy|cute|philosopher|cat|shades)"))),
                 };
                 let dot_eyes = expr == "philosopher";
                 let cat_eyes = expr == "cat";
@@ -6655,6 +6665,59 @@ impl StudioApi for PlanBuilder {
                 for a in args { card.forbid(&a.as_str()?); }
                 Ok(Value::None)
             }
+            (obj, "identity_part") if obj.starts_with("hero:") => {
+                // hero.identity_part("diamond_skin", "Body") —
+                // P2 presence: term proven by a built part.
+                let name = hero_name(obj);
+                let term = args.first().ok_or_else(|| ScriptError("identity_part(term,part)".into()))?.as_str()?;
+                let part = args.get(1).ok_or_else(|| ScriptError("identity_part(term,part)".into()))?.as_str()?;
+                self.plan.identity_card_mut(&name).identity_part(&term, &part);
+                Ok(Value::None)
+            }
+            (obj, "profile") if obj.starts_with("hero:") => {
+                // hero.profile("Body", hem, waist, chest,
+                // shoulder, crown) — per-character silhouette
+                // outline widths, clamp [0.70,1.30] in engine.
+                let part = args.first().ok_or_else(||
+                    ScriptError("profile(part,hem,waist,chest,shoulder,crown)".into()))?.as_str()?;
+                let mut widths = [1.0f32; 5];
+                for i in 0..5 {
+                    widths[i] = args.get(i + 1).ok_or_else(||
+                        ScriptError("profile(part,hem,waist,chest,shoulder,crown)".into()))?.as_f32()?;
+                    if !(0.70..=1.30).contains(&widths[i]) {
+                        return Err(ScriptError(format!(
+                            "profile width {} outside 0.70..=1.30", widths[i])));
+                    }
+                }
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError("no character defined".into()))?.node;
+                let node = hero.find_mut(&part)
+                    .ok_or_else(|| ScriptError(format!("profile: part '{part}' not found")))?;
+                let mesh = node.mesh.as_mut()
+                    .ok_or_else(|| ScriptError(format!("profile: part '{part}' has no mesh")))?;
+                Ok(Value::Num(mesh.silhouette_profile(widths) as f64))
+            }
+            (obj, "drape") | (obj, "taper") if obj.starts_with("hero:") => {
+                // hero.drape("VestL", 0.7) wrap+taper+fold a
+                // costume slab; hero.taper("Body", 0.55) taper
+                // the silhouette. Returns mean movement.
+                let part = args.first().ok_or_else(|| ScriptError("drape(part,amount)".into()))?.as_str()?;
+                let amount = args.get(1).map(|v| v.as_f32()).transpose()?.unwrap_or(0.6);
+                if !(0.0..=1.0).contains(&amount) {
+                    return Err(ScriptError(format!("{method} amount {amount} outside 0..=1")));
+                }
+                let cname = hero_name(obj);
+                let hero = &mut self.plan.character_mut(&cname)
+                    .ok_or_else(|| ScriptError("no character defined".into()))?.node;
+                let node = hero.find_mut(&part)
+                    .ok_or_else(|| ScriptError(format!("{method}: part '{part}' not found")))?;
+                let mesh = node.mesh.as_mut()
+                    .ok_or_else(|| ScriptError(format!("{method}: part '{part}' has no mesh")))?;
+                let moved = if method == "drape" { mesh.drape_taper(amount) }
+                            else { mesh.silhouette_taper(amount) };
+                Ok(Value::Num(moved as f64))
+            }
             (obj, "pin") if obj.starts_with("hero:") => {
                 // hero.pin("Tip", x, y, z, scale)
                 let name = hero_name(obj);
@@ -6766,6 +6829,71 @@ impl StudioApi for PlanBuilder {
                     Ok(Value::Str(report.summary()))
                 } else {
                     Ok(Value::Num(if report.passed { report.identity_score as f64 } else { 0.0 }))
+                }
+            }
+            ("studio", "measured_gate") | ("studio", "measured_report") => {
+                // P2: studio.measured_gate(hero, score[, floor])
+                // Pins measured from built part mesh centres
+                // (relative Body centre, /2 hero units), presence
+                // proven by mapped parts — no authored self-check.
+                let hero = match args.first() {
+                    Some(Value::Object(o)) => hero_name(o),
+                    Some(v) => v.as_str()?,
+                    None => return Err(ScriptError("measured_gate(hero,score)".into())),
+                };
+                let score = args.get(1).ok_or_else(|| ScriptError("measured_gate(hero,score)".into()))?.as_f32()?;
+                let floor = args.get(2).map(|v| v.as_f32()).transpose()?.unwrap_or(0.90);
+                let card = self.plan.identity_cards.iter()
+                    .find(|c| c.character == hero).cloned()
+                    .ok_or_else(|| ScriptError(format!("measured_gate: {hero} has no identity card")))?;
+                let node = &self.plan.character(&hero)
+                    .ok_or_else(|| ScriptError(format!("measured_gate: unknown character '{hero}'")))?.node;
+                let anchor = node.measured_part("Body")
+                    .map(|(c, _, _)| c)
+                    .unwrap_or(killer_core::math::Vec3::ZERO);
+                let measured: Vec<Pin> = card.pins.iter().filter_map(|pin| {
+                    node.measured_part(&pin.part).map(|(centre, _size, mean)| {
+                        let rel = (centre - anchor) * 0.5;
+                        Pin { part: pin.part.clone(), x: rel.x, y: rel.y,
+                              z: rel.z, scale: mean }
+                    })
+                }).collect();
+                let parts = node.mesh_part_names();
+                let present = present_terms(&card, &parts);
+                let best = self.plan.ledger.best_score(&hero);
+                let report = compare_gate(&card, &present, &measured, score, best, floor);
+                if method == "measured_report" {
+                    let pins: Vec<String> = measured.iter().map(|m|
+                        format!("{}({:.2},{:.2},{:.2})", m.part, m.x, m.y, m.z)).collect();
+                    Ok(Value::Str(format!("MEASURED {} pins {}", report.summary(), pins.join(" "))))
+                } else {
+                    Ok(Value::Num(if report.passed { report.identity_score as f64 } else { 0.0 }))
+                }
+            }
+            ("studio", "rollback") => {
+                // studio.rollback(hero, score) -> "SHIP .." /
+                // "ROLLBACK .. best step .."; a rollback records
+                // a reject in the ledger so it is never repeated.
+                let hero = match args.first() {
+                    Some(Value::Object(o)) => hero_name(o),
+                    Some(v) => v.as_str()?,
+                    None => return Err(ScriptError("rollback(hero,score)".into())),
+                };
+                let score = args.get(1).ok_or_else(|| ScriptError("rollback(hero,score)".into()))?.as_f32()?;
+                let best = self.plan.ledger.best_score(&hero);
+                let (ship, reason) = rollback_decision(score, best);
+                if ship {
+                    Ok(Value::Str(reason))
+                } else {
+                    let target = self.plan.ledger.best_entry(&hero)
+                        .map(|e| format!("{} {}={:.2}", e.step, e.field, e.new))
+                        .unwrap_or_else(|| "none".into());
+                    self.plan.ledger.record(LedgerEntry {
+                        character: hero, step: "rollback".into(),
+                        field: "score".into(), old: best, new: score,
+                        verdict: "reject".into(), score,
+                    });
+                    Ok(Value::Str(format!("{reason} to {target}")))
                 }
             }
             ("studio", "episode") => {
@@ -9138,5 +9266,80 @@ studio.play(hero, "idle", 1.0)
             let banana = studio.character(\"BananaNinja\")\n\
             banana.finish(1.5)";
         assert!(run_killer_script(bad).is_err());
+    }
+
+    #[test]
+    fn planning_p2_measured_gate_drape_taper_rollback_api() {
+        // Body at y1.98, vest slab, shoe: pins measured from
+        // built meshes, identity proven by mapped parts.
+        let script = "let studio = ClickNMixStudio()\n\
+            let hero = studio.character(\"PineappleKing\")\n\
+            hero.part(\"PineappleKing\", \"Body\", \"sphere\", 1.0, \"#F5A400\", 0, 1.98, 0)\n\
+            hero.part(\"Body\", \"VestL\", \"sphere\", 0.55, \"#1A1A22\", -0.58, -0.30, 0.58)\n\
+            hero.part(\"PineappleKing\", \"LeftShoe\", \"sphere\", 0.3, \"#1A1A22\", -0.78, 0.02, 0.04)\n\
+            let d = hero.drape(\"VestL\", 0.75)\n\
+            let p = hero.profile(\"Body\", 0.82, 0.95, 1.02, 0.98, 0.84)\n\
+            hero.face(\"Body\", \"king\", 0.24, 0.42, 1.02, 0.135, \"#111111\", \"#F5A400\", 0.85)\n\
+            let t = hero.taper(\"Body\", 0.55)\n\
+            hero.identity(\"diamond_skin\", \"black_gold_armor\")\n\
+            hero.identity_part(\"diamond_skin\", \"Body\")\n\
+            hero.identity_part(\"black_gold_armor\", \"VestL\")\n\
+            hero.pin(\"Body\", 0, 0, 0, 1.00)\n\
+            hero.pin(\"LeftShoe\", -0.39, -0.98, 0.02, 1.00)\n\
+            studio.ledger(hero, \"sculpt\", \"torso.bulge\", 0.55, 0.88, \"pass\", 0.66)\n\
+            let gate = studio.measured_gate(hero, 0.68)\n\
+            let report = studio.measured_report(hero, 0.68)\n\
+            let ship = studio.rollback(hero, 0.68)\n\
+            let back = studio.rollback(hero, 0.60)\n\
+            hero.clip(\"idle\", 1.0)\n\
+            studio.play(hero, \"idle\", 1.0)";
+        let plan = run_killer_script(script).unwrap();
+        // Rollback recorded a reject; best stays 0.66.
+        assert_eq!(plan.ledger.best_score("PineappleKing"), 0.66);
+        assert!(plan.ledger.was_failed("PineappleKing", "score", 0.60));
+        // Missing mapped part fails measured presence honestly.
+        let bad = "let studio = ClickNMixStudio()\n\
+            let hero = studio.character(\"H\")\n\
+            hero.part(\"H\", \"Body\", \"sphere\", 1.0, \"#FF0000\", 0, 1.98, 0)\n\
+            hero.identity(\"cape\")\n\
+            hero.identity_part(\"cape\", \"Cape\")\n\
+            hero.pin(\"Body\", 0, 0, 0, 1.00)\n\
+            let gate = studio.measured_gate(hero, 0.90)\n\
+            hero.clip(\"idle\", 1.0)\n\
+            studio.play(hero, \"idle\", 1.0)";
+        let plan2 = run_killer_script(bad).unwrap();
+        assert_eq!(plan2.identity_cards.len(), 1);
+        // drape on missing part is an error, not a silent no-op.
+        let err = "let studio = ClickNMixStudio()\n\
+            let hero = studio.character(\"H\")\n\
+            hero.drape(\"Nope\", 0.5)";
+        assert!(run_killer_script(err).is_err());
+    }
+
+    #[test]
+    fn heroes_p2_demo_measured_gates_all_pass() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples");
+        let source = std::fs::read_to_string(
+            base.join("heroes_p2_demo.killer")).unwrap();
+        let plan = run_killer_script_in(&source, &base).unwrap();
+        assert_eq!(plan.identity_cards.len(), 7);
+        for card in &plan.identity_cards {
+            let node = &plan.character(&card.character).unwrap().node;
+            let anchor = node.measured_part("Body").unwrap().0;
+            let measured: Vec<Pin> = card.pins.iter().filter_map(|pin| {
+                node.measured_part(&pin.part).map(|(centre, _s, mean)| {
+                    let rel = (centre - anchor) * 0.5;
+                    Pin { part: pin.part.clone(), x: rel.x, y: rel.y,
+                          z: rel.z, scale: mean }
+                })
+            }).collect();
+            let parts = node.mesh_part_names();
+            let present = present_terms(card, &parts);
+            let report = compare_gate(card, &present, &measured,
+                                      0.72, 0.0, 0.90);
+            assert!(report.passed, "{}: {} measured {:?}",
+                    card.character, report.summary(), measured);
+        }
     }
 }

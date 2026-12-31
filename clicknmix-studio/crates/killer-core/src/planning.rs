@@ -35,6 +35,9 @@ pub struct IdentityCard {
     pub must_haves: Vec<String>,
     pub must_nots: Vec<String>,
     pub pins: Vec<Pin>,
+    /// P2 presence map: identity term -> node part that proves
+    /// it exists in the built character (hero.identity_part).
+    pub part_map: Vec<(String, String)>,
 }
 
 impl IdentityCard {
@@ -60,6 +63,18 @@ impl IdentityCard {
         } else {
             self.pins.push(pin);
         }
+    }
+    /// Map an identity term to the part that proves it.
+    /// Re-mapping replaces, never duplicates.
+    pub fn identity_part(&mut self, term: &str, part: &str) {
+        if let Some(old) = self.part_map.iter_mut().find(|(t, _)| t == term) {
+            old.1 = part.into();
+        } else {
+            self.part_map.push((term.into(), part.into()));
+        }
+    }
+    pub fn part_for(&self, term: &str) -> Option<&str> {
+        self.part_map.iter().find(|(t, _)| t == term).map(|(_, p)| p.as_str())
     }
     pub fn pin_for(&self, part: &str) -> Option<&Pin> {
         self.pins.iter().find(|p| p.part == part)
@@ -257,6 +272,37 @@ pub fn compare_gate(card:&IdentityCard, present:&[&str], measured:&[Pin],
         identity_score, passed: reasons.is_empty(), reasons }
 }
 
+/// P2 presence check: which identity terms are actually
+/// proven by built parts. A term is present when its mapped
+/// part (hero.identity_part) exists among mesh part names;
+/// unmapped terms fall back to a normalized name match
+/// (crown_leaf ~ CrownLeaf0). Authored must-haves alone no
+/// longer count as present (that was the P1 self-check).
+pub fn present_terms<'a>(card: &'a IdentityCard,
+                         mesh_parts: &[String]) -> Vec<&'a str> {
+    let norm = |s: &str| s.to_lowercase().replace('_', "");
+    card.must_haves.iter().filter(|term| {
+        if let Some(part) = card.part_for(term) {
+            return mesh_parts.iter().any(|n| n == part);
+        }
+        let t = norm(term);
+        mesh_parts.iter().any(|n| norm(n).contains(&t))
+    }).map(|s| s.as_str()).collect()
+}
+
+/// P2 regression rollback decision: a score below the ledger
+/// best rejects the pass and rolls back to the best recorded
+/// step; equal/better ships. Returns (ship, reason).
+pub fn rollback_decision(score: f32, previous_best: f32)
+    -> (bool, String) {
+    if previous_best > 0.0 && score < previous_best {
+        (false, format!(
+            "ROLLBACK score {score:.2} below best {previous_best:.2}"))
+    } else {
+        (true, format!("SHIP score {score:.2} best {previous_best:.2}"))
+    }
+}
+
 /// One recorded step in the ledger.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LedgerEntry {
@@ -292,6 +338,12 @@ impl Ledger {
     pub fn best_score(&self, character: &str) -> f32 {
         self.entries.iter().filter(|e| e.character == character)
             .map(|e| e.score).fold(0.0, f32::max)
+    }
+    /// Best recorded entry for a character (rollback target).
+    pub fn best_entry(&self, character: &str) -> Option<&LedgerEntry> {
+        self.entries.iter().filter(|e| e.character == character)
+            .max_by(|a, b| a.score.partial_cmp(&b.score)
+                    .unwrap_or(std::cmp::Ordering::Equal))
     }
     /// Plain-text ledger, one line per entry (diff-friendly).
     pub fn to_text(&self) -> String {
@@ -418,5 +470,28 @@ mod tests {
             &["ninja_gi","black_pant","headband_tails"],
             &drifted, 0.80, 0.78, 0.90);
         assert!(!drift.passed && drift.pin_drift_max > PIN_TOLERANCE);
+    }
+
+    #[test]
+    fn p2_presence_needs_built_parts_and_rollback() {
+        let mut card = banana_card();
+        card.identity_part("ninja_gi", "GiPanel");
+        card.identity_part("black_pant", "LeftLegMesh");
+        // Authored card alone proves nothing now.
+        assert!(present_terms(&card, &[]).is_empty());
+        let parts = vec!["GiPanel".to_string(), "LeftLegMesh".to_string(),
+                         "HeadbandTail0".to_string()];
+        let present = present_terms(&card, &parts);
+        assert!(present.contains(&"ninja_gi"));
+        assert!(present.contains(&"black_pant"));
+        // headband_tails unmapped: normalized match fails vs
+        // HeadbandTail0 (tails != tail0) — honest, map it.
+        assert!(!present.contains(&"headband_tails"));
+        card.identity_part("headband_tails", "HeadbandTail0");
+        assert_eq!(present_terms(&card, &parts).len(), 3);
+        // Rollback: below best rejects, equal ships.
+        assert!(!rollback_decision(0.72, 0.80).0);
+        assert!(rollback_decision(0.80, 0.80).0);
+        assert!(rollback_decision(0.65, 0.0).0);
     }
 }
