@@ -263,3 +263,23 @@ and CPU fallback runs — GPU execution itself is NOT yet proven
 on hardware. First run on Sai's GPU machine is the proof step;
 expected unlock is realtime viewport/1080p, not yet measured.
 Default build stays dependency-light (feature off).
+
+
+## Gaps 1-5 pass (2026-12-31, code+tests, no K-Studio videos)
+
+1. **GPU**: wgpu offscreen path behind `gpu-wgpu`, honest CPU
+   fallback; check steps in `docs/GPU_CHECK.md`. Not yet
+   proven on GPU hardware (VM has no device).
+2. **Sculpted geometry**: `hero_detail` muscle-detail
+   displacement + detail-density metric (mean adjacent face
+   angle). Procedural detail, not a hand sculpt; reference
+   edge density still not reached.
+3. **Skinning/IK**: FABRIK multi-bone IK (length-preserving)
+   + distance skin weights (top-4 normalised) in `ik.rs`,
+   alongside existing two-bone IK/LBS. No pole vectors yet.
+4. **Neural TTS**: Piper preset + `tts_doctor()` +
+   `docs/NEURAL_TTS_SETUP.md`. No model bundled; formant
+   fallback until Sai installs Piper + a voice model.
+5. **glTF**: embedded-buffer glTF 2.0 export/import
+   round-trip in `gltf.rs` (positions/normals/UV/indices/PBR
+   color). No skins/animations/textures yet.

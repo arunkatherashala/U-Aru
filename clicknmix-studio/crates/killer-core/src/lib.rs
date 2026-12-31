@@ -52,6 +52,7 @@ pub mod validate;
 pub mod planning;
 pub mod hero_detail;
 pub mod ik;
+pub mod gltf;
 
 pub use animation::{capture_rest, clip_library, find_clip, foot_slide_metric, world_position, AnimState, Clip, StateMachine};
 pub use character::watermelon_superhero;
@@ -65,6 +66,7 @@ pub use modeling::{array_linear, array_radial, beveled_box, boolean_difference_b
 pub use sculpting::{apply_brush, Brush, SculptSession, BRUSHES};
 pub use hero_detail::{apply_muscle_detail, detail_density, sculpted_hero_mesh};
 pub use ik::{fabrik_solve, skin_weights_distance, FabrikResult};
+pub use gltf::{export_gltf, import_gltf};
 pub use hair::{HairStrand, HairSystem};
 pub use compositing::{film_look_graph, CompGraph, CompNode, CompStats, Image, RenderPasses};
 pub use viewport::{gizmo_rotate, gizmo_scale, gizmo_translate, look_at, orthographic,
