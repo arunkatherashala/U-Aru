@@ -21,6 +21,7 @@
 pub mod algorithms;
 pub mod ir;
 pub mod noise;
+pub mod provider;
 pub mod qasm;
 pub mod syntax;
 pub use algorithms::{
@@ -29,6 +30,12 @@ pub use algorithms::{
 };
 pub use ir::{IrCircuit, IrError, IrOp, OptStats};
 pub use noise::{DensityMatrix, MitigationError, NoiseModel, ZneMethod};
+pub use provider::{
+    doctor_from_env, doctor_from_lookup, provider_from_env, provider_from_lookup, BackendKind,
+    DoctorCheck, DoctorReport, ExternalCommandProvider, ExternalConfig, JobId, JobRequest,
+    JobResult, JobStatus, JobSubmission, ProviderCapabilities, ProviderError, QuantumProvider,
+    SimulatorProvider,
+};
 pub use qasm::{parse_openqasm, parse_openqasm_named, QasmError};
 pub use syntax::{parse, parse_program, run_source, Circuit, Op, ParseError, RunResult};
 
