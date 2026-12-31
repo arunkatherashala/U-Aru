@@ -68,6 +68,40 @@ pub fn fabrik_solve(joints: &[Vec3], target: Vec3,
                    error, iterations }
 }
 
+/// FABRIK with pole-vector control: solve, then rotate the
+/// whole chain around the root->end axis so intermediate
+/// joints bend toward `pole`. Rotation preserves root, end
+/// effector and every segment length exactly. `strength`
+/// 0..1 blends the pole alignment (1 = fully toward pole).
+pub fn fabrik_solve_pole(joints: &[Vec3], target: Vec3, pole: Vec3,
+                         strength: f32, max_iterations: usize,
+                         tolerance: f32) -> FabrikResult {
+    let mut r = fabrik_solve(joints, target, max_iterations, tolerance);
+    if r.joints.len() < 3 { return r; }
+    let root = r.joints[0];
+    let end = *r.joints.last().unwrap();
+    let axis = (end - root).normalize();
+    if axis.length() < 0.5 { return r; }
+    let perp = |v: Vec3| { let d = v - root; d - axis * d.dot(axis) };
+    // Current bend direction: mean perpendicular offset of
+    // intermediate joints from the root->end line.
+    let mut bend = Vec3::ZERO;
+    for j in &r.joints[1..r.joints.len() - 1] { bend = bend + perp(*j); }
+    let pole_dir = perp(pole);
+    if bend.length() < 1e-6 || pole_dir.length() < 1e-6 { return r; }
+    let (b, q) = (bend.normalize(), pole_dir.normalize());
+    let angle = b.dot(q).clamp(-1.0, 1.0).acos() * strength.clamp(0.0, 1.0);
+    if angle.abs() < 1e-6 { return r; }
+    // Sign so rotation moves bend toward pole, not away.
+    let sign = if b.cross(q).dot(axis) < 0.0 { -1.0 } else { 1.0 };
+    let rot = crate::math::Quat::from_axis_angle(axis, angle * sign);
+    for j in r.joints.iter_mut().skip(1) {
+        *j = root + rot.rotate(*j - root);
+    }
+    r.error = (*r.joints.last().unwrap() - target).length();
+    r
+}
+
 fn segment_distance(p: Vec3, a: Vec3, b: Vec3) -> f32 {
     let ab = b - a;
     let t = if ab.length() > 1e-9 {
@@ -153,5 +187,29 @@ mod tests {
         let upper: f32 = w[top].iter().filter(|x| x.0 >= 1).map(|x| x.1).sum();
         let lower: f32 = w[top].iter().filter(|x| x.0 == 0).map(|x| x.1).sum();
         assert!(upper > 0.9 && lower < 0.1, "upper {upper} lower {lower}");
+    }
+
+    #[test]
+    fn pole_vector_bends_toward_pole_preserving_lengths() {
+        // Arm reaching forward; pole in +Z (elbow back) vs -Z.
+        let target = Vec3::new(1.5, 1.5, 0.0);
+        let back = fabrik_solve_pole(&chain(), target,
+            Vec3::new(0.0, 1.5, 5.0), 1.0, 32, 0.001);
+        let fwd = fabrik_solve_pole(&chain(), target,
+            Vec3::new(0.0, 1.5, -5.0), 1.0, 32, 0.001);
+        assert!(back.reached && fwd.reached);
+        assert!(back.joints[1].z > 0.1, "elbow z {}", back.joints[1].z);
+        assert!(fwd.joints[1].z < -0.1, "elbow z {}", fwd.joints[1].z);
+        for r in [&back, &fwd] {
+            assert_eq!(r.joints[0], Vec3::ZERO);
+            for w in r.joints.windows(2) {
+                assert!(((w[1] - w[0]).length() - 1.0).abs() < 1e-4);
+            }
+        }
+        // Zero strength = plain FABRIK result.
+        let plain = fabrik_solve(&chain(), target, 32, 0.001);
+        let zero = fabrik_solve_pole(&chain(), target,
+            Vec3::new(0.0, 1.5, 5.0), 0.0, 32, 0.001);
+        assert_eq!(plain.joints, zero.joints);
     }
 }
