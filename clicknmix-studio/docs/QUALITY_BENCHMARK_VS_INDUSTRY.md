@@ -283,3 +283,10 @@ Default build stays dependency-light (feature off).
 5. **glTF**: embedded-buffer glTF 2.0 export/import
    round-trip in `gltf.rs` (positions/normals/UV/indices/PBR
    color). No skins/animations/textures yet.
+
+## Update: next gaps pass
+- IK pole vectors: `fabrik_solve_pole` (rotation around root->end axis, lengths preserved).
+- glTF skins/animations/textures: `export_gltf_full`/`import_gltf_full` (JOINTS_0/WEIGHTS_0, inverse bind matrices, translation animation, PNG base-color texture).
+- Hero detail v2: two-scale displacement + unsharp crease sharpening, `detail_report`.
+- HDRI syntax: `studio.hdri("sky.hdr", 1.2)` validated in Killer VM (renderer env texture exists; .hdr/.exr decoding still pending).
+- Reviewer artistic composition proxies: thirds, balance, hue harmony, focal contrast (proxies, not taste).

@@ -16,7 +16,7 @@ impl Review {
         for c in &self.checks {
             s += &format!("| {} | {:.0} | {} | {} |\n", c.name, c.score, c.detail, c.fix);
         }
-        s += "\nHonest limit: automated metrics only (crop/background/luma/motion/caption/sound/PSNR/SSIM/reference color/saturation/edge/bg/gloss/local-contrast). Artistic quality, face appeal and story need human review.\n";
+        s += "\nHonest limit: automated metrics only (crop/background/luma/motion/caption/sound/PSNR/SSIM/reference color/saturation/edge/bg/gloss/local-contrast). Composition checks are proxies (thirds/balance/harmony/focal); face appeal and story need human review.\n";
         s
     }
 }
@@ -293,6 +293,74 @@ fn ratio_score(ours: f64, reference: f64) -> f64 {
     (100.0 * (ours / reference).min(1.0)).clamp(0.0, 100.0)
 }
 
+
+/// Artistic composition proxies (honest: measurable proxies,
+/// not taste): rule-of-thirds subject placement, left/right
+/// visual balance, hue harmony spread, centre focal contrast.
+/// Returns (score, detail).
+pub fn artistic_composition(frames: &[Frame]) -> (f64, String) {
+    if frames.is_empty() { return (0.0, "no frames".into()); }
+    let (mut thirds, mut balance, mut harmony, mut focal) = (0.0, 0.0, 0.0, 0.0);
+    for f in frames {
+        let bg = bg_color(f);
+        let (mut sx, mut sy, mut fg_n) = (0f64, 0f64, 0f64);
+        let (mut left, mut right) = (0f64, 0f64);
+        let mut hues = [0f64; 12];
+        let (mut centre_sat, mut centre_n, mut edge_sat, mut edge_n) = (0.0f64,0.0f64,0.0f64,0.0f64);
+        let step = 4u32;
+        let mut y = 0; while y < f.height { let mut x = 0; while x < f.width {
+            let p = f.pixel(x, y);
+            let (r, g, b) = (p[0] as f64/255.0, p[1] as f64/255.0, p[2] as f64/255.0);
+            let mx = r.max(g).max(b); let mn = r.min(g).min(b);
+            let sat = if mx > 0.0 { (mx - mn) / mx } else { 0.0 };
+            if sat > 0.25 && mx > 0.15 {
+                let hue = if mx == mn { 0.0 } else if mx == r {
+                    60.0 * ((g - b) / (mx - mn)).rem_euclid(6.0)
+                } else if mx == g { 60.0 * ((b - r) / (mx - mn) + 2.0) }
+                else { 60.0 * ((r - g) / (mx - mn) + 4.0) };
+                hues[((hue / 30.0) as usize).min(11)] += sat;
+            }
+            let (fx, fy) = (x as f64 / f.width.max(1) as f64,
+                            y as f64 / f.height.max(1) as f64);
+            if (0.25..0.75).contains(&fx) && (0.2..0.8).contains(&fy) {
+                centre_sat += sat; centre_n += 1.0;
+            } else { edge_sat += sat; edge_n += 1.0; }
+            if is_fg(p, bg) {
+                sx += fx; sy += fy; fg_n += 1.0;
+                if fx < 0.5 { left += 1.0; } else { right += 1.0; }
+            }
+            x += step; } y += step; }
+        if fg_n > 10.0 {
+            let (cx, cy) = (sx / fg_n, sy / fg_n);
+            // Distance to nearest thirds intersection / centre.
+            let pts = [(1.0/3.0,1.0/3.0),(2.0/3.0,1.0/3.0),(1.0/3.0,2.0/3.0),
+                       (2.0/3.0,2.0/3.0),(0.5,0.45)];
+            let d = pts.iter().map(|(px,py)|
+                ((cx-px).powi(2)+(cy-py).powi(2)).sqrt())
+                .fold(f64::INFINITY, f64::min);
+            thirds += (100.0 - d * 260.0).clamp(0.0, 100.0);
+            let tot = (left + right).max(1.0);
+            balance += (100.0 - ((left-right).abs()/tot) * 130.0).clamp(0.0, 100.0);
+        }
+        // Harmony: reward 2-5 dominant hue families, penalise
+        // monochrome (1) and rainbow noise (many equal hues).
+        let total_h: f64 = hues.iter().sum();
+        if total_h > 0.0 {
+            let dominant = hues.iter().filter(|&&h| h / total_h > 0.08).count();
+            harmony += match dominant {
+                0|1 => 45.0, 2..=5 => 95.0, 6..=8 => 70.0, _ => 50.0 };
+        }
+        let cs = centre_sat / centre_n.max(1.0);
+        let es = edge_sat / edge_n.max(1.0);
+        focal += if cs > es { (70.0 + (cs-es)*150.0).min(100.0) }
+                 else { (70.0 - (es-cs)*180.0).clamp(0.0, 100.0) };
+    }
+    let n = frames.len() as f64;
+    let (t,b,h,fo) = (thirds/n, balance/n, harmony/n, focal/n);
+    ((t+b+h+fo)/4.0, format!(
+        "thirds {t:.0}, balance {b:.0}, hue harmony {h:.0}, focal contrast {fo:.0} (proxies, not taste)"))
+}
+
 pub fn review_frames_ref(frames: &[Frame], fps: f64, has_sound: bool, baseline: Option<&[Frame]>, reference: Option<&Frame>) -> Review {
     review_frames_full(frames, fps, None, has_sound, baseline, reference, None)
 }
@@ -461,7 +529,11 @@ pub fn review_frames_full(frames: &[Frame], fps: f64, audio: Option<&AudioStats>
             detail:format!("mean of 6 reference metrics; 100 = matches Sai original on these measures only"),
             fix:if gap<85.0{"close gap: environment + detail + color (see ref checks)".into()}else{"-".into()}});
     }
-    let weights=[("resolution",1.0),("fps",1.0),("framing/crop",2.0),("background richness",1.5),("luminance/clipping",1.0),("caption",1.0),("sound",1.5),("motion smoothness",1.5),("voice timing",1.5),("PSNR/SSIM vs baseline",1.0),("reference gap",3.0)];
+    let (art_s, art_detail) = artistic_composition(frames);
+    checks.push(Check{name:"artistic composition".into(),score:art_s,
+        detail:art_detail,
+        fix:if art_s<70.0{"place heroes on thirds, balance frame, limit hue families, saturated subject vs calmer edges".into()}else{"-".into()}});
+    let weights=[("artistic composition",1.5),("resolution",1.0),("fps",1.0),("framing/crop",2.0),("background richness",1.5),("luminance/clipping",1.0),("caption",1.0),("sound",1.5),("motion smoothness",1.5),("voice timing",1.5),("PSNR/SSIM vs baseline",1.0),("reference gap",3.0)];
     let (mut tot,mut wsum)=(0.0,0.0);
     for c in &checks { let w=weights.iter().find(|(n,_)|*n==c.name).map(|(_,w)|*w).unwrap_or(1.0); tot+=c.score*w; wsum+=w; }
     let score=tot/wsum.max(1.0);
@@ -610,5 +682,27 @@ mod tests {
         let r = review_frames(&[f], 30.0, true, None);
         let c = r.checks.iter().find(|c| c.name == "caption").unwrap();
         assert_eq!(c.score, 75.0, "{}", c.detail);
+    }
+
+    #[test] fn artistic_composition_rewards_balanced_colour() {
+        // Plain frame: low harmony/focal.
+        let plain = Frame::new(360, 640);
+        let (plain_s, _) = artistic_composition(&[plain]);
+        // Colourful balanced frame: saturated blocks both sides.
+        let mut f = Frame::new(360, 640);
+        for y in 0..640u32 { for x in 0..360u32 {
+            let p = if (100..260).contains(&y) && (40..160).contains(&x) {
+                [230, 40, 40]
+            } else if (300..460).contains(&y) && (200..320).contains(&x) {
+                [40, 200, 80]
+            } else if (180..340).contains(&y) && (140..240).contains(&x) {
+                [240, 200, 40]
+            } else { [180, 200, 220] };
+            let i=((y*360+x)*3) as usize; f.pixels[i]=p[0]; f.pixels[i+1]=p[1]; f.pixels[i+2]=p[2];
+        } }
+        let (colour_s, detail) = artistic_composition(&[f]);
+        assert!(colour_s > plain_s + 10.0, "{colour_s} vs {plain_s}: {detail}");
+        let r = review_frames(&[Frame::new(720,1280)], 30.0, true, None);
+        assert!(r.checks.iter().any(|c| c.name == "artistic composition"));
     }
 }
