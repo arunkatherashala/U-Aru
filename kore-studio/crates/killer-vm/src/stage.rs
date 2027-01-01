@@ -456,6 +456,7 @@ impl Builder {
                     breach: a.number("breach", LOOK.breach)?,
                     breach_size: a.number("breach_size", LOOK.breach_size)?,
                     breach_color: a.color("breach_color", LOOK.breach_color)?,
+                    breach_dims: a.count("breach_dims", LOOK.breach_dims)?,
                 };
                 look.check().map_err(|m| ScriptError(format!("film_look: {m}")))?;
                 self.stage.look = Some(look);
@@ -917,6 +918,9 @@ impl StageDef {
             if l.breach_color != LOOK.breach_color {
                 let _ = write!(o, ", breach_color = {}", list(&l.breach_color));
             }
+            if l.breach_dims != LOOK.breach_dims {
+                let _ = write!(o, ", breach_dims = {}", l.breach_dims);
+            }
             o.push_str(")\n");
         }
         section(&mut o, "Materials", self.materials.is_empty());
@@ -1275,7 +1279,7 @@ mod tests {
         let src = r#"
             studio.film_look(bloom = 0.2, sky_light = true, fine_light = true, corners = 0.5, temperature = -0.25, grain = 0.1,
                 glare = 0.3, fog = 0.02, fog_start = 4, fog_color = [0.5, 0.25, 0.75],
-                breach = 0.8, breach_size = 0.5, breach_color = [0.2, 0.9, 1])
+                breach = 0.8, breach_size = 0.5, breach_color = [0.2, 0.9, 1], breach_dims = 5)
             studio.light("Spot", kind = "spot", lumens = 900, kelvin = 3200, cone = 30, soft = 0.5, at = [0, 4, 0])
             studio.light("Window", kind = "area", lumens = 4000, size = [2, 1.5])
             studio.light("Fire", kind = "point", lumens = 1200, kelvin = 1900, range = 12, radius = 0.2)
@@ -1293,6 +1297,7 @@ mod tests {
         assert_eq!((look.corners, look.temperature, look.saturation, look.grain), (0.5, -0.25, 1.0, 0.1));
         assert_eq!((look.glare, look.fog, look.fog_start, look.fog_color), (0.3, 0.02, 4.0, [0.5, 0.25, 0.75]));
         assert_eq!((look.breach, look.breach_size, look.breach_color), (0.8, 0.5, [0.2, 0.9, 1.0]));
+        assert_eq!(look.breach_dims, 5);
         let text = s.to_killer();
         let back = run_killer_stage(&text).unwrap();
         assert_eq!((&back, back.to_killer()), (&s, text));
@@ -1320,6 +1325,8 @@ mod tests {
             ("studio.film_look(bloom = 2)", "bloom must be"),
             ("studio.film_look(corners = 2)", "corners must be"),
             ("studio.film_look(breach = 2)", "breach must be"),
+            ("studio.film_look(breach_dims = 6)", "breach_dims must be 3, 4 or 5"),
+            ("studio.film_look(breach_dims = 3.5)", "a whole number"),
             ("studio.film_look(temperature = 2)", "temperature must be"),
             ("studio.film_look(blom = 1)", "did you mean 'bloom'?"),
         ] {

@@ -245,12 +245,14 @@ pub struct FilmLook {
     pub fog: f32,
     pub fog_start: f32,
     pub fog_color: [f32; 3],
-    /// Dimensional breach: a glowing four-dimensional cube (tesseract) tearing
+    /// Dimensional breach: a glowing cube of `breach_dims` dimensions tearing
     /// into the picture, 0 to 1; its size as a part of the picture height,
     /// and its colour in the picture. It turns as frames pass.
     pub breach: f32,
     pub breach_size: f32,
     pub breach_color: [f32; 3],
+    /// Dimensions of the breach cube: 3 (cube), 4 (tesseract) or 5 (penteract).
+    pub breach_dims: u32,
 }
 
 pub const LOOK: FilmLook = FilmLook {
@@ -270,6 +272,7 @@ pub const LOOK: FilmLook = FilmLook {
     breach: 0.0,
     breach_size: 0.42,
     breach_color: [0.45, 0.85, 1.0],
+    breach_dims: 4,
 };
 
 impl Default for FilmLook {
@@ -298,9 +301,89 @@ impl FilmLook {
             (unit(self.breach), "breach must be 0 to 1"),
             ((0.05..=1.5).contains(&self.breach_size), "breach_size must be 0.05 to 1.5"),
             (self.breach_color.iter().all(|c| unit(*c)), "the parts of breach_color must be 0 to 1"),
+            ((3..=5).contains(&self.breach_dims), "breach_dims must be 3, 4 or 5"),
         ];
         rules.iter().find(|(ok, _)| !ok).map_or(Ok(()), |(_, m)| Err(m.to_string()))
     }
+}
+
+/// The dimension engine of the breach: a cube of 3, 4 or 5 dimensions,
+/// turned in planes that mix its highest direction in, then projected down
+/// one dimension at a time to the picture. `film.wgsl` does the same sums
+/// per pixel; these are the same formulas where tests can reach them.
+/// Other dimension counts have no cube here and give nothing.
+pub fn hypercube_corners(dims: u32) -> Vec<[f32; 5]> {
+    if !(3..=5).contains(&dims) {
+        return Vec::new();
+    }
+    (0..1u32 << dims)
+        .map(|i| std::array::from_fn(|b| if i >> b & 1 == 1 { 1.0 } else { -1.0 }))
+        .collect()
+}
+
+/// Edges of the cube: corners that differ in exactly one sign.
+/// 3D has 12, 4D has 32, 5D has 80.
+pub fn hypercube_edges(dims: u32) -> Vec<(usize, usize)> {
+    if !(3..=5).contains(&dims) {
+        return Vec::new();
+    }
+    let mut edges = Vec::new();
+    for i in 0..1usize << dims {
+        for bit in 0..dims {
+            let j = i ^ (1usize << bit);
+            if j > i {
+                edges.push((i, j));
+            }
+        }
+    }
+    edges
+}
+
+/// Where each corner lands in the picture at `turn` radians of turning,
+/// in units where the tear ring sits near 1.28. Bounded for every turn:
+/// the projection distances stay clear of every corner.
+pub fn hypercube_projected(dims: u32, turn: f32) -> Vec<[f32; 2]> {
+    fn turn_plane(p: &mut [f32; 5], a: usize, b: usize, angle: f32) {
+        let (sin, cos) = angle.sin_cos();
+        let (x, y) = (p[a], p[b]);
+        p[a] = x * cos - y * sin;
+        p[b] = x * sin + y * cos;
+    }
+    hypercube_corners(dims)
+        .into_iter()
+        .map(|mut p| {
+            let a = turn;
+            match dims {
+                3 => {
+                    turn_plane(&mut p, 0, 2, a);
+                    turn_plane(&mut p, 1, 2, a * 0.63);
+                    turn_plane(&mut p, 0, 1, a * 0.41);
+                    let near = 4.5 / (4.5 - p[2]);
+                    [p[0] * near * 0.55, p[1] * near * 0.55]
+                }
+                5 => {
+                    turn_plane(&mut p, 0, 4, a);
+                    turn_plane(&mut p, 1, 4, a * 0.63);
+                    turn_plane(&mut p, 2, 4, a * 0.41);
+                    turn_plane(&mut p, 3, 4, a * 0.29);
+                    turn_plane(&mut p, 0, 3, a * 0.53);
+                    let near5 = 4.5 / (4.5 - p[4]);
+                    let near4 = 4.0 / (4.0 - p[3] * near5);
+                    let near3 = 4.5 / (4.5 - p[2] * near5 * near4);
+                    let s = near5 * near4 * near3 * 0.28;
+                    [p[0] * s, p[1] * s]
+                }
+                _ => {
+                    turn_plane(&mut p, 0, 3, a);
+                    turn_plane(&mut p, 1, 3, a * 0.63);
+                    turn_plane(&mut p, 2, 3, a * 0.41);
+                    let near4 = 4.0 / (4.0 - p[3]);
+                    let near3 = 4.5 / (4.5 - p[2] * near4);
+                    [p[0] * near4 * near3 * 0.55, p[1] * near4 * near3 * 0.55]
+                }
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -319,6 +402,47 @@ mod tests {
             last = ratio;
         }
         assert!(kelvin_rgb(6500.0).iter().all(|v| (v - 1.0).abs() < 0.05), "{:?}", kelvin_rgb(6500.0));
+    }
+
+    #[test]
+    fn breach_cubes_have_their_corners_and_edges() {
+        for (dims, corners, edges) in [(3, 8, 12), (4, 16, 32), (5, 32, 80)] {
+            assert_eq!(hypercube_corners(dims).len(), corners);
+            let e = hypercube_edges(dims);
+            assert_eq!(e.len(), edges);
+            // Every edge joins corners one sign apart, nothing else.
+            let c = hypercube_corners(dims);
+            for (i, j) in e {
+                let apart = (0..dims as usize).filter(|&b| c[i][b] != c[j][b]).count();
+                assert_eq!(apart, 1, "{dims}D edge {i}-{j}");
+            }
+        }
+        assert!(hypercube_corners(2).is_empty() && hypercube_edges(6).is_empty());
+        assert!(hypercube_projected(6, 1.0).is_empty());
+    }
+
+    #[test]
+    fn breach_projection_stays_bounded_and_moves() {
+        for dims in 3..=5 {
+            let mut most = 0.0f32;
+            for frame in 0..20_000 {
+                for [x, y] in hypercube_projected(dims, frame as f32 * 0.021) {
+                    assert!(x.is_finite() && y.is_finite(), "{dims}D frame {frame}");
+                    most = most.max(x.abs()).max(y.abs());
+                }
+            }
+            assert!(most < 1.6, "{dims}D corner reached {most}");
+            // It really turns: a corner is somewhere else a little later.
+            let (now, later) = (hypercube_projected(dims, 0.0), hypercube_projected(dims, 0.5));
+            assert!(now.iter().zip(&later).any(|(a, b)| (a[0] - b[0]).abs() > 0.05), "{dims}D still");
+        }
+        // The look only takes 3, 4 or 5.
+        for dims in [0, 2, 6] {
+            assert!(FilmLook { breach_dims: dims, ..LOOK }.check().is_err());
+        }
+        for dims in 3..=5 {
+            assert!(FilmLook { breach_dims: dims, ..LOOK }.check().is_ok());
+        }
     }
 
     #[test]

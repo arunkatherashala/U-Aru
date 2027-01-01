@@ -177,6 +177,10 @@ pub fn look(ui: &mut egui::Ui, s: &mut RenderSettings) {
         fog,
         fog_start,
         fog_color,
+        breach,
+        breach_size,
+        breach_color,
+        breach_dims,
     } = &mut s.look;
     slider(ui, "Glow", bloom, 0.0..=1.0);
     slider(ui, "Glow from", threshold, 0.0..=4.0);
@@ -186,6 +190,17 @@ pub fn look(ui: &mut egui::Ui, s: &mut RenderSettings) {
         slider(ui, "Fog from", fog_start, 0.0..=100.0);
         ui.label("Fog colour");
         ui.color_edit_button_rgb(fog_color);
+        ui.end_row();
+    }
+    slider(ui, "Dimensional breach", breach, 0.0..=1.0);
+    if *breach > 0.0 {
+        slider(ui, "Breach size", breach_size, 0.05..=1.5);
+        ui.label("Breach dimensions");
+        ui.add(egui::Slider::new(breach_dims, 3..=5))
+            .on_hover_text("3 is a cube, 4 a tesseract, 5 a penteract");
+        ui.end_row();
+        ui.label("Breach colour");
+        ui.color_edit_button_rgb(breach_color);
         ui.end_row();
     }
     ui.label("Light from sky");

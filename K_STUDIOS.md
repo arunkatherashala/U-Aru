@@ -60,10 +60,14 @@ Not tested by a person yet: the window of the desktop app.
 
 ## Changes
 
-- **Dimensional breach.** A glowing four-dimensional cube (tesseract) tears into the picture: it turns through
-  itself frame by frame, with a rippling torn ring and colour split at the tear. Any film can set it with
-  `studio.film_look(breach = 0.8, breach_size = 0.5, breach_color = [0.2, 0.9, 1])`. Films without it keep
-  their bits. Inspired by the dimensional-breach math-art films; built from our own projection maths.
+- **Dimensional breach, in 3D, 4D and 5D.** A glowing cube tears into the picture and turns through itself
+  frame by frame, with a rippling torn ring and colour split at the tear. `breach_dims` picks the engine:
+  3 is a cube (8 corners, 12 edges), 4 a tesseract (16 corners, 32 edges), 5 a penteract (32 corners,
+  80 edges), each turned in its own planes and projected down dimension by dimension. Any film can set it
+  with `studio.film_look(breach = 0.8, breach_dims = 5, breach_size = 0.5, breach_color = [0.2, 0.9, 1])`,
+  or with the "Dimensional breach" rows in the film settings. Films without it keep their bits, and films
+  that set a breach without `breach_dims` keep the 4D tesseract. Inspired by the dimensional-breach
+  math-art films; built from our own projection maths.
 
 - **Gloss and backdrop glow.** Films with `studio.rich` show glossy fruit and a glow behind the heroes.
 - **Fog and light streaks.** Things far away fade into coloured air, and very bright lights draw thin streaks as in a film lens. 78 ClickNMix

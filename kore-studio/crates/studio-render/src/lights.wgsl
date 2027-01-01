@@ -46,7 +46,7 @@ struct Film {
     grain: vec4<f32>,
     /// Colour of that fog in the picture, and how much per metre.
     fog: vec4<f32>,
-    /// Dimensional breach: x strength, y number of the frame, z size.
+    /// Dimensional breach: x strength, y number of the frame, z size, w dimensions (3, 4 or 5).
     breach: vec4<f32>,
     breach_color: vec4<f32>,
 };

@@ -305,25 +305,73 @@ fn fs_streak_add(s: Screen) -> @location(0) vec4<f32> {
     return vec4(c * f.grain.z * 3.0 / f.tone.x, 0.0);
 }
 
-/// One corner of a four-dimensional cube, turned in the xw and yw planes and
-/// projected down to the picture. `i` counts the 16 corners by their signs.
-fn breach_corner(i: i32, turn: f32) -> vec2<f32> {
-    var p = vec4<f32>(
+/// One corner of a cube of `dims` dimensions (3, 4 or 5), turned in planes
+/// that mix its highest direction in and projected down to the picture, one
+/// dimension at a time. `i` counts the corners by their signs. The same sums
+/// live in `optics.rs` (`hypercube_projected`), where tests can reach them.
+fn breach_corner(i: i32, dims: i32, turn: f32) -> vec2<f32> {
+    var p = array<f32, 5>(
         select(-1.0, 1.0, (i & 1) != 0),
         select(-1.0, 1.0, (i & 2) != 0),
         select(-1.0, 1.0, (i & 4) != 0),
-        select(-1.0, 1.0, (i & 8) != 0));
-    // Turn in two planes that mix the fourth direction in: the inner cube
-    // breathes through the outer one, as in the dimensional-breach films.
+        select(-1.0, 1.0, (i & 8) != 0),
+        select(-1.0, 1.0, (i & 16) != 0));
     let a = turn;
-    let b = turn * 0.63;
-    p = vec4(p.x * cos(a) - p.w * sin(a), p.y, p.z, p.x * sin(a) + p.w * cos(a));
-    p = vec4(p.x, p.y * cos(b) - p.w * sin(b), p.z, p.y * sin(b) + p.w * cos(b));
-    p = vec4(p.x, p.y, p.z * cos(a * 0.41) - p.w * sin(a * 0.41),
-             p.z * sin(a * 0.41) + p.w * cos(a * 0.41));
-    let near4 = 4.0 / (4.0 - p.w);
-    let near3 = 4.5 / (4.5 - p.z * near4);
-    return p.xy * near4 * near3 * 0.55;
+    if dims == 3 {
+        // A plain cube, turning in space.
+        var q02 = breach_pair(p[0], p[2], a);
+        p[0] = q02.x;
+        p[2] = q02.y;
+        var q12 = breach_pair(p[1], p[2], a * 0.63);
+        p[1] = q12.x;
+        p[2] = q12.y;
+        var q01 = breach_pair(p[0], p[1], a * 0.41);
+        p[0] = q01.x;
+        p[1] = q01.y;
+        let near = 4.5 / (4.5 - p[2]);
+        return vec2(p[0], p[1]) * near * 0.55;
+    }
+    if dims == 5 {
+        // A penteract: the inner tesseract breathes through the outer one.
+        var q04 = breach_pair(p[0], p[4], a);
+        p[0] = q04.x;
+        p[4] = q04.y;
+        var q14 = breach_pair(p[1], p[4], a * 0.63);
+        p[1] = q14.x;
+        p[4] = q14.y;
+        var q24 = breach_pair(p[2], p[4], a * 0.41);
+        p[2] = q24.x;
+        p[4] = q24.y;
+        var q34 = breach_pair(p[3], p[4], a * 0.29);
+        p[3] = q34.x;
+        p[4] = q34.y;
+        var q03 = breach_pair(p[0], p[3], a * 0.53);
+        p[0] = q03.x;
+        p[3] = q03.y;
+        let near5 = 4.5 / (4.5 - p[4]);
+        let near4 = 4.0 / (4.0 - p[3] * near5);
+        let near3 = 4.5 / (4.5 - p[2] * near5 * near4);
+        return vec2(p[0], p[1]) * near5 * near4 * near3 * 0.28;
+    }
+    // A tesseract: the inner cube breathes through the outer one, as in the
+    // dimensional-breach films.
+    var q03 = breach_pair(p[0], p[3], a);
+    p[0] = q03.x;
+    p[3] = q03.y;
+    var q13 = breach_pair(p[1], p[3], a * 0.63);
+    p[1] = q13.x;
+    p[3] = q13.y;
+    var q23 = breach_pair(p[2], p[3], a * 0.41);
+    p[2] = q23.x;
+    p[3] = q23.y;
+    let near4 = 4.0 / (4.0 - p[3]);
+    let near3 = 4.5 / (4.5 - p[2] * near4);
+    return vec2(p[0], p[1]) * near4 * near3 * 0.55;
+}
+
+/// Turn one pair of directions by `angle`.
+fn breach_pair(x: f32, y: f32, angle: f32) -> vec2<f32> {
+    return vec2(x * cos(angle) - y * sin(angle), x * sin(angle) + y * cos(angle));
 }
 
 fn breach_segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
@@ -332,7 +380,7 @@ fn breach_segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
     return length(p - a - ab * t);
 }
 
-/// The breach itself, drawn on the finished picture: the turning tesseract,
+/// The breach itself, drawn on the finished picture: the turning cube,
 /// a torn glowing ring where it pushes through, and colour split at the tear.
 /// Films without a breach keep their bits.
 fn dimensional_breach(c: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
@@ -345,12 +393,15 @@ fn dimensional_breach(c: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
     p = p / size;
     let turn = f.breach.y * 0.021;
     var d = 1e9;
-    // 32 edges: corners that differ in exactly one sign.
-    for (var i = 0; i < 16; i++) {
-        for (var bit = 0; bit < 4; bit++) {
+    // Edges: corners that differ in exactly one sign. 12 in 3D, 32 in 4D,
+    // 80 in 5D. Anything but 3 or 5 is the tesseract films already have.
+    let dims = select(4, i32(f.breach.w), f.breach.w == 3.0 || f.breach.w == 5.0);
+    let corners = 1 << dims;
+    for (var i = 0; i < corners; i++) {
+        for (var bit = 0; bit < dims; bit++) {
             let j = i ^ (1 << bit);
             if j > i {
-                d = min(d, breach_segment(p, breach_corner(i, turn), breach_corner(j, turn)));
+                d = min(d, breach_segment(p, breach_corner(i, dims, turn), breach_corner(j, dims, turn)));
             }
         }
     }

@@ -228,6 +228,7 @@ pub fn random_command(p: &Project, r: &mut Rng) -> Command {
                     breach: r.unit(),
                     breach_size: r.range(0.05, 1.5),
                     breach_color: r.color(),
+                    breach_dims: 3 + r.below(3) as u32,
                 };
             }
             s.background = Background::Radial { center: r.color(), edge: r.color() };

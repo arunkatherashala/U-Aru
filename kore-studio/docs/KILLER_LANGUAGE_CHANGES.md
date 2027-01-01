@@ -328,3 +328,17 @@ so a merge with other language branches touches `lib.rs` only at the points belo
 - **Different on purpose:** the stronger colours are for the cast only. On grass and sand they glared.
 - **How:** `enrich` in `studio-import/src/clicknmix.rs` changes the materials when the film is opened, so they can be edited.
 - **Tests:** `rich_makes_fruit_glossy_and_leaves_cloth_alone`.
+
+## 23. Dimensional breach in 3D, 4D and 5D
+
+- **What:** `studio.film_look(breach = 0.8, breach_dims = 5, breach_size = 0.5, breach_color = [0.2, 0.9, 1])`.
+  A glowing cube tears into the finished picture and turns through itself as frames pass, with a rippling torn
+  ring and colour split at the tear. `breach_dims` picks the dimension engine: 3 is a cube (8 corners, 12 edges),
+  4 a tesseract (16 corners, 32 edges), 5 a penteract (32 corners, 80 edges). Each is turned in planes that mix
+  its highest direction in, then projected down one dimension at a time (`hypercube_projected` in
+  `killer-core/src/optics.rs`, the same sums in `film.wgsl`).
+- **Film settings:** "Dimensional breach" rows set strength, size, dimensions and colour.
+- **Tests:** `breach_cubes_have_their_corners_and_edges`, `breach_projection_stays_bounded_and_moves` (killer-core),
+  `lamps_lenses_and_the_look_are_text` (the words round-trip, 5D included).
+- **Compatibility:** off unless a film asks for it; a breach without `breach_dims` is the 4D tesseract, and
+  `breach_dims` is only written when it is not 4.
