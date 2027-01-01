@@ -225,6 +225,9 @@ pub fn random_command(p: &Project, r: &mut Rng) -> Command {
                     fog: r.unit(),
                     fog_start: r.range(0.0, 50.0),
                     fog_color: r.color(),
+                    breach: r.unit(),
+                    breach_size: r.range(0.05, 1.5),
+                    breach_color: r.color(),
                 };
             }
             s.background = Background::Radial { center: r.color(), edge: r.color() };

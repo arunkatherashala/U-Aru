@@ -305,6 +305,71 @@ fn fs_streak_add(s: Screen) -> @location(0) vec4<f32> {
     return vec4(c * f.grain.z * 3.0 / f.tone.x, 0.0);
 }
 
+/// One corner of a four-dimensional cube, turned in the xw and yw planes and
+/// projected down to the picture. `i` counts the 16 corners by their signs.
+fn breach_corner(i: i32, turn: f32) -> vec2<f32> {
+    var p = vec4<f32>(
+        select(-1.0, 1.0, (i & 1) != 0),
+        select(-1.0, 1.0, (i & 2) != 0),
+        select(-1.0, 1.0, (i & 4) != 0),
+        select(-1.0, 1.0, (i & 8) != 0));
+    // Turn in two planes that mix the fourth direction in: the inner cube
+    // breathes through the outer one, as in the dimensional-breach films.
+    let a = turn;
+    let b = turn * 0.63;
+    p = vec4(p.x * cos(a) - p.w * sin(a), p.y, p.z, p.x * sin(a) + p.w * cos(a));
+    p = vec4(p.x, p.y * cos(b) - p.w * sin(b), p.z, p.y * sin(b) + p.w * cos(b));
+    p = vec4(p.x, p.y, p.z * cos(a * 0.41) - p.w * sin(a * 0.41),
+             p.z * sin(a * 0.41) + p.w * cos(a * 0.41));
+    let near4 = 4.0 / (4.0 - p.w);
+    let near3 = 4.5 / (4.5 - p.z * near4);
+    return p.xy * near4 * near3 * 0.55;
+}
+
+fn breach_segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    let ab = b - a;
+    let t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0);
+    return length(p - a - ab * t);
+}
+
+/// The breach itself, drawn on the finished picture: the turning tesseract,
+/// a torn glowing ring where it pushes through, and colour split at the tear.
+/// Films without a breach keep their bits.
+fn dimensional_breach(c: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    if f.breach.x <= 0.0 {
+        return c;
+    }
+    let aspect = f.ray_right.w / max(f.ray_up.w, 1.0);
+    var p = vec2((uv.x - 0.5) * aspect, 0.5 - uv.y) * 2.0;
+    let size = max(f.breach.z, 0.01);
+    p = p / size;
+    let turn = f.breach.y * 0.021;
+    var d = 1e9;
+    // 32 edges: corners that differ in exactly one sign.
+    for (var i = 0; i < 16; i++) {
+        for (var bit = 0; bit < 4; bit++) {
+            let j = i ^ (1 << bit);
+            if j > i {
+                d = min(d, breach_segment(p, breach_corner(i, turn), breach_corner(j, turn)));
+            }
+        }
+    }
+    let core = exp(-d * d * 2600.0);
+    let glow = exp(-d * 9.0) * 0.55;
+    // The tear: a ring that ripples as the cube turns through it.
+    let r = length(p);
+    let ripple = 1.28 + 0.05 * sin(atan2(p.y, p.x) * 7.0 + turn * 6.0);
+    let tear = exp(-pow((r - ripple) * 14.0, 2.0));
+    let strength = f.breach.x;
+    var out = c;
+    // Colour split inside the tear, as if the picture itself is pulled apart.
+    let split = tear * 0.35 * strength;
+    out = mix(out, out * vec3(1.0 + split, 1.0 - split * 0.5, 1.0 + split * 0.8), 0.8);
+    out += f.breach_color.rgb * (core * 1.6 + glow + tear * 0.8) * strength;
+    out += vec3(1.0) * core * core * strength;
+    return clamp(out, vec3(0.0), vec3(1.0));
+}
+
 @fragment
 fn fs_finish(s: Screen) -> @location(0) vec4<f32> {
     var c = textureLoad(source_a, vec2<i32>(s.clip.xy), 0).rgb * f.tone.x;
@@ -316,10 +381,11 @@ fn fs_finish(s: Screen) -> @location(0) vec4<f32> {
     let side = f.ray_right.xyz * ndc.x + f.ray_up.xyz * ndc.y;
     let cos2 = 1.0 / (1.0 + dot(side, side));
     c *= mix(1.0, cos2 * cos2, f.tone.w);
+    var finished = grade(c);
     if FINE {
-        return vec4(fine_finish(grade(c), s.clip.xy) + dither(s.clip.xy), 1.0);
+        finished = fine_finish(finished, s.clip.xy);
     }
-    return vec4(grade(c) + dither(s.clip.xy), 1.0);
+    return vec4(dimensional_breach(finished, s.uv) + dither(s.clip.xy), 1.0);
 }
 
 /// Saturation, temperature and film grain, on the finished colours.

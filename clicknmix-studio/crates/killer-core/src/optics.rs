@@ -245,6 +245,12 @@ pub struct FilmLook {
     pub fog: f32,
     pub fog_start: f32,
     pub fog_color: [f32; 3],
+    /// Dimensional breach: a glowing four-dimensional cube (tesseract) tearing
+    /// into the picture, 0 to 1; its size as a part of the picture height,
+    /// and its colour in the picture. It turns as frames pass.
+    pub breach: f32,
+    pub breach_size: f32,
+    pub breach_color: [f32; 3],
 }
 
 pub const LOOK: FilmLook = FilmLook {
@@ -261,6 +267,9 @@ pub const LOOK: FilmLook = FilmLook {
     fog: 0.0,
     fog_start: 0.0,
     fog_color: [0.62, 0.68, 0.76],
+    breach: 0.0,
+    breach_size: 0.42,
+    breach_color: [0.45, 0.85, 1.0],
 };
 
 impl Default for FilmLook {
@@ -286,6 +295,9 @@ impl FilmLook {
             (unit(self.fog), "fog must be 0 to 1 (per metre)"),
             ((0.0..=100_000.0).contains(&self.fog_start), "fog_start must be a distance, 0 or more"),
             (self.fog_color.iter().all(|c| unit(*c)), "the parts of fog_color must be 0 to 1"),
+            (unit(self.breach), "breach must be 0 to 1"),
+            ((0.05..=1.5).contains(&self.breach_size), "breach_size must be 0.05 to 1.5"),
+            (self.breach_color.iter().all(|c| unit(*c)), "the parts of breach_color must be 0 to 1"),
         ];
         rules.iter().find(|(ok, _)| !ok).map_or(Ok(()), |(_, m)| Err(m.to_string()))
     }

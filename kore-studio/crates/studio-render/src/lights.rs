@@ -40,6 +40,8 @@ pub struct Film {
     fine: [f32; 4],
     grain: [f32; 4],
     fog: [f32; 4],
+    breach: [f32; 4],
+    breach_color: [f32; 4],
 }
 
 /// A visible light of the scene.
@@ -211,6 +213,9 @@ pub fn plan(project: &Project, view: &View, (width, height): (u32, u32), chosen:
     film.grain = [look.grain, project.shown.frame as f32, look.glare, look.fog_start];
     let [r, g, b] = look.fog_color;
     film.fog = [r, g, b, look.fog];
+    film.breach = [look.breach, project.shown.frame as f32, look.breach_size, 0.0];
+    let [r, g, b] = look.breach_color;
+    film.breach_color = [r, g, b, 1.0];
 
     // Radius in pixels; 3% of the height at most.
     let scale = lens.blur_scale(view.fov_y_degrees) * height as f32 * 0.5;
@@ -235,6 +240,7 @@ pub fn plan(project: &Project, view: &View, (width, height): (u32, u32), chosen:
         || lamps > 0
         || look.glare > 0.0
         || look.fog > 0.0
+        || look.breach > 0.0
         || look.sky_light
         || look.fine_light
         || lens.exposure != 0.0

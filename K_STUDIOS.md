@@ -29,6 +29,7 @@ KORE Studio names everything it leaves out (`not shown: ...`) when it opens a fi
 
 | Missing | Films that use it |
 |---|---|
+| extra gloss and backdrop glow of `studio.rich` | see the import notes |
 | skin that bends smoothly at joints | 22 |
 | posters | 5 |
 | sparks and trails on clips; letterbox and motion blur | 4 |
@@ -53,14 +54,18 @@ KORE Studio names everything it leaves out (`not shown: ...`) when it opens a fi
 | Part | Passed | Failed | Left out |
 |---|---|---|---|
 | ClickNMix Studio and the engine | 625 | 0 | 0 |
-| K-Studios | 427 | 0 | 9 |
+| K-Studios | 426 | 0 | 9 |
 
 The 9 left out are not missing checks: they measure speed, or are helpers that other tests start.
 Not tested by a person yet: the window of the desktop app.
 
 ## Changes
 
-- **Gloss and backdrop glow.** Films with `studio.rich` show glossy fruit and a glow behind the heroes.
+- **Dimensional breach.** A glowing four-dimensional cube (tesseract) tears into the picture: it turns through
+  itself frame by frame, with a rippling torn ring and colour split at the tear. Any film can set it with
+  `studio.film_look(breach = 0.8, breach_size = 0.5, breach_color = [0.2, 0.9, 1])`. Films without it keep
+  their bits. Inspired by the dimensional-breach math-art films; built from our own projection maths.
+
 - **Fog and light streaks.** Things far away fade into coloured air, and very bright lights draw thin streaks as in a film lens. 78 ClickNMix
   films set them and now show them. Any film can use them: "Fog" and "Light streaks" in the film settings.
 - **Captions of ClickNMix films** stand in the picture, and can be edited on the timeline like any other caption.
