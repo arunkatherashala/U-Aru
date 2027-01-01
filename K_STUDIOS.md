@@ -60,6 +60,15 @@ Not tested by a person yet: the window of the desktop app.
 
 ## Changes
 
+- **A rigged human walks in.** Importing a `.gltf` or `.glb` character now brings its animations with it,
+  not just the body and skin: every animation becomes an editable clip (position, rotation and scale
+  tracks on the joints it moves), and a shot after the project's film plays the walk clip — the first
+  whose name says walk, else the first clip — looped, so a realistic human model walks as soon as it is
+  imported. Linear and step keys land as they are; cubic-spline keys are baked to linear keys at about
+  30 a second, because a studio key holds no tangents. Morph-target weight animation has no track to
+  land on yet and is named in the import report instead of being dropped silently. No model is bundled:
+  the character is the file you import, and the walk test builds its own human from our numbers.
+
 - **Dimensional breach, in 3D, 4D and 5D.** A glowing cube tears into the picture and turns through itself
   frame by frame, with a rippling torn ring and colour split at the tear. `breach_dims` picks the engine:
   3 is a cube (8 corners, 12 edges), 4 a tesseract (16 corners, 32 edges), 5 a penteract (32 corners,
