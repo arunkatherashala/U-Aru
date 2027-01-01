@@ -1,7 +1,7 @@
 // Watermelon with the red cape. Target: clicknmix-studio/reference/warriors17/1000853338_59_b5db.jpg
 // Every body part is a sculpture: muscles that melt into one skin. Faces +Z; its left side is +X.
 let studio = Studio()
-studio.picture(width = 1000, height = 1000, fps = 30, frames = 1)
+studio.picture(width = 1000, height = 1000, fps = 30)
 studio.backdrop("radial", center = [0.82, 0.74, 0.62], edge = [0.60, 0.53, 0.44])
 studio.world_light(ambient = 0.30, top = [0.95, 0.90, 0.82], horizon = [0.72, 0.64, 0.54], bottom = [0.45, 0.36, 0.28], intensity = 0.55)
 studio.film_look(fine_light = true, corners = 1, softness = 0.75, bloom = 0.03, threshold = 1.6, temperature = 0.12, saturation = 0.88)
@@ -23,6 +23,160 @@ let floor = studio.material("Studio floor", color = [0.7, 0.62, 0.52], pattern =
 studio.object("Floor", shape = "plane", size = 60, material = floor)
 let hero = studio.group("Watermelon", rotate = [0, 20, 0])
 
+// ---- arms: fists on the hips
+let skins = []
+for i in range(2) {
+  let x = 2 * i - 1
+  let side = [".R", ".L"][i]
+  let hand = [cloth, skin][i]
+  let upper = studio.object("Arm" + side, parent = hero, material = skin, shape = "sculpture", detail = 170, forms = [
+    ["limb", [0.58 * x, 1.68, -0.02], [1.00 * x, 1.33, -0.06], [0.14, 0.105]],
+    ["ball", [0.74 * x, 1.66, -0.01], [0.215, 0.165, 0.18], [0, 0, -34 * x], 0.05],
+    ["ball", [0.90 * x, 1.53, 0.045], [0.165, 0.100, 0.115], [0, 0, -44 * x], 0.025],
+    ["ball", [0.84 * x, 1.43, -0.10], [0.17, 0.090, 0.10], [0, 0, -42 * x], 0.03],
+    ["ball", [1.01 * x, 1.33, -0.07], [0.100, 0.105, 0.095], [0, 0, 0], 0.04],
+    ["limb", [1.00 * x, 1.32, -0.04], [0.68 * x, 1.09, 0.22], [0.112, 0.068], 0.04],
+    ["ball", [0.97 * x, 1.31, 0.045], [0.155, 0.095, 0.115], [0, 38 * x, 36 * x], 0.025],
+    ["ball", [0.90 * x, 1.21, 0.02], [0.145, 0.080, 0.105], [0, 38 * x, 36 * x], 0.03]],
+    paint = [
+      [[0.13, 0.27, 0.045, 0.4], 0.12, [["tube", [[0.66 * x, 1.80, 0.12], [0.82 * x, 1.66, 0.17], [0.97 * x, 1.50, 0.13]], [0.02, 0.045, 0.02]], ["tube", [[1.06 * x, 1.33, 0.06], [0.95 * x, 1.27, 0.16], [0.80 * x, 1.17, 0.24]], [0.02, 0.04, 0.02]]]],
+      [[0.025, 0.095, 0.014, 0.5], 0.06, [["tube", [[0.74 * x, 1.56, 0.17], [0.86 * x, 1.45, 0.10], [0.95 * x, 1.38, 0.06]], 0.015], ["tube", [[0.78 * x, 1.79, 0.10], [0.94 * x, 1.66, 0.08]], 0.015]]]])
+  let fist = studio.object("Hand" + side, parent = hero, material = hand, shape = "sculpture", detail = 150, forms = [
+    ["limb", [0.72 * x, 1.12, 0.19], [0.62 * x, 1.05, 0.28], [0.082, 0.080]],
+    ["ball", [0.575 * x, 1.02, 0.335], [0.115, 0.108, 0.105], [0, -35 * x, 0], 0.05],
+    ["tube", [[0.625 * x, 1.100, 0.385], [0.560 * x, 1.105, 0.435], [0.490 * x, 1.085, 0.425]], [0.040, 0.046, 0.036], 0.012],
+    ["tube", [[0.635 * x, 1.040, 0.400], [0.565 * x, 1.035, 0.455], [0.490 * x, 1.020, 0.440]], [0.040, 0.047, 0.037], 0.012],
+    ["tube", [[0.630 * x, 0.975, 0.390], [0.560 * x, 0.965, 0.440], [0.490 * x, 0.955, 0.425]], [0.038, 0.045, 0.036], 0.012],
+    ["tube", [[0.615 * x, 0.920, 0.360], [0.550 * x, 0.905, 0.405], [0.495 * x, 0.900, 0.390]], [0.034, 0.039, 0.032], 0.012],
+    ["tube", [[0.645 * x, 1.120, 0.300], [0.585 * x, 1.155, 0.370], [0.510 * x, 1.145, 0.415]], [0.042, 0.042, 0.034], 0.02]])
+  skins = skins + [upper, fist]
+}
+let glove = studio.object("Glove", parent = hero, material = cloth, shape = "sculpture", detail = 120, forms = [
+  ["tube", [[-0.87, 1.235, 0.075], [-0.79, 1.170, 0.135], [-0.69, 1.095, 0.215]], [0.128, 0.108, 0.088]],
+  ["cut limb", [-0.95, 1.29, 0.015], [-0.87, 1.235, 0.075], [0.15, 0.112], 0.01],
+  ["cut tube", [[-0.775, 1.24, 0.24], [-0.74, 1.15, 0.28], [-0.72, 1.05, 0.25]], 0.012, 0.03]])
+
+// ---- legs
+for i in range(2) {
+  let x = 2 * i - 1
+  let side = [".R", ".L"][i]
+  let leg = studio.object("Leg" + side, parent = hero, material = skin, shape = "sculpture", detail = 150, forms = [
+    ["limb", [0.25 * x, 1.06, 0], [0.42 * x, 0.72, 0.04], [0.20, 0.130]],
+    ["ball", [0.285 * x, 0.90, 0.085], [0.135, 0.20, 0.125], [0, 0, 24 * x], 0.04],
+    ["ball", [0.425 * x, 0.90, 0.02], [0.110, 0.19, 0.14], [0, 0, 24 * x], 0.035],
+    ["ball", [0.425 * x, 0.70, 0.085], [0.088, 0.072, 0.065], [0, 0, 0], 0.035],
+    ["limb", [0.42 * x, 0.69, 0.02], [0.50 * x, 0.40, 0], [0.120, 0.095], 0.04],
+    ["ball", [0.435 * x, 0.57, -0.02], [0.085, 0.14, 0.12], [0, 0, 14 * x], 0.03],
+    ["ball", [0.530 * x, 0.57, -0.03], [0.075, 0.14, 0.11], [0, 0, 14 * x], 0.03]],
+    paint = [
+      [[0.13, 0.27, 0.045, 0.4], 0.12, [["tube", [[0.24 * x, 1.08, 0.2], [0.31 * x, 0.90, 0.22], [0.40 * x, 0.76, 0.16]], [0.03, 0.045, 0.02]], ["tube", [[0.47 * x, 1.05, 0.14], [0.52 * x, 0.88, 0.12], [0.52 * x, 0.74, 0.08]], [0.02, 0.035, 0.02]]]],
+      [[0.025, 0.095, 0.014, 0.5], 0.06, [["tube", [[0.36 * x, 1.02, 0.2], [0.41 * x, 0.88, 0.17], [0.47 * x, 0.76, 0.12]], 0.015]]]])
+  skins = skins + [leg]
+}
+
+// ---- boots, their shafts follow the shins
+for i in range(2) {
+  let x = 2 * i - 1
+  let side = [".R", ".L"][i]
+  let boot = studio.group("Boot" + side, parent = hero, at = [0.52 * x, 0, 0], rotate = [0, [-42, 28][i], 0])
+  let holes = []
+  for k in range(4) { holes = holes + [["cut ball", [-0.062 + 0.004 * k, 0.455 - 0.06 * k, 0.118 + 0.022 * k], 0.010], ["cut ball", [0.062 - 0.004 * k, 0.455 - 0.06 * k, 0.118 + 0.022 * k], 0.010]] }
+  let shaft = studio.object("Upper" + side, parent = boot, material = leather, shape = "sculpture", detail = 190, forms = [
+    ["tube", [[0, 0.50, -0.015], [0, 0.34, 0.0], [0, 0.20, 0.01]], [0.150, 0.128, 0.140]],
+    ["ball", [0, 0.155, -0.02], [0.140, 0.120, 0.150], [0, 0, 0], 0.05],
+    ["ball", [0, 0.150, 0.245], [0.158, 0.118, 0.165], [0, 0, 0], 0.05],
+    ["limb", [0, 0.30, 0.07], [0, 0.20, 0.20], [0.085, 0.10], 0.05],
+    ["tube", [[-0.115, 0.505, 0.085], [0, 0.515, -0.170], [0.115, 0.505, 0.085]], 0.018, 0.01],
+    ["cut tube", [[-0.15, 0.175, 0.16], [0, 0.265, 0.19], [0.15, 0.175, 0.16]], 0.007, 0.008],
+    ["cut tube", [[-0.16, 0.12, 0.02], [-0.14, 0.24, 0.02], [-0.10, 0.33, 0.09]], 0.006, 0.008],
+    ["cut tube", [[0.16, 0.12, 0.02], [0.14, 0.24, 0.02], [0.10, 0.33, 0.09]], 0.006, 0.008],
+    ["cut box", [0, -0.02, 0.1], [0.4, 0.085, 0.6], [0, 0, 0], 0.005],
+    ["cut limb", [0, 0.80, -0.015], [0, 0.46, -0.015], [0.128, 0.118], 0.01]] + holes)
+  let treads = []
+  for k in range(7) { treads = treads + [["cut box", [0, 0.004, -0.13 + 0.085 * k], [0.4, 0.020, 0.014], [0, 0, 0], 0.004]] }
+  let tread = studio.object("Sole" + side, parent = boot, material = sole, shape = "sculpture", detail = 160, forms = [
+    ["limb", [0, 0.045, -0.03], [0, 0.045, 0.255], [0.163, 0.180]],
+    ["keep box", [0, 0.045, 0.1], [0.4, 0.040, 0.6], [0, 0, 0], 0.01],
+    ["cut box", [0, 0.0, 0.10], [0.4, 0.022, 0.045], [0, 0, 0], 0.01]] + treads)
+  let laces = []
+  for k in range(4) {
+    let y = 0.455 - 0.06 * k
+    let z = 0.130 + 0.022 * k
+    laces = laces + [["tube", [[-0.060, y, z], [0, y - 0.020, z + 0.030], [0.060, y - 0.050, z + 0.014]], 0.0095], ["tube", [[0.060, y, z], [0, y - 0.020, z + 0.036], [-0.060, y - 0.050, z + 0.014]], 0.0095]]
+  }
+  let tied = studio.object("Laces" + side, parent = boot, material = sole, shape = "sculpture", detail = 150, forms = laces + [
+    ["tube", [[0, 0.462, 0.150], [-0.05, 0.495, 0.180], [-0.095, 0.455, 0.180], [-0.05, 0.445, 0.170], [0, 0.462, 0.155]], 0.009],
+    ["tube", [[0, 0.462, 0.150], [0.05, 0.495, 0.180], [0.095, 0.455, 0.180], [0.05, 0.445, 0.170], [0, 0.462, 0.155]], 0.009],
+    ["tube", [[0, 0.462, 0.155], [0.035, 0.41, 0.175], [0.045, 0.35, 0.190]], 0.008]])
+  skins = skins + [shaft, tread, tied]
+}
+
+// ---- cape: collar folds, then one sheet of cloth in the wind
+let back = studio.group("Cape place", parent = hero, rotate = [0, -20, 0])
+// Hem: x, y, z from the wing on its right side round to the left side.
+let hem = [[-1.74, 1.80, -0.48], [-1.58, 1.60, -0.74], [-1.68, 1.38, -0.44], [-1.72, 1.14, -0.38], [-1.44, 1.04, -0.80], [-1.30, 0.84, -0.50], [-1.20, 0.71, -0.42], [-1.04, 0.80, -0.86], [-0.90, 0.68, -0.60], [-0.72, 0.63, -0.56], [-0.54, 0.74, -0.98], [-0.34, 0.69, -0.74], [-0.14, 0.60, -0.70], [0.06, 0.58, -0.74], [0.26, 0.70, -1.06], [0.46, 0.69, -0.80], [0.66, 0.66, -0.78], [0.82, 0.76, -1.02], [0.95, 0.66, -0.66], [1.16, 0.46, -0.44], [1.36, 0.84, -0.48]]
+let neck = [[-0.72, 1.88, -0.02], [-0.76, 1.86, -0.10], [-0.78, 1.85, -0.18], [-0.77, 1.85, -0.26], [-0.74, 1.86, -0.34], [-0.69, 1.87, -0.42], [-0.62, 1.88, -0.50], [-0.54, 1.89, -0.57], [-0.45, 1.90, -0.63], [-0.35, 1.90, -0.68], [-0.24, 1.90, -0.72], [-0.12, 1.90, -0.74], [0, 1.90, -0.75], [0.12, 1.90, -0.74], [0.24, 1.90, -0.72], [0.35, 1.90, -0.68], [0.46, 1.89, -0.62], [0.57, 1.88, -0.53], [0.67, 1.87, -0.42], [0.74, 1.86, -0.30], [0.78, 1.85, -0.16]]
+let rows = []
+for j in range(7) {
+  let t = j / 6
+  let row = []
+  for i in range(21) {
+    let a = neck[i]
+    let b = hem[i]
+    // Cloth leaves the shoulders flat and then falls: folds grow towards the hem.
+    let out = t + 0.22 * sin(3.14159 * t)
+    let fall = t - 0.07 * sin(3.14159 * t)
+    row = row + [[a[0] + (b[0] - a[0]) * out, a[1] + (b[1] - a[1]) * fall, a[2] + (b[2] - a[2]) * (0.35 * t + 0.65 * t * t) - 0.10 * sin(3.14159 * t)]]
+  }
+  rows = rows + [row]
+}
+let cape = studio.object("Cape", parent = back, material = cloth, shape = "sheet", rows = rows, thick = 0.022, detail = 10)
+
+// ---- bones. Hands and feet are led by targets, the cape by a grid of bones behind it.
+let poles = []
+for i in range(2) {
+  let x = 2 * i - 1
+  poles = poles + [studio.group("Elbow" + [".R", ".L"][i], parent = hero, at = [2.4 * x, 1.0, -0.5]), studio.group("Knee" + [".R", ".L"][i], parent = hero, at = [0.7 * x, 0.72, 2])]
+}
+rig "Watermelon" {
+  root hero
+  bone "Hips", at = [0, 1.05, 0], tail = [0, 0.05, 0], radius = 0.2
+  bone "Body", parent = "Hips", at = [0, 0, 0], tail = [0, 1.3, 0], radius = 0.3
+  for i in range(2) {
+    let x = 2 * i - 1
+    let side = [".R", ".L"][i]
+    bone "Arm" + side, parent = "Body", at = [0.58 * x, 0.63, -0.02], tail = [0.42 * x, -0.35, -0.04], radius = [0.15, 0.11]
+    bone "Forearm" + side, parent = "Arm" + side, at = [0.42 * x, -0.35, -0.04], tail = [-0.32 * x, -0.24, 0.28], radius = [0.11, 0.08]
+    bone "Hand" + side, parent = "Forearm" + side, at = [-0.32 * x, -0.24, 0.28], tail = [-0.12 * x, -0.07, 0.15], radius = 0.1
+    bone "Thigh" + side, parent = "Hips", at = [0.25 * x, 0.01, 0], tail = [0.17 * x, -0.34, 0.04], radius = [0.2, 0.13]
+    bone "Shin" + side, parent = "Thigh" + side, at = [0.17 * x, -0.34, 0.04], tail = [0.10 * x, -0.50, -0.04], radius = [0.12, 0.1]
+    bone "Foot" + side, parent = "Shin" + side, at = [0.10 * x, -0.58, -0.04], tail = [[-0.17, 0.12][i], -0.05, [0.19, 0.22][i]], radius = [0.13, 0.12]
+  }
+  for j in range(5) {
+    for i in range(11) {
+      // The cape is turned by -20 degrees against the hero.
+      let p = rows[[0, 1, 3, 4, 6][j]][2 * i]
+      bone "Cape " + j + " " + i, parent = "Body", at = [0.9397 * p[0] - 0.3420 * p[2], p[1] - 1.05, 0.3420 * p[0] + 0.9397 * p[2]], tail = [0, -0.05, 0], radius = 0.01
+    }
+  }
+  for i in range(2) {
+    let side = [".R", ".L"][i]
+    ik "Hand" + side, bone = "Hand" + side, pole = poles[2 * i], turn
+    ik "Foot" + side, bone = "Foot" + side, pole = poles[2 * i + 1], turn
+  }
+  for s in skins { weights s, falloff = 5 }
+  weights glove, falloff = 5
+  let grid = []
+  for j in range(5) {
+    let names = []
+    for i in range(11) { names = names + ["Cape " + j + " " + i] }
+    grid = grid + [names]
+  }
+  weights cape, grid = grid
+}
+// Everything that stays stiff on the body keeps its place in the hero's space.
+let torso = studio.group("On the body", parent = studio.rig_node("Watermelon", "Body"), at = [0, -1.05, 0])
+
 // ---- body: one skin, the cut flesh is painted on it
 let meat = [0.72, 0.080, 0.072]
 let pale = [0.74, 0.78, 0.26]
@@ -30,7 +184,7 @@ let lime = [0.20, 0.34, 0.06]
 let right = [[-0.32, 2.33], [-0.46, 2.31], [-0.555, 2.07], [-0.47, 1.70], [-0.235, 1.487], [0.085, 1.30], [0.085, 1.30], [0.10, 1.60], [0.10, 1.84], [0.10, 1.84], [0.0, 1.853], [-0.14, 1.875], [-0.28, 1.945], [-0.28, 1.945], [-0.18, 2.07], [-0.12, 2.18], [-0.18, 2.27]]
 let left = [[0.30, 2.33], [0.455, 2.33], [0.565, 2.07], [0.53, 1.86], [0.44, 1.70], [0.44, 1.70], [0.30, 1.84], [0.19, 1.93], [0.17, 2.08], [0.17, 2.24]]
 let eyes = [["cut ball", [-0.24, 2.17, 0.585], [0.150, 0.150, 0.16], [0, 0, 0], 0.03], ["cut ball", [0.24, 2.17, 0.585], [0.150, 0.150, 0.16], [0, 0, 0], 0.03]]
-studio.object("Body", parent = hero, material = rind, shape = "sculpture", detail = 300, forms = [
+studio.object("Body", parent = torso, material = rind, shape = "sculpture", detail = 300, forms = [
   ["ball", [0, 1.77, 0], [0.72, 1.03, 0.68]],
   ["tube", [[0.0, 2.16, 0.57], [0.0, 2.06, 0.615], [0.0, 1.985, 0.665]], [0.035, 0.045, 0.062], 0.09],
   ["ball", [-0.050, 1.970, 0.665], [0.036, 0.030, 0.045], [0, 0, 0], 0.03],
@@ -61,14 +215,14 @@ for i in range(4) {
   let p = places[i]
   let dx = p[0] / 0.72
   let dy = (p[1] - 1.77) / 1.03
-  studio.object("Seed " + (i + 1), parent = hero, material = seed, shape = "sculpture", detail = 40, at = [p[0], p[1], 0.682 * sqrt(1 - dx * dx - dy * dy)], rotate = [0, 0 - p[2] * 1.5, p[3]], forms = [["tube", [[0, 0.020, 0], [0, 0, 0], [0, -0.012, 0]], [0.007, 0.014, 0.016]]])
+  studio.object("Seed " + (i + 1), parent = torso, material = seed, shape = "sculpture", detail = 40, at = [p[0], p[1], 0.682 * sqrt(1 - dx * dx - dy * dy)], rotate = [0, 0 - p[2] * 1.5, p[3]], forms = [["tube", [[0, 0.020, 0], [0, 0, 0], [0, -0.012, 0]], [0.007, 0.014, 0.016]]])
 }
 
 // ---- face
 for i in range(2) {
   let x = 2 * i - 1
   let side = [".R", ".L"][i]
-  let eye = studio.group("Eye" + side, parent = hero, at = [0.24 * x, 2.17, 0.495])
+  let eye = studio.group("Eye" + side, parent = torso, at = [0.24 * x, 2.17, 0.495])
   studio.object("White" + side, parent = eye, material = white, shape = "sphere", size = 0.148, segments = 64, rings = 48)
   studio.object("Iris" + side, parent = eye, material = iris, shape = "sculpture", detail = 60, forms = [["ball", [-0.030, -0.006, 0.068], [0.098, 0.102, 0.085]]])
   studio.object("Pupil" + side, parent = eye, material = black, shape = "sculpture", detail = 50, forms = [["ball", [-0.034, -0.006, 0.097], [0.068, 0.072, 0.060]]])
@@ -77,11 +231,11 @@ for i in range(2) {
     ["ball", [0, 0, 0], 0.158],
     ["cut ball", [0, -0.008, 0.06], [0.147, 0.144, 0.2]],
     ["cut ball", [0, 0, 0], 0.147]])
-  studio.object("Brow" + side, parent = hero, material = brow, shape = "sculpture", detail = 130, forms = [
+  studio.object("Brow" + side, parent = torso, material = brow, shape = "sculpture", detail = 130, forms = [
     ["tube", [[0.070 * x, 2.235, 0.670], [0.16 * x, 2.292, 0.668], [0.28 * x, 2.368, 0.600], [0.44 * x, 2.425, 0.455]], [0.034, 0.052, 0.054, 0.036]],
     ["cut box", [0.03 * x, 2.20, 0.66], [0.03, 0.2, 0.2], [0, 0, 20 * x], 0.01]])
 }
-studio.object("Smile", parent = hero, material = line, shape = "sculpture", detail = 160, forms = [
+studio.object("Smile", parent = torso, material = line, shape = "sculpture", detail = 160, forms = [
   ["tube", [[-0.290, 1.950, 0.615], [-0.215, 1.890, 0.647], [-0.11, 1.855, 0.667], [0.0, 1.843, 0.675], [0.09, 1.850, 0.670], [0.165, 1.878, 0.652]], [0.005, 0.009, 0.010, 0.010, 0.008, 0.004]],
   ["tube", [[-0.315, 1.935, 0.605], [-0.290, 1.955, 0.617], [-0.265, 1.965, 0.624]], [0.004, 0.008, 0.004]]])
 
@@ -94,115 +248,73 @@ for k in range(13) {
   coil = coil + [[-0.20 + r * cos(a), 3.01 + r * sin(a), 0]]
   thick = thick + [0.030 - k * 0.0012]
 }
-studio.object("Stem", parent = hero, material = skin, shape = "sculpture", detail = 190, forms = [
+studio.object("Stem", parent = torso, material = skin, shape = "sculpture", detail = 190, forms = [
   ["tube", [[0.0, 2.74, 0], [-0.005, 2.82, 0], [-0.025, 2.92, 0], [-0.055, 3.01, 0]] + coil, [0.105, 0.058, 0.040, 0.034] + thick]])
 
-// ---- cape: collar folds, then one sheet of cloth in the wind
-let back = studio.group("Cape place", parent = hero, rotate = [0, -20, 0])
-studio.object("Collar", parent = hero, material = cloth, shape = "sculpture", detail = 220, forms = [
+// ---- collar folds
+studio.object("Collar", parent = torso, material = cloth, shape = "sculpture", detail = 220, forms = [
   ["tube", [[-0.40, 1.60, 0.585], [-0.56, 1.72, 0.475], [-0.72, 1.86, 0.20], [-0.74, 1.95, -0.12], [-0.50, 2.02, -0.52], [0, 2.04, -0.72], [0.50, 2.02, -0.52], [0.74, 1.95, -0.12], [0.72, 1.86, 0.20], [0.60, 1.77, 0.42], [0.46, 1.66, 0.55]], [0.010, 0.045, 0.060, 0.065, 0.06, 0.06, 0.06, 0.065, 0.060, 0.045, 0.012]],
   ["tube", [[-0.40, 1.60, 0.585], [-0.60, 1.69, 0.47], [-0.80, 1.80, 0.20], [-0.84, 1.88, -0.12], [-0.56, 1.94, -0.57], [0, 1.95, -0.79], [0.56, 1.94, -0.57], [0.84, 1.88, -0.12], [0.80, 1.80, 0.20], [0.65, 1.72, 0.42], [0.46, 1.66, 0.55]], [0.010, 0.040, 0.055, 0.060, 0.06, 0.06, 0.06, 0.060, 0.055, 0.040, 0.012], 0.025],
   ["tube", [[-0.40, 1.60, 0.585], [-0.62, 1.66, 0.46], [-0.86, 1.73, 0.18], [-0.92, 1.80, -0.14], [-0.62, 1.86, -0.60], [0, 1.86, -0.83], [0.62, 1.86, -0.60], [0.92, 1.80, -0.14], [0.86, 1.73, 0.18], [0.66, 1.68, 0.42], [0.46, 1.66, 0.55]], [0.010, 0.030, 0.042, 0.050, 0.06, 0.06, 0.06, 0.050, 0.042, 0.030, 0.012], 0.025]])
-// Hem: x, y, z from the wing on its right side round to the left side.
-let hem = [[-1.74, 1.80, -0.48], [-1.58, 1.60, -0.74], [-1.68, 1.38, -0.44], [-1.72, 1.14, -0.38], [-1.44, 1.04, -0.80], [-1.30, 0.84, -0.50], [-1.20, 0.71, -0.42], [-1.04, 0.80, -0.86], [-0.90, 0.68, -0.60], [-0.72, 0.63, -0.56], [-0.54, 0.74, -0.98], [-0.34, 0.69, -0.74], [-0.14, 0.60, -0.70], [0.06, 0.58, -0.74], [0.26, 0.70, -1.06], [0.46, 0.69, -0.80], [0.66, 0.66, -0.78], [0.82, 0.76, -1.02], [0.95, 0.66, -0.66], [1.16, 0.46, -0.44], [1.36, 0.84, -0.48]]
-let neck = [[-0.72, 1.88, -0.02], [-0.76, 1.86, -0.10], [-0.78, 1.85, -0.18], [-0.77, 1.85, -0.26], [-0.74, 1.86, -0.34], [-0.69, 1.87, -0.42], [-0.62, 1.88, -0.50], [-0.54, 1.89, -0.57], [-0.45, 1.90, -0.63], [-0.35, 1.90, -0.68], [-0.24, 1.90, -0.72], [-0.12, 1.90, -0.74], [0, 1.90, -0.75], [0.12, 1.90, -0.74], [0.24, 1.90, -0.72], [0.35, 1.90, -0.68], [0.46, 1.89, -0.62], [0.57, 1.88, -0.53], [0.67, 1.87, -0.42], [0.74, 1.86, -0.30], [0.78, 1.85, -0.16]]
-let rows = []
-for j in range(7) {
-  let t = j / 6
-  let row = []
-  for i in range(21) {
-    let a = neck[i]
-    let b = hem[i]
-    // Cloth leaves the shoulders flat and then falls: folds grow towards the hem.
-    let out = t + 0.22 * sin(3.14159 * t)
-    let fall = t - 0.07 * sin(3.14159 * t)
-    row = row + [[a[0] + (b[0] - a[0]) * out, a[1] + (b[1] - a[1]) * fall, a[2] + (b[2] - a[2]) * (0.35 * t + 0.65 * t * t) - 0.10 * sin(3.14159 * t)]]
-  }
-  rows = rows + [row]
-}
-studio.object("Cape", parent = back, material = cloth, shape = "sheet", rows = rows, thick = 0.022, detail = 10)
-
-// ---- arms: fists on the hips
-for i in range(2) {
-  let x = 2 * i - 1
-  let side = [".R", ".L"][i]
-  let hand = [cloth, skin][i]
-  studio.object("Arm" + side, parent = hero, material = skin, shape = "sculpture", detail = 170, forms = [
-    ["limb", [0.58 * x, 1.68, -0.02], [1.00 * x, 1.33, -0.06], [0.14, 0.105]],
-    ["ball", [0.74 * x, 1.66, -0.01], [0.215, 0.165, 0.18], [0, 0, -34 * x], 0.05],
-    ["ball", [0.90 * x, 1.53, 0.045], [0.165, 0.100, 0.115], [0, 0, -44 * x], 0.025],
-    ["ball", [0.84 * x, 1.43, -0.10], [0.17, 0.090, 0.10], [0, 0, -42 * x], 0.03],
-    ["ball", [1.01 * x, 1.33, -0.07], [0.100, 0.105, 0.095], [0, 0, 0], 0.04],
-    ["limb", [1.00 * x, 1.32, -0.04], [0.68 * x, 1.09, 0.22], [0.112, 0.068], 0.04],
-    ["ball", [0.97 * x, 1.31, 0.045], [0.155, 0.095, 0.115], [0, 38 * x, 36 * x], 0.025],
-    ["ball", [0.90 * x, 1.21, 0.02], [0.145, 0.080, 0.105], [0, 38 * x, 36 * x], 0.03]],
-    paint = [
-      [[0.13, 0.27, 0.045, 0.4], 0.12, [["tube", [[0.66 * x, 1.80, 0.12], [0.82 * x, 1.66, 0.17], [0.97 * x, 1.50, 0.13]], [0.02, 0.045, 0.02]], ["tube", [[1.06 * x, 1.33, 0.06], [0.95 * x, 1.27, 0.16], [0.80 * x, 1.17, 0.24]], [0.02, 0.04, 0.02]]]],
-      [[0.025, 0.095, 0.014, 0.5], 0.06, [["tube", [[0.74 * x, 1.56, 0.17], [0.86 * x, 1.45, 0.10], [0.95 * x, 1.38, 0.06]], 0.015], ["tube", [[0.78 * x, 1.79, 0.10], [0.94 * x, 1.66, 0.08]], 0.015]]]])
-  studio.object("Hand" + side, parent = hero, material = hand, shape = "sculpture", detail = 150, forms = [
-    ["limb", [0.72 * x, 1.12, 0.19], [0.62 * x, 1.05, 0.28], [0.082, 0.080]],
-    ["ball", [0.575 * x, 1.02, 0.335], [0.115, 0.108, 0.105], [0, -35 * x, 0], 0.05],
-    ["tube", [[0.625 * x, 1.100, 0.385], [0.560 * x, 1.105, 0.435], [0.490 * x, 1.085, 0.425]], [0.040, 0.046, 0.036], 0.012],
-    ["tube", [[0.635 * x, 1.040, 0.400], [0.565 * x, 1.035, 0.455], [0.490 * x, 1.020, 0.440]], [0.040, 0.047, 0.037], 0.012],
-    ["tube", [[0.630 * x, 0.975, 0.390], [0.560 * x, 0.965, 0.440], [0.490 * x, 0.955, 0.425]], [0.038, 0.045, 0.036], 0.012],
-    ["tube", [[0.615 * x, 0.920, 0.360], [0.550 * x, 0.905, 0.405], [0.495 * x, 0.900, 0.390]], [0.034, 0.039, 0.032], 0.012],
-    ["tube", [[0.645 * x, 1.120, 0.300], [0.585 * x, 1.155, 0.370], [0.510 * x, 1.145, 0.415]], [0.042, 0.042, 0.034], 0.02]])
-}
-studio.object("Glove", parent = hero, material = cloth, shape = "sculpture", detail = 120, forms = [
-  ["tube", [[-0.87, 1.235, 0.075], [-0.79, 1.170, 0.135], [-0.69, 1.095, 0.215]], [0.128, 0.108, 0.088]],
-  ["cut limb", [-0.95, 1.29, 0.015], [-0.87, 1.235, 0.075], [0.15, 0.112], 0.01],
-  ["cut tube", [[-0.775, 1.24, 0.24], [-0.74, 1.15, 0.28], [-0.72, 1.05, 0.25]], 0.012, 0.03]])
-
-// ---- legs
-for i in range(2) {
-  let x = 2 * i - 1
-  let side = [".R", ".L"][i]
-  studio.object("Leg" + side, parent = hero, material = skin, shape = "sculpture", detail = 150, forms = [
-    ["limb", [0.25 * x, 1.06, 0], [0.42 * x, 0.72, 0.04], [0.20, 0.130]],
-    ["ball", [0.285 * x, 0.90, 0.085], [0.135, 0.20, 0.125], [0, 0, 24 * x], 0.04],
-    ["ball", [0.425 * x, 0.90, 0.02], [0.110, 0.19, 0.14], [0, 0, 24 * x], 0.035],
-    ["ball", [0.425 * x, 0.70, 0.085], [0.088, 0.072, 0.065], [0, 0, 0], 0.035],
-    ["limb", [0.42 * x, 0.69, 0.02], [0.50 * x, 0.40, 0], [0.120, 0.095], 0.04],
-    ["ball", [0.435 * x, 0.57, -0.02], [0.085, 0.14, 0.12], [0, 0, 14 * x], 0.03],
-    ["ball", [0.530 * x, 0.57, -0.03], [0.075, 0.14, 0.11], [0, 0, 14 * x], 0.03]],
-    paint = [
-      [[0.13, 0.27, 0.045, 0.4], 0.12, [["tube", [[0.24 * x, 1.08, 0.2], [0.31 * x, 0.90, 0.22], [0.40 * x, 0.76, 0.16]], [0.03, 0.045, 0.02]], ["tube", [[0.47 * x, 1.05, 0.14], [0.52 * x, 0.88, 0.12], [0.52 * x, 0.74, 0.08]], [0.02, 0.035, 0.02]]]],
-      [[0.025, 0.095, 0.014, 0.5], 0.06, [["tube", [[0.36 * x, 1.02, 0.2], [0.41 * x, 0.88, 0.17], [0.47 * x, 0.76, 0.12]], 0.015]]]])
-  let boot = studio.group("Boot" + side, parent = hero, at = [0.52 * x, 0, 0], rotate = [0, [-42, 28][i], 0])
-  let holes = []
-  for k in range(4) { holes = holes + [["cut ball", [-0.062 + 0.004 * k, 0.455 - 0.06 * k, 0.118 + 0.022 * k], 0.010], ["cut ball", [0.062 - 0.004 * k, 0.455 - 0.06 * k, 0.118 + 0.022 * k], 0.010]] }
-  studio.object("Upper" + side, parent = boot, material = leather, shape = "sculpture", detail = 190, forms = [
-    ["tube", [[0, 0.50, -0.015], [0, 0.34, 0.0], [0, 0.20, 0.01]], [0.150, 0.128, 0.140]],
-    ["ball", [0, 0.155, -0.02], [0.140, 0.120, 0.150], [0, 0, 0], 0.05],
-    ["ball", [0, 0.150, 0.245], [0.158, 0.118, 0.165], [0, 0, 0], 0.05],
-    ["limb", [0, 0.30, 0.07], [0, 0.20, 0.20], [0.085, 0.10], 0.05],
-    ["tube", [[-0.115, 0.505, 0.085], [0, 0.515, -0.170], [0.115, 0.505, 0.085]], 0.018, 0.01],
-    ["cut tube", [[-0.15, 0.175, 0.16], [0, 0.265, 0.19], [0.15, 0.175, 0.16]], 0.007, 0.008],
-    ["cut tube", [[-0.16, 0.12, 0.02], [-0.14, 0.24, 0.02], [-0.10, 0.33, 0.09]], 0.006, 0.008],
-    ["cut tube", [[0.16, 0.12, 0.02], [0.14, 0.24, 0.02], [0.10, 0.33, 0.09]], 0.006, 0.008],
-    ["cut box", [0, -0.02, 0.1], [0.4, 0.085, 0.6], [0, 0, 0], 0.005],
-    ["cut limb", [0, 0.80, -0.015], [0, 0.46, -0.015], [0.128, 0.118], 0.01]] + holes)
-  let treads = []
-  for k in range(7) { treads = treads + [["cut box", [0, 0.004, -0.13 + 0.085 * k], [0.4, 0.020, 0.014], [0, 0, 0], 0.004]] }
-  studio.object("Sole" + side, parent = boot, material = sole, shape = "sculpture", detail = 160, forms = [
-    ["limb", [0, 0.045, -0.03], [0, 0.045, 0.255], [0.163, 0.180]],
-    ["keep box", [0, 0.045, 0.1], [0.4, 0.040, 0.6], [0, 0, 0], 0.01],
-    ["cut box", [0, 0.0, 0.10], [0.4, 0.022, 0.045], [0, 0, 0], 0.01]] + treads)
-  let laces = []
-  for k in range(4) {
-    let y = 0.455 - 0.06 * k
-    let z = 0.130 + 0.022 * k
-    laces = laces + [["tube", [[-0.060, y, z], [0, y - 0.020, z + 0.030], [0.060, y - 0.050, z + 0.014]], 0.0095], ["tube", [[0.060, y, z], [0, y - 0.020, z + 0.036], [-0.060, y - 0.050, z + 0.014]], 0.0095]]
-  }
-  studio.object("Laces" + side, parent = boot, material = sole, shape = "sculpture", detail = 150, forms = laces + [
-    ["tube", [[0, 0.462, 0.150], [-0.05, 0.495, 0.180], [-0.095, 0.455, 0.180], [-0.05, 0.445, 0.170], [0, 0.462, 0.155]], 0.009],
-    ["tube", [[0, 0.462, 0.150], [0.05, 0.495, 0.180], [0.095, 0.455, 0.180], [0.05, 0.445, 0.170], [0, 0.462, 0.155]], 0.009],
-    ["tube", [[0, 0.462, 0.155], [0.035, 0.41, 0.175], [0.045, 0.35, 0.190]], 0.008]])
-}
-
 // ---- light and camera
 studio.light("Key", at = [-4, 6.5, 6], look_at = [0, 1.5, 0], color = [1, 0.95, 0.86], intensity = 1.5, radius = 0.45, shadow = true)
 studio.light("Fill", at = [6, 3, 5], look_at = [0, 1.5, 0], color = [1, 0.93, 0.84], intensity = 0.55, radius = 0.4)
 studio.light("Rim", at = [3, 5, -6], look_at = [0, 1.6, 0], color = [1, 0.95, 0.88], intensity = 0.7, radius = 0.3)
 let cam = studio.stage_camera("Camera", at = [0.02, 1.72, 8.85], look_at = [0.02, 1.515, 0], lens = 62, fstop = 5.6, focus = 8.1)
 studio.render_camera(cam)
+
+// ---- movement: he breathes, winds up, strikes at the viewer and stands proud again
+clip "Strike" {
+  duration 4
+  track position of studio.rig_node("Watermelon", "Hips") {
+    key 0, [0, 1.05, 0], ease_in_out
+    key 1.0, [0, 1.055, 0], ease_in_out
+    key 1.45, [-0.05, 0.96, -0.08], ease_in
+    key 1.65, [0.03, 1.00, 0.10], ease_out
+    key 2.4, [0.03, 1.01, 0.09], ease_in_out
+    key 3.2, [0, 1.06, 0], ease_in_out
+    key 4, [0, 1.05, 0]
+  }
+  track rotation of studio.rig_node("Watermelon", "Body") {
+    key 0, [0, 0, 0], ease_in_out
+    key 1.0, [-2, 0, 0], ease_in_out
+    key 1.45, [3, -22, 3], ease_in
+    key 1.65, [7, 20, -3], ease_out
+    key 2.4, [5, 17, -2], ease_in_out
+    key 3.2, [-4, -2, 0], ease_in_out
+    key 4, [0, 0, 0]
+  }
+  track position of studio.rig_node("Watermelon", "Hand.R") {
+    key 0, [-0.68, 1.09, 0.22], ease_in_out
+    key 1.0, [-0.68, 1.10, 0.22], ease_in_out
+    key 1.45, [-1.02, 1.20, -0.10], ease_in
+    key 1.65, [-0.34, 1.62, 1.16], ease_out
+    key 2.4, [-0.36, 1.58, 1.12], ease_in_out
+    key 3.2, [-0.69, 1.11, 0.21], ease_in_out
+    key 4, [-0.68, 1.09, 0.22]
+  }
+  // The wind runs through the cape from the left shoulder to the wing, stronger at the hem.
+  for j in range(1, 5) {
+    for i in range(11) {
+      let p = rows[[0, 1, 3, 4, 6][j]][2 * i]
+      let far = [0, 0.15, 0.45, 0.7, 1][j]
+      let wing = 0.55 + 0.045 * (10 - i)
+      track position of studio.rig_node("Watermelon", "Cape " + j + " " + i) {
+        for k in range(25) {
+          let a = 3.14159 * k / 6 + i * 0.75 - j * 0.6
+          let z = 0.15 * far * wing * (sin(a) - sin(i * 0.75 - j * 0.6))
+          let y = 0.06 * far * wing * (cos(a + 0.6) - cos(i * 0.75 - j * 0.6 + 0.6))
+          key k / 6, [0.9397 * p[0] - 0.3420 * (p[2] + z), p[1] - 1.05 + y, 0.3420 * p[0] + 0.9397 * (p[2] + z)]
+        }
+      }
+      track rotation of studio.rig_node("Watermelon", "Cape " + j + " " + i) {
+        for k in range(25) {
+          let a = 3.14159 * k / 6 + i * 0.75 - j * 0.6
+          key k / 6, [0, 20 * far * wing * (cos(i * 0.75 - j * 0.6) - cos(a)), 0]
+        }
+      }
+    }
+  }
+}
+
+movie { shot "Hero" { duration 4  camera cam  play "Strike" } }

@@ -10,6 +10,7 @@
 //!   ik "Foot.L", bone = "Foot.L", solver = "two_bone", pole = knee, blend = 1, turn
 //!   body "Skin", color = "orange"  // capsules around the bones, with automatic weights
 //!   weights coat, falloff = 4      // or a block: weights coat { vertex "Hips", 0.5, "Thigh.L", 0.5 }
+//!   weights cape, grid = [["Top 1", "Top 2"], ["Hem 1", "Hem 2"]]  // bones behind a sheet
 //!   pose "Bow" { turn "Hips", [30, 0, 0]  move "Hips", [0, -0.05, 0] }
 //! }
 //! cycle "Walk" { rig "Walker"  kind "walk"  stride 1.1  speed 1.2 }   // makes a clip
@@ -373,7 +374,48 @@ fn weights(b: &mut Builder, a: &mut Args) -> Result<(u64, Skin)> {
         };
         p
     };
-    Ok((object, skin(a, bind)?))
+    let mut skin = skin(a, bind)?;
+    if let Some(v) = a.get("grid") {
+        let cloth = b.stage.nodes.iter().find(|n| n.id == object).and_then(|n| match n.kind {
+            StageKind::Object { mesh, .. } => b.stage.sheets.get(&mesh),
+            _ => None,
+        });
+        let Some(cloth) = cloth.cloned() else { return fail("weights: grid is for objects with shape = \"sheet\"") };
+        skin.weights = Weights::Stored(grid(rig(b).1, v, &cloth.mesh().uvs)?);
+    }
+    Ok((object, skin))
+}
+
+/// Bones in rows and columns behind a sheet: every vertex follows the four
+/// around it, and the change from one to the next is soft.
+fn grid(r: &Rig, v: &Value, uvs: &[[f32; 2]]) -> Result<Vec<Influence>> {
+    let want = "weights: grid = [[\"bone\", ...], ...], 2 rows or more with the same 2 bones or more in each";
+    let Value::List(rows) = v else { return fail(want) };
+    let mut bones: Vec<Vec<u16>> = Vec::new();
+    for row in rows {
+        let Value::List(row) = row else { return fail(want) };
+        let named = |v: &Value| match v {
+            Value::Str(name) => Ok(bone_named(r, "weights", name)? as u16),
+            _ => fail(want),
+        };
+        bones.push(row.iter().map(named).collect::<Result<_>>()?);
+    }
+    let (high, wide) = (bones.len(), bones.first().map_or(0, Vec::len));
+    if high < 2 || wide < 2 || bones.iter().any(|b| b.len() != wide) {
+        return fail(want);
+    }
+    let part = |v: f32, n: usize| {
+        let v = v.clamp(0.0, 1.0) * (n - 1) as f32;
+        let i = (v as usize).min(n - 2);
+        let t = v - i as f32;
+        (i, t * t * (3.0 - 2.0 * t))
+    };
+    let one = |uv: &[f32; 2]| {
+        let ((x, s), (y, t)) = (part(uv[0], wide), part(uv[1], high));
+        let four = [(y, x, (1.0 - s) * (1.0 - t)), (y, x + 1, s * (1.0 - t)), (y + 1, x, (1.0 - s) * t), (y + 1, x + 1, s * t)];
+        Influence::from_any(four.map(|(y, x, w)| (bones[y][x], w)), bones[y][x])
+    };
+    Ok(uvs.iter().map(one).collect())
 }
 
 /// Place of a node relative to a node above it.

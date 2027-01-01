@@ -44,10 +44,10 @@ KORE Studio names everything it leaves out (`not shown: ...`) when it opens a fi
 `clicknmix-studio/reference/warriors17` holds 17 pictures of the Fruit Warriors: how our heroes must look. The steps:
 
 1. Light. Done.
-2. Bodies with real muscles in one smooth skin. Done for shapes that stand still.
+2. Bodies with real muscles in one smooth skin that bends. Done.
 3. First hero, Watermelon with the red cape: `kore-studio/examples/watermelon_cape.killer`. Its first version is close to the picture
    (`1000853338_59_b5db.jpg`). Still different: the fists and the collar are simpler, the cape has fewer small folds, muscles are softer.
-   It stands still: bones, bending skin and a moving cape come next.
+   He breathes, winds up and strikes; boots bend at the ankle; the cape moves in the wind. His face does not move yet.
 4. Fire, glow, smoke and light beams.
 5. The other 16 heroes, one by one.
 
@@ -56,13 +56,14 @@ KORE Studio names everything it leaves out (`not shown: ...`) when it opens a fi
 | Part | Passed | Failed | Left out |
 |---|---|---|---|
 | ClickNMix Studio and the engine | 623 | 0 | 0 |
-| KORE Studio | 421 | 0 | 9 |
+| KORE Studio | 422 | 0 | 9 |
 
 The 9 left out are not missing checks: they measure speed, or are helpers that other tests start.
 Not tested by a person yet: the window of the desktop app.
 
 ## Changes
 
+- **A hero that moves.** The Watermelon has bones in arms, legs, boots and cape. Capes can be carried by a grid of bones.
 - **Sculptures.** Bodies are made of round forms that melt into one smooth skin, as muscles do. Colour can be painted on the skin with
   sharp or soft edges. Smooth tubes make stems, brows and laces; sheets make capes and leaves. First hero made this way: Watermelon with the red cape.
 - **Fine light.** Corners, folds and the ground under feet are darker; the sun's shadow is sharp where things touch and soft further

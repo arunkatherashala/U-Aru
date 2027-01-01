@@ -240,6 +240,45 @@ mod tests {
         let s = run_killer_stage(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert!(s.sculptures.len() > 25 && s.sheets.len() == 1);
         assert!(s.sculptures.values().any(|s| s.paint.len() > 5));
+        // He can move: arms, legs, boots, glove and the cape have weights.
+        assert_eq!(s.rigs["Watermelon"].skins.len(), 14);
+    }
+
+    #[test]
+    fn a_grid_of_bones_carries_a_sheet() {
+        use killer_core::skeleton::Weights;
+        let script = |grid: &str| {
+            format!(
+                "let hero = studio.group(\"Hero\")
+                let cape = studio.object(\"Cape\", parent = hero, shape = \"sheet\", color = \"red\", detail = 4,
+                    rows = [[[0, 1, 0], [1, 1, 0]], [[0, 0, 0], [1, 0, 0]]])
+                rig \"Hero\" {{
+                    root hero
+                    bone \"A\", at = [0, 1, 0]
+                    bone \"B\", at = [1, 1, 0]
+                    bone \"C\", at = [0, 0, 0]
+                    bone \"D\", at = [1, 0, 0]
+                    weights cape, grid = {grid}
+                }}"
+            )
+        };
+        let s = run_killer_stage(&script("[[\"A\", \"B\"], [\"C\", \"D\"]]")).unwrap();
+        let mesh = s.sheets.values().next().unwrap().mesh();
+        let Weights::Stored(all) = &s.rigs["Hero"].skins.values().next().unwrap().weights else { panic!("not stored") };
+        assert_eq!(all.len(), mesh.positions.len());
+        for (v, uv) in all.iter().zip(&mesh.uvs) {
+            assert!((v.weights.iter().sum::<f32>() - 1.0).abs() < 1e-5);
+            // In a corner only its own bone counts.
+            if uv.iter().all(|t| *t == 0.0 || *t == 1.0) {
+                assert_eq!((v.bones[0], v.weights[0]), (uv[0] as u16 + 2 * uv[1] as u16, 1.0));
+            }
+        }
+        let back = run_killer_stage(&s.to_killer()).unwrap();
+        assert_eq!(back, s);
+        for (grid, want) in [("[[\"A\", \"B\"]]", "2 rows or more"), ("[[\"A\", \"X\"], [\"C\", \"D\"]]", "X")] {
+            let e = run_killer_stage(&script(grid)).unwrap_err().0;
+            assert!(e.contains(want), "{e}");
+        }
     }
 
     #[test]

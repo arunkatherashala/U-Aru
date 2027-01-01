@@ -298,6 +298,8 @@ so a merge with other language branches touches `lib.rs` only at the points belo
   skin inside forms; the colour is linear and can have a fourth value, how much it covers. `detail` is the number of cells along
   the longest side, 8 to 320.
 - **Sheets:** `shape = "sheet", rows = [[[x, y, z], ...], ...], thick = 0.02, detail = 6`: cloth and leaves through rows of points.
+- **Cape bones:** `weights cape, grid = [["Top 1", "Top 2"], ["Hem 1", "Hem 2"]]` in a `rig` block: rows and columns of bones behind a
+  sheet. Every point of the cloth follows the four bones around it, softly. Any number of rows and columns.
 - **Lists** can be joined: `a + b`. This was an error before.
 - **New surface pattern** `melon_rind`: torn light stripes with veins on a dark rind.
 - **How:** `killer-core/src/sculpture.rs` (surface nets on the distance to the forms, on all cores, the same result on any computer
@@ -305,4 +307,4 @@ so a merge with other language branches touches `lib.rs` only at the points belo
   project file, projects without paint are still written as version 1.
 - **Tests:** `sculpture::tests`, `sheet::tests` (killer-core), `sculpting::tests` (killer-vm), `paint_covers_the_material_and_only_there`
   (studio-render), `r13_card_and_processor_give_the_same_picture` (paint stays on a skin that bends), project round trips with painted meshes.
-- **Example:** `examples/watermelon_cape.killer`.
+- **Example:** `examples/watermelon_cape.killer`: a hero with bones in arms, legs, boots and cape, who winds up and strikes.
