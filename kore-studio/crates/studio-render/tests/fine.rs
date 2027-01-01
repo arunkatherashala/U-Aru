@@ -188,3 +188,53 @@ fn paint_covers_the_material_and_only_there() {
     assert_eq!(red.pixel(beside.0, beside.1), plain.pixel(beside.0, beside.1));
     assert!(clear.rgb == plain.rgb, "paint that covers nothing changes the picture");
 }
+
+/// Far things take the colour of the fog, near ones and the picture without fog do not.
+#[test]
+fn fog_covers_what_is_far_away() {
+    let mut r = offscreen();
+    let mut shot = |look: &str| {
+        let p = film(&format!(
+            "studio.object(\"Near\", shape = \"cube\", size = 1, at = [-0.8, 0, 0], color = [0.8, 0.1, 0.1], roughness = 1)
+            studio.object(\"Far\", shape = \"cube\", size = 30, at = [30, 0, -95], color = [0.8, 0.1, 0.1], roughness = 1)
+            studio.stage_camera(\"C\", at = [0, 0, 5], look_at = [0, 0, 0])
+            studio.film_look({look})"
+        ));
+        let i = r.render_camera(&p, SIZE).unwrap();
+        let at = |v: Vec3| {
+            let (id, c) = p.render_camera().unwrap();
+            let q = View::new(p.scene().world(id), c, SIZE.0 as f32 / SIZE.1 as f32).project(v).unwrap();
+            i.pixel((q.x * SIZE.0 as f32) as u32, (q.y * SIZE.1 as f32) as u32).map(i32::from)
+        };
+        [at(Vec3::new(-0.8, 0.0, 0.5)), at(Vec3::new(30.0, 0.0, -80.0))]
+    };
+    for fine in ["fine_light = true", "fine_light = false"] {
+        let clear = shot(fine);
+        let foggy = shot(&format!("{fine}, fog = 0.1, fog_start = 6, fog_color = [0.2, 0.4, 0.8]"));
+        assert!(clear[0].iter().zip(foggy[0]).all(|(a, b)| (a - b).abs() <= 2), "near: {clear:?} {foggy:?}");
+        // The colour is meant as it looks in the picture.
+        assert!(foggy[1].iter().zip([51, 102, 204]).all(|(a, b)| (a - b).abs() <= 4), "far: {clear:?} {foggy:?}");
+    }
+}
+
+/// A lamp draws a streak to its sides and not upwards, also without glow.
+#[test]
+fn bright_lamps_draw_streaks_to_the_sides() {
+    let mut r = offscreen();
+    for size in [0.25, 1.0] {
+        let mut shot = |glare: f32| {
+            let p = film(&format!(
+                "studio.backdrop(\"vertical\", top = [0.1, 0.1, 0.1], bottom = [0.1, 0.1, 0.1])
+                studio.object(\"Lamp\", shape = \"sphere\", size = {size}, color = [1, 1, 1], emissive = [6, 6, 6])
+                studio.stage_camera(\"C\", at = [0, 0, 6], look_at = [0, 0, 0])
+                studio.film_look(glare = {glare})"
+            ));
+            let i = r.render_camera(&p, SIZE).unwrap();
+            let out = size + 0.35;
+            [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y].map(|d| around(&p, &i, d * out, 1))
+        };
+        let (off, on) = (shot(0.0), shot(1.0));
+        assert!(on[0] > off[0] + 8.0 && (on[0] - on[1]).abs() < 4.0, "{size}, to the sides: {off:?} {on:?}");
+        assert!(on[2] < off[2] + 3.0 && on[3] < off[3] + 3.0, "{size}, up and down: {off:?} {on:?}");
+    }
+}

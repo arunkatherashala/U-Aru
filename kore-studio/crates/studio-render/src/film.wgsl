@@ -28,10 +28,19 @@ fn fs_mesh_film(v: VertexOut, @builtin(front_facing) front: bool) -> @location(0
     return vec4(min(surface(v, front), vec3(FAR_AWAY)), cover(v.seed_side.z));
 }
 
-// With haze (a world with fog): a separate entry, so that films without fog stay as they were.
+/// The fog that the film look sets; its colour is meant as it looks.
+fn film_fog(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    if f.fog.a <= 0.0 {
+        return color;
+    }
+    let d = max(length(world - g.eye.xyz) - f.grain.w, 0.0) * f.fog.a;
+    return mix(color, ungrade(f.fog.rgb), 1.0 - exp(-d));
+}
+
+// With haze (a world with fog, or a film look with fog): a separate entry, so that films without fog stay as they were.
 @fragment
 fn fs_mesh_film_haze(v: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    return vec4(min(haze_linear(surface(v, front), v.world), vec3(FAR_AWAY)), cover(v.seed_side.z));
+    return vec4(min(film_fog(haze_linear(surface(v, front), v.world), v.world), vec3(FAR_AWAY)), cover(v.seed_side.z));
 }
 
 /// How much of what is behind a see-through surface it covers. `opacity` is
@@ -258,6 +267,42 @@ fn fs_glow_up(s: Screen) -> @location(0) vec4<f32> {
         }
     }
     return vec4(sum, 1.0);
+}
+
+/// Streaks to the left and right of what glows, from the picture at 1/8 of the size.
+@fragment
+fn fs_streak(s: Screen) -> @location(0) vec4<f32> {
+    let size = vec2<f32>(textureDimensions(source_a));
+    // Bright and thin in the middle, and a long faint end that reaches zero.
+    let long = size.x * 0.22;
+    // A lamp is as high as its streak: only its middle counts, or a large one becomes a bar.
+    let up = vec2(0.0, 0.06);
+    var sum = vec3(0.0);
+    var weights = 0.0;
+    for (var i = -STREAK; i <= STREAK; i++) {
+        let part = f32(i) / f32(STREAK);
+        let w = exp(-7.0 * abs(part)) * (1.0 - abs(part));
+        let at = s.uv + vec2(part * long / size.x, 0.0);
+        let c = textureSampleLevel(source_a, smooth_sampler, at, 0.0).rgb;
+        let over = textureSampleLevel(source_a, smooth_sampler, at - up, 0.0).rgb;
+        let under = textureSampleLevel(source_a, smooth_sampler, at + up, 0.0).rgb;
+        // Very bright places add little more than bright ones.
+        let top = max(max(c.r, c.g), c.b);
+        let border = abs(max(max(over.r, over.g), over.b) - max(max(under.r, under.g), under.b));
+        let middle = clamp(1.0 - border / max(top, 1e-4), 0.0, 1.0);
+        sum += c / (1.0 + 0.25 * top) * w * middle * middle;
+        weights += w;
+    }
+    return vec4(sum / weights, 1.0);
+}
+
+const STREAK: i32 = 64;
+
+/// Added onto the whole picture, before its exposure.
+@fragment
+fn fs_streak_add(s: Screen) -> @location(0) vec4<f32> {
+    let c = textureSampleLevel(source_a, smooth_sampler, s.uv, 0.0).rgb;
+    return vec4(c * f.grain.z * 3.0 / f.tone.x, 0.0);
 }
 
 @fragment

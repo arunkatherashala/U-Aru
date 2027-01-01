@@ -221,6 +221,10 @@ pub fn random_command(p: &Project, r: &mut Rng) -> Command {
                     temperature: r.range(-1.0, 1.0),
                     saturation: r.range(0.0, 3.0),
                     grain: r.unit(),
+                    glare: r.unit(),
+                    fog: r.unit(),
+                    fog_start: r.range(0.0, 50.0),
+                    fog_color: r.color(),
                 };
             }
             s.background = Background::Radial { center: r.color(), edge: r.color() };

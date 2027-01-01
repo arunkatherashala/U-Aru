@@ -491,7 +491,13 @@ fn clicknmix_films_bring_their_picture_settings() {
     assert_eq!((look.saturation, look.temperature, look.grain), (1.62, 0.08, 0.08));
     let (_, camera) = p.render_camera().unwrap();
     assert!(camera.lens.f_stop > 0.0 && camera.lens.focus > 1.0, "{:?}", camera.lens);
-    assert!(!skipped.iter().any(|s| s.contains("depth of field") || s.contains("bloom")), "{skipped:?}");
+    for gone in ["depth of field", "bloom", "fog"] {
+        assert!(!skipped.iter().any(|s| s.contains(gone)), "{skipped:?}");
+    }
+    // The air of an open set; a studio wall has none.
+    assert!(look.glare == 0.14 && look.fog > 0.005 && look.fog_start == 6.0, "{look:?}");
+    let (wall, _) = import(&KillerScene::open(&clicknmix_example("titanx")).unwrap(), "titanx");
+    assert_eq!(wall.settings().look.fog, 0.0);
 
     // What is said stands in the picture.
     let said = |p: &Project| p.timeline().shots.values().map(|s| s.captions.len()).sum::<usize>();

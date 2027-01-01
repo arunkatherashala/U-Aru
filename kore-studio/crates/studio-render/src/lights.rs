@@ -39,6 +39,7 @@ pub struct Film {
     blur: [f32; 4],
     fine: [f32; 4],
     grain: [f32; 4],
+    fog: [f32; 4],
 }
 
 /// A visible light of the scene.
@@ -128,6 +129,7 @@ pub struct Plan {
     pub focus: bool,
     pub motion: bool,
     pub glow: bool,
+    pub glare: bool,
     /// Corner shadows are worked out first, and the finer shaders are used.
     pub fine: bool,
 }
@@ -206,7 +208,9 @@ pub fn plan(project: &Project, view: &View, (width, height): (u32, u32), chosen:
     film.tone = [lens.exposure.exp2(), look.bloom, look.threshold, lens.vignette];
 
     film.fine = [look.corners, look.softness, look.temperature, look.saturation];
-    film.grain = [look.grain, project.shown.frame as f32, 0.0, 0.0];
+    film.grain = [look.grain, project.shown.frame as f32, look.glare, look.fog_start];
+    let [r, g, b] = look.fog_color;
+    film.fog = [r, g, b, look.fog];
 
     // Radius in pixels; 3% of the height at most.
     let scale = lens.blur_scale(view.fov_y_degrees) * height as f32 * 0.5;
@@ -229,12 +233,25 @@ pub fn plan(project: &Project, view: &View, (width, height): (u32, u32), chosen:
         || motion
         || glow
         || lamps > 0
+        || look.glare > 0.0
+        || look.fog > 0.0
         || look.sky_light
         || look.fine_light
         || lens.exposure != 0.0
         || lens.vignette != 0.0
         || !project.shown.sprites.is_empty();
-    Plan { film, locals, cascades, shadows_dropped, linear, focus, motion, glow, fine: look.fine_light }
+    Plan {
+        film,
+        locals,
+        cascades,
+        shadows_dropped,
+        linear,
+        focus,
+        motion,
+        glow,
+        glare: look.glare > 0.0,
+        fine: look.fine_light,
+    }
 }
 
 /// Largest radius of an unsharp point, in heights of the picture.

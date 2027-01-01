@@ -287,11 +287,9 @@ impl KillerScene {
             b.skip(format!("{captions} captions as titles in the picture"));
         }
         let c = &p.composite;
-        if self.finish.is_some() {
-            if c.fog != 0.0 {
-                b.skip("fog of studio.composite");
-            }
-        } else if [c.bloom, c.glare, c.fog, c.grain, c.temperature].iter().any(|v| *v != 0.0) || c.saturation != 1.0 {
+        if self.finish.is_none()
+            && ([c.bloom, c.glare, c.fog, c.grain, c.temperature].iter().any(|v| *v != 0.0) || c.saturation != 1.0)
+        {
             b.skip("compositor (bloom, glare, fog, grain, colour grade)");
         }
         if p.aperture > 0.0 && self.finish.is_none() {

@@ -42,8 +42,10 @@ struct Film {
     /// Fine light: strength of the corner shadows, softness of the sun's shadow,
     /// then temperature and saturation of the finished picture.
     fine: vec4<f32>,
-    /// x grain, y number of the frame.
+    /// x grain, y number of the frame, z light streaks, w distance where the fog of the film starts.
     grain: vec4<f32>,
+    /// Colour of that fog in the picture, and how much per metre.
+    fog: vec4<f32>,
 };
 
 @group(1) @binding(2) var local_maps: texture_depth_2d_array;

@@ -112,6 +112,15 @@ fn finish(plan: &click::MoviePlan) -> Finish {
     let (c, post) = (&plan.composite, &scene.post);
     // White studio backdrops stay white: no tint, no dark corners.
     let exact = scene.backdrop_display_exact;
+    // The set brings its own fog, unless the film asks for more. A studio wall has none.
+    let (fog, fog_color) = if scene.studio_backdrop {
+        (0.0, killer_core::optics::LOOK.fog_color)
+    } else if scene.volumetric_density > c.fog {
+        let v = scene.volumetric_color;
+        (scene.volumetric_density, [v.r, v.g, v.b])
+    } else {
+        (c.fog, [90.0, 70.0, 130.0].map(|v| v / 255.0))
+    };
     let bloom = if c.bloom > 0.001 { post.bloom_strength * (c.bloom / 0.22).sqrt().min(1.5) } else { 0.0 };
     Finish {
         look: FilmLook {
@@ -123,6 +132,10 @@ fn finish(plan: &click::MoviePlan) -> Finish {
             temperature: if exact { 0.0 } else { c.temperature.clamp(-1.0, 1.0) },
             saturation: c.saturation.clamp(0.0, 3.0),
             grain: c.grain.clamp(0.0, 1.0),
+            glare: c.glare.clamp(0.0, 1.0),
+            fog: (fog * 0.055).clamp(0.0, 1.0),
+            fog_start: 6.0,
+            fog_color: fog_color.map(|v: f32| v.clamp(0.0, 1.0)),
             ..FilmLook::default()
         },
         f_stop: if plan.aperture > 0.0 { (1.4 / plan.aperture).clamp(1.0, 64.0) } else { 0.0 },

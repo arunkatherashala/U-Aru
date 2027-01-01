@@ -163,10 +163,31 @@ pub fn lens(ui: &mut egui::Ui, e: &mut Editor, id: NodeId, camera: &CameraData) 
 
 /// Rows for the film settings.
 pub fn look(ui: &mut egui::Ui, s: &mut RenderSettings) {
-    let FilmLook { bloom, threshold, sky_light, fine_light, corners, softness, temperature, saturation, grain } =
-        &mut s.look;
+    let FilmLook {
+        bloom,
+        threshold,
+        sky_light,
+        fine_light,
+        corners,
+        softness,
+        temperature,
+        saturation,
+        grain,
+        glare,
+        fog,
+        fog_start,
+        fog_color,
+    } = &mut s.look;
     slider(ui, "Glow", bloom, 0.0..=1.0);
     slider(ui, "Glow from", threshold, 0.0..=4.0);
+    slider(ui, "Light streaks", glare, 0.0..=1.0);
+    slider(ui, "Fog", fog, 0.0..=0.2);
+    if *fog > 0.0 {
+        slider(ui, "Fog from", fog_start, 0.0..=100.0);
+        ui.label("Fog colour");
+        ui.color_edit_button_rgb(fog_color);
+        ui.end_row();
+    }
     ui.label("Light from sky");
     ui.checkbox(sky_light, "").on_hover_text("The three light colours below work as a sky that lights by direction");
     ui.end_row();

@@ -308,3 +308,15 @@ so a merge with other language branches touches `lib.rs` only at the points belo
 - **Tests:** `sculpture::tests`, `sheet::tests` (killer-core), `sculpting::tests` (killer-vm), `paint_covers_the_material_and_only_there`
   (studio-render), `r13_card_and_processor_give_the_same_picture` (paint stays on a skin that bends), project round trips with painted meshes.
 - **Example:** `examples/watermelon_cape.killer`: a hero with bones in arms, legs, boots and cape, who winds up and strikes.
+
+## 21. Fog and light streaks
+
+- **What:** `studio.film_look(fog = 0.02, fog_start = 6, fog_color = [0.5, 0.45, 0.7], glare = 0.3)`. `fog` is per metre from
+  `fog_start` on and covers things, not the backdrop; its colour is meant as it looks in the picture. `glare` draws thin streaks to
+  the left and right of very bright places (`threshold`), as a wide film lens does. A large lamp draws one from its middle.
+  Both work with and without `fine_light`, and a world (`studio.world`) keeps its own haze as well.
+- **ClickNMix films** bring both along: the fog of the set or of `studio.composite`, whichever is stronger. Films in front of a
+  studio wall have no fog.
+- **Tests:** `fog_covers_what_is_far_away`, `bright_lamps_draw_streaks_to_the_sides` (studio-render),
+  `clicknmix_films_bring_their_picture_settings` (studio-import), `lamps_lenses_and_the_look_are_text`.
+- **Compatibility:** off unless a film asks for it; the new words are only written when they are used.

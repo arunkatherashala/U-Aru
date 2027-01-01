@@ -293,7 +293,7 @@ impl Renderer {
         stats.particles = project.shown.sprites.len();
         queue.write_buffer(&self.film, 0, bytemuck::bytes_of(&plan.film));
         if plan.fine {
-            let haze = project.settings().atmosphere.is_some_and(|a| a.fog > 0.0);
+            let haze = has_haze(project);
             self.fine[usize::from(haze)].get_or_insert_with(|| Fine::new(device, &self.pipelines, haze));
             self.occlusion.prepare(device, &self.pipelines);
         }
@@ -382,7 +382,7 @@ impl Renderer {
                 ),
             };
             let p = &self.pipelines;
-            let hazy = project.settings().atmosphere.is_some_and(|a| a.fog > 0.0);
+            let hazy = has_haze(project);
             let (film_mesh, film_glass) = match (plan.fine, hazy) {
                 (true, _) => {
                     let fine = self.fine[usize::from(hazy)].as_ref().expect("made above");
@@ -709,6 +709,12 @@ fn srgb_to_linear(v: f32) -> f32 {
     } else {
         ((v + 0.055) / 1.055).powf(2.4)
     }
+}
+
+/// Fog of a world or of the film.
+fn has_haze(project: &Project) -> bool {
+    let s = project.settings();
+    s.look.fog > 0.0 || s.atmosphere.is_some_and(|a| a.fog > 0.0)
 }
 
 fn globals(project: &Project, view: &View, chosen: &Chosen) -> Globals {

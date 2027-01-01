@@ -239,6 +239,12 @@ pub struct FilmLook {
     pub saturation: f32,
     /// Film grain, 0 to 1.
     pub grain: f32,
+    /// Streaks of light to both sides of very bright places, as in a wide film lens, 0 to 1.
+    pub glare: f32,
+    /// Fog per metre, the distance where it starts, and its colour in the picture.
+    pub fog: f32,
+    pub fog_start: f32,
+    pub fog_color: [f32; 3],
 }
 
 pub const LOOK: FilmLook = FilmLook {
@@ -251,6 +257,10 @@ pub const LOOK: FilmLook = FilmLook {
     temperature: 0.0,
     saturation: 1.0,
     grain: 0.0,
+    glare: 0.0,
+    fog: 0.0,
+    fog_start: 0.0,
+    fog_color: [0.62, 0.68, 0.76],
 };
 
 impl Default for FilmLook {
@@ -272,6 +282,10 @@ impl FilmLook {
             ((-1.0..=1.0).contains(&self.temperature), "temperature must be -1 (cool) to 1 (warm)"),
             ((0.0..=3.0).contains(&self.saturation), "saturation must be 0 to 3"),
             (unit(self.grain), "grain must be 0 to 1"),
+            (unit(self.glare), "glare must be 0 to 1"),
+            (unit(self.fog), "fog must be 0 to 1 (per metre)"),
+            ((0.0..=100_000.0).contains(&self.fog_start), "fog_start must be a distance, 0 or more"),
+            (self.fog_color.iter().all(|c| unit(*c)), "the parts of fog_color must be 0 to 1"),
         ];
         rules.iter().find(|(ok, _)| !ok).map_or(Ok(()), |(_, m)| Err(m.to_string()))
     }

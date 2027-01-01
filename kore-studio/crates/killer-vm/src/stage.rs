@@ -449,6 +449,10 @@ impl Builder {
                     temperature: a.number("temperature", LOOK.temperature)?,
                     saturation: a.number("saturation", LOOK.saturation)?,
                     grain: a.number("grain", LOOK.grain)?,
+                    glare: a.number("glare", LOOK.glare)?,
+                    fog: a.number("fog", LOOK.fog)?,
+                    fog_start: a.number("fog_start", LOOK.fog_start)?,
+                    fog_color: a.color("fog_color", LOOK.fog_color)?,
                 };
                 look.check().map_err(|m| ScriptError(format!("film_look: {m}")))?;
                 self.stage.look = Some(look);
@@ -894,10 +898,16 @@ impl StageDef {
                 ("temperature", l.temperature, LOOK.temperature),
                 ("saturation", l.saturation, LOOK.saturation),
                 ("grain", l.grain, LOOK.grain),
+                ("glare", l.glare, LOOK.glare),
+                ("fog", l.fog, LOOK.fog),
+                ("fog_start", l.fog_start, LOOK.fog_start),
             ] {
                 if v != usual {
                     let _ = write!(o, ", {name} = {}", number(v));
                 }
+            }
+            if l.fog_color != LOOK.fog_color {
+                let _ = write!(o, ", fog_color = {}", list(&l.fog_color));
             }
             o.push_str(")\n");
         }
@@ -1255,7 +1265,8 @@ mod tests {
     #[test]
     fn lamps_lenses_and_the_look_are_text() {
         let src = r#"
-            studio.film_look(bloom = 0.2, sky_light = true, fine_light = true, corners = 0.5, temperature = -0.25, grain = 0.1)
+            studio.film_look(bloom = 0.2, sky_light = true, fine_light = true, corners = 0.5, temperature = -0.25, grain = 0.1,
+                glare = 0.3, fog = 0.02, fog_start = 4, fog_color = [0.5, 0.25, 0.75])
             studio.light("Spot", kind = "spot", lumens = 900, kelvin = 3200, cone = 30, soft = 0.5, at = [0, 4, 0])
             studio.light("Window", kind = "area", lumens = 4000, size = [2, 1.5])
             studio.light("Fire", kind = "point", lumens = 1200, kelvin = 1900, range = 12, radius = 0.2)
@@ -1271,6 +1282,7 @@ mod tests {
         let look = s.look.unwrap();
         assert!(look.sky_light && look.fine_light);
         assert_eq!((look.corners, look.temperature, look.saturation, look.grain), (0.5, -0.25, 1.0, 0.1));
+        assert_eq!((look.glare, look.fog, look.fog_start, look.fog_color), (0.3, 0.02, 4.0, [0.5, 0.25, 0.75]));
         let text = s.to_killer();
         let back = run_killer_stage(&text).unwrap();
         assert_eq!((&back, back.to_killer()), (&s, text));

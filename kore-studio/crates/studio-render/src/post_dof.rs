@@ -19,6 +19,7 @@ pub struct Buffers {
     /// Read from one, write to the other. a: distance.
     pair: [(wgpu::Texture, wgpu::TextureView); 2],
     glow: Vec<wgpu::TextureView>,
+    streak: wgpu::TextureView,
     /// Longest way and widest blur in each tile.
     tiles: wgpu::TextureView,
 }
@@ -57,6 +58,7 @@ impl Buffers {
             glow: (1..=GLOW_STEPS)
                 .map(|i| view(texture("glow", ((size.0 >> i).max(1), (size.1 >> i).max(1)), LINEAR, 1, none)))
                 .collect(),
+            streak: view(texture("streak", ((size.0 >> 3).max(1), (size.1 >> 3).max(1)), LINEAR, 1, none)),
         }
     }
 }
@@ -72,6 +74,8 @@ pub struct Post {
     glow_start: wgpu::RenderPipeline,
     glow_down: wgpu::RenderPipeline,
     glow_up: wgpu::RenderPipeline,
+    streak: wgpu::RenderPipeline,
+    streak_add: wgpu::RenderPipeline,
     finish: wgpu::RenderPipeline,
     fine_glow_start: wgpu::RenderPipeline,
     fine_finish: wgpu::RenderPipeline,
@@ -175,6 +179,16 @@ impl Post {
             glow_start: post("fs_glow_start"),
             glow_down: post("fs_glow_down"),
             glow_up: build("vs_screen", "fs_glow_up", &post_input, LINEAR, blend(one), all, &[]),
+            streak: post("fs_streak"),
+            streak_add: build(
+                "vs_screen",
+                "fs_streak_add",
+                &post_input,
+                LINEAR,
+                blend(one),
+                wgpu::ColorWrites::COLOR,
+                &[],
+            ),
             finish: build("vs_screen", "fs_finish", &post_input, COLOR, None, all, &[]),
             fine_glow_start: build("vs_screen", "fs_glow_start", &post_input, LINEAR, None, all, FINE),
             fine_finish: build("vs_screen", "fs_finish", &post_input, COLOR, None, all, FINE),
@@ -271,14 +285,20 @@ impl Post {
             screen(&self.motion, &input(&b.pair[now].1, &b.tiles), &b.pair[1 - now].1, false);
             now = 1 - now;
         }
-        if plan.glow {
+        if plan.glow || plan.glare {
             let start = if plan.fine { &self.fine_glow_start } else { &self.glow_start };
             screen(start, &input(&b.pair[now].1, &b.pair[now].1), &b.glow[0], false);
             for w in b.glow.windows(2) {
                 screen(&self.glow_down, &input(&w[0], &w[0]), &w[1], false);
             }
-            for w in b.glow.windows(2).rev() {
-                screen(&self.glow_up, &input(&w[1], &w[1]), &w[0], true);
+            if plan.glare {
+                screen(&self.streak, &input(&b.glow[2], &b.glow[2]), &b.streak, false);
+                screen(&self.streak_add, &input(&b.streak, &b.streak), &b.pair[now].1, true);
+            }
+            if plan.glow {
+                for w in b.glow.windows(2).rev() {
+                    screen(&self.glow_up, &input(&w[1], &w[1]), &w[0], true);
+                }
             }
         }
         let finish = if plan.fine { &self.fine_finish } else { &self.finish };

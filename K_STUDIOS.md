@@ -29,7 +29,6 @@ KORE Studio names everything it leaves out (`not shown: ...`) when it opens a fi
 
 | Missing | Films that use it |
 |---|---|
-| streaks of light (glare) and fog that the film sets | 78 |
 | extra gloss and backdrop glow of `studio.rich` | see the import notes |
 | skin that bends smoothly at joints | 22 |
 | posters | 5 |
@@ -55,13 +54,15 @@ KORE Studio names everything it leaves out (`not shown: ...`) when it opens a fi
 | Part | Passed | Failed | Left out |
 |---|---|---|---|
 | ClickNMix Studio and the engine | 625 | 0 | 0 |
-| K-Studios | 424 | 0 | 9 |
+| K-Studios | 426 | 0 | 9 |
 
 The 9 left out are not missing checks: they measure speed, or are helpers that other tests start.
 Not tested by a person yet: the window of the desktop app.
 
 ## Changes
 
+- **Fog and light streaks.** Things far away fade into coloured air, and very bright lights draw thin streaks as in a film lens. 78 ClickNMix
+  films set them and now show them. Any film can use them: "Fog" and "Light streaks" in the film settings.
 - **Captions of ClickNMix films** stand in the picture, and can be edited on the timeline like any other caption.
 - **Broken scripts** give a message: `range()` without numbers stopped the program, and a huge start number never ended. Real films, damaged at
   random (400 and 600 times), are now part of the tests.
