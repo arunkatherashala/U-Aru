@@ -451,3 +451,62 @@ fn clicknmix_mouths_are_holes_and_skins_have_patterns() {
     let striped = p.materials().values().filter(|m| m.pattern == 10 && m.detail > 0.5).count();
     assert!(striped > 0, "no melon stripes");
 }
+
+/// Breathing, blinking, faces and changes between clips: frame by frame what the
+/// shared engine says, as keys that can be edited.
+#[test]
+fn clicknmix_characters_are_alive() {
+    for name in ["costume_demo", "vfx_demo", "face_demo", "form_demo"] {
+        let k = KillerScene::open(&clicknmix_example(name)).unwrap();
+        let i = k.import_movie(&Project::new("t")).unwrap();
+        for gone in ["breathing", "blinking", "soft change", "expressions", "laid over"] {
+            assert!(!i.report.skipped.iter().any(|s| s.contains(gone)), "{name}, {gone}: {:?}", i.report.skipped);
+        }
+        let mut p = Project::new(name);
+        i.command.apply(&mut p).unwrap();
+        let frames = animation::film_frames(&p);
+        for f in (0..frames).step_by((frames as usize / 25).max(1)) {
+            let (far, camera, parts) = compare(&k, &p, f as f32 / 30.0);
+            assert!(parts > 5 && far <= 2e-3, "{name} {f}: {parts} parts, {far}");
+            assert!(camera[0] <= 1e-3 && camera[1] <= 1e-3 && camera[2] <= 0.01, "{name} {f}: {camera:?}");
+        }
+        let text = studio_killer::to_killer(&p);
+        assert_eq!(killer_vm::run_killer_stage(&text).unwrap().to_killer(), text, "{name}");
+    }
+}
+
+#[test]
+fn a_blink_closes_the_eye_and_a_fade_has_no_jump() {
+    let script = r#"
+let studio = ClickNMixStudio()
+let hero = studio.character("Hero")
+hero.part("Hero", "Body", "sphere", 1.0, "green", 0, 1.5, 0)
+hero.part("Body", "LeftEye", "sphere", 0.2, "white", 0.3, 0.3, 0.9)
+hero.clip("low", 1.0)
+hero.key("low", "Body", 0.0, 0, 0, 0, 0, 0, 0)
+hero.clip("high", 1.0)
+hero.key("high", "Body", 0.0, 0, 1, 0, 0, 0, 0)
+hero.blink(3.0, 0.2)
+studio.play(hero, "low", 1.0)
+studio.play(hero, "high", 1.5, "", 0.5)
+"#;
+    let path = std::env::temp_dir().join(format!("kore_alive_{}.killer", std::process::id()));
+    std::fs::write(&path, script).unwrap();
+    let k = KillerScene::open(&path);
+    std::fs::remove_file(&path).unwrap();
+    let mut p = Project::new("t");
+    k.unwrap().import_movie(&Project::new("t")).unwrap().command.apply(&mut p).unwrap();
+    let node = |name: &str, t: f32| {
+        let got = animation::frame_at(&p, t).first;
+        let id = got.scene().find_by_name(name).unwrap();
+        got.scene().get(id).unwrap().transform
+    };
+    let (shut, open) = (node("LeftEye", 0.1).scale.y, node("LeftEye", 0.6).scale.y);
+    assert!(shut < open * 0.3, "{shut} {open}");
+    let height = |f: usize| node("Body", f as f32 / 30.0).translation.y;
+    assert!(height(60) - height(29) > 0.9);
+    for f in 29..50 {
+        let step = height(f + 1) - height(f);
+        assert!((-1e-4..0.12).contains(&step), "frame {f} jumps by {step}");
+    }
+}

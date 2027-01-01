@@ -250,3 +250,13 @@ so a merge with other language branches touches `lib.rs` only at the points belo
   `clicknmix_mouths_are_holes_and_skins_have_patterns` (studio-import), `d8_...` (studio-app: one undo step each), `mistakes_are_explained`.
 - **Compatibility:** the old entries of `materials.killer` are unchanged (`melon_rind` stays plain), and the new settings are only
   written when they are used. A pattern cannot be animated; its strength can.
+
+## 18. Living characters
+
+- **What:** breathing, blinking, faces that change, layered clips, dance, `mode("cute")` and the soft change from one `studio.play`
+  to the next of ClickNMix films. Where the cast stands at a moment is decided in one place for both programs:
+  `clicknmix-studio/crates/killer-vm/src/perform.rs` (`MoviePlan::pose_cast`), moved there from the ClickNMix command line.
+- **How:** the importer looks at the cast once per frame and keeps the keys it needs (within 0.1 mm), one clip per character and
+  shot, so that everything can be edited on the timeline. Films that only play clips keep their clips as they were written.
+- **Tests:** `clicknmix_characters_are_alive`, `a_blink_closes_the_eye_and_a_fade_has_no_jump` (studio-import), `perform::tests`
+  (ClickNMix `killer-vm`). 15 ClickNMix films were rendered before and after the move: all frames are the same bytes.

@@ -23,6 +23,8 @@
 //! [`MoviePlan::voice_commands`], Unknown is a script error (no LLM
 //! brain is linked in the VM, so it must not silently no-op).
 
+pub mod perform;
+
 use std::collections::HashMap;
 use std::fmt;
 

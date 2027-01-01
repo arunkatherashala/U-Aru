@@ -90,6 +90,7 @@ pub(crate) fn run(source: &str, base: &Path) -> Result<KillerScene> {
         temperature: c.temperature,
         saturation: c.saturation,
     };
+    let performance = plan.has_performance().then(|| Box::new(plan.clone()));
     out.title = plan.title;
     out.environment = plan.environment;
     out.hero = plan.hero;
@@ -99,7 +100,7 @@ pub(crate) fn run(source: &str, base: &Path) -> Result<KillerScene> {
     out.camera_path = plan.camera_path;
     out.lens_mm = plan.lens_mm;
     out.aperture = plan.aperture;
-    Ok(KillerScene { plan: out, sets, notes: notes.0.into_iter().collect() })
+    Ok(KillerScene { plan: out, sets, notes: notes.0.into_iter().collect(), performance })
 }
 
 /// Everything in the picture that is not a character or a particle: the set,
@@ -202,7 +203,6 @@ impl Notes {
 
     fn film(&mut self, p: &click::MoviePlan) {
         for (lost, what) in [
-            (p.segments.iter().any(|s| s.fade > 0.0), "soft change from one clip to the next"),
             (p.segments.iter().any(|s| s.shot.is_some()), "camera moves of studio.shot"),
             (p.segments.iter().any(|s| s.transition != Default::default()), "transitions between shots"),
             (p.cinematic != Default::default(), "letterbox, grade and motion blur"),
@@ -220,11 +220,7 @@ impl Notes {
 
     fn character(&mut self, c: &click::CharacterDef) {
         for (lost, what) in [
-            (!c.layers.is_empty(), "clips laid over other clips"),
-            (c.breathing.is_some(), "breathing"),
-            (c.dance.is_some(), "dance bounce"),
-            (!c.face_keys.is_empty(), "facial expressions that change during a clip"),
-            (c.blink.is_some(), "blinking"),
+            (c.dance.is_some(), "shadow spots and camera beat of a dance"),
             (!c.events.is_empty() || !c.emitters.is_empty(), "sparks and trails on clips"),
             (!c.contacts.is_empty(), "foot locks and hits"),
             (!c.cape_pins.is_empty(), "pinned capes"),

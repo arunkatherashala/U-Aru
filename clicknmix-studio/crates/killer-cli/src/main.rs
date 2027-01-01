@@ -14,23 +14,10 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use killer_core::animation::{additive_apply, blend_apply,
-    blob_shadow_scale, breathing_apply, capture_rest,
-    crossfade_weight, dance_sample};
+use killer_core::animation::{blob_shadow_scale, capture_rest};
 use killer_render::{Renderer, SoftwareRenderer};
+use killer_vm::perform::RestMap;
 use killer_vm::run_killer_script_in;
-
-/// Movie-time context for facial animation (roadmap A3): which clip
-/// each hero is performing, segment crossfade state, global time.
-struct FaceCtx<'a> {
-    performing: &'a [(String, String)],
-    prev_performing: &'a [(String, String)],
-    local_t: f32,
-    prev_seconds: f32,
-    seg_start_t: f32,
-    global_t: f32,
-    fade_w: Option<f32>,
-}
 
 /// Clip-event VFX state across movie frames (roadmap A8): the
 /// ignition origin captured when each event fires (burst and
@@ -356,76 +343,6 @@ fn apply_contacts(plan: &killer_vm::MoviePlan,
     }
 }
 
-/// Apply facial blendshapes/gaze after clip posing. Without a movie
-/// context (posters) this is the static expression, exactly as
-/// before A3. With one, face keys sample at clip-local time, the
-/// face blends across segment crossfades like the body pose, and
-/// auto-blink runs on global time (phase never resets).
-fn apply_facial(plan: &killer_vm::MoviePlan, scene: &mut killer_core::scene::Scene,
-                rest_by_hero: &std::collections::HashMap<String, Vec<(String, killer_core::math::Vec3, killer_core::math::Quat, killer_core::math::Vec3)>>,
-                ctx: Option<&FaceCtx>) {
-    use killer_core::facial::{blink_weight, sample_face_keys, FacialController};
-    // Face pose for one hero in one clip at a clip-local time.
-    let face_at = |character: &killer_vm::CharacterDef, clip_name: &str,
-                   local: f32| -> FacialController {
-        let key = clip_name.to_lowercase().replace([' ', '-'], "_");
-        let keys: Vec<(f32, FacialController)> = character.face_keys.iter()
-            .filter(|k| k.clip == key)
-            .map(|k| (k.time, k.face.clone())).collect();
-        sample_face_keys(&keys, &character.facial, local)
-    };
-    for character in &plan.characters {
-        let mut face = character.facial.clone();
-        if let Some(ctx) = ctx {
-            let clip_of = |list: &[(String, String)]| list.iter()
-                .find(|(h, _)| h == &character.name)
-                .map(|(_, c)| c.clone());
-            let performing = clip_of(ctx.performing);
-            let clip_name = performing.clone().unwrap_or_else(|| "idle".into());
-            let local = if performing.is_some() {
-                ctx.local_t
-            } else {
-                let dur = plan.clip_for(&character.name, "idle")
-                    .map(|c| c.duration).unwrap_or(1.0).max(0.01);
-                ctx.global_t % dur
-            };
-            face = face_at(character, &clip_name, local);
-            // Segment crossfade: blend from the previous clip's end
-            // face with the same weight as the body pose (A1+A3).
-            if let Some(w) = ctx.fade_w {
-                let prev_perf = clip_of(ctx.prev_performing);
-                let prev_clip = prev_perf.clone().unwrap_or_else(|| "idle".into());
-                let prev_local = if prev_perf.is_some() {
-                    let dur = plan.clip_for(&character.name, &prev_clip)
-                        .map(|c| c.duration).unwrap_or(1.0).max(0.01);
-                    let m = ctx.prev_seconds % dur;
-                    if m < 1e-4 { dur } else { m }
-                } else {
-                    let dur = plan.clip_for(&character.name, "idle")
-                        .map(|c| c.duration).unwrap_or(1.0).max(0.01);
-                    ctx.seg_start_t % dur
-                };
-                face = face_at(character, &prev_clip, prev_local).lerp(&face, w);
-            }
-            // Auto-blink over whatever expression is playing.
-            if let Some((period, duration, depth)) = character.blink {
-                let b = blink_weight(ctx.global_t, period, duration, depth);
-                if b > face.get("blink") {
-                    face.weights.insert("blink".into(), b);
-                }
-            }
-        }
-        if face.weights.values().all(|w| *w <= 0.001)
-            && face.gaze == (0.0, 0.0) { continue; }
-        if let (Some(node), Some(rest)) = (scene.root.find_mut(&character.name), rest_by_hero.get(&character.name)) {
-            face.apply(node, rest);
-        }
-    }
-}
-
-type RestMap = std::collections::HashMap<String,
-    Vec<(String, killer_core::math::Vec3, killer_core::math::Quat, killer_core::math::Vec3)>>;
-
 /// Physics + camera for one timeline frame: cloth capes (incremental
 /// deterministic sim), destruction debris, camera path / lens /
 /// aperture, impact shake + handheld drift.
@@ -656,139 +573,20 @@ fn build_movie_frame_scene(
 ) -> (killer_core::scene::Scene, Option<usize>) {
     let mut scene = base_scene.clone();
     let mut current_segment: Option<usize> = None;
-    if let Some((seg_idx, local_t)) = plan.locate(t) {
+    if let Some((seg_idx, _)) = plan.locate(t) {
         current_segment = Some(seg_idx);
         if plan.segments[seg_idx].background != plan.environment {
             scene = plan.build_scene_on(&plan.segments[seg_idx].background);
         }
         let seg = &plan.segments[seg_idx];
-        // Main performer + simultaneous team poses; everyone else idles.
-        let mut performing: Vec<(String, String)> = vec![(seg.hero.clone(), seg.clip.clone())];
-        performing.extend(seg.also.iter().cloned());
-        let cast_names: Vec<String> = if plan.characters.is_empty() {
-            vec![plan.hero.clone()]
-        } else {
-            plan.characters.iter().map(|c| c.name.clone()).collect()
-        };
-        // A1 segment crossfade: during the first `fade` seconds
-        // of a segment, blend from the previous segment's end
-        // pose (frozen) into this segment's pose. fade = 0 keeps
-        // the original hard cut, frame for frame.
-        let seg_start_t: f32 = plan.segments[..seg_idx].iter().map(|s| s.seconds).sum();
-        let elapsed = t - seg_start_t;
-        let fading = seg.fade > 0.0 && seg_idx > 0 && elapsed < seg.fade;
-        let prev_performing: Vec<(String, String)> = if fading {
-            let prev = &plan.segments[seg_idx - 1];
-            let mut v = vec![(prev.hero.clone(), prev.clip.clone())];
-            v.extend(prev.also.iter().cloned());
-            v
-        } else {
-            Vec::new()
-        };
-        for name in &cast_names {
-            let clip_name = performing.iter().find(|(h, _)| h == name)
-                .map(|(_, c)| c.clone())
-                .unwrap_or_else(|| "idle".to_string());
-            if let Some(clip) = plan.clip_for(name, &clip_name) {
-                let local = if performing.iter().any(|(h, _)| h == name) {
-                    local_t
-                } else {
-                    t % clip.duration.max(0.01)
-                };
-                if let (Some(node), Some(rest)) =
-                    (scene.root.find_mut(name), rest_by_hero.get(name))
-                {
-                    if fading {
-                        let prev_clip_name = prev_performing.iter()
-                            .find(|(h, _)| h == name)
-                            .map(|(_, c)| c.clone())
-                            .unwrap_or_else(|| "idle".to_string());
-                        match plan.clip_for(name, &prev_clip_name) {
-                            Some(prev_clip) => {
-                                // Previous end pose, frozen: clip
-                                // time at the segment boundary
-                                // (loop-aware, exact end not wrap).
-                                let prev_seg = &plan.segments[seg_idx - 1];
-                                let prev_local = if prev_performing.iter().any(|(h, _)| h == name) {
-                                    let dur = prev_clip.duration.max(0.01);
-                                    let m = prev_seg.seconds % dur;
-                                    if m < 1e-4 { dur } else { m }
-                                } else {
-                                    seg_start_t % prev_clip.duration.max(0.01)
-                                };
-                                let w = crossfade_weight(elapsed, seg.fade);
-                                blend_apply(&prev_clip, &clip, node, rest,
-                                            prev_local, local, w);
-                            }
-                            None => clip.apply(node, rest, local),
-                        }
-                    } else {
-                        clip.apply(node, rest, local);
-                    }
-                    // A2 additive layers + procedural breathing
-                    // over the base pose, sampled on global
-                    // movie time so phase stays continuous
-                    // across segment crossfades. No layers
-                    // authored = frame unchanged. Posters are
-                    // static and never get layers.
-                    if let Some(def) = plan.character(name) {
-                        for layer in &def.layers {
-                            if let Some(layer_clip) =
-                                plan.clip_for(name, &layer.clip)
-                            {
-                                additive_apply(&layer_clip, node, t,
-                                               layer.weight,
-                                               layer.mask.as_deref());
-                            }
-                        }
-                        if let Some((period, depth)) = def.breathing {
-                            breathing_apply(node, t, period, depth);
-                        }
-                    }
-                }
-            }
-        }
-        // Dance layer (hero.dance(phase)): phase-offset bounce +
-        // squash on the hero root, plus a blob-shadow disc under
-        // each dancer that shrinks/fades as they rise. No dance
-        // authored = scene unchanged.
+        let Some(now) = plan.moment(t) else { return (scene, current_segment) };
+        let (performing, seg_start_t) = (now.performing, now.segment_start);
+        plan.pose_cast(&mut scene.root, rest_by_hero, t);
+        // A blob-shadow disc under each dancer that shrinks/fades as
+        // they rise. No dance authored = scene unchanged.
         for character in &plan.characters {
-            let Some(phase) = character.dance else { continue };
-            let paused = character.dance_pause.map_or(false, |(a,b)| t>=a && t<b);
-            let (bounce, squash) = if paused {(0.0,1.0)} else {dance_sample(t, phase)};
+            let Some((bounce, _)) = killer_vm::perform::dance_step(character, t) else { continue };
             let base = character.node.transform.position;
-            if let Some(node) = scene.root.find_mut(&character.name) {
-                node.transform.position.y += bounce;
-                node.transform.scale.x *= 2.0 - squash;
-                node.transform.scale.y *= squash;
-                node.transform.scale.z *= 2.0 - squash;
-            }
-            // Arm wave: arm_l/arm_r separate nodes, opposite
-            // phase (okati paina, okati kindha) — freeze kaakudadhu.
-            // Cape/headband/sash wave gaali ki aadali.
-            if let Some(root) = scene.root.find_mut(&character.name) {
-                let ph = t * 2.2 + phase * std::f32::consts::TAU;
-                let wave_amp = if paused {0.0} else {0.45};
-                for (arm, off) in [("LeftArm", 0.0f32),
-                                   ("RightArm", std::f32::consts::PI)] {
-                    if let Some(node) = root.find_mut(arm) {
-                        let wave = (ph + off).sin() * wave_amp;
-                        let delta = killer_core::math::Quat::from_euler(
-                            0.0, 0.0, wave);
-                        node.transform.rotation =
-                            delta * node.transform.rotation;
-                    }
-                }
-                let cape_wave = (t * 6.0 + phase * 10.0).sin() * 0.18;
-                for part in ["Cape", "Headband", "Sash"] {
-                    if let Some(node) = root.find_mut(part) {
-                        let delta = killer_core::math::Quat::from_euler(
-                            cape_wave, 0.0, cape_wave * 0.5);
-                        node.transform.rotation =
-                            delta * node.transform.rotation;
-                    }
-                }
-            }
             let shadow_scale = blob_shadow_scale(bounce);
             let mut mat = killer_core::scene::Material::matte(
                 killer_core::scene::Color::rgb(0.0, 0.0, 0.0));
@@ -798,35 +596,10 @@ fn build_movie_frame_scene(
                 &format!("BlobShadow_{}", character.name))
                 .with_mesh(killer_core::scene::Mesh::disc(
                     1.15 * shadow_scale, 40), mat)
-                // Shadow hero nilabadda chota (back row platform
-                // meeda), ground meeda kaadhu.
+                // A hero on a platform has the shadow on the platform.
                 .at(killer_core::math::Vec3::new(
                     base.x, base.y + 0.01, base.z));
             scene.root.children.push(disc);
-        }
-        apply_facial(plan, &mut scene, rest_by_hero, Some(&FaceCtx {
-            performing: &performing,
-            prev_performing: &prev_performing,
-            local_t,
-            prev_seconds: if seg_idx > 0 {
-                plan.segments[seg_idx - 1].seconds
-            } else { 0.0 },
-            seg_start_t,
-            global_t: t,
-            fade_w: if fading {
-                Some(crossfade_weight(elapsed, seg.fade))
-            } else { None },
-        }));
-        // Cute switch: render-time re-proportioning per hero
-        // (fighter = exact no-op). After posing/facial so clip
-        // rest transforms cannot overwrite the squash.
-        for character in &plan.characters {
-            if character.mode != "fighter" {
-                if let Some(node) = scene.root.find_mut(&character.name) {
-                    let _ = killer_core::scene::apply_hero_mode(
-                        node, &character.mode);
-                }
-            }
         }
         // Timeline VFX: rebuild particle nodes at local effect time.
         scene.root.children.retain(|n| !n.name.starts_with("VFX_"));
@@ -2490,7 +2263,7 @@ fn main() -> ExitCode {
             pc.apply(&mut scene.camera, bounds,
                      poster.width as f32 / poster.height.max(1) as f32);
         }
-        apply_facial(&plan, &mut scene, &rest_by_hero, None);
+        plan.still_faces(&mut scene.root, &rest_by_hero);
         // VFX breakdown sheet (studio.breakdown): rig /
         // animation onion / clay / normals / textures / final
         // panels from captured passes + clip samples either
@@ -2940,7 +2713,7 @@ fn battle_benchmark() -> String {
                     }
                 }
             }
-            apply_facial(&plan, &mut scene, &rest_by_hero, None);
+            plan.still_faces(&mut scene.root, &rest_by_hero);
             scene.root.children.retain(|n| !n.name.starts_with("VFX_"));
             for vfx in &plan.vfx {
                 let local = t - vfx.start;

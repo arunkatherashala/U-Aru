@@ -24,11 +24,14 @@ pub struct KillerScene {
     pub(crate) sets: HashMap<String, KScene>,
     /// What the film asks for and this studio cannot show.
     pub(crate) notes: Vec<String>,
+    /// A film whose cast does more than play clips: it breathes, blinks, changes
+    /// its face. Who stands how then comes from here.
+    pub(crate) performance: Option<Box<clicknmix_vm::MoviePlan>>,
 }
 
 impl From<MoviePlan> for KillerScene {
     fn from(plan: MoviePlan) -> Self {
-        KillerScene { plan, sets: HashMap::new(), notes: Vec::new() }
+        KillerScene { plan, sets: HashMap::new(), notes: Vec::new(), performance: None }
     }
 }
 
@@ -88,12 +91,16 @@ impl KillerScene {
             }
             None => plan.build_scene_on(&segment.background),
         };
+        if let Some(p) = &self.performance {
+            let rest = p.rest_poses(&scene.root);
+            p.pose_cast(&mut scene.root, &rest, t);
+        }
         let cast: Vec<String> = if plan.characters.is_empty() {
             vec![plan.hero.clone()]
         } else {
             plan.characters.iter().map(|c| c.name.clone()).collect()
         };
-        for name in &cast {
+        for name in cast.iter().filter(|_| self.performance.is_none()) {
             let Some(node) = scene.root.find_mut(name) else { continue };
             let rest = capture_rest(node);
             let playing = if &segment.hero == name {

@@ -26,6 +26,9 @@ use studio_killer::film::{placed, rgb, vec3};
 /// Nodes of one character by part name (the first one, as clips use them).
 type Parts = HashMap<String, NodeId>;
 
+/// Values of tracks at moments.
+type Samples = BTreeMap<TrackId, Vec<(f32, [f32; 4])>>;
+
 const PATH: &str = "Camera path";
 const WANDER: &str = "Camera hand-held";
 
@@ -110,6 +113,7 @@ impl KillerScene {
             add_tree(&mut b, root, &shown, &mut parts)?;
             cast.push((rest.name.clone(), rest, parts, face));
         }
+        let performed = self.performed(fps, &cast);
         let mut names: HashMap<(String, String), Option<(String, f32)>> = HashMap::new();
         let mut clip_of = |clips: &mut Clips, hero: &str, clip: &str| -> Option<(String, f32)> {
             let made = names.entry((hero.into(), clip.into())).or_insert_with(|| {
@@ -175,6 +179,12 @@ impl KillerScene {
                 shot.plays.push(Play::new(name.clone()));
             }
             for (hero, ..) in &cast {
+                if let Some(acts) = &performed {
+                    let Some(clip) = acts.get(&(i, hero.clone())).filter(|c| !c.tracks.is_empty()) else { continue };
+                    let name = clips.add(&format!("{hero} {}", i + 1), clip.clone());
+                    shot.plays.push(Play::new(name));
+                    continue;
+                }
                 let playing = if s.hero == *hero {
                     Some(s.clip.as_str())
                 } else {
@@ -235,8 +245,14 @@ impl KillerScene {
             shots.values_mut().for_each(|s| s.plays.retain(|p| p.clip != WANDER));
         } else {
             let tracks = BTreeMap::from([
-                (on_node(camera, Property::Position), thin(wander.iter().map(|(t, p, _)| (*t, vec3(*p).to_array())))),
-                (on_node(camera, Property::LookAt), thin(wander.iter().map(|(t, _, a)| (*t, vec3(*a).to_array())))),
+                (
+                    on_node(camera, Property::Position),
+                    thin(Property::Position, wander.iter().map(|(t, p, _)| (*t, vector(vec3(*p).to_array())))),
+                ),
+                (
+                    on_node(camera, Property::LookAt),
+                    thin(Property::LookAt, wander.iter().map(|(t, _, a)| (*t, vector(vec3(*a).to_array())))),
+                ),
             ]);
             let name = clips.add(WANDER, Clip { seconds: self.duration(), tracks });
             shots
@@ -285,6 +301,80 @@ impl KillerScene {
         crate::stage_film::bake(b.finish(Some(settings)), project)
     }
 
+    /// What each character does in each segment, looked at once per frame of the
+    /// project. None if the clips alone say it all.
+    fn performed(
+        &self,
+        fps: u32,
+        cast: &[(String, KNode, Parts, HashSet<String>)],
+    ) -> Option<HashMap<(usize, String), Clip>> {
+        let p = self.performance.as_deref()?;
+        let mut still = KNode::new("cast");
+        still.children = cast.iter().map(|(_, n, ..)| bare(n)).collect();
+        let rest = p.rest_poses(&still);
+        let mut seen: HashMap<(usize, String), Samples> = HashMap::new();
+        let mut start = 0.0f32;
+        for (i, s) in self.plan.segments.iter().enumerate() {
+            let frame = |f: usize| f as f32 / fps as f32;
+            let first = (start * fps as f32).floor() as usize;
+            let inner = (first..).map(frame).skip_while(|t| *t <= start + 1e-4);
+            // The very end already belongs to the next segment.
+            let end = (start + s.seconds - 1e-4).max(start);
+            let times = std::iter::once(start).chain(inner.take_while(|t| *t < end)).chain([end]);
+            for t in times {
+                let mut posed = still.clone();
+                p.pose_cast(&mut posed, &rest, t);
+                for ((hero, _, parts, _), node) in cast.iter().zip(&posed.children) {
+                    let tracks = seen.entry((i, hero.clone())).or_default();
+                    let mut done = HashSet::new();
+                    each(node, &mut |n| {
+                        let Some(id) = parts.get(&n.name).filter(|_| done.insert(n.name.clone())) else { return };
+                        let (at, r, size) = (n.transform.position, n.transform.rotation, n.transform.scale);
+                        for (property, v) in [
+                            (Property::Position, vector(vec3(at).to_array())),
+                            (Property::Rotation, [r.x, r.y, r.z, r.w]),
+                            (Property::Scale, vector(vec3(size).to_array())),
+                        ] {
+                            tracks.entry(on_node(*id, property)).or_default().push((t - start, v));
+                        }
+                    });
+                }
+            }
+            start += s.seconds;
+        }
+        let base: HashMap<TrackId, [f32; 4]> = cast
+            .iter()
+            .flat_map(|(_, rest, parts, _)| {
+                let mut shown = bare(rest);
+                if let Some(c) = self.plan.character(&rest.name) {
+                    apply_face(c, &mut shown);
+                }
+                let mut out = Vec::new();
+                each(&shown, &mut |n| {
+                    let Some(id) = parts.get(&n.name) else { return };
+                    let r = n.transform.rotation;
+                    out.push((on_node(*id, Property::Position), vector(vec3(n.transform.position).to_array())));
+                    out.push((on_node(*id, Property::Rotation), [r.x, r.y, r.z, r.w]));
+                    out.push((on_node(*id, Property::Scale), vector(vec3(n.transform.scale).to_array())));
+                });
+                // The first part of a name counts.
+                out.reverse();
+                out
+            })
+            .collect();
+        let clip = |((i, hero), tracks): ((usize, String), Samples)| {
+            let differs = |id: &TrackId, all: &[(f32, [f32; 4])]| {
+                let b = base.get(id).copied().unwrap_or_default();
+                all.iter().any(|(_, v)| v.iter().zip(b).any(|(x, y)| (x - y).abs() > 1e-6))
+            };
+            let tracks = tracks.into_iter().filter(|(id, all)| differs(id, all));
+            let tracks = tracks.map(|(id, all)| (id, thin(id.property, all.into_iter()))).collect();
+            let seconds = self.plan.segments[i].seconds;
+            ((i, hero), Clip { seconds: seconds.max(0.01), tracks })
+        };
+        Some(seen.into_iter().map(clip).collect())
+    }
+
     /// Camera orbit of one play segment.
     fn orbit_clip(&self, index: usize, start: f32, camera: NodeId, fps: u32) -> Clip {
         let seconds = self.plan.segments[index].seconds;
@@ -295,8 +385,14 @@ impl KillerScene {
             .collect();
         let lens = Key { time: 0.0, value: number(self.plan.lens_mm), ease: Ease::Linear };
         let tracks = BTreeMap::from([
-            (on_node(camera, Property::Position), thin(steps.iter().map(|(t, c)| (*t, vec3(c.position).to_array())))),
-            (on_node(camera, Property::LookAt), thin(steps.iter().map(|(t, c)| (*t, vec3(c.target).to_array())))),
+            (
+                on_node(camera, Property::Position),
+                thin(Property::Position, steps.iter().map(|(t, c)| (*t, vector(vec3(c.position).to_array())))),
+            ),
+            (
+                on_node(camera, Property::LookAt),
+                thin(Property::LookAt, steps.iter().map(|(t, c)| (*t, vector(vec3(c.target).to_array())))),
+            ),
             (on_node(camera, Property::Lens), vec![lens]),
         ]);
         Clip { seconds, tracks }
@@ -411,6 +507,19 @@ pub(crate) fn world_light(scene: &KScene) -> WorldLight {
     }
 }
 
+/// The tree without its shapes: quick to copy.
+fn bare(n: &KNode) -> KNode {
+    let mut out = KNode::new(&n.name);
+    out.transform = n.transform;
+    out.children = n.children.iter().map(bare).collect();
+    out
+}
+
+fn each(n: &KNode, f: &mut impl FnMut(&KNode)) {
+    f(n);
+    n.children.iter().for_each(|c| each(c, f));
+}
+
 /// Applies the facial expression and names the parts it moves. The expression
 /// wins over clips on those parts.
 fn apply_face(c: &CharacterDef, node: &mut KNode) -> HashSet<String> {
@@ -458,11 +567,11 @@ fn convert_clip(clip: &KClip, rest: &KNode, parts: &Parts, face: &HashSet<String
 
 /// Linear keys through a sampled curve, without those that the others already
 /// give to within 0.1 mm.
-fn thin(samples: impl Iterator<Item = (f32, [f32; 3])>) -> Vec<Key> {
-    let all: Vec<Key> = samples.map(|(time, v)| Key { time, value: vector(v), ease: Ease::Linear }).collect();
+fn thin(property: Property, samples: impl Iterator<Item = (f32, [f32; 4])>) -> Vec<Key> {
+    let all: Vec<Key> = samples.map(|(time, value)| Key { time, value, ease: Ease::Linear }).collect();
     let fits = |a: usize, b: usize| {
         all[a + 1..b].iter().all(|k| {
-            let v = sample(Property::Position, &[all[a], all[b]], k.time).unwrap_or_default();
+            let v = sample(property, &[all[a], all[b]], k.time).unwrap_or_default();
             v.iter().zip(k.value).all(|(x, y)| (x - y).abs() <= 1e-4)
         })
     };

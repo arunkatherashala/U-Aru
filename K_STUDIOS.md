@@ -32,27 +32,25 @@ KORE Studio names everything it leaves out (`not shown: ...`) when it opens a fi
 | captions, bloom, fog, grain, colour grade and depth of field that the film sets | 78 |
 | picture settings of `studio.post` and `studio.rich` | 51 |
 | skin that bends smoothly at joints | 22 |
-| breathing | 18 |
-| blinking | 17 |
-| soft change from one clip to the next | 6 |
 | posters | 5 |
 | sparks and trails on clips; letterbox and motion blur | 4 |
-| camera moves of `studio.shot`; light bending in glass; changing facial expressions; spoken lines | 3 |
+| camera moves of `studio.shot`; light bending in glass; spoken lines | 3 |
 | transitions between shots; woven borders | 2 |
-| driving vehicles, foot locks, dance bounce, pinned capes, clips over other clips, heroes of the `sdf_pbr` renderer | 1 |
+| driving vehicles, foot locks, shadow spots and camera beat of a dance, pinned capes, heroes of the `sdf_pbr` renderer | 1 |
 
 ## Tests
 
 | Part | Passed | Failed | Left out |
 |---|---|---|---|
-| ClickNMix Studio and the engine | 610 | 0 | 0 |
-| KORE Studio | 408 | 0 | 9 |
+| ClickNMix Studio and the engine | 612 | 0 | 0 |
+| KORE Studio | 410 | 0 | 9 |
 
 The 9 left out are not missing checks: they measure speed, or are helpers that other tests start.
 Not tested by a person yet: the window of the desktop app.
 
 ## Changes
 
+- **Living characters.** Breathing, blinking, changing faces, dance and soft changes between moves, as keys that can be edited.
 - **Skins and cloth.** 20 surface patterns (melon stripes, orange peel, denim, knit, stone, ...), worn metal, cloth folds and curls.
   22 new surfaces in the Surface menu of the app.
 - **Real mouths.** Mouths, eye sockets and panels of ClickNMix films are holes in the model, with teeth and tongue inside,
