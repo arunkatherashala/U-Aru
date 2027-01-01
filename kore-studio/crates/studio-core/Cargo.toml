@@ -1,0 +1,10 @@
+[package]
+name = "studio-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+glam = "0.34"
+killer-core = { path = "../killer-core" }
+studio-physics = { path = "../studio-physics" }

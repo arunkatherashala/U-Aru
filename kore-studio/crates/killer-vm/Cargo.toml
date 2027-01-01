@@ -1,0 +1,12 @@
+[package]
+name = "killer-vm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Killer language integration for ClickNMix Studio"
+
+[features]
+evaluation = []
+
+[dependencies]
+killer-core = { path = "../killer-core" }

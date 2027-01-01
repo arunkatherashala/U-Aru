@@ -1,0 +1,18 @@
+[package]
+name = "studio-media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+studio-render = { path = "../studio-render" }
+jpeg-encoder = "0.7"
+# H.264: Cisco's OpenH264 (BSD-2-Clause), its C++ source compiled into the program.
+openh264 = "0.9"
+# AAC-LC in Rust (MIT).
+ruaac = "0.2"
+
+[dev-dependencies]
+jpeg-decoder = { version = "0.3", default-features = false }
+mp4parse = { version = "0.17", features = ["unstable-api"] }
+studio-audio = { path = "../studio-audio" }
