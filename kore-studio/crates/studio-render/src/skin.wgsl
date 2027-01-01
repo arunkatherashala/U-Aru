@@ -22,10 +22,10 @@ struct Bone {
 };
 
 @group(0) @binding(0) var<uniform> params: Params;
-@group(0) @binding(1) var<storage, read> rest: array<f32>;
+@group(0) @binding(1) var<storage, read> rest: array<u32>;
 @group(0) @binding(2) var<storage, read> influences: array<Influence>;
 @group(0) @binding(3) var<storage, read> bones: array<Bone>;
-@group(0) @binding(4) var<storage, read_write> bent: array<f32>;
+@group(0) @binding(4) var<storage, read_write> bent: array<u32>;
 
 fn turned(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
     return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
@@ -37,9 +37,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     if i >= params.count {
         return;
     }
-    let o = i * 8u;
-    let at = vec3(rest[o], rest[o + 1u], rest[o + 2u]);
-    let normal = vec3(rest[o + 3u], rest[o + 4u], rest[o + 5u]);
+    let o = i * 10u;
+    let at = bitcast<vec3<f32>>(vec3(rest[o], rest[o + 1u], rest[o + 2u]));
+    let normal = bitcast<vec3<f32>>(vec3(rest[o + 3u], rest[o + 4u], rest[o + 5u]));
     let v = influences[i];
     let b = array<u32, 4>(v.bones.x & 0xffffu, v.bones.x >> 16u, v.bones.y & 0xffffu, v.bones.y >> 16u);
     let w = array<f32, 4>(v.weights.x, v.weights.y, v.weights.z, v.weights.w);
@@ -78,12 +78,14 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     } else {
         n = normal;
     }
-    bent[o] = p.x;
-    bent[o + 1u] = p.y;
-    bent[o + 2u] = p.z;
-    bent[o + 3u] = n.x;
-    bent[o + 4u] = n.y;
-    bent[o + 5u] = n.z;
+    bent[o] = bitcast<u32>(p.x);
+    bent[o + 1u] = bitcast<u32>(p.y);
+    bent[o + 2u] = bitcast<u32>(p.z);
+    bent[o + 3u] = bitcast<u32>(n.x);
+    bent[o + 4u] = bitcast<u32>(n.y);
+    bent[o + 5u] = bitcast<u32>(n.z);
     bent[o + 6u] = rest[o + 6u];
     bent[o + 7u] = rest[o + 7u];
+    bent[o + 8u] = rest[o + 8u];
+    bent[o + 9u] = rest[o + 9u];
 }

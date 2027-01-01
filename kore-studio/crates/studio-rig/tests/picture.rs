@@ -4,7 +4,7 @@ use killer_vm::{content, run_killer_stage};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use studio_core::view::View;
-use studio_core::{Command, Project};
+use studio_core::{Command, MeshAsset, MeshSource, Project};
 use studio_killer::film;
 use studio_render::{AdapterChoice, Image, Offscreen, Overlay, SkinDraw};
 
@@ -19,6 +19,16 @@ fn walker(dual: bool) -> Project {
         cycle "Go" { rig "Walker"  kind "run" }
         movie { shot "Run" { duration 2  play "Go", loop } }"#;
     let mut p = studio_killer::build(&run_killer_stage(&text).unwrap(), BTreeMap::new()).unwrap();
+    // Painted stripes: the paint has to go along with the skin.
+    for (id, m) in p.meshes().clone() {
+        if m.source == MeshSource::Imported {
+            let mut data = m.data.clone();
+            let stripe = |v: &[f32; 3]| if (v[1] * 8.0).fract() < 0.5 { [0.7, 0.1, 0.0, 1.0] } else { [0.0; 4] };
+            data.paint = data.positions.iter().map(stripe).collect();
+            let to = Some(Arc::new(MeshAsset::imported(&m.name, data).unwrap()));
+            Command::PutMesh { id, to }.apply(&mut p).unwrap();
+        }
+    }
     let mut r = (*p.rigs()["Walker"]).clone();
     r.skins.values_mut().for_each(|s| s.dual = dual);
     Command::PutRig { name: "Walker".into(), to: Some(Arc::new(r)) }.apply(&mut p).unwrap();

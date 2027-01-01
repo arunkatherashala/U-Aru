@@ -1,4 +1,4 @@
-//! The built-in `.kore` project container, version 1: the project as Killer
+//! The built-in `.kore` project container, versions 1 and 2: the project as Killer
 //! text, then the triangles of imported meshes, then a checksum.
 //! The layout is described in `docs/PROJECT_FORMAT.md`; keep both in step.
 
@@ -6,7 +6,7 @@ use crate::{Result, StoreError};
 use std::collections::BTreeMap;
 use studio_core::{MeshData, MeshSource, Project};
 
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 const FIRST_LINE: &str = "# kore-studio project\n";
 const MAGIC: [u8; 8] = *b"\0KSP\r\n\x1a\n";
@@ -14,12 +14,22 @@ const END: [u8; 4] = *b"KEND";
 /// Text length, `END`, checksum. The same in every version.
 const FOOTER: usize = 8 + 4 + 4;
 
+/// Projects without painted meshes stay readable for programs that know only 1.
+fn version(p: &Project) -> u32 {
+    if p.meshes().values().any(|m| m.source == MeshSource::Imported && !m.data.paint.is_empty()) {
+        2
+    } else {
+        1
+    }
+}
+
 pub fn encode(p: &Project) -> Vec<u8> {
+    let version = version(p);
     let mut w = Writer(header(p).into_bytes());
     w.0.extend(studio_killer::to_killer(p).as_bytes());
     let text = w.0.len() as u64;
     w.0.extend(MAGIC);
-    w.u32(FORMAT_VERSION);
+    w.u32(version);
     let stored = || p.meshes().iter().filter(|(_, m)| m.source == MeshSource::Imported);
     w.u32(stored().count() as u32);
     for (id, m) in stored() {
@@ -32,6 +42,10 @@ pub fn encode(p: &Project) -> Vec<u8> {
         d.normals.iter().for_each(|v| w.f32s(v));
         d.uvs.iter().for_each(|v| w.f32s(v));
         d.indices.iter().for_each(|v| w.u32(*v));
+        if version >= 2 {
+            w.u32(d.paint.len() as u32);
+            d.paint.iter().for_each(|v| w.f32s(v));
+        }
     }
     w.u64(text);
     w.0.extend(END);
@@ -59,8 +73,9 @@ pub fn decode(bytes: &[u8]) -> Result<Project> {
     if r.take(8)? != MAGIC {
         return bad("the binary part does not start where the text ends");
     }
-    match r.u32()? {
-        FORMAT_VERSION => {}
+    let version = r.u32()?;
+    match version {
+        1..=FORMAT_VERSION => {}
         0 => return bad("format version 0"),
         newer => return Err(StoreError::TooNew(newer)),
     }
@@ -68,12 +83,17 @@ pub fn decode(bytes: &[u8]) -> Result<Project> {
     for _ in 0..r.u32()? {
         let id = r.u64()?;
         let (vertices, indices) = (r.u32()? as usize, r.u32()? as usize);
-        let data = MeshData {
+        let mut data = MeshData {
             positions: r.vectors(vertices)?,
             normals: r.vectors(vertices)?,
             uvs: r.vectors(vertices)?,
             indices: r.words(indices)?.map(u32::from_le_bytes).collect(),
+            paint: Vec::new(),
         };
+        if version >= 2 {
+            let painted = r.u32()? as usize;
+            data.paint = r.vectors(painted)?;
+        }
         if stored.insert(id, data).is_some() {
             return bad("a mesh id appears twice");
         }
@@ -95,10 +115,11 @@ fn header(p: &Project) -> String {
     let triangles: usize = p.meshes().values().map(|m| m.data.triangle_count()).sum();
     format!(
         "{FIRST_LINE}\
-         # version: {FORMAT_VERSION}\n\
+         # version: {}\n\
          # contents: {} nodes, {} meshes ({triangles} triangles), {} materials\n\
          # The text below is a Killer script. Mesh data and a checksum follow it, so edit\n\
          # it in the studio, or export it, change the .killer file and import that.\n\n",
+        version(p),
         p.scene().len(),
         p.meshes().len(),
         p.materials().len(),
@@ -263,6 +284,20 @@ mod tests {
         assert!(text.contains("studio.title(\"a\\n# end\\n\\\"b\\\"\")\n"), "{text}");
         assert_eq!(killer_vm::run_killer_stage(text).unwrap().title.as_deref(), Some(p.name()));
         assert_round_trip(&p);
+    }
+
+    #[test]
+    fn only_painted_meshes_need_version_2() {
+        let (mut plain, mut painted) = (0, 0);
+        for seed in 0..100 {
+            let p = random_project(seed);
+            let paint = p.meshes().values().any(|m| m.source == MeshSource::Imported && !m.data.paint.is_empty());
+            let b = encode(&p);
+            let at = b.windows(MAGIC.len()).position(|w| w == MAGIC).unwrap() + MAGIC.len();
+            assert_eq!(b[at], if paint { 2 } else { 1 }, "seed {seed}");
+            *(if paint { &mut painted } else { &mut plain }) += 1;
+        }
+        assert!(plain > 10 && painted > 10, "{plain} {painted}");
     }
 
     #[test]

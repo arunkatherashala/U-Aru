@@ -154,6 +154,7 @@ impl Builder {
         key.extend(data.normals.iter().flatten().map(bits));
         key.extend(data.uvs.iter().flatten().map(bits));
         key.extend(&data.indices);
+        key.extend(data.paint.iter().flatten().map(bits));
         if let Some(id) = self.meshes.get(&key) {
             return Ok(*id);
         }

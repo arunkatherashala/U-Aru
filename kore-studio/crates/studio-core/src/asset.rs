@@ -63,6 +63,9 @@ pub struct MeshData {
     pub normals: Vec<[f32; 3]>,
     pub uvs: Vec<[f32; 2]>,
     pub indices: Vec<u32>,
+    /// Painted colour (linear) of every vertex and how much it covers the
+    /// material; empty when nothing is painted.
+    pub paint: Vec<[f32; 4]>,
 }
 
 impl MeshData {
@@ -80,7 +83,7 @@ impl MeshData {
 
     pub fn validate(&self) -> Result<()> {
         let n = self.positions.len();
-        if self.normals.len() != n || self.uvs.len() != n {
+        if self.normals.len() != n || self.uvs.len() != n || !(self.paint.is_empty() || self.paint.len() == n) {
             return Err(CoreError::Invalid("mesh attribute lengths differ".into()));
         }
         if !self.indices.len().is_multiple_of(3) {
@@ -91,6 +94,9 @@ impl MeshData {
         }
         let finite = self.positions.iter().chain(&self.normals).flatten().all(|v| v.is_finite())
             && self.uvs.iter().flatten().all(|v| v.is_finite());
+        if !self.paint.iter().flatten().all(|v| (0.0..=1.0).contains(v)) {
+            return Err(CoreError::Invalid("mesh paint must be 0 to 1".into()));
+        }
         if !finite {
             return Err(CoreError::Invalid("mesh holds a non-finite number".into()));
         }

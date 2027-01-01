@@ -534,13 +534,7 @@ impl Renderer {
                 continue;
             }
             let d = &asset.data;
-            let vertices: Vec<Vertex> = d
-                .positions
-                .iter()
-                .zip(&d.normals)
-                .zip(&d.uvs)
-                .map(|((p, n), uv)| Vertex { position: *p, normal: *n, uv: *uv })
-                .collect();
+            let vertices = Vertex::all(d);
             let buffer = |label, contents: &[u8], usage| {
                 device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
             };

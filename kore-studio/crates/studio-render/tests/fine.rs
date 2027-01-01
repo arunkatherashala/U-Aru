@@ -165,3 +165,26 @@ fn saturation_temperature_and_grain_do_what_they_say() {
     assert!(a.rgb != b.rgb, "grain moves from frame to frame");
     assert!(a.rgb == shot(", grain = 0.5").0.rgb, "and is the same every time");
 }
+
+#[test]
+fn paint_covers_the_material_and_only_there() {
+    let mut r = offscreen();
+    let mut at = |paint: &str| {
+        let p = film(&format!(
+            "studio.backdrop(\"vertical\", top = [0, 0, 0], bottom = [0, 0, 0])
+            studio.object(\"Ball\", shape = \"sculpture\", detail = 60, color = [0.05, 0.3, 0.05], roughness = 1,
+                forms = [[\"ball\", [0, 0, 0], 1]]{paint})
+            studio.light(\"Sun\", at = [0, 2, 6], look_at = [0, 0, 0], intensity = 1)
+            studio.stage_camera(\"C\", at = [0, 0, 7], look_at = [0, 0, 0])"
+        ));
+        r.render_camera(&p, SIZE).unwrap()
+    };
+    let plain = at("");
+    let red = at(", paint = [[[0.7, 0.02, 0.02], 0.05, [[\"ball\", [0, 0, 1], 0.3]]]]");
+    let clear = at(", paint = [[[0.7, 0.02, 0.02, 0], 0.05, [[\"ball\", [0, 0, 1], 0.3]]]]");
+    let middle = red.pixel(SIZE.0 / 2, SIZE.1 / 2);
+    assert!(middle[0] as u32 > middle[1] as u32 * 2, "{middle:?}");
+    let beside = (SIZE.0 / 2 + 60, SIZE.1 / 2);
+    assert_eq!(red.pixel(beside.0, beside.1), plain.pixel(beside.0, beside.1));
+    assert!(clear.rgb == plain.rgb, "paint that covers nothing changes the picture");
+}

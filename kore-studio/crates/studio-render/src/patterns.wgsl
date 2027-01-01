@@ -137,6 +137,22 @@ fn pattern_at(kind: u32, uv: vec2<f32>, coarse: f32, fine: f32, d: f32, color: v
                 stripe * 0.05 * d + pore * 0.14,
                 0.45 + stripe * 0.15 + groove * 0.10 - pore * 0.22);
         }
+        case 22u: { // watermelon: torn light stripes on a dark rind
+            let along = uv.x * 10.0 + 0.5 + (surface_noise(uv, 3.0, 4.0) - 0.5) * 0.35;
+            let own = hash3(vec3(i32(floor(along)), 5, 2), 2.7);
+            let torn = (surface_noise(uv, 15.0, 9.0) - 0.5) * 0.34 + (surface_noise(uv, 48.0, 3.0) - 0.5) * 0.22;
+            let off = abs(fract(along) - 0.5 + (own - 0.5) * 0.10) + torn;
+            let stripe = 1.0 - smoothstep(0.17 + own * 0.05, 0.205 + own * 0.05, off);
+            let heart = 1.0 - smoothstep(0.0, 0.16, off);
+            let vein = bell((surface_noise(uv, 26.0, 21.0) - 0.5) / 0.035) * stripe;
+            let blotch = surface_noise(uv, 34.0, 12.0) - 0.5;
+            let dark = vec3(1.0, 1.0, 1.0) * (1.0 + (coarse - 0.5) * 0.5 + blotch * 0.7 * d + grain * 0.4 * d);
+            let light = vec3(6.0, 3.0, 2.8) * (0.80 + heart * 0.34 - vein * 0.34 * d + blotch * 0.5 * d + grain * 0.25 * d);
+            return Pattern(
+                mix(dark, light, stripe * (0.55 + 0.45 * d)),
+                stripe * 0.06 + grain * 0.05,
+                0.5 + stripe * 0.06 - vein * 0.12 + blotch * 0.12 * d);
+        }
         case 11u: { // skin
             let pore = unit((0.20 - dots(uv, 64.0, 52.0)) * 7.0) * d;
             let m = 1.0 - pore * 0.16 + grain * 0.07 * d + (coarse - 0.5) * 0.05 * d;

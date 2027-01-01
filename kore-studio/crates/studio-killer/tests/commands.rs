@@ -97,8 +97,9 @@ fn save_and_load_keep_the_result() {
     let mut p = starter_project("t").unwrap();
     let mut h = History::default();
     run(&k, "stairs", &[("steps", num(30.0))], &mut h, &mut p).unwrap();
-    assert_eq!(studio_project::FORMAT_VERSION, 1, "the file format did not change");
     let bytes = studio_project::encode(&p);
+    let old = b"# kore-studio project\n# version: 1\n";
+    assert!(bytes.starts_with(old), "without paint the file format did not change");
     let back = studio_project::decode(&bytes).unwrap();
     assert_eq!(back, p);
     // and the same through the Killer text form of the project

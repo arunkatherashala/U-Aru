@@ -112,6 +112,8 @@ pub fn describe(p: &Project) -> StageDef {
         rigs: p.rigs().iter().map(|(name, r)| (name.clone(), (**r).clone())).collect(),
         // Generated bodies have become stored triangles.
         capsules: BTreeMap::new(),
+        sculptures: BTreeMap::new(),
+        sheets: BTreeMap::new(),
         world: p.world().clone(),
         nodes: p.scene().walk().iter().filter_map(|v| p.scene().get(v.id).map(|n| describe_node(v.id, n))).collect(),
     }
@@ -184,9 +186,16 @@ pub fn build(stage: &StageDef, mut stored: BTreeMap<u64, MeshData>) -> Result<Pr
         .with_world(stage.world.clone())?)
 }
 
-/// Triangles of a mesh with the shape `"capsules"`.
+/// Triangles of a mesh with the shape `"capsules"`, `"sculpture"` or `"sheet"`.
 pub fn generated(stage: &StageDef, m: &StageMesh) -> Option<MeshData> {
-    stage.capsules.get(&m.id).map(studio_rig::body::mesh)
+    let sculpture = || {
+        let s = match (stage.sculptures.get(&m.id), stage.sheets.get(&m.id)) {
+            (Some(s), _) => s.mesh(),
+            (None, s) => s?.mesh(),
+        };
+        Some(MeshData { positions: s.positions, normals: s.normals, uvs: s.uvs, indices: s.indices, paint: s.paint })
+    };
+    stage.capsules.get(&m.id).map(studio_rig::body::mesh).or_else(sculpture)
 }
 
 /// `base` with everything the stage sets.
@@ -210,8 +219,10 @@ pub fn settings(stage: &StageDef, base: RenderSettings) -> RenderSettings {
 
 pub fn mesh(m: &StageMesh, stored: Option<MeshData>) -> Result<MeshAsset> {
     let primitive = match (m.shape, stored) {
-        (StageShape::Stored | StageShape::Capsules, Some(data)) => return Ok(MeshAsset::imported(&m.name, data)?),
-        (StageShape::Stored | StageShape::Capsules, None) => {
+        (StageShape::Stored | StageShape::Capsules | StageShape::Sculpture | StageShape::Sheet, Some(data)) => {
+            return Ok(MeshAsset::imported(&m.name, data)?)
+        }
+        (StageShape::Stored | StageShape::Capsules | StageShape::Sculpture | StageShape::Sheet, None) => {
             return Err(Error(format!("mesh {:?} is \"stored\", but its triangles are not here", m.name)))
         }
         (_, Some(_)) => return Err(Error(format!("mesh {:?} has triangles it does not need", m.name))),

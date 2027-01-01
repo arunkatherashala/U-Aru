@@ -14,6 +14,17 @@ pub struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub uv: [f32; 2],
+    /// Colour and how much it covers, 0 to 65535.
+    pub paint: [u16; 4],
+}
+
+impl Vertex {
+    pub fn all(d: &studio_core::MeshData) -> Vec<Vertex> {
+        let paint = |i: usize| d.paint.get(i).map_or([0; 4], |c| c.map(|v| (v * 65535.0).round() as u16));
+        (0..d.positions.len())
+            .map(|i| Vertex { position: d.positions[i], normal: d.normals[i], uv: d.uvs[i], paint: paint(i) })
+            .collect()
+    }
 }
 
 #[repr(C)]
@@ -29,8 +40,8 @@ pub struct Instance {
     pub cloth: [f32; 4],
 }
 
-const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 3] =
-    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
+const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 4] =
+    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 13 => Unorm16x4];
 const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 10] = wgpu::vertex_attr_array![
     3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4,
     7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Float32x4,

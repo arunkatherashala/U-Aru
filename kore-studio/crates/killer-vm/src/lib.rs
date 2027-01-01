@@ -23,6 +23,7 @@ mod host;
 mod parts;
 pub mod stdlib;
 pub mod rigging;
+mod sculpting;
 pub mod stage;
 pub mod timeline;
 pub mod world;
@@ -488,6 +489,8 @@ struct Parser {
 /// Nesting limit, so that a broken file gives an error, not a stack overflow.
 const MAX_DEPTH: usize = 100;
 /// A range is a list in memory; a mistake such as `range(0, 1e12)` must be an error, not a frozen editor.
+/// Most items of a list made with `+`.
+const MAX_LIST: usize = 100_000;
 const MAX_RANGE: f32 = 10_000_000.0;
 
 impl Parser {
@@ -1829,6 +1832,13 @@ impl Interpreter {
                     ("+", Value::Str(a), Value::Num(b)) => Ok(Value::Str(format!("{a}{}", fmt_num(b)))),
                     ("+", Value::Num(a), Value::Str(b)) => Ok(Value::Str(format!("{}{b}", fmt_num(a)))),
                     ("+", Value::Num(a), Value::Num(b)) => Ok(self.num(a + b)),
+                    ("+", Value::List(mut a), Value::List(b)) => {
+                        if a.len() + b.len() > MAX_LIST {
+                            return Err(ScriptError(format!("a list is limited to {MAX_LIST} items")));
+                        }
+                        a.extend(b);
+                        Ok(Value::List(a))
+                    }
                     ("-", Value::Num(a), Value::Num(b)) => Ok(self.num(a - b)),
                     ("*", Value::Num(a), Value::Num(b)) => Ok(self.num(a * b)),
                     ("/", Value::Num(a), Value::Num(b)) => Ok(self.num(a / b)),

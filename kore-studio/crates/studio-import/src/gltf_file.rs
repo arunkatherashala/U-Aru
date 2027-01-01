@@ -142,6 +142,7 @@ fn mesh(
         uvs: r.read_tex_coords(0).map(|v| v.into_f32().collect()).unwrap_or_default(),
         indices: r.read_indices().map_or_else(|| (0..n as u32).collect(), |v| v.into_u32().collect()),
         positions,
+        paint: Vec::new(),
     };
     data.uvs.resize(n, [0.0; 2]);
     // Check indices before anything walks them.

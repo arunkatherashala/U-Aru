@@ -49,6 +49,8 @@ pub mod scene;
 pub mod quality;
 pub mod sdf;
 pub mod sculpt_mesh;
+pub mod sculpture;
+pub mod sheet;
 pub mod validate;
 pub mod planning;
 pub mod hero_detail;

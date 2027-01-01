@@ -103,7 +103,7 @@ pub fn bend(rest: &MeshData, weights: &[Influence], bender: &Bender) -> MeshData
         positions.push(p.to_array());
         normals.push(n.to_array());
     }
-    MeshData { positions, normals, uvs: rest.uvs.clone(), indices: rest.indices.clone() }
+    MeshData { positions, normals, uvs: rest.uvs.clone(), indices: rest.indices.clone(), paint: rest.paint.clone() }
 }
 
 /// Weights from the distance to the bones, at rest. Only the nearest bone, the

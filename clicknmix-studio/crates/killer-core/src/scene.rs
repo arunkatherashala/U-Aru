@@ -52,12 +52,14 @@ pub const PATTERN_MANGO_BLUSH: u8 = 20;
 /// A floor that is one with the painted backdrop, as a studio with a round wall:
 /// it only shows shadows and, by `detail`, a pool of light. Needs fine light.
 pub const PATTERN_STUDIO_FLOOR: u8 = 21;
+/// Watermelon: torn light stripes with veins on a dark rind of the own colour.
+pub const PATTERN_MELON_RIND: u8 = 22;
 /// Names of the patterns, by number.
-pub const PATTERN_NAMES: [&str; 22] = [
+pub const PATTERN_NAMES: [&str; 23] = [
     "none", "apple_speckle", "grape_bloom", "dragon_scales", "orange_pores", "banana_ridges",
     "strawberry_seeds", "stone_blocks", "roof_tiles", "iris_rays", "melon_stripes", "skin_pores",
     "fabric_weave", "suit_seams", "plaid", "knit", "denim", "pineapple_diamond", "citrus_slice",
-    "fiber_fuzz", "mango_blush", "studio_floor",
+    "fiber_fuzz", "mango_blush", "studio_floor", "melon_rind",
 ];
 
 /// Procedural trim-band kinds (roadmap step 5 cloth): woven

@@ -115,9 +115,7 @@ impl Skin {
     ) -> Skin {
         use wgpu::BufferUsages as Use;
         let d = &source.data;
-        let vertices: Vec<Vertex> = (0..d.positions.len())
-            .map(|i| Vertex { position: d.positions[i], normal: d.normals[i], uv: d.uvs[i] })
-            .collect();
+        let vertices = Vertex::all(d);
         let packed: Vec<[u32; 8]> = weights
             .iter()
             .map(|v| {

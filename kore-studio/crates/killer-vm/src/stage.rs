@@ -12,10 +12,12 @@
 //! Every call returns the id of what it made. The studio saves projects in this
 //! form: [`StageDef::to_killer`] writes text that gives back an equal stage.
 
-use crate::rigging;
+use crate::{rigging, sculpting};
 use crate::timeline::Open;
 use crate::{suggest, Result, ScriptError, Value};
 use killer_core::math::{Quat, Vec3};
+use killer_core::sculpture::Sculpture;
+use killer_core::sheet::Sheet;
 use killer_core::skeleton::{Capsules, Place, Rig};
 use killer_core::optics::{FilmLook, Lamp, Lens, LightKind, LAMP, LENS, LIGHT_KINDS, LOOK};
 pub use killer_core::timeline::{Backdrop as StageBackdrop, WorldLight as StageWorldLight};
@@ -65,6 +67,10 @@ pub struct StageDef {
     pub rigs: BTreeMap<String, Rig>,
     /// Bodies of the meshes with the shape [`StageShape::Capsules`].
     pub capsules: BTreeMap<u64, Capsules>,
+    /// Forms of the meshes with the shape [`StageShape::Sculpture`].
+    pub sculptures: BTreeMap<u64, Sculpture>,
+    /// Cloth of the meshes with the shape [`StageShape::Sheet`].
+    pub sheets: BTreeMap<u64, Sheet>,
     /// Terrain, sky, props, weather and physics (see [`crate::world`]).
     pub world: WorldDef,
 }
@@ -98,6 +104,10 @@ pub enum StageShape {
     Stored,
     /// Generated from [`StageDef::capsules`].
     Capsules,
+    /// Generated from [`StageDef::sculptures`].
+    Sculpture,
+    /// Generated from [`StageDef::sheets`].
+    Sheet,
     Cube {
         size: f32,
     },
@@ -464,6 +474,12 @@ impl Builder {
                 if shape == StageShape::Capsules {
                     self.stage.capsules.insert(id, rigging::capsules(&mut a)?);
                 }
+                if shape == StageShape::Sculpture {
+                    self.stage.sculptures.insert(id, sculpting::sculpture(&mut a)?);
+                }
+                if shape == StageShape::Sheet {
+                    self.stage.sheets.insert(id, sculpting::sheet(&mut a)?);
+                }
                 self.add_mesh(StageMesh { id, name, shape });
                 Some(id)
             }
@@ -623,6 +639,12 @@ impl Builder {
                     .filter(|s| *s != StageShape::Capsules)
                     .ok_or_else(|| ScriptError("object: give mesh = ... or shape = \"cube\"".into()))?;
                 let id = self.last_asset + 1;
+                if shape == StageShape::Sculpture {
+                    self.stage.sculptures.insert(id, sculpting::sculpture(a)?);
+                }
+                if shape == StageShape::Sheet {
+                    self.stage.sheets.insert(id, sculpting::sheet(a)?);
+                }
                 self.add_mesh(StageMesh { id, name: name.into(), shape });
                 id
             }
@@ -760,6 +782,8 @@ fn shape(a: &mut Args) -> Result<Option<StageShape>> {
         None => return Ok(None),
         Some("stored") => StageShape::Stored,
         Some("capsules") => StageShape::Capsules,
+        Some("sculpture") => StageShape::Sculpture,
+        Some("sheet") => StageShape::Sheet,
         Some("cube") => StageShape::Cube { size: a.number("size", 1.0)? },
         Some("sphere") => StageShape::Sphere {
             radius: a.number("size", 0.5)?,
@@ -774,7 +798,7 @@ fn shape(a: &mut Args) -> Result<Option<StageShape>> {
             piece: a.count("piece", 0)?,
         },
         Some(s) => {
-            let hint = suggest(s, ["cube", "sphere", "plane", "capsules", "piece", "stored"].into_iter());
+            let hint = suggest(s, ["cube", "sphere", "plane", "sculpture", "sheet", "capsules", "piece", "stored"].into_iter());
             return Err(ScriptError(format!("{}: unknown shape {s:?}{hint}", a.method)));
         }
     }))
@@ -904,6 +928,24 @@ impl StageDef {
                     if let Some(s) = self.capsules.get(&m.id) {
                         c.set("segments", &s.segments.to_string());
                         c.set("parts", &rigging::capsules_text(s));
+                    }
+                }
+                StageShape::Sculpture => {
+                    c.set("shape", "\"sculpture\"");
+                    if let Some(s) = self.sculptures.get(&m.id) {
+                        c.set("detail", &s.detail.to_string());
+                        c.set("forms", &sculpting::forms_text(&s.forms));
+                        if !s.paint.is_empty() {
+                            c.set("paint", &sculpting::paint_text(s));
+                        }
+                    }
+                }
+                StageShape::Sheet => {
+                    c.set("shape", "\"sheet\"");
+                    if let Some(s) = self.sheets.get(&m.id) {
+                        c.set("rows", &sculpting::rows_text(s));
+                        c.set("thick", &number(s.thick));
+                        c.set("detail", &s.detail.to_string());
                     }
                 }
                 StageShape::Cube { size } => {

@@ -160,6 +160,9 @@ fn random_mesh(r: &mut Rng) -> MeshAsset {
         _ => {
             let mut d = Primitive::DEFAULT_CUBE.build();
             d.positions.iter_mut().for_each(|p| p[1] += r.unit());
+            if r.below(2) == 0 {
+                d.paint = d.positions.iter().map(|_| [r.unit(), r.unit(), r.unit(), r.unit()]).collect();
+            }
             MeshAsset::imported("imported", d).expect("valid mesh")
         }
     }

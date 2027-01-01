@@ -34,6 +34,7 @@ pub fn import(project: &Project, path: &Path) -> Result<Import> {
             normals: triples(&mesh.normals),
             uvs: mesh.texcoords.chunks_exact(2).map(|c| [c[0], 1.0 - c[1]]).collect(),
             indices: mesh.indices,
+            paint: Vec::new(),
         };
         data.uvs.resize(n, [0.0; 2]);
         if data.indices.is_empty() {

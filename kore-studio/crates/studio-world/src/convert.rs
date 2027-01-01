@@ -24,6 +24,7 @@ pub fn mesh_data(mesh: &KMesh) -> MeshData {
         normals: mesh.normals.iter().map(|v| [v.x, v.y, v.z]).collect(),
         uvs: (0..mesh.positions.len()).map(|i| mesh.uv(i)).collect(),
         indices: mesh.indices.iter().flatten().copied().collect(),
+        paint: Vec::new(),
     }
 }
 

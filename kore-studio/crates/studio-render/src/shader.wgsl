@@ -51,6 +51,8 @@ struct VertexIn {
     @location(10) seed: vec4<f32>,
     @location(11) pattern: vec4<f32>,
     @location(12) cloth: vec4<f32>,
+    /// Painted colour and how much it covers.
+    @location(13) paint: vec4<f32>,
 };
 
 struct VertexOut {
@@ -70,6 +72,7 @@ struct VertexOut {
     @location(9) @interpolate(flat) cloth: vec4<f32>,
     /// Normal before the node is turned.
     @location(10) own_normal: vec3<f32>,
+    @location(11) paint: vec4<f32>,
 };
 
 fn world_position(v: VertexIn) -> vec3<f32> {
@@ -97,6 +100,8 @@ fn vs_mesh(v: VertexIn) -> VertexOut {
     o.pattern = v.pattern;
     o.cloth = v.cloth;
     o.own_normal = v.normal;
+    // A colour counts as much as it covers, also between two vertices.
+    o.paint = vec4(v.paint.rgb * v.paint.a, v.paint.a);
     return o;
 }
 
@@ -262,9 +267,14 @@ fn surface(v: VertexOut, front: bool) -> vec3<f32> {
     if v.pattern.x > 0.5 || v.pattern.w > 0.01 || v.cloth.y > 0.01 || v.cloth.w > 0.01 {
         let made = finish(v, base, length(g.eye.xyz - v.world), Slopes(dpx, dpy, dux, duy));
         base = made.base;
-        roughness += made.roughness;
+        roughness += made.roughness * (1.0 - v.paint.a);
         metallic = mix(metallic, 0.9, made.metal);
-        n = normalize(n + made.bump - n * dot(made.bump, n));
+        let bump = made.bump * (1.0 - v.paint.a);
+        n = normalize(n + bump - n * dot(bump, n));
+    }
+    if v.paint.a > 0.0 {
+        let grain = surface_noise(v.uv, 9.0, v.seed_side.x + 5.0) * 0.6 + surface_noise(v.uv, 42.0, v.seed_side.x) * 0.4;
+        base = base * (1.0 - v.paint.a) + v.paint.rgb * (0.80 + 0.40 * grain);
     }
     roughness = clamp(roughness, 0.04, 1.0);
 

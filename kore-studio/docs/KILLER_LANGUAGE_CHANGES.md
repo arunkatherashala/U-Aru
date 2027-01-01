@@ -274,3 +274,35 @@ so a merge with other language branches touches `lib.rs` only at the points belo
   `clicknmix_films_bring_their_picture_settings` (studio-import), `lamps_lenses_and_the_look_are_text`.
 - **Compatibility:** off unless a film asks for it. The shaders for it are separate (`FINE`), so the pictures of other films keep
   their bits, and the new words are only written when they are used.
+
+## 20. Sculptures, paint and sheets
+
+- **What:** `shape = "sculpture"` for `studio.mesh` and `studio.object`: round forms that melt into one smooth skin, as muscles do.
+
+  ```
+  studio.object("Arm", shape = "sculpture", detail = 120, forms = [
+    ["limb", [0, 0, 0], [0.6, -0.3, 0], [0.16, 0.12]],
+    ["ball", [0.3, -0.06, 0.05], [0.2, 0.13, 0.13], [0, 0, -27], 0.08]],
+    paint = [[[0.7, 0.1, 0.1], 0.03, [["ball", [0.3, 0, 0.1], 0.1]]]])
+  ```
+
+  | Form | Values |
+  |---|---|
+  | `ball` | middle, half sizes, turn in degrees, blend |
+  | `limb` | start, end, thickness at both, blend |
+  | `box` | middle, half sizes, turn, blend, round |
+  | `tube` | points of a smooth curve, thickness (one, or one for every point), blend |
+  | `outline` | `[x, y]` points of a closed curve, depth in Z from and to, how much wider, blend; a point given twice is a sharp corner |
+
+  `cut` before the name takes the form away, `keep` leaves only what is inside it. `paint = [[color, soft, forms], ...]` colours the
+  skin inside forms; the colour is linear and can have a fourth value, how much it covers. `detail` is the number of cells along
+  the longest side, 8 to 320.
+- **Sheets:** `shape = "sheet", rows = [[[x, y, z], ...], ...], thick = 0.02, detail = 6`: cloth and leaves through rows of points.
+- **Lists** can be joined: `a + b`. This was an error before.
+- **New surface pattern** `melon_rind`: torn light stripes with veins on a dark rind.
+- **How:** `killer-core/src/sculpture.rs` (surface nets on the distance to the forms, on all cores, the same result on any computer
+  with the same arithmetic) and `sheet.rs`. In a project the result is stored as triangles, as with `capsules`; painted meshes need version 2 of the
+  project file, projects without paint are still written as version 1.
+- **Tests:** `sculpture::tests`, `sheet::tests` (killer-core), `sculpting::tests` (killer-vm), `paint_covers_the_material_and_only_there`
+  (studio-render), `r13_card_and_processor_give_the_same_picture` (paint stays on a skin that bends), project round trips with painted meshes.
+- **Example:** `examples/watermelon_cape.killer`.

@@ -128,6 +128,7 @@ fn to_command(out: &killer_vm::commands::Output, project: &Project) -> Result<Co
             normals: vec![[0.0; 3]; m.positions.len()],
             uvs: m.positions.iter().map(|p| [p[0], p[2]]).collect(),
             indices: m.indices.clone(),
+            paint: Vec::new(),
         };
         data.recompute_normals();
         let asset = MeshAsset::imported(m.name.clone(), data).map_err(|e| Error(format!("mesh '{}': {e}", m.name)))?;
