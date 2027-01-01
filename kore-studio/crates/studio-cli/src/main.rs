@@ -13,7 +13,7 @@ use studio_project::{create, project_dir, ContainerStore, ProjectStore};
 use studio_render::{sha256_hex, AdapterChoice, Image, Offscreen, Overlay, RenderError};
 
 const HELP: &str = "\
-kore-studio-cli: KORE Studio without a window
+kore-studio-cli: K-Studios without a window
 
   new <project-dir> [--name NAME]        make a project from starter.killer
       [--from FILE.killer [--at SEC]]    or from a Killer movie or scene

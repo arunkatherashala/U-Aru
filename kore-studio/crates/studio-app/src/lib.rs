@@ -1,4 +1,4 @@
-//! KORE Studio desktop app.
+//! K-Studios desktop app.
 //!
 //! [`editor::Editor`] holds the state and every action and knows nothing about
 //! egui, so it is tested without a window. The other modules draw it.

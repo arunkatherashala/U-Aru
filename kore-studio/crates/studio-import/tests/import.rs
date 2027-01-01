@@ -493,6 +493,13 @@ fn clicknmix_films_bring_their_picture_settings() {
     assert!(camera.lens.f_stop > 0.0 && camera.lens.focus > 1.0, "{:?}", camera.lens);
     assert!(!skipped.iter().any(|s| s.contains("depth of field") || s.contains("bloom")), "{skipped:?}");
 
+    // What is said stands in the picture.
+    let said = |p: &Project| p.timeline().shots.values().map(|s| s.captions.len()).sum::<usize>();
+    assert!(said(&p) > 0 && !skipped.iter().any(|s| s.contains("captions")), "{} {skipped:?}", said(&p));
+    for c in p.timeline().shots.values().flat_map(|s| &s.captions) {
+        assert!(!c.text.trim().is_empty() && c.plate > 0.0 && c.size <= 0.05, "{c:?}");
+    }
+
     let (p, _) = import(&KillerScene::open(&clicknmix_example("mech_demo")).unwrap(), "mech_demo");
     let floor = studio_core::asset::PATTERN_NAMES.iter().position(|n| *n == "studio_floor").unwrap() as u8;
     assert!(p.materials().values().any(|m| m.pattern == floor));

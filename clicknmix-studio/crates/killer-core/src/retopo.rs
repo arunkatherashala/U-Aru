@@ -75,7 +75,7 @@ pub fn simplify(mesh: &SimpleMesh, target_faces: usize) -> RetopoReport {
             }
         }
         if edges.is_empty() { break; }
-        edges.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        edges.sort_by(|a, b| a.0.total_cmp(&b.0));
         let (err, keep, drop) = edges[0];
         max_error = max_error.max(err);
         m.positions[keep as usize] = (m.positions[keep as usize] + m.positions[drop as usize]) * 0.5;

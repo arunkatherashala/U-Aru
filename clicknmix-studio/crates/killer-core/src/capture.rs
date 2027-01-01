@@ -41,7 +41,7 @@ pub fn solve_blendshapes(basis:&[Vec<f32>],target:&[f32])->Vec<f32>{
  for i in 0..n{for j in 0..n{a[i][j]=basis[i].iter().zip(&basis[j]).map(|(x,y)|x*y).sum::<f32>()
    +if i==j{1e-6}else{0.};}
   a[i][n]=basis[i].iter().zip(target).map(|(x,y)|x*y).sum();}
- for i in 0..n{let piv=(i..n).max_by(|&x,&y|a[x][i].abs().partial_cmp(&a[y][i].abs()).unwrap()).unwrap();
+ for i in 0..n{let piv=(i..n).max_by(|&x,&y|a[x][i].abs().total_cmp(&a[y][i].abs())).unwrap();
   a.swap(i,piv);let d=a[i][i];if d.abs()<1e-9{continue;}
   for j in i..=n{a[i][j]/=d;}
   for k in 0..n{if k!=i{let f=a[k][i];for j in i..=n{a[k][j]-=f*a[i][j];}}}}
@@ -93,7 +93,7 @@ pub fn track_template(frame:&[f32],fw:usize,fh:usize,tmpl:&[f32],tw:usize,th:usi
 #[derive(Clone,Copy,Debug)]
 pub struct DeepSample{pub depth:f32,pub color:[f32;3],pub alpha:f32}
 pub fn deep_composite(samples:&[DeepSample])->[f32;4]{let mut s=samples.to_vec();
- s.sort_by(|a,b|a.depth.partial_cmp(&b.depth).unwrap());
+ s.sort_by(|a,b|a.depth.total_cmp(&b.depth));
  let (mut rgb,mut trans)=([0f32;3],1f32);
  for sm in s{let a=sm.alpha.clamp(0.,1.)*trans;
   for c in 0..3{rgb[c]+=sm.color[c]*a;}trans*=1.-sm.alpha.clamp(0.,1.);}

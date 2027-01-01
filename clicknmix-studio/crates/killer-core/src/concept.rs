@@ -53,7 +53,7 @@ pub struct MatteLayer{pub name:String,pub depth:f32,pub color:Color,pub horizon:
 pub struct MattePainting{pub layers:Vec<MatteLayer>}
 impl MattePainting{
  pub fn add(&mut self,name:&str,depth:f32,color:Color,horizon:f32){self.layers.push(MatteLayer{name:name.into(),depth:depth.max(0.1),color,horizon:horizon.clamp(0.,1.)});
-  self.layers.sort_by(|a,b|b.depth.partial_cmp(&a.depth).unwrap());}
+  self.layers.sort_by(|a,b|b.depth.total_cmp(&a.depth));}
  /// Parallax offset: near layers move more with camera.
  pub fn parallax(&self,cam_x:f32)->Vec<(String,f32)>{self.layers.iter().map(|l|(l.name.clone(),cam_x/l.depth)).collect()}
  pub fn sample(&self,u:f32,v:f32)->Color{let mut c=Color::rgb(0.05,0.05,0.1);

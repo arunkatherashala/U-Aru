@@ -1,4 +1,4 @@
-//! KORE Studio.
+//! K-Studios.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -21,7 +21,7 @@ fn main() -> eframe::Result {
     }
     let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("KORE Studio")
+            .with_title("K-Studios")
             .with_inner_size([1440.0, 860.0])
             .with_min_inner_size([900.0, 560.0]),
         renderer: eframe::Renderer::Wgpu,

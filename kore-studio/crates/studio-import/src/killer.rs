@@ -283,7 +283,7 @@ impl KillerScene {
             b.skip(format!("skin weights of {rigs} characters: parts move with their bones as solid pieces"));
         }
         let captions = p.segments.iter().filter(|s| s.caption.is_some()).count();
-        if captions > 0 {
+        if captions > 0 && self.finish.is_none() {
             b.skip(format!("{captions} captions as titles in the picture"));
         }
         let c = &p.composite;

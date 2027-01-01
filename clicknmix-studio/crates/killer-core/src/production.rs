@@ -109,7 +109,7 @@ impl Episode{
   if self.scenes.iter().any(|s|s.name==name){
    return Err(format!("duplicate scene '{name}'"))}
   self.scenes.push(EpisodeScene{name:name.into(),start,end});
-  self.scenes.sort_by(|a,b|a.start.partial_cmp(&b.start).unwrap());
+  self.scenes.sort_by(|a,b|a.start.total_cmp(&b.start));
   Ok(())}
  pub fn voice(&mut self,character:&str,text:&str,at:f32)->Result<(),String>{
   if at<0.||at>=self.duration{
@@ -117,7 +117,7 @@ impl Episode{
   let n=self.voices.len()+1;
   self.voices.push(VoiceLine{character:character.into(),
    text:text.into(),at,file:format!("{n:02}_{}.wav",character.to_lowercase())});
-  self.voices.sort_by(|a,b|a.at.partial_cmp(&b.at).unwrap());
+  self.voices.sort_by(|a,b|a.at.total_cmp(&b.at));
   Ok(())}
  /// Timeline must cover 0..duration with no gaps/overlaps.
  pub fn validate(&self)->Result<(),String>{

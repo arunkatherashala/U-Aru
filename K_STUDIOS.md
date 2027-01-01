@@ -12,7 +12,7 @@ There used to be two programs, KORE Studio and ClickNMix Studio, each with featu
 3. **They look the same there.** In progress: the table below is the list of what is missing.
 4. **One program.** When the table is empty, the ClickNMix program is removed. Its engine, films and tools stay.
 
-New features go into `kore-studio`, or into the shared engine. Nothing new is added to the ClickNMix program.
+The program is called K-Studios now; its folder is still `kore-studio`. New features go there, or into the shared engine. Nothing new is added to the ClickNMix program.
 
 ## ClickNMix films in KORE Studio
 
@@ -29,7 +29,6 @@ KORE Studio names everything it leaves out (`not shown: ...`) when it opens a fi
 
 | Missing | Films that use it |
 |---|---|
-| captions of the film | 69 |
 | streaks of light (glare) and fog that the film sets | 78 |
 | extra gloss and backdrop glow of `studio.rich` | see the import notes |
 | skin that bends smoothly at joints | 22 |
@@ -55,14 +54,17 @@ KORE Studio names everything it leaves out (`not shown: ...`) when it opens a fi
 
 | Part | Passed | Failed | Left out |
 |---|---|---|---|
-| ClickNMix Studio and the engine | 623 | 0 | 0 |
-| KORE Studio | 422 | 0 | 9 |
+| ClickNMix Studio and the engine | 625 | 0 | 0 |
+| K-Studios | 424 | 0 | 9 |
 
 The 9 left out are not missing checks: they measure speed, or are helpers that other tests start.
 Not tested by a person yet: the window of the desktop app.
 
 ## Changes
 
+- **Captions of ClickNMix films** stand in the picture, and can be edited on the timeline like any other caption.
+- **Broken scripts** give a message: `range()` without numbers stopped the program, and a huge start number never ended. Real films, damaged at
+  random (400 and 600 times), are now part of the tests.
 - **A hero that moves.** The Watermelon has bones in arms, legs, boots and cape. Capes can be carried by a grid of bones.
 - **Sculptures.** Bodies are made of round forms that melt into one smooth skin, as muscles do. Colour can be painted on the skin with
   sharp or soft edges. Smooth tubes make stems, brows and laces; sheets make capes and leaves. First hero made this way: Watermelon with the red cape.

@@ -52,7 +52,7 @@ fn smootherstep(t: f32) -> f32 {
 
 impl CameraPath {
     pub fn new(mut keys: Vec<CameraKey>) -> CameraPath {
-        keys.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap());
+        keys.sort_by(|a, b| a.time.total_cmp(&b.time));
         CameraPath { keys }
     }
     pub fn duration(&self) -> f32 {

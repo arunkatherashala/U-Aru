@@ -1287,7 +1287,7 @@ impl StudioApi for PlanBuilder {
                     .ok_or_else(|| ScriptError(format!("define hero.clip(\"{clip_name}\", seconds) before hero.key(...)")))?;
                 if let Some(track) = clip.tracks.iter_mut().find(|t| t.node == node_name) {
                     track.keys.push(key);
-                    track.keys.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap());
+                    track.keys.sort_by(|a, b| a.time.total_cmp(&b.time));
                 } else {
                     clip.tracks.push(Track { node: node_name, keys: vec![key] });
                 }
@@ -1313,7 +1313,7 @@ impl StudioApi for PlanBuilder {
                         existing.scale = key.scale;
                     } else {
                         track.keys.push(key);
-                        track.keys.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap());
+                        track.keys.sort_by(|a, b| a.time.total_cmp(&b.time));
                     }
                 } else {
                     clip.tracks.push(Track { node: node_name, keys: vec![key] });
@@ -1441,7 +1441,7 @@ impl StudioApi for PlanBuilder {
                             existing.rotation = key.rotation;
                         } else {
                             track.keys.push(key);
-                            track.keys.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap());
+                            track.keys.sort_by(|a, b| a.time.total_cmp(&b.time));
                         }
                     } else {
                         clip.tracks.push(Track { node, keys: vec![key] });
@@ -1535,7 +1535,7 @@ impl StudioApi for PlanBuilder {
                 match &mut self.plan.camera_path {
                     Some(path) => {
                         path.keys.push(key);
-                        path.keys.sort_by(|a,b| a.time.partial_cmp(&b.time).unwrap());
+                        path.keys.sort_by(|a,b| a.time.total_cmp(&b.time));
                     }
                     None => self.plan.camera_path = Some(CameraPath::new(vec![key])),
                 }
@@ -1856,10 +1856,11 @@ impl Interpreter {
                     Expr::Var(name) if name == "range" => {
                         let (start, end) = match arg_values.len() {
                             1 => (0.0, arg_values[0].as_f32()?),
-                            _ => (arg_values[0].as_f32()?, arg_values[1].as_f32()?),
+                            2 => (arg_values[0].as_f32()?, arg_values[1].as_f32()?),
+                            n => return Err(ScriptError(format!("range(end) or range(start, end), got {n} values"))),
                         };
-                        if end - start > MAX_RANGE {
-                            return Err(ScriptError(format!("range is limited to {MAX_RANGE} items")));
+                        if !(start.abs() <= MAX_RANGE && end.abs() <= MAX_RANGE) {
+                            return Err(ScriptError(format!("range is limited to numbers up to {MAX_RANGE}")));
                         }
                         let mut items = Vec::new();
                         let mut v = start;

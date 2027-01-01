@@ -7,7 +7,7 @@
 //! * particles, debris and capes become effects.
 
 use crate::killer::KillerScene;
-use crate::{Builder, Import, Result};
+use crate::{Builder, Import, ImportError, Result};
 use killer_core::animation::{capture_rest, Clip as KClip};
 use killer_core::audio::Audio;
 use killer_core::math::{Quat as KQuat, Vec3 as KVec3};
@@ -16,7 +16,8 @@ use killer_vm::{color_named, CharacterDef};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use studio_core::animation::{free_name, on_node};
 use studio_core::timeline::{
-    number, sample, vector, Clip, Cut, Ease, Effect, EffectKind, Key, Play, Property, Shot, TrackId, WorldLight,
+    number, sample, vector, Caption, Clip, Cut, Ease, Effect, EffectKind, Key, Play, Property, Shot, TrackId,
+    WorldLight,
 };
 use studio_core::{
     Background, CameraData, Command, Light, LightKind, NodeId, NodeKind, Project, RenderSettings, Transform,
@@ -223,6 +224,9 @@ impl KillerScene {
             }
             shot.plays.push(Play { from: start, add: true, ..Play::new(WANDER) });
             let caption = s.caption.as_deref().map(str::trim).filter(|c| !c.is_empty());
+            if let (Some(text), true) = (caption, self.finish.is_some()) {
+                shot.captions.push(caption_of(text, project.settings())?);
+            }
             let wanted = caption.map_or_else(|| format!("Shot {}", i + 1), str::to_string);
             let name = free_name(|n| taken(n) || shots.contains_key(n), &wanted);
             cuts.push(Cut { shot: name.clone(), dissolve: 0.0 });
@@ -506,6 +510,18 @@ pub(crate) fn backdrop(scene: &KScene) -> Background {
     } else {
         Background::Vertical { top: rgb(scene.sky_top), bottom: rgb(scene.sky_bottom) }
     }
+}
+
+/// What a ClickNMix film says at the bottom of the picture. Letters are smaller
+/// in upright pictures, where a line has less room.
+fn caption_of(text: &str, s: &RenderSettings) -> Result<Caption> {
+    let style = killer_vm::content::caption_style("speech").map_err(|e| ImportError::Parse(e.0))?;
+    let room = (s.width as f32 / s.height.max(1) as f32).clamp(0.6, 1.0);
+    Ok(Caption {
+        text: text.split_whitespace().collect::<Vec<_>>().join(" "),
+        size: style.size * room,
+        ..style.clone()
+    })
 }
 
 /// Backdrop and light of a set, for shots that show it without its objects.
