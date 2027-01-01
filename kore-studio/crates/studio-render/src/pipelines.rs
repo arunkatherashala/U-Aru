@@ -25,17 +25,21 @@ pub struct Instance {
     pub spec_coat_sss_ao: [f32; 4],
     pub normal_height_var_noise: [f32; 4],
     pub seed: [f32; 4],
+    pub pattern: [f32; 4],
+    pub cloth: [f32; 4],
 }
 
 const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 3] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
-const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
+const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 10] = wgpu::vertex_attr_array![
     3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4,
-    7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Float32x4];
+    7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Float32x4,
+    11 => Float32x4, 12 => Float32x4];
 
 /// One module, so that all passes share the same functions.
 const SHADER: &str = concat!(
     include_str!("shader.wgsl"),
+    include_str!("patterns.wgsl"),
     include_str!("lights.wgsl"),
     include_str!("film.wgsl"),
     include_str!("atmosphere.wgsl")

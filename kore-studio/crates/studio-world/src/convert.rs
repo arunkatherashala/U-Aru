@@ -45,5 +45,14 @@ pub fn painted(name: &str, m: &KMaterial) -> Material {
         seed: m.seed,
         // What lies behind glass shows through, but is not bent.
         opacity: m.alpha * (1.0 - 0.85 * m.transmission),
+        pattern: m.pattern,
+        // Only what has an effect, so that plain surfaces stay plain.
+        detail: if m.pattern == 0 { 0.0 } else { m.detail },
+        pore: if m.pattern == 0 { 0.0 } else { m.pore },
+        wear: m.wear,
+        sheen: m.sheen,
+        fold_shade: m.fold_shade,
+        fold_freq: if m.fold_shade > 0.0 { m.fold_freq } else { 6.0 },
+        curl_shade: m.curl_shade,
     }
 }

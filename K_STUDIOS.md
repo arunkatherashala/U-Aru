@@ -30,11 +30,7 @@ KORE Studio names everything it leaves out (`not shown: ...`) when it opens a fi
 | Missing | Films that use it |
 |---|---|
 | captions, bloom, fog, grain, colour grade and depth of field that the film sets | 78 |
-| shading of cloth folds and curls | 56 |
 | picture settings of `studio.post` and `studio.rich` | 51 |
-| surface patterns: melon stripes, peel, knit, denim, stone, ... | 50 |
-| worn metal | 29 |
-| carved holes, such as open mouths | 29 |
 | skin that bends smoothly at joints | 22 |
 | breathing | 18 |
 | blinking | 17 |
@@ -49,14 +45,18 @@ KORE Studio names everything it leaves out (`not shown: ...`) when it opens a fi
 
 | Part | Passed | Failed | Left out |
 |---|---|---|---|
-| ClickNMix Studio and the engine | 607 | 0 | 0 |
-| KORE Studio | 406 | 0 | 9 |
+| ClickNMix Studio and the engine | 610 | 0 | 0 |
+| KORE Studio | 408 | 0 | 9 |
 
 The 9 left out are not missing checks: they measure speed, or are helpers that other tests start.
 Not tested by a person yet: the window of the desktop app.
 
 ## Changes
 
+- **Skins and cloth.** 20 surface patterns (melon stripes, orange peel, denim, knit, stone, ...), worn metal, cloth folds and curls.
+  22 new surfaces in the Surface menu of the app.
+- **Real mouths.** Mouths, eye sockets and panels of ClickNMix films are holes in the model, with teeth and tongue inside,
+  not a trick of the picture: shadows and other camera angles are right too.
 - **See-through surfaces.** Materials have an `opacity`. Glass, crystals and energy fields show what is behind them. They do not bend light yet.
 - **ClickNMix language in KORE Studio.** A script is read in KORE's language first, and in the ClickNMix language if that fails.
 - **Fixed:** `studio.muscle` could break a model that has a point exactly at the end of the muscle.

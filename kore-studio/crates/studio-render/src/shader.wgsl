@@ -49,6 +49,8 @@ struct VertexIn {
     @location(8) spec_coat_sss_ao: vec4<f32>,
     @location(9) normal_height_var_noise: vec4<f32>,
     @location(10) seed: vec4<f32>,
+    @location(11) pattern: vec4<f32>,
+    @location(12) cloth: vec4<f32>,
 };
 
 struct VertexOut {
@@ -62,6 +64,12 @@ struct VertexOut {
     @location(6) @interpolate(flat) normal_height_var_noise: vec4<f32>,
     /// x seed, y -1 for a mirrored node, z opacity.
     @location(7) @interpolate(flat) seed_side: vec3<f32>,
+    /// x number of the pattern, y detail, z pore, w wear.
+    @location(8) @interpolate(flat) pattern: vec4<f32>,
+    /// x sheen, y fold shade, z folds, w curl shade.
+    @location(9) @interpolate(flat) cloth: vec4<f32>,
+    /// Normal before the node is turned.
+    @location(10) own_normal: vec3<f32>,
 };
 
 fn world_position(v: VertexIn) -> vec3<f32> {
@@ -86,6 +94,9 @@ fn vs_mesh(v: VertexIn) -> VertexOut {
     o.spec_coat_sss_ao = v.spec_coat_sss_ao;
     o.normal_height_var_noise = v.normal_height_var_noise;
     o.seed_side = vec3(v.seed.x, side, v.seed.y);
+    o.pattern = v.pattern;
+    o.cloth = v.cloth;
+    o.own_normal = v.normal;
     return o;
 }
 
@@ -205,7 +216,7 @@ fn fs_mesh(v: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec
 fn surface(v: VertexOut, front: bool) -> vec3<f32> {
     let color = v.color_roughness.rgb;
     let emissive = v.emissive_metallic.rgb;
-    let metallic = v.emissive_metallic.a;
+    var metallic = v.emissive_metallic.a;
     let specular = v.spec_coat_sss_ao.x;
     let coat = v.spec_coat_sss_ao.y;
     let subsurface = v.spec_coat_sss_ao.z;
@@ -243,6 +254,13 @@ fn surface(v: VertexOut, front: bool) -> vec3<f32> {
             let bump = (tangent * gx + bitangent * gy) * detail.x * (0.9 + detail.y * 2.7);
             n = normalize(n + bump - n * dot(bump, n));
         }
+    }
+    if v.pattern.x > 0.5 || v.pattern.w > 0.01 || v.cloth.y > 0.01 || v.cloth.w > 0.01 {
+        let made = finish(v, base, length(g.eye.xyz - v.world), Slopes(dpx, dpy, dux, duy));
+        base = made.base;
+        roughness += made.roughness;
+        metallic = mix(metallic, 0.9, made.metal);
+        n = normalize(n + made.bump - n * dot(made.bump, n));
     }
     roughness = clamp(roughness, 0.04, 1.0);
 
@@ -289,6 +307,9 @@ fn surface(v: VertexOut, front: bool) -> vec3<f32> {
     let flat_n = normalize(v.normal) * facing;
     let place = Place(v.world, n, flat_n, view, base, f0, metallic, alpha, coat, subsurface, pattern_turn(v.clip.xy));
     lit += lamp_light(place);
+    if v.cloth.x > 0.01 {
+        lit += (base + vec3(0.10, 0.10, 0.11)) * edge * v.cloth.x * 0.35;
+    }
     if f.counts.z > 0.5 {
         // `lit` started with the simple ambient light: put the sky in its place.
         lit -= base * g.params.x * (0.55 + 0.45 * n.y) * (1.0 - 0.6 * ao * (1.0 - up));

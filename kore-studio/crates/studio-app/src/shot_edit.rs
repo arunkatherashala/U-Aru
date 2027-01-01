@@ -7,7 +7,7 @@ use std::sync::Arc;
 use studio_core::animation::{self, KeyClipboard};
 use studio_core::gizmo::top_level;
 use studio_core::timeline::{self, Backdrop, Caption, Clip, Cut, Effect, Key, Play, Shot, Target, Timeline};
-use studio_core::{AssetId, Command, NodeId, NodeKind};
+use studio_core::{AssetId, Command, Material, NodeId, NodeKind};
 
 /// Something in the current shot that has a bar on the timeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -573,11 +573,22 @@ impl Editor {
                 let changes = animation::material_changes(&old, &new);
                 let values: Vec<_> = changes.into_iter().map(|(p, v)| (animation::on_material(id, p), v)).collect();
                 self.end_drag();
+                self.set_pattern(id, new.pattern);
                 self.edit_values("Surface", &values, u64::MAX - 1);
                 self.end_drag();
             }
             Err(e) => self.fail(e.0),
         }
+    }
+
+    /// Patterns have no steps in between, so they are not animated. Merges with an edit of the surface.
+    pub fn set_pattern(&mut self, id: AssetId, pattern: u8) {
+        let Some(own) = self.project().materials().get(&id).filter(|m| m.pattern != pattern).cloned() else { return };
+        // A pattern without detail would hardly show.
+        let detail = if own.detail == 0.0 { 0.8 } else { own.detail };
+        let to = Some(Material { pattern, detail, ..own });
+        // A batch, like the edit it has to merge with.
+        self.run_merged("Surface", Command::Batch(vec![Command::PutMaterial { id, to }]), u64::MAX - 1);
     }
 }
 

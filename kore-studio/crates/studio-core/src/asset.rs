@@ -300,12 +300,19 @@ impl MeshAsset {
     }
 }
 
+pub use killer_core::scene::PATTERN_NAMES;
+
+/// Number of surface settings that are plain numbers.
+pub const SURFACE_SETTINGS: usize = killer_core::timeline::SURFACE_NAMES.len();
+
 /// Surface parameters. Colours are authored in sRGB (0..1).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Material {
     pub name: String,
     pub color: [f32; 3],
     pub emissive: [f32; 3],
+    /// Number of a pattern in `killer_core::scene::PATTERN_NAMES`; 0 is none.
+    pub pattern: u8,
     pub roughness: f32,
     pub metallic: f32,
     pub specular: f32,
@@ -319,6 +326,19 @@ pub struct Material {
     pub seed: f32,
     /// 1 is solid, 0 cannot be seen.
     pub opacity: f32,
+    /// How strong the fine detail of the pattern is.
+    pub detail: f32,
+    /// Depth of the pattern.
+    pub pore: f32,
+    /// Paint worn off down to bare metal.
+    pub wear: f32,
+    /// Soft light at the edges, as on cloth and hair.
+    pub sheen: f32,
+    /// Darkness of the valleys between cloth folds, `fold_freq` of them around.
+    pub fold_shade: f32,
+    pub fold_freq: f32,
+    /// Darkness between the windings of a curl.
+    pub curl_shade: f32,
 }
 
 impl Default for Material {
@@ -327,6 +347,7 @@ impl Default for Material {
             name: "Material".into(),
             color: [0.72, 0.72, 0.74],
             emissive: [0.0; 3],
+            pattern: 0,
             roughness: 0.5,
             metallic: 0.0,
             specular: 0.5,
@@ -339,6 +360,13 @@ impl Default for Material {
             noise_scale: 6.0,
             seed: 0.0,
             opacity: 1.0,
+            detail: 0.0,
+            pore: 0.0,
+            wear: 0.0,
+            sheen: 0.0,
+            fold_shade: 0.0,
+            fold_freq: 6.0,
+            curl_shade: 0.0,
         }
     }
 }
@@ -349,7 +377,7 @@ impl Material {
     }
 
     /// The scalar parameters in their storage order.
-    pub fn scalars(&self) -> [f32; 12] {
+    pub fn scalars(&self) -> [f32; SURFACE_SETTINGS] {
         [
             self.roughness,
             self.metallic,
@@ -363,14 +391,28 @@ impl Material {
             self.noise_scale,
             self.seed,
             self.opacity,
+            self.detail,
+            self.pore,
+            self.wear,
+            self.sheen,
+            self.fold_shade,
+            self.fold_freq,
+            self.curl_shade,
         ]
     }
 
-    pub fn from_parts(name: String, color: [f32; 3], emissive: [f32; 3], s: [f32; 12]) -> Self {
+    pub fn from_parts(
+        name: String,
+        color: [f32; 3],
+        emissive: [f32; 3],
+        pattern: u8,
+        s: [f32; SURFACE_SETTINGS],
+    ) -> Self {
         Material {
             name,
             color,
             emissive,
+            pattern,
             roughness: s[0],
             metallic: s[1],
             specular: s[2],
@@ -383,6 +425,13 @@ impl Material {
             noise_scale: s[9],
             seed: s[10],
             opacity: s[11],
+            detail: s[12],
+            pore: s[13],
+            wear: s[14],
+            sheen: s[15],
+            fold_shade: s[16],
+            fold_freq: s[17],
+            curl_shade: s[18],
         }
     }
 
@@ -430,7 +479,13 @@ mod tests {
 
     #[test]
     fn material_scalars_round_trip() {
-        let m = Material { roughness: 0.1, seed: 9.0, ..Material::colored("m", [0.1, 0.2, 0.3]) };
-        assert_eq!(Material::from_parts(m.name.clone(), m.color, m.emissive, m.scalars()), m);
+        let m = Material {
+            roughness: 0.1,
+            seed: 9.0,
+            pattern: 10,
+            curl_shade: 0.3,
+            ..Material::colored("m", [0.1, 0.2, 0.3])
+        };
+        assert_eq!(Material::from_parts(m.name.clone(), m.color, m.emissive, m.pattern, m.scalars()), m);
     }
 }

@@ -240,3 +240,35 @@ fn see_through_surfaces_do_not_depend_on_their_order_in_the_scene() {
         assert!(pane_picture(&mut r, 0.4, true, order).rgb == first.rgb, "{order:?}");
     }
 }
+
+#[test]
+fn every_surface_finish_shows_and_none_breaks() {
+    let mut r = offscreen();
+    let light = Light { intensity: 1.5, ..Light::default() };
+    let plain = || Material { normal_strength: 0.4, ..Material::colored("m", [0.5, 0.45, 0.4]) };
+    let none = sphere_picture(&mut r, plain(), light);
+    let names = studio_core::asset::PATTERN_NAMES;
+    let mut all: Vec<(String, Material)> = (1..names.len())
+        .map(|i| (names[i].into(), Material { pattern: i as u8, detail: 0.9, pore: 0.5, ..plain() }))
+        .collect();
+    all.push(("wear".into(), Material { wear: 0.8, ..plain() }));
+    all.push(("sheen".into(), Material { sheen: 0.8, ..plain() }));
+    all.push(("folds".into(), Material { fold_shade: 0.9, ..plain() }));
+    all.push(("curls".into(), Material { curl_shade: 0.9, ..plain() }));
+    let extreme =
+        Material { pattern: 255, detail: 9.0, pore: 9.0, wear: 9.0, fold_shade: 1.0, fold_freq: 0.0, ..plain() };
+    all.push(("unknown pattern, settings out of range".into(), extreme));
+    let mut seen: Vec<(String, Vec<u8>)> = vec![("none".into(), none.rgb.clone())];
+    for (name, m) in all {
+        let i = sphere_picture(&mut r, m, light);
+        // The part facing the light is never black, as a broken number would be.
+        for (x, y) in (90..130).step_by(4).flat_map(|x| (70..110).step_by(4).map(move |y| (x, y))) {
+            assert!(luma(i.pixel(x, y)) > 8.0, "{name}: black at {x} {y}");
+        }
+        for (other, rgb) in &seen {
+            let apart = rgb.iter().zip(&i.rgb).filter(|(a, b)| a.abs_diff(**b) > 3).count();
+            assert!(apart > 300, "{name} looks like {other}: {apart} values differ");
+        }
+        seen.push((name, i.rgb));
+    }
+}

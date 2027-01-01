@@ -317,11 +317,32 @@ fn material_section(ui: &mut egui::Ui, e: &mut Editor, id: AssetId) {
         slider(ui, "Variation", &mut m.variation, 0.0..=1.0);
         slider(ui, "Grain size", &mut m.noise_scale, 0.5..=40.0);
         slider(ui, "Opacity", &mut m.opacity, 0.0..=1.0);
+        ui.label("Pattern");
+        let names = studio_core::asset::PATTERN_NAMES;
+        let shown = |i: usize| names.get(i).map_or("?".into(), |n| n.replace('_', " "));
+        egui::ComboBox::from_id_salt("pattern").selected_text(shown(m.pattern.into())).show_ui(ui, |ui| {
+            for i in 0..names.len() {
+                ui.selectable_value(&mut m.pattern, i as u8, shown(i));
+            }
+        });
+        ui.end_row();
+        slider(ui, "Pattern detail", &mut m.detail, 0.0..=1.0);
+        slider(ui, "Pattern depth", &mut m.pore, 0.0..=1.0);
+        slider(ui, "Wear", &mut m.wear, 0.0..=1.0);
+        slider(ui, "Sheen", &mut m.sheen, 0.0..=1.0);
+        slider(ui, "Fold shade", &mut m.fold_shade, 0.0..=1.0);
+        slider(ui, "Folds", &mut m.fold_freq, 1.0..=40.0);
+        slider(ui, "Curl shade", &mut m.curl_shade, 0.0..=1.0);
     });
     if m.name != before.name {
         let Some(own) = e.project().materials().get(&id).cloned() else { return };
         let to = Some(Material { name: m.name.clone(), ..own });
         e.run_merged("Rename material", Command::PutMaterial { id, to }, key("material name", id.0));
+    }
+    if m.pattern != before.pattern {
+        e.end_drag();
+        e.set_pattern(id, m.pattern);
+        e.end_drag();
     }
     let values: Vec<_> =
         animation::material_changes(&before, &m).into_iter().map(|(p, v)| (on_material(id, p), v)).collect();

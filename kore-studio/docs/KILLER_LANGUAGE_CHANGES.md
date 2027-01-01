@@ -237,3 +237,16 @@ so a merge with other language branches touches `lib.rs` only at the points belo
   `a_film_no_language_knows_names_the_problem` (studio-import), `see_through_*` (studio-render).
 - **Compatibility:** a script that KORE's language reads never reaches the other one. `opacity` is only written when it is not 1.
 - **Package names:** there are two crates called `killer-vm`; on the command line write `-p killer-vm@0.2.0` for KORE's.
+
+## 17. Surface patterns, wear, folds, and real holes
+
+- **What:** surfaces have `pattern = "melon_stripes"` (20 of them, `killer_core::scene::PATTERN_NAMES`) with `detail` and `pore`, and
+  `wear`, `sheen`, `fold_shade`, `fold_freq`, `curl_shade`. They work in `studio.material`, `studio.surface_preset` and `hero.material`.
+  `killer/libs/materials.killer` has 22 new surfaces that use them, such as `watermelon_skin`, `denim`, `knit`, `stone` and `armor`.
+- **Carves** of ClickNMix films (mouths, eye sockets, panels) are cut into the mesh: `killer_core::carve`. The wall of a hole is a
+  child named `"<part> cavity 1"`.
+- **Why:** fruit without its skin and faces without a mouth are not the film that was written.
+- **Tests:** `every_surface_finish_shows_and_none_breaks` (studio-render), `carve::tests` (killer-core: no crack at the rim),
+  `clicknmix_mouths_are_holes_and_skins_have_patterns` (studio-import), `d8_...` (studio-app: one undo step each), `mistakes_are_explained`.
+- **Compatibility:** the old entries of `materials.killer` are unchanged (`melon_rind` stays plain), and the new settings are only
+  written when they are used. A pattern cannot be animated; its strength can.

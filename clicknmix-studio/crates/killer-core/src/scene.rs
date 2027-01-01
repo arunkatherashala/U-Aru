@@ -49,6 +49,13 @@ pub const PATTERN_PINEAPPLE_DIAMOND: u8 = 17;
 pub const PATTERN_CITRUS_SLICE: u8 = 18;
 pub const PATTERN_FIBER_FUZZ: u8 = 19;
 pub const PATTERN_MANGO_BLUSH: u8 = 20;
+/// Names of the patterns, by number.
+pub const PATTERN_NAMES: [&str; 21] = [
+    "none", "apple_speckle", "grape_bloom", "dragon_scales", "orange_pores", "banana_ridges",
+    "strawberry_seeds", "stone_blocks", "roof_tiles", "iris_rays", "melon_stripes", "skin_pores",
+    "fabric_weave", "suit_seams", "plaid", "knit", "denim", "pineapple_diamond", "citrus_slice",
+    "fiber_fuzz", "mango_blush",
+];
 
 /// Procedural trim-band kinds (roadmap step 5 cloth): woven
 /// border patterns drawn in the v-edges of UV space (hem /

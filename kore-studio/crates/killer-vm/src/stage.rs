@@ -132,12 +132,14 @@ pub struct StageMaterial {
     pub name: String,
     pub color: [f32; 3],
     pub emissive: [f32; 3],
+    /// Number of a pattern in `killer_core::scene::PATTERN_NAMES`.
+    pub pattern: u8,
     /// In the order of [`SURFACE`].
-    pub surface: [f32; 12],
+    pub surface: [f32; SURFACE.len()],
 }
 
 /// Surface settings and their defaults.
-pub const SURFACE: [(&str, f32); 12] = [
+pub const SURFACE: [(&str, f32); 19] = [
     ("roughness", 0.5),
     ("metallic", 0.0),
     ("specular", 0.5),
@@ -150,6 +152,13 @@ pub const SURFACE: [(&str, f32); 12] = [
     ("noise_scale", 6.0),
     ("seed", 0.0),
     ("opacity", 1.0),
+    ("detail", 0.0),
+    ("pore", 0.0),
+    ("wear", 0.0),
+    ("sheen", 0.0),
+    ("fold_shade", 0.0),
+    ("fold_freq", 6.0),
+    ("curl_shade", 0.0),
 ];
 const COLOR: [f32; 3] = [0.72, 0.72, 0.74];
 
@@ -771,7 +780,17 @@ fn surface(id: u64, name: String, a: &mut Args) -> Result<StageMaterial> {
     for (v, (key, default)) in surface.iter_mut().zip(SURFACE) {
         *v = a.number(key, default)?;
     }
-    Ok(StageMaterial { id, name, color, emissive, surface })
+    Ok(StageMaterial { id, name, color, emissive, pattern: pattern(a, 0)?, surface })
+}
+
+/// `pattern = "melon_stripes"`.
+pub(crate) fn pattern(a: &mut Args, default: u8) -> Result<u8> {
+    let Some(name) = a.text("pattern")? else { return Ok(default) };
+    let all = killer_core::scene::PATTERN_NAMES;
+    let found = all.iter().position(|n| *n == name);
+    found.map(|i| i as u8).ok_or_else(|| {
+        ScriptError(format!("{}: unknown pattern '{name}' (known: {})", a.method, all.join(", ")))
+    })
 }
 
 /// `turn` (quaternion), `rotate` (degrees; Y, then X, then Z) or `look_at`.
@@ -842,6 +861,9 @@ impl StageDef {
             let mut c = Line::new("material", &m.name, m.id);
             c.list("color", &m.color, &COLOR);
             c.list("emissive", &m.emissive, &[0.0; 3]);
+            if let Some(name) = killer_core::scene::PATTERN_NAMES.get(m.pattern as usize).filter(|_| m.pattern != 0) {
+                c.set("pattern", &quoted(name));
+            }
             for (v, (key, default)) in m.surface.iter().zip(SURFACE) {
                 c.number(key, *v, default);
             }
@@ -1231,6 +1253,8 @@ mod tests {
         assert!(e("studio.group()").contains("name in quotes"));
         assert!(e("studio.object(\"a\", mesh = 7)").contains("mesh 7 does not exist"));
         assert!(e("include(\"x.killer\")").contains("include is not allowed"));
+        assert!(e("studio.material(\"a\", pattern = \"melon\")").contains("unknown pattern 'melon'"));
+        assert!(e("studio.material(\"a\", pattern = \"melon\")").contains("melon_stripes"));
         assert!(e("studio.gruop(\"x\")").contains("did you mean 'group'?"));
     }
 

@@ -10,6 +10,7 @@ use crate::killer::KillerScene;
 use crate::{ImportError, Result};
 use clicknmix_vm as click;
 use killer_core::animation::{find_clip, Clip, Ease, Key, Track};
+use killer_core::carve::cut_carves;
 use killer_core::rig::bone_node_name;
 use killer_core::scene::{Material, Node};
 use killer_vm as here;
@@ -21,7 +22,8 @@ const CURVE_STEPS: u32 = 12;
 
 pub(crate) fn run(source: &str, base: &Path) -> Result<KillerScene> {
     let fail = |e: String| ImportError::Parse(e);
-    let plan = click::run_killer_script_in(source, base).map_err(|e| fail(e.to_string()))?;
+    let mut plan = click::run_killer_script_in(source, base).map_err(|e| fail(e.to_string()))?;
+    plan.characters.iter_mut().for_each(|c| cut_carves(&mut c.node));
     if plan.segments.is_empty() {
         return Err(fail("the film has no studio.play(...) lines".into()));
     }
@@ -106,6 +108,7 @@ fn set(plan: &click::MoviePlan, background: &str) -> killer_core::scene::Scene {
     let mut scene = plan.build_scene_on(background);
     let cast = |n: &Node| plan.characters.iter().any(|c| c.name == n.name);
     scene.root.children.retain(|n| !cast(n) && !n.name.starts_with("VFX_"));
+    cut_carves(&mut scene.root);
     scene
 }
 
@@ -239,7 +242,7 @@ impl Notes {
         }
         for (lost, what) in [
             (n.skin.is_some(), "skin that bends between two parts"),
-            (!n.carves.is_empty(), "carved holes"),
+            (!n.carves.is_empty(), "carved holes in skin or glass"),
             (n.texture.is_some(), "painted textures"),
         ] {
             if lost {
@@ -250,13 +253,7 @@ impl Notes {
     }
 
     fn surface(&mut self, m: &Material) {
-        for (lost, what) in [
-            (m.pattern != 0, "surface patterns (peel, knit, denim, ...)"),
-            (m.transmission > 0.0, "light bending in glass"),
-            (m.wear > 0.0, "worn metal"),
-            (m.trim != 0, "woven borders"),
-            (m.sheen > 0.0 || m.fold_shade > 0.0 || m.curl_shade > 0.0, "shading of cloth folds and curls"),
-        ] {
+        for (lost, what) in [(m.transmission > 0.0, "light bending in glass"), (m.trim != 0, "woven borders")] {
             if lost {
                 self.add(what);
             }

@@ -95,7 +95,7 @@ pub fn write(p: &mut Project, id: TrackId, v: [f32; 4]) {
                     let mut s = m.scalars();
                     if let Some(slot) = s.get_mut(i as usize) {
                         *slot = v[0];
-                        *m = Material::from_parts(std::mem::take(&mut m.name), m.color, m.emissive, s);
+                        *m = Material::from_parts(std::mem::take(&mut m.name), m.color, m.emissive, m.pattern, s);
                     }
                 }
                 _ => {}
@@ -711,7 +711,7 @@ mod tests {
                 )
             })
             .collect();
-        assert_eq!(ids.len(), 5 * 3 + 5 + 5 + 14);
+        assert_eq!(ids.len(), 5 * 3 + 5 + 5 + 21);
         for (id, v) in ids {
             // 30 is no temperature and no exposure.
             let v = match id.property {

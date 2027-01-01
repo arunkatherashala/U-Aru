@@ -183,7 +183,8 @@ impl Builder {
 
     /// Stores a material; materials with equal parameters are stored once.
     fn material(&mut self, m: Material) -> AssetId {
-        let key: Vec<u32> = m.color.iter().chain(&m.emissive).chain(&m.scalars()).map(|v| v.to_bits()).collect();
+        let numbers = m.color.iter().chain(&m.emissive).chain(&m.scalars()).map(|v| v.to_bits()).collect::<Vec<_>>();
+        let key = [numbers, vec![m.pattern.into()]].concat();
         if let Some(id) = self.materials.get(&key) {
             return *id;
         }

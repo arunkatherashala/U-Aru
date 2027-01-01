@@ -147,9 +147,17 @@ fn settings(m: &mut Material, a: &mut Args) -> Result<()> {
         ("variation", &mut m.variation),
         ("noise_scale", &mut m.noise_scale),
         ("seed", &mut m.seed),
+        ("detail", &mut m.detail),
+        ("pore", &mut m.pore),
+        ("wear", &mut m.wear),
+        ("sheen", &mut m.sheen),
+        ("fold_shade", &mut m.fold_shade),
+        ("fold_freq", &mut m.fold_freq),
+        ("curl_shade", &mut m.curl_shade),
     ] {
         *v = a.number(key, *v)?;
     }
+    m.pattern = crate::stage::pattern(a, m.pattern)?;
     Ok(())
 }
 

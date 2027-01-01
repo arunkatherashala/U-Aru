@@ -166,9 +166,10 @@ fn random_mesh(r: &mut Rng) -> MeshAsset {
 }
 
 fn random_material(r: &mut Rng) -> Material {
-    let mut s = [0.0; 12];
+    let mut s = [0.0; crate::asset::SURFACE_SETTINGS];
     s.iter_mut().for_each(|v| *v = r.unit());
-    Material::from_parts(NAMES[r.below(NAMES.len())].into(), r.color(), r.color(), s)
+    let (name, color, glow) = (NAMES[r.below(NAMES.len())].into(), r.color(), r.color());
+    Material::from_parts(name, color, glow, r.below(killer_core::scene::PATTERN_NAMES.len()) as u8, s)
 }
 
 /// A random edit. Some are illegal on purpose (cycles, assets in use).

@@ -4,6 +4,7 @@
 //! Scripted from Sai's own language, Killer (see `studio-script`).
 
 pub mod ai_assist;
+pub mod carve;
 pub mod cinematic;
 pub mod core_engine;
 pub mod benchmark;

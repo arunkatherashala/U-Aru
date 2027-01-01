@@ -104,6 +104,7 @@ pub fn describe(p: &Project) -> StageDef {
                 name: m.name.clone(),
                 color: m.color,
                 emissive: m.emissive,
+                pattern: m.pattern,
                 surface: m.scalars(),
             })
             .collect(),
@@ -224,7 +225,7 @@ pub fn mesh(m: &StageMesh, stored: Option<MeshData>) -> Result<MeshAsset> {
 }
 
 pub fn material(m: &StageMaterial) -> Material {
-    Material::from_parts(m.name.clone(), m.color, m.emissive, m.surface)
+    Material::from_parts(m.name.clone(), m.color, m.emissive, m.pattern, m.surface)
 }
 
 pub fn transform(n: &StageNode) -> Transform {

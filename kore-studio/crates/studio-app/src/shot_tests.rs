@@ -90,6 +90,23 @@ fn all_edits() -> Vec<(&'static str, Edit)> {
                 e.set_surface(m, "gold_metal");
             }),
         ),
+        (
+            "surface with a pattern",
+            b(|e| {
+                let m = *e.project().materials().keys().next().unwrap();
+                e.set_surface(m, "watermelon_skin");
+                assert_eq!(e.project().materials()[&m].pattern, 10);
+            }),
+        ),
+        (
+            "pattern",
+            b(|e| {
+                let m = *e.project().materials().keys().next().unwrap();
+                e.end_drag();
+                e.set_pattern(m, 15);
+                e.end_drag();
+            }),
+        ),
     ]
 }
 

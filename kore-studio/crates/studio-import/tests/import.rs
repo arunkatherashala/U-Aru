@@ -436,3 +436,18 @@ fn a_film_no_language_knows_names_the_problem() {
     std::fs::remove_file(&path).unwrap();
     assert!(error.as_deref().is_some_and(|e| e.contains("no_such_command")), "{error:?}");
 }
+
+#[test]
+fn clicknmix_mouths_are_holes_and_skins_have_patterns() {
+    let k = KillerScene::open(&clicknmix_example("costume_demo")).unwrap();
+    let i = k.import_movie(&Project::new("t")).unwrap();
+    for gone in ["carved", "pattern", "worn", "folds"] {
+        assert!(!i.report.skipped.iter().any(|s| s.contains(gone)), "{gone}: {:?}", i.report.skipped);
+    }
+    let mut p = Project::new("t");
+    i.command.apply(&mut p).unwrap();
+    let holes = p.scene().walk().iter().filter(|v| p.scene().get(v.id).unwrap().name.contains(" cavity ")).count();
+    assert!(holes >= 4, "{holes} holes for four mouths");
+    let striped = p.materials().values().filter(|m| m.pattern == 10 && m.detail > 0.5).count();
+    assert!(striped > 0, "no melon stripes");
+}

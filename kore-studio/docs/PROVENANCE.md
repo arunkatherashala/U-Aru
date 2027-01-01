@@ -10,6 +10,7 @@ commit `afc81ae4a7144331b7b5eebca9a46ba863f85a26` (2026-12-27). Workspace licenc
 | `examples/*.killer` | `examples/` | none |
 | `killer/characters`, `killer/animations` | `killer/` | none |
 | `crates/studio-render/src/shader.wgsl` (GGX, wrap diffuse, procedural detail, tone curve) | `crates/killer-render/src/lib.rs` (software renderer) | ported from CPU Rust to WGSL; not pixel-identical |
+| `crates/studio-render/src/patterns.wgsl` (surface patterns, worn paint, folds, curls) | the same file | ported from CPU Rust to WGSL; the worn panels of a turned part follow the part |
 
 Since 2027-01-01 `killer-core` is no longer a copy here: there is one, `../clicknmix-studio/crates/killer-core`, used by
 both workspaces (see section 15 of `KILLER_LANGUAGE_CHANGES.md`).

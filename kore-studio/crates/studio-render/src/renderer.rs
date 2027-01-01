@@ -659,6 +659,8 @@ fn instance(world: &Mat4, m: &studio_core::Material) -> Instance {
         spec_coat_sss_ao: [m.specular, m.clearcoat, m.subsurface, m.ao],
         normal_height_var_noise: [m.normal_strength, m.height, m.variation, m.noise_scale],
         seed: [m.seed, m.opacity.clamp(0.0, 1.0), 0.0, 0.0],
+        pattern: [m.pattern.into(), m.detail, m.pore, m.wear],
+        cloth: [m.sheen, m.fold_shade, m.fold_freq, m.curl_shade],
     }
 }
 
