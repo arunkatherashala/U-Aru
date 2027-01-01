@@ -223,6 +223,10 @@ fn surface(v: VertexOut, front: bool) -> vec3<f32> {
     let ao = v.spec_coat_sss_ao.w;
     let detail = v.normal_height_var_noise;
 
+    if FINE && v.pattern.x == 21.0 && g.back_a.a < 1.5 {
+        return studio_floor(v);
+    }
+
     let dpx = dpdx(v.world);
     let dpy = dpdy(v.world);
     let dux = dpdx(v.uv);
@@ -268,9 +272,18 @@ fn surface(v: VertexOut, front: bool) -> vec3<f32> {
     let edge = pow(1.0 - ndv, 3.0);
     let f0 = mix(vec3(0.08 * specular), base, metallic);
     let up = n.y * 0.5 + 0.5;
+    var open = 1.0;
+    if FINE && v.seed_side.z >= 1.0 {
+        open = openness(v.clip.xy, v.world);
+    }
     var lit = base * g.params.x * (0.55 + 0.45 * n.y) * (1.0 - 0.6 * ao * (1.0 - up));
 
+    if FINE {
+        lit = fine_ambient(base, n, metallic, open * (1.0 - 0.6 * ao * (1.0 - up)));
+    }
+
     let alpha = max(roughness * roughness, 0.004);
+    var box_light = vec3(0.0);
     for (var i = 0u; i < u32(g.eye.w); i++) {
         let light = g.lights[i];
         var l = -light.place.xyz;
@@ -282,13 +295,29 @@ fn surface(v: VertexOut, front: bool) -> vec3<f32> {
             fade = 1.0 / (1.0 + 0.06 * dist * dist);
         }
         if light.params.z > 0.5 {
-            fade *= 0.30 + 0.70 * shadow(v.world, normalize(v.normal) * facing, l);
+            if FINE {
+                let seen = fine_shadow(v.world, normalize(v.normal) * facing, pattern_turn(v.clip.xy));
+                fade *= mix(0.14, 1.0, seen) * mix(1.0, open, 0.4);
+                box_light = light.color.rgb * light.color.a * mix(0.14, 1.0, seen)
+                    * light_box(reflect(-view, n), l, max(roughness * 0.35, 0.05));
+            } else {
+                fade *= 0.30 + 0.70 * shadow(v.world, normalize(v.normal) * facing, l);
+            }
+        } else if FINE {
+            // Lights without a shadow map still do not reach into corners.
+            fade *= open;
         }
         let raw = dot(n, l);
         let wrap = subsurface * 0.55;
         let diffuse = pow(clamp((raw + wrap) / (1.0 + wrap), 0.0, 1.0), 1.25) * (1.0 - metallic * 0.85);
         let through = pow(max(dot(view, -l), 0.0), 3.0) * subsurface * (0.35 + 0.65 * edge);
         var radiance = base * (diffuse + through);
+        if FINE && subsurface > 0.0 {
+            // Light runs further under the skin in the colour of the flesh.
+            let deep = wrap * (0.35 + 0.95 * base / max(max(base.r, max(base.g, base.b)), 1e-3));
+            let soft = pow(clamp((vec3(raw) + deep) / (1.0 + deep), vec3(0.0), vec3(1.0)), vec3(1.25));
+            radiance = base * (soft * (1.0 - metallic * 0.85) + through);
+        }
         if light.params.y > 0.5 && raw > 0.0 {
             let ndl = max(raw, 0.001);
             let h = normalize(l + view);
@@ -296,7 +325,7 @@ fn surface(v: VertexOut, front: bool) -> vec3<f32> {
             let vdh = max(dot(view, h), 0.0);
             let wide = sqrt(alpha * alpha + light.params.x * light.params.x);
             var spec = ggx(ndh, ndl, ndv, vdh, alpha, wide, f0);
-            if light.params.z > 0.5 && coat > 0.0 {
+            if !FINE && light.params.z > 0.5 && coat > 0.0 {
                 spec += ggx(ndh, ndl, ndv, vdh, 0.06, 0.06, vec3(0.04)) * coat * 2.2;
             }
             radiance += spec * ndl;
@@ -309,6 +338,13 @@ fn surface(v: VertexOut, front: bool) -> vec3<f32> {
     lit += lamp_light(place);
     if v.cloth.x > 0.01 {
         lit += (base + vec3(0.10, 0.10, 0.11)) * edge * v.cloth.x * 0.35;
+    }
+    if FINE {
+        let lacquer = coat * mirror_part(vec3(0.04), 0.1, ndv) + metallic * f0 * 0.35;
+        lit += box_light * lacquer * 7.0;
+        lit += fine_mirror(place, roughness, open);
+        lit += g.env_horizon.rgb * edge * coat * 0.24 * g.params.y * open;
+        return max(lit, vec3(0.0)) + emissive;
     }
     if f.counts.z > 0.5 {
         // `lit` started with the simple ambient light: put the sky in its place.

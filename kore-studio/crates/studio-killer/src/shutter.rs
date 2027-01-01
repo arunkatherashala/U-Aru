@@ -6,6 +6,14 @@ use studio_core::{NodeKind, Project};
 pub(crate) fn open(project: &Project, t: f32, frame: &mut Frame) {
     let timeline = project.timeline();
     let Some(moment) = timeline.locate(t) else { return };
+    let settings = project.settings();
+    if settings.look.grain > 0.0 {
+        let number = (t * settings.fps as f32).round().max(0.0) as u32;
+        frame.first.shown.frame = number;
+        if let Some((p, _)) = &mut frame.second {
+            p.shown.frame = number;
+        }
+    }
     let before = |p: &mut Project, cut: usize, local: f32| {
         let Some((id, camera)) = p.render_camera() else { return };
         if camera.lens.shutter <= 0.0 {

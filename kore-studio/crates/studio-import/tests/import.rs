@@ -475,6 +475,31 @@ fn clicknmix_characters_are_alive() {
     }
 }
 
+/// Glow, colours, blur and floor of a ClickNMix film come along, and a film in
+/// the language of this studio keeps its plain look.
+#[test]
+fn clicknmix_films_bring_their_picture_settings() {
+    let import = |k: &KillerScene, name: &str| {
+        let i = k.import_movie(&Project::new("t")).unwrap();
+        let mut p = Project::new(name);
+        i.command.apply(&mut p).unwrap();
+        (p, i.report.skipped)
+    };
+    let (p, skipped) = import(&KillerScene::open(&clicknmix_example("fruit_heroes")).unwrap(), "fruit_heroes");
+    let look = p.settings().look;
+    assert!(look.fine_light && look.bloom > 0.05 && look.corners > 0.5, "{look:?}");
+    assert_eq!((look.saturation, look.temperature, look.grain), (1.62, 0.08, 0.08));
+    let (_, camera) = p.render_camera().unwrap();
+    assert!(camera.lens.f_stop > 0.0 && camera.lens.focus > 1.0, "{:?}", camera.lens);
+    assert!(!skipped.iter().any(|s| s.contains("depth of field") || s.contains("bloom")), "{skipped:?}");
+
+    let (p, _) = import(&KillerScene::open(&clicknmix_example("mech_demo")).unwrap(), "mech_demo");
+    let floor = studio_core::asset::PATTERN_NAMES.iter().position(|n| *n == "studio_floor").unwrap() as u8;
+    assert!(p.materials().values().any(|m| m.pattern == floor));
+    let text = studio_killer::to_killer(&p);
+    assert_eq!(killer_vm::run_killer_stage(&text).unwrap().to_killer(), text);
+}
+
 #[test]
 fn a_blink_closes_the_eye_and_a_fade_has_no_jump() {
     let script = r#"

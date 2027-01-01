@@ -3,7 +3,7 @@
 
 use crate::lights::Plan;
 use crate::particles::{ordered, SpriteBuffer};
-use crate::pipelines::{COLOR, DEPTH, SAMPLES};
+use crate::pipelines::{COLOR, DEPTH, FINE, SAMPLES};
 use crate::{Gpu, RenderError, Result};
 use studio_core::particles::Sprite;
 use studio_core::view::View;
@@ -73,6 +73,8 @@ pub struct Post {
     glow_down: wgpu::RenderPipeline,
     glow_up: wgpu::RenderPipeline,
     finish: wgpu::RenderPipeline,
+    fine_glow_start: wgpu::RenderPipeline,
+    fine_finish: wgpu::RenderPipeline,
     sprite: wgpu::RenderPipeline,
     sprites: SpriteBuffer,
     buffers: Option<Buffers>,
@@ -121,42 +123,43 @@ impl Post {
                 entry(6, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
             ],
         );
-        let build = |vertex: &str, fragment: &str, input: &wgpu::BindGroupLayout, format, blend, write_mask| {
-            let sprite = vertex == "vs_sprite";
-            let buffers = [Some(wgpu::VertexBufferLayout {
-                array_stride: size_of::<Sprite>() as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &SPRITE_ATTRIBUTES,
-            })];
-            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some(fragment),
-                bind_group_layouts: &[Some(globals), Some(input)],
-                ..Default::default()
-            });
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(fragment),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: shader,
-                    entry_point: Some(vertex),
-                    compilation_options: Default::default(),
-                    buffers: if sprite { &buffers } else { &[] },
-                },
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: shader,
-                    entry_point: Some(fragment),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
+        let build =
+            |vertex: &str, fragment: &str, input: &wgpu::BindGroupLayout, format, blend, write_mask, constants| {
+                let sprite = vertex == "vs_sprite";
+                let buffers = [Some(wgpu::VertexBufferLayout {
+                    array_stride: size_of::<Sprite>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &SPRITE_ATTRIBUTES,
+                })];
+                let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some(fragment),
+                    bind_group_layouts: &[Some(globals), Some(input)],
+                    ..Default::default()
+                });
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(fragment),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: shader,
+                        entry_point: Some(vertex),
+                        compilation_options: Default::default(),
+                        buffers: if sprite { &buffers } else { &[] },
+                    },
+                    primitive: Default::default(),
+                    depth_stencil: None,
+                    multisample: Default::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: shader,
+                        entry_point: Some(fragment),
+                        compilation_options: wgpu::PipelineCompilationOptions { constants, ..Default::default() },
+                        targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask })],
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
         let all = wgpu::ColorWrites::ALL;
-        let post = |fragment| build("vs_screen", fragment, &post_input, LINEAR, None, all);
+        let post = |fragment| build("vs_screen", fragment, &post_input, LINEAR, None, all, &[]);
         let one = wgpu::BlendFactor::One;
         let blend = |dst_factor| {
             let part = wgpu::BlendComponent { src_factor: one, dst_factor, operation: wgpu::BlendOperation::Add };
@@ -165,15 +168,17 @@ impl Post {
         // The distances in a stay as they are.
         let over = blend(wgpu::BlendFactor::OneMinusSrcAlpha);
         Post {
-            join: build("vs_screen", "fs_join", &join_input, LINEAR, None, all),
+            join: build("vs_screen", "fs_join", &join_input, LINEAR, None, all, &[]),
             focus: post("fs_focus"),
             motion: post("fs_motion"),
             tiles: post("fs_tiles"),
             glow_start: post("fs_glow_start"),
             glow_down: post("fs_glow_down"),
-            glow_up: build("vs_screen", "fs_glow_up", &post_input, LINEAR, blend(one), all),
-            finish: build("vs_screen", "fs_finish", &post_input, COLOR, None, all),
-            sprite: build("vs_sprite", "fs_sprite", &join_input, LINEAR, over, wgpu::ColorWrites::COLOR),
+            glow_up: build("vs_screen", "fs_glow_up", &post_input, LINEAR, blend(one), all, &[]),
+            finish: build("vs_screen", "fs_finish", &post_input, COLOR, None, all, &[]),
+            fine_glow_start: build("vs_screen", "fs_glow_start", &post_input, LINEAR, None, all, FINE),
+            fine_finish: build("vs_screen", "fs_finish", &post_input, COLOR, None, all, FINE),
+            sprite: build("vs_sprite", "fs_sprite", &join_input, LINEAR, over, wgpu::ColorWrites::COLOR, &[]),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("smooth"),
                 mag_filter: wgpu::FilterMode::Linear,
@@ -267,7 +272,8 @@ impl Post {
             now = 1 - now;
         }
         if plan.glow {
-            screen(&self.glow_start, &input(&b.pair[now].1, &b.pair[now].1), &b.glow[0], false);
+            let start = if plan.fine { &self.fine_glow_start } else { &self.glow_start };
+            screen(start, &input(&b.pair[now].1, &b.pair[now].1), &b.glow[0], false);
             for w in b.glow.windows(2) {
                 screen(&self.glow_down, &input(&w[0], &w[0]), &w[1], false);
             }
@@ -275,7 +281,8 @@ impl Post {
                 screen(&self.glow_up, &input(&w[1], &w[1]), &w[0], true);
             }
         }
-        screen(&self.finish, &input(&b.pair[now].1, &b.glow[0]), out, false);
+        let finish = if plan.fine { &self.fine_finish } else { &self.finish };
+        screen(finish, &input(&b.pair[now].1, &b.glow[0]), out, false);
         self.last = now;
     }
 
@@ -297,7 +304,7 @@ pub fn uniform() -> wgpu::BindingType {
     }
 }
 
-fn begin<'a>(
+pub(crate) fn begin<'a>(
     encoder: &'a mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
     load: wgpu::LoadOp<wgpu::Color>,

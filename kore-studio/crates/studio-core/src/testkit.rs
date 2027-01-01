@@ -208,7 +208,17 @@ pub fn random_command(p: &Project, r: &mut Rng) -> Command {
             s.frames = 1 + r.below(500) as u32;
             s.active_camera = random_node(p, r);
             if r.below(2) == 0 {
-                s.look = FilmLook { bloom: r.unit(), threshold: r.range(0.0, 3.0), sky_light: r.below(2) == 0 };
+                s.look = FilmLook {
+                    bloom: r.unit(),
+                    threshold: r.range(0.0, 3.0),
+                    sky_light: r.below(2) == 0,
+                    fine_light: r.below(2) == 0,
+                    corners: r.unit(),
+                    softness: r.unit(),
+                    temperature: r.range(-1.0, 1.0),
+                    saturation: r.range(0.0, 3.0),
+                    grain: r.unit(),
+                };
             }
             s.background = Background::Radial { center: r.color(), edge: r.color() };
             Command::SetSettings(s)

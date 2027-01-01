@@ -163,12 +163,23 @@ pub fn lens(ui: &mut egui::Ui, e: &mut Editor, id: NodeId, camera: &CameraData) 
 
 /// Rows for the film settings.
 pub fn look(ui: &mut egui::Ui, s: &mut RenderSettings) {
-    let FilmLook { bloom, threshold, sky_light } = &mut s.look;
+    let FilmLook { bloom, threshold, sky_light, fine_light, corners, softness, temperature, saturation, grain } =
+        &mut s.look;
     slider(ui, "Glow", bloom, 0.0..=1.0);
     slider(ui, "Glow from", threshold, 0.0..=4.0);
     ui.label("Light from sky");
     ui.checkbox(sky_light, "").on_hover_text("The three light colours below work as a sky that lights by direction");
     ui.end_row();
+    ui.label("Fine light");
+    ui.checkbox(fine_light, "").on_hover_text("Corner shadows, soft shadows, light in skin, film colours");
+    ui.end_row();
+    if *fine_light {
+        slider(ui, "Corner shadows", corners, 0.0..=1.0);
+        slider(ui, "Soft shadows", softness, 0.0..=1.0);
+        slider(ui, "Cool / warm", temperature, -1.0..=1.0);
+        slider(ui, "Saturation", saturation, 0.0..=3.0);
+        slider(ui, "Grain", grain, 0.0..=1.0);
+    }
 }
 
 /// Names of the recipes: the film's own, then the ready ones.

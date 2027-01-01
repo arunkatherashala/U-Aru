@@ -248,7 +248,9 @@ fn every_surface_finish_shows_and_none_breaks() {
     let plain = || Material { normal_strength: 0.4, ..Material::colored("m", [0.5, 0.45, 0.4]) };
     let none = sphere_picture(&mut r, plain(), light);
     let names = studio_core::asset::PATTERN_NAMES;
+    // The studio floor is not painted on a surface: see `fine.rs`.
     let mut all: Vec<(String, Material)> = (1..names.len())
+        .filter(|i| names[*i] != "studio_floor")
         .map(|i| (names[i].into(), Material { pattern: i as u8, detail: 0.9, pore: 0.5, ..plain() }))
         .collect();
     all.push(("wear".into(), Material { wear: 0.8, ..plain() }));

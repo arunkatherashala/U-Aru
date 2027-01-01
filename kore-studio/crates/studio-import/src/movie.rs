@@ -128,7 +128,11 @@ impl KillerScene {
 
         // Camera.
         let first = self.camera_base(0, 0.0);
-        let data = CameraData { fov_y_degrees: first.fov_degrees, near: 0.15, ..CameraData::default() };
+        let mut data = CameraData { fov_y_degrees: first.fov_degrees, near: 0.15, ..CameraData::default() };
+        if let Some(f) = &self.finish {
+            data.lens.focus = first.focus_distance().max(0.1);
+            (data.lens.f_stop, data.lens.vignette, data.lens.exposure) = (f.f_stop, f.vignette, f.exposure);
+        }
         let place = Transform::looking_at(vec3(first.position), vec3(first.target));
         let camera = b.node(root, "Killer camera", NodeKind::Camera(data), place, true);
         let whole = (self.duration() * fps as f32).round().max(1.0) as u32;
@@ -141,11 +145,16 @@ impl KillerScene {
                 }
                 keys
             };
-            let tracks = BTreeMap::from([
+            let mut tracks = BTreeMap::from([
                 (on_node(camera, Property::Position), keys(&|k| vector(vec3(k.position).to_array()))),
                 (on_node(camera, Property::LookAt), keys(&|k| vector(vec3(k.target).to_array()))),
                 (on_node(camera, Property::Lens), keys(&|k| number(k.lens_mm))),
             ]);
+            if self.finish.is_some() {
+                // Sharp where the camera looks.
+                let focus = keys(&|k| number((k.target - k.position).length().max(0.1)));
+                tracks.insert(on_node(camera, Property::Focus), focus);
+            }
             Clip { seconds: self.duration(), tracks }
         });
         let path_name = path.as_ref().map(|c| clips.add(PATH, c.clone()));
@@ -290,6 +299,9 @@ impl KillerScene {
             settings.ambient = w.ambient;
             (settings.env_top, settings.env_horizon, settings.env_bottom) = (w.top, w.horizon, w.bottom);
             settings.env_intensity = w.intensity;
+            if let Some(f) = &self.finish {
+                settings.look = f.look;
+            }
         }
         let film = settings;
         let stage = crate::killer::add_stage(&mut b, &plan.stage, project, settings)?.0;
@@ -384,7 +396,7 @@ impl KillerScene {
             .map(|t| (t, self.camera_base(index, start + t)))
             .collect();
         let lens = Key { time: 0.0, value: number(self.plan.lens_mm), ease: Ease::Linear };
-        let tracks = BTreeMap::from([
+        let mut tracks = BTreeMap::from([
             (
                 on_node(camera, Property::Position),
                 thin(Property::Position, steps.iter().map(|(t, c)| (*t, vector(vec3(c.position).to_array())))),
@@ -395,6 +407,10 @@ impl KillerScene {
             ),
             (on_node(camera, Property::Lens), vec![lens]),
         ]);
+        if self.finish.is_some() {
+            let focus = steps.iter().map(|(t, c)| (*t, number(c.focus_distance().max(0.1))));
+            tracks.insert(on_node(camera, Property::Focus), thin(Property::Focus, focus));
+        }
         Clip { seconds, tracks }
     }
 

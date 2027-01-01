@@ -25,13 +25,22 @@ fn ungrade(srgb: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_mesh_film(v: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    return vec4(min(surface(v, front), vec3(FAR_AWAY)), v.seed_side.z);
+    return vec4(min(surface(v, front), vec3(FAR_AWAY)), cover(v.seed_side.z));
 }
 
 // With haze (a world with fog): a separate entry, so that films without fog stay as they were.
 @fragment
 fn fs_mesh_film_haze(v: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    return vec4(min(haze_linear(surface(v, front), v.world), vec3(FAR_AWAY)), v.seed_side.z);
+    return vec4(min(haze_linear(surface(v, front), v.world), vec3(FAR_AWAY)), cover(v.seed_side.z));
+}
+
+/// How much of what is behind a see-through surface it covers. `opacity` is
+/// meant as it looks; in linear light a bright surface covers more than that.
+fn cover(opacity: f32) -> f32 {
+    if FINE {
+        return pow(opacity, 1.8);
+    }
+    return opacity;
 }
 
 @fragment
@@ -210,7 +219,14 @@ fn fs_glow_start(s: Screen) -> @location(0) vec4<f32> {
     for (var i = 0u; i < 4u; i++) {
         let step = vec2(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0;
         let c = textureSampleLevel(source_a, smooth_sampler, s.uv + step * texel, 0.0).rgb * f.tone.x;
-        let top = max(max(c.r, c.g), c.b);
+        var top = max(max(c.r, c.g), c.b);
+        if FINE && g.back_a.a < 1.5 {
+            // A painted backdrop is no lamp, however bright it is.
+            let painted = ungrade(backdrop(s)) * f.tone.x;
+            if all(c <= painted * 1.05) {
+                top = 0.0;
+            }
+        }
         // One pixel that is very bright must not make the picture flicker.
         let w = 1.0 / (1.0 + top);
         sum += c * (max(top - f.tone.z, 0.0) / max(top, 1e-4)) * w;
@@ -255,7 +271,28 @@ fn fs_finish(s: Screen) -> @location(0) vec4<f32> {
     let side = f.ray_right.xyz * ndc.x + f.ray_up.xyz * ndc.y;
     let cos2 = 1.0 / (1.0 + dot(side, side));
     c *= mix(1.0, cos2 * cos2, f.tone.w);
+    if FINE {
+        return vec4(fine_finish(grade(c), s.clip.xy) + dither(s.clip.xy), 1.0);
+    }
     return vec4(grade(c) + dither(s.clip.xy), 1.0);
+}
+
+/// Saturation, temperature and film grain, on the finished colours.
+fn fine_finish(graded: vec3<f32>, pixel: vec2<f32>) -> vec3<f32> {
+    let luma = dot(graded, vec3(0.2126, 0.7152, 0.0722));
+    // Colours that are strong already get less of it, so that they keep their shading.
+    let most = max(max(graded.r, graded.g), graded.b);
+    let least = min(min(graded.r, graded.g), graded.b);
+    let free = 1.0 - (most - least) / max(most, 1e-4);
+    let amount = select(f.fine.w, 1.0 + (f.fine.w - 1.0) * free, f.fine.w > 1.0);
+    var c = mix(vec3(luma), graded, amount);
+    c *= vec3(1.0 + f.fine.z * 0.10, 1.0, 1.0 - f.fine.z * 0.12);
+    if f.grain.x > 0.0 {
+        // Most in the middle tones, as on film.
+        let speck = hash3(vec3(vec2<i32>(pixel), i32(f.grain.y)), 11.0) + hash3(vec3(vec2<i32>(pixel), i32(f.grain.y)), 23.0) - 1.0;
+        c += speck * f.grain.x * 0.10 * (0.35 + 2.6 * luma * (1.0 - min(luma, 1.0)));
+    }
+    return clamp(c, vec3(0.0), vec3(1.0));
 }
 
 // ------------------------------------------------------------ particles

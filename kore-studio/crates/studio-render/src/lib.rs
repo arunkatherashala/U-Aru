@@ -6,6 +6,7 @@
 mod gpu;
 mod image;
 mod lights;
+mod occlusion;
 mod particles;
 mod pipelines;
 mod post_dof;

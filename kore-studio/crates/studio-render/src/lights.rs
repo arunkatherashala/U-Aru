@@ -37,6 +37,8 @@ pub struct Film {
     counts: [f32; 4],
     tone: [f32; 4],
     blur: [f32; 4],
+    fine: [f32; 4],
+    grain: [f32; 4],
 }
 
 /// A visible light of the scene.
@@ -126,6 +128,8 @@ pub struct Plan {
     pub focus: bool,
     pub motion: bool,
     pub glow: bool,
+    /// Corner shadows are worked out first, and the finer shaders are used.
+    pub fine: bool,
 }
 
 pub fn plan(project: &Project, view: &View, (width, height): (u32, u32), chosen: &Chosen) -> Plan {
@@ -181,8 +185,10 @@ pub fn plan(project: &Project, view: &View, (width, height): (u32, u32), chosen:
     let ahead = view.forward();
     let mut cascades = 0;
     let mut sun_depth = 0.0;
-    if let Some(sun) = chosen.sun.filter(|s| s.light.lamp.cascades > 1 && !bounds.is_empty()) {
-        cascades = sun.light.lamp.cascades as usize;
+    let look = project.settings().look;
+    let maps = |s: &Lit| if look.fine_light { 4 } else { s.light.lamp.cascades as usize };
+    if let Some(sun) = chosen.sun.filter(|s| maps(s) > 1 && !bounds.is_empty()) {
+        cascades = maps(&sun);
         let c = shadows::cascades(sun.travel(), view, &bounds, cascades);
         for i in 0..cascades {
             film.cascade_proj[i] = c.maps[i].to_cols_array_2d();
@@ -190,7 +196,6 @@ pub fn plan(project: &Project, view: &View, (width, height): (u32, u32), chosen:
         (film.cascade_far, film.cascade_texel, sun_depth) = (c.far, c.texel, c.depth_per_metre);
     }
 
-    let look = project.settings().look;
     let lens = view.lens;
     let (tan_x, tan_y) = (1.0 / view.proj.x_axis.x, 1.0 / view.proj.y_axis.y);
     let side = |v: usize, tan: f32, w: f32| (view.view.row(v).truncate() * tan).extend(w).to_array();
@@ -199,6 +204,9 @@ pub fn plan(project: &Project, view: &View, (width, height): (u32, u32), chosen:
     film.ray_ahead = ahead.extend(view.proj.w_axis.z).to_array();
     film.counts = [lamps as f32, cascades as f32, look.sky_light as u8 as f32, sun_depth];
     film.tone = [lens.exposure.exp2(), look.bloom, look.threshold, lens.vignette];
+
+    film.fine = [look.corners, look.softness, look.temperature, look.saturation];
+    film.grain = [look.grain, project.shown.frame as f32, 0.0, 0.0];
 
     // Radius in pixels; 3% of the height at most.
     let scale = lens.blur_scale(view.fov_y_degrees) * height as f32 * 0.5;
@@ -222,10 +230,11 @@ pub fn plan(project: &Project, view: &View, (width, height): (u32, u32), chosen:
         || glow
         || lamps > 0
         || look.sky_light
+        || look.fine_light
         || lens.exposure != 0.0
         || lens.vignette != 0.0
         || !project.shown.sprites.is_empty();
-    Plan { film, locals, cascades, shadows_dropped, linear, focus, motion, glow }
+    Plan { film, locals, cascades, shadows_dropped, linear, focus, motion, glow, fine: look.fine_light }
 }
 
 /// Largest radius of an unsharp point, in heights of the picture.

@@ -1,0 +1,167 @@
+//! Fine light: corner shadows, the soft shadow of the sun, the studio floor and
+//! the film colours.
+
+use studio_core::glam::{Vec2, Vec3};
+use studio_core::view::View;
+use studio_core::{Background, Command, Material, Project};
+use studio_render::{AdapterChoice, Image, Offscreen};
+
+const SIZE: (u32, u32) = (480, 360);
+
+fn offscreen() -> Offscreen {
+    Offscreen::new(AdapterChoice::default()).unwrap()
+}
+
+fn film(text: &str) -> Project {
+    studio_killer::project_from_script(text).unwrap()
+}
+
+fn luma(c: [u8; 3]) -> f32 {
+    c[0] as f32 * 0.2126 + c[1] as f32 * 0.7152 + c[2] as f32 * 0.0722
+}
+
+/// Mean brightness around the place in the picture where a point is seen.
+fn around(p: &Project, i: &Image, at: Vec3, reach: i32) -> f32 {
+    let (id, c) = p.render_camera().unwrap();
+    let view = View::new(p.scene().world(id), c, SIZE.0 as f32 / SIZE.1 as f32);
+    let q = view.project(at).unwrap() * Vec2::new(SIZE.0 as f32, SIZE.1 as f32);
+    let (mut sum, mut n) = (0.0, 0.0);
+    for y in -reach..=reach {
+        for x in -reach..=reach {
+            sum += luma(i.pixel((q.x as i32 + x) as u32, (q.y as i32 + y) as u32));
+            n += 1.0;
+        }
+    }
+    sum / n
+}
+
+/// Only light from all sides: what is darker is a corner.
+fn corner(look: &str) -> Project {
+    film(&format!(
+        "studio.world_light(ambient = 0.5, intensity = 0)
+        studio.backdrop(\"vertical\", top = [0, 0, 0], bottom = [0, 0, 0])
+        studio.object(\"Floor\", shape = \"plane\", size = 30, color = [0.5, 0.5, 0.5], roughness = 1, specular = 0)
+        studio.object(\"Box\", shape = \"cube\", size = 2, at = [0, 1, -1], color = [0.5, 0.5, 0.5], roughness = 1, specular = 0)
+        studio.stage_camera(\"C\", at = [0, 2.5, 7], look_at = [0, 0.5, 0])
+        {look}"
+    ))
+}
+
+#[test]
+fn corners_are_darker_and_open_places_are_not() {
+    let mut r = offscreen();
+    let mut at = |look: &str| {
+        let p = corner(look);
+        let i = r.render_camera(&p, SIZE).unwrap();
+        [Vec3::new(0.0, 0.0, 0.08), Vec3::new(0.0, 0.0, 0.5), Vec3::new(3.0, 0.0, 2.5)].map(|v| around(&p, &i, v, 2))
+    };
+    let off = at("studio.film_look(fine_light = true, corners = 0)");
+    let on = at("studio.film_look(fine_light = true, corners = 1)");
+    assert!(on[0] < off[0] * 0.85, "in the corner: {} of {}", on[0], off[0]);
+    assert!(on[0] < on[1] - 2.0 && on[1] < off[1], "fades out: {on:?} {off:?}");
+    assert!((on[2] - off[2]).abs() < 2.0, "on the open floor: {} of {}", on[2], off[2]);
+}
+
+#[test]
+fn a_flat_floor_has_no_dirt_up_to_the_border() {
+    let mut r = offscreen();
+    let p = film(
+        "studio.world_light(ambient = 0.5, intensity = 0)
+        studio.object(\"Floor\", shape = \"plane\", size = 200, color = [0.5, 0.5, 0.5], roughness = 1, specular = 0)
+        studio.stage_camera(\"C\", at = [0, 5, 7], look_at = [0, 0, 0])
+        studio.film_look(fine_light = true, corners = 1)",
+    );
+    let i = r.render_camera(&p, SIZE).unwrap();
+    let all: Vec<f32> =
+        (0..SIZE.1).flat_map(|y| (0..SIZE.0).map(move |x| (x, y))).map(|(x, y)| luma(i.pixel(x, y))).collect();
+    let (lo, hi) = all.iter().fold((255f32, 0f32), |(a, b), v| (a.min(*v), b.max(*v)));
+    assert!(
+        hi - lo <= 4.0,
+        "{lo} to {hi}: {:?}",
+        (0..360).step_by(20).map(|y| (i.pixel(0, y)[1], i.pixel(100, y)[1], i.pixel(240, y)[1])).collect::<Vec<_>>()
+    );
+}
+
+/// Width of the edge of a shadow that falls from `height`, in steps of 2 cm.
+/// The light comes from the left at 45 degrees: the edge is at x = height.
+fn edge(r: &mut Offscreen, height: f32, softness: f32) -> usize {
+    let p = film(&format!(
+        "studio.world_light(ambient = 0.1, intensity = 0)
+        studio.object(\"Floor\", shape = \"plane\", size = 30, color = [0.7, 0.7, 0.7], roughness = 1, specular = 0)
+        studio.object(\"Roof\", shape = \"plane\", size = 4, at = [-2, {height}, 0], color = [1, 1, 1])
+        studio.light(\"Sun\", at = [-10, 10, 0], look_at = [0, 0, 0], intensity = 1, shadow = true)
+        studio.stage_camera(\"C\", at = [{height}, 2.5, 5], look_at = [{height}, 0, 1])
+        studio.film_look(fine_light = true, corners = 0, softness = {softness})"
+    ));
+    let i = r.render_camera(&p, SIZE).unwrap();
+    let first = (height * 40.0).min(40.0) as i32;
+    let line: Vec<f32> =
+        (-first..40).map(|k| around(&p, &i, Vec3::new(height + k as f32 * 0.02, 0.0, 1.0), 1)).collect();
+    let (lo, hi) = line.iter().fold((255f32, 0f32), |(a, b), v| (a.min(*v), b.max(*v)));
+    assert!(hi - lo > 40.0, "no shadow at {height}: {lo} {hi}");
+    let part = |v: &f32| (v - lo) / (hi - lo);
+    line.iter().filter(|v| (0.1..0.9).contains(&part(v))).count()
+}
+
+#[test]
+fn shadows_are_sharp_near_and_soft_far_away() {
+    let mut r = offscreen();
+    let (near, far) = (edge(&mut r, 0.3, 1.0), edge(&mut r, 3.0, 1.0));
+    assert!(far >= near * 2 && far >= 6, "near {near}, far {far}");
+    let hard = edge(&mut r, 3.0, 0.0);
+    assert!(hard < far, "hard {hard}, soft {far}");
+}
+
+#[test]
+fn the_studio_floor_is_the_backdrop_with_shadows() {
+    let mut r = offscreen();
+    let mut p = film(
+        "studio.world_light(ambient = 0.3, intensity = 0.6)
+        studio.object(\"Floor\", shape = \"plane\", size = 60, color = [1, 0, 0])
+        studio.object(\"Box\", shape = \"cube\", size = 1, at = [0, 0.5, 0], color = [1, 1, 1])
+        studio.light(\"Sun\", at = [-6, 10, 2], look_at = [0, 0, 0], intensity = 1.2, shadow = true)
+        studio.stage_camera(\"C\", at = [0, 2, 8], look_at = [0, 0.8, 0])
+        studio.film_look(fine_light = true)",
+    );
+    let (id, floor) = p.materials().iter().find(|(_, m)| m.color[1] < 0.1).map(|(i, m)| (*i, m.clone())).unwrap();
+    let pattern = studio_core::asset::PATTERN_NAMES.iter().position(|n| *n == "studio_floor").unwrap() as u8;
+    Command::PutMaterial { id, to: Some(Material { pattern, ..floor }) }.apply(&mut p).unwrap();
+    let mut s = *p.settings();
+    s.background = Background::Vertical { top: [0.3, 0.5, 0.8], bottom: [0.3, 0.5, 0.8] };
+    Command::SetSettings(s).apply(&mut p).unwrap();
+    let i = r.render_camera(&p, SIZE).unwrap();
+    let sky = i.pixel(20, 20);
+    for (x, y) in [(20, 340), (460, 340), (60, 200), (20, 175)] {
+        let c = i.pixel(x, y);
+        assert!(c.iter().zip(sky).all(|(a, b)| a.abs_diff(b) <= 3), "{x},{y}: {c:?}, the wall is {sky:?}");
+    }
+    let shade = around(&p, &i, Vec3::new(0.8, 0.0, 0.1), 2);
+    assert!(shade < luma(sky) * 0.85, "no shadow: {shade} of {}", luma(sky));
+}
+
+#[test]
+fn saturation_temperature_and_grain_do_what_they_say() {
+    let mut r = offscreen();
+    let mut shot = |look: &str| {
+        let mut p = film(&format!(
+            "studio.object(\"Wall\", shape = \"cube\", size = 9, at = [0, 0, -8], color = [0.7, 0.45, 0.3], roughness = 1)
+            studio.light(\"Sun\", at = [0, 4, 9], look_at = [0, 0, 0], intensity = 0.8)
+            studio.stage_camera(\"C\", at = [0, 0, 3], look_at = [0, 0, -4])
+            studio.film_look(fine_light = true{look})"
+        ));
+        let first = r.render_camera(&p, (160, 120)).unwrap();
+        p.shown.frame = 1;
+        (first, r.render_camera(&p, (160, 120)).unwrap())
+    };
+    let middle = |i: &Image| i.pixel(80, 60).map(i32::from);
+    let usual = middle(&shot("").0);
+    let grey = middle(&shot(", saturation = 0").0);
+    assert!(grey.iter().max().unwrap() - grey.iter().min().unwrap() <= 2, "{grey:?}");
+    let (warm, cool) = (middle(&shot(", temperature = 1").0), middle(&shot(", temperature = -1").0));
+    assert!(warm[0] > usual[0] && warm[2] < usual[2] && cool[0] < usual[0] && cool[2] > usual[2]);
+    let (a, b) = shot("");
+    assert!(a.rgb == b.rgb, "no grain: the same picture");
+    let (a, b) = shot(", grain = 0.5");
+    assert!(a.rgb != b.rgb, "grain moves from frame to frame");
+    assert!(a.rgb == shot(", grain = 0.5").0.rgb, "and is the same every time");
+}

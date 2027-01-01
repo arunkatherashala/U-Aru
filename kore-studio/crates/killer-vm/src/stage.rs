@@ -433,6 +433,12 @@ impl Builder {
                     bloom: a.number("bloom", LOOK.bloom)?,
                     threshold: a.number("threshold", LOOK.threshold)?,
                     sky_light: a.flag("sky_light", LOOK.sky_light)?,
+                    fine_light: a.flag("fine_light", LOOK.fine_light)?,
+                    corners: a.number("corners", LOOK.corners)?,
+                    softness: a.number("softness", LOOK.softness)?,
+                    temperature: a.number("temperature", LOOK.temperature)?,
+                    saturation: a.number("saturation", LOOK.saturation)?,
+                    grain: a.number("grain", LOOK.grain)?,
                 };
                 look.check().map_err(|m| ScriptError(format!("film_look: {m}")))?;
                 self.stage.look = Some(look);
@@ -848,13 +854,28 @@ impl StageDef {
             let _ = writeln!(o, "studio.world_light({})", world_light_text(w));
         }
         if let Some(l) = &self.look {
-            let _ = writeln!(
+            let _ = write!(
                 o,
-                "studio.film_look(bloom = {}, threshold = {}, sky_light = {})",
+                "studio.film_look(bloom = {}, threshold = {}, sky_light = {}",
                 number(l.bloom),
                 number(l.threshold),
                 l.sky_light
             );
+            if l.fine_light {
+                o.push_str(", fine_light = true");
+            }
+            for (name, v, usual) in [
+                ("corners", l.corners, LOOK.corners),
+                ("softness", l.softness, LOOK.softness),
+                ("temperature", l.temperature, LOOK.temperature),
+                ("saturation", l.saturation, LOOK.saturation),
+                ("grain", l.grain, LOOK.grain),
+            ] {
+                if v != usual {
+                    let _ = write!(o, ", {name} = {}", number(v));
+                }
+            }
+            o.push_str(")\n");
         }
         section(&mut o, "Materials", self.materials.is_empty());
         for m in &self.materials {
@@ -1192,7 +1213,7 @@ mod tests {
     #[test]
     fn lamps_lenses_and_the_look_are_text() {
         let src = r#"
-            studio.film_look(bloom = 0.2, sky_light = true)
+            studio.film_look(bloom = 0.2, sky_light = true, fine_light = true, corners = 0.5, temperature = -0.25, grain = 0.1)
             studio.light("Spot", kind = "spot", lumens = 900, kelvin = 3200, cone = 30, soft = 0.5, at = [0, 4, 0])
             studio.light("Window", kind = "area", lumens = 4000, size = [2, 1.5])
             studio.light("Fire", kind = "point", lumens = 1200, kelvin = 1900, range = 12, radius = 0.2)
@@ -1205,7 +1226,9 @@ mod tests {
         assert_eq!((l.kind, l.lamp.physical, l.intensity, l.lamp.cone), (LightKind::Spot, true, 900.0, 30.0));
         let StageKind::Camera { fov, lens, .. } = s.nodes[4].kind else { panic!() };
         assert!((lens.focus - 3.0).abs() < 1e-5 && (lens.focal(fov) - 85.0).abs() < 1e-3);
-        assert!(s.look.unwrap().sky_light);
+        let look = s.look.unwrap();
+        assert!(look.sky_light && look.fine_light);
+        assert_eq!((look.corners, look.temperature, look.saturation, look.grain), (0.5, -0.25, 1.0, 0.1));
         let text = s.to_killer();
         let back = run_killer_stage(&text).unwrap();
         assert_eq!((&back, back.to_killer()), (&s, text));
@@ -1231,6 +1254,8 @@ mod tests {
             ("studio.stage_camera(\"a\", focus = \"x\")", "a distance or a place"),
             ("studio.stage_camera(\"a\", exposure = 40)", "exposure must be"),
             ("studio.film_look(bloom = 2)", "bloom must be"),
+            ("studio.film_look(corners = 2)", "corners must be"),
+            ("studio.film_look(temperature = 2)", "temperature must be"),
             ("studio.film_look(blom = 1)", "did you mean 'bloom'?"),
         ] {
             let got = e(src);

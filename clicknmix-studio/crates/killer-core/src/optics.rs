@@ -224,9 +224,34 @@ pub struct FilmLook {
     /// The world light is taken as a glowing sky that lights by direction and
     /// roughness. Otherwise `ambient` and simple reflections are used.
     pub sky_light: bool,
+    /// Fine light: corners, folds and places where things touch are darker, the
+    /// sun's shadow is sharp near and soft far away, light goes into skin, and
+    /// lacquer shows a light box. The next two belong to it.
+    pub fine_light: bool,
+    /// Strength of the corner shadows, 0 to 1.
+    pub corners: f32,
+    /// Softness of the sun's shadow, 0 to 1.
+    pub softness: f32,
+    /// Colour of the finished picture, -1 cool to 1 warm. This and the next two
+    /// need `fine_light` too.
+    pub temperature: f32,
+    /// 1 as it is, 0 grey.
+    pub saturation: f32,
+    /// Film grain, 0 to 1.
+    pub grain: f32,
 }
 
-pub const LOOK: FilmLook = FilmLook { bloom: 0.0, threshold: 1.0, sky_light: false };
+pub const LOOK: FilmLook = FilmLook {
+    bloom: 0.0,
+    threshold: 1.0,
+    sky_light: false,
+    fine_light: false,
+    corners: 0.8,
+    softness: 0.6,
+    temperature: 0.0,
+    saturation: 1.0,
+    grain: 0.0,
+};
 
 impl Default for FilmLook {
     fn default() -> Self {
@@ -236,11 +261,19 @@ impl Default for FilmLook {
 
 impl FilmLook {
     pub fn check(&self) -> Result<(), String> {
-        if (0.0..=1.0).contains(&self.bloom) && self.threshold >= 0.0 && self.threshold.is_finite() {
-            Ok(())
-        } else {
-            Err("bloom must be 0 to 1 and threshold 0 or more".into())
-        }
+        let unit = |v: f32| (0.0..=1.0).contains(&v);
+        let rules = [
+            (
+                unit(self.bloom) && self.threshold >= 0.0 && self.threshold.is_finite(),
+                "bloom must be 0 to 1 and threshold 0 or more",
+            ),
+            (unit(self.corners), "corners must be 0 to 1"),
+            (unit(self.softness), "softness must be 0 to 1"),
+            ((-1.0..=1.0).contains(&self.temperature), "temperature must be -1 (cool) to 1 (warm)"),
+            ((0.0..=3.0).contains(&self.saturation), "saturation must be 0 to 3"),
+            (unit(self.grain), "grain must be 0 to 1"),
+        ];
+        rules.iter().find(|(ok, _)| !ok).map_or(Ok(()), |(_, m)| Err(m.to_string()))
     }
 }
 

@@ -29,8 +29,9 @@ KORE Studio names everything it leaves out (`not shown: ...`) when it opens a fi
 
 | Missing | Films that use it |
 |---|---|
-| captions, bloom, fog, grain, colour grade and depth of field that the film sets | 78 |
-| picture settings of `studio.post` and `studio.rich` | 51 |
+| captions of the film | 69 |
+| streaks of light (glare) and fog that the film sets | 78 |
+| extra gloss and backdrop glow of `studio.rich` | see the import notes |
 | skin that bends smoothly at joints | 22 |
 | posters | 5 |
 | sparks and trails on clips; letterbox and motion blur | 4 |
@@ -38,18 +39,28 @@ KORE Studio names everything it leaves out (`not shown: ...`) when it opens a fi
 | transitions between shots; woven borders | 2 |
 | driving vehicles, foot locks, shadow spots and camera beat of a dance, pinned capes, heroes of the `sdf_pbr` renderer | 1 |
 
+## The target pictures
+
+`clicknmix-studio/reference/warriors17` holds 17 pictures of the Fruit Warriors: how our heroes must look. The light is the first step.
+Next are bodies with real muscles and skin that bends, then one hero to full quality (proposed: Watermelon with the red cape), then the others.
+None of the heroes is equal to its picture yet.
+
 ## Tests
 
 | Part | Passed | Failed | Left out |
 |---|---|---|---|
 | ClickNMix Studio and the engine | 612 | 0 | 0 |
-| KORE Studio | 410 | 0 | 9 |
+| KORE Studio | 416 | 0 | 9 |
 
 The 9 left out are not missing checks: they measure speed, or are helpers that other tests start.
 Not tested by a person yet: the window of the desktop app.
 
 ## Changes
 
+- **Fine light.** Corners, folds and the ground under feet are darker; the sun's shadow is sharp where things touch and soft further
+  away; light goes into skin; lacquer shows a studio light box. ClickNMix films use it, with their own glow, colours, grain and camera
+  blur. Any film can turn it on: "Fine light" in the film settings, or `studio.film_look(fine_light = true)`.
+- **Studio floor.** Floor and backdrop are one smooth wall, without a horizon line, and the cast throws a shadow on it.
 - **Living characters.** Breathing, blinking, changing faces, dance and soft changes between moves, as keys that can be edited.
 - **Skins and cloth.** 20 surface patterns (melon stripes, orange peel, denim, knit, stone, ...), worn metal, cloth folds and curls.
   22 new surfaces in the Surface menu of the app.

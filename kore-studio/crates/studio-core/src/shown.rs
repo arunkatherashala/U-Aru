@@ -11,4 +11,6 @@ pub struct Shown {
     pub sprites: Arc<Vec<Sprite>>,
     /// The film camera when the shutter opened, if the picture gets motion blur.
     pub camera_before: Option<(Mat4, CameraData)>,
+    /// Number of the picture, if it gets film grain.
+    pub frame: u32,
 }

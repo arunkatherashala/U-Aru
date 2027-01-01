@@ -1,7 +1,8 @@
 //! Draws a project into a [`Target`].
 
 use crate::lights::{choose, plan, Chosen, Film, MAX_LIGHTS};
-use crate::pipelines::{Instance, Pipelines, Vertex, COLOR, DEPTH, MASK, SAMPLES};
+use crate::occlusion::Occlusion;
+use crate::pipelines::{Fine, Instance, Pipelines, Vertex, COLOR, DEPTH, MASK, SAMPLES};
 use crate::post_dof::{Pass, Post};
 use crate::shadows::{reaches, LOCAL_LAYERS, LOCAL_SIZE, TILE};
 use crate::{Gpu, Image, RenderError, Result};
@@ -179,6 +180,9 @@ pub struct Renderer {
     /// `Globals` with the matrix of one shadow map each.
     shadow_globals: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
     film: wgpu::Buffer,
+    occlusion: Occlusion,
+    /// Without and with haze.
+    fine: [Option<Fine>; 2],
     post: Post,
     /// Renders through the linear buffers even where nothing needs them.
     pub(crate) always_linear: bool,
@@ -237,10 +241,14 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let local_maps = local_maps(device, 1, 1);
-        let shadow_group = shadow_group(device, &pipelines, &shadow_view, &sampler, &local_maps, &film);
+        let occlusion = Occlusion::new(device);
+        let shadow_group =
+            shadow_group(device, &pipelines, &shadow_view, &sampler, &local_maps, &film, occlusion.map());
         let instance_capacity = 256;
         Renderer {
             instances: instance_buffer(device, instance_capacity),
+            occlusion,
+            fine: [None, None],
             post: Post::new(device, &pipelines.shader, &pipelines.globals),
             pipelines,
             shadow_sampler: sampler,
@@ -284,10 +292,27 @@ impl Renderer {
         stats.shadows_dropped = plan.shadows_dropped;
         stats.particles = project.shown.sprites.len();
         queue.write_buffer(&self.film, 0, bytemuck::bytes_of(&plan.film));
-        if !plan.locals.is_empty() && self.local_maps.depth_or_array_layers() == 1 {
+        if plan.fine {
+            let haze = project.settings().atmosphere.is_some_and(|a| a.fog > 0.0);
+            self.fine[usize::from(haze)].get_or_insert_with(|| Fine::new(device, &self.pipelines, haze));
+            self.occlusion.prepare(device, &self.pipelines);
+        }
+        let more_maps = !plan.locals.is_empty() && self.local_maps.depth_or_array_layers() == 1;
+        if more_maps {
             self.local_maps = local_maps(device, LOCAL_SIZE, LOCAL_LAYERS as u32);
+        }
+        let other_size = plan.fine && self.occlusion.fit(device, target.size);
+        if more_maps || other_size {
             let (view, sampler) = (&self.shadow_view, &self.shadow_sampler);
-            self.shadow_group = shadow_group(device, &self.pipelines, view, sampler, &self.local_maps, &self.film);
+            self.shadow_group = shadow_group(
+                device,
+                &self.pipelines,
+                view,
+                sampler,
+                &self.local_maps,
+                &self.film,
+                self.occlusion.map(),
+            );
         }
         let cascades = if globals.params[3] > 0.5 { plan.cascades } else { 0 };
         let maps = plan.film.cascade_proj[..cascades].iter().copied();
@@ -331,6 +356,17 @@ impl Renderer {
             pass.set_pipeline(&self.pipelines.shadow);
             self.draw_shadow(&mut pass, group, &draws, &balls, map);
         }
+        if let Some(depth) = self.occlusion.depth().filter(|_| plan.fine) {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("distances"),
+                depth_stencil_attachment: clear_depth(depth, 0.0, wgpu::StoreOp::Store),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.pipelines.distances);
+            self.draw_meshes(&mut pass, &self.globals_group, &draws, |d| d.all.clone());
+            drop(pass);
+            self.occlusion.run(device, &mut encoder, &self.globals_group, &self.film);
+        }
         let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
         {
             if linear {
@@ -347,8 +383,14 @@ impl Renderer {
             };
             let p = &self.pipelines;
             let hazy = project.settings().atmosphere.is_some_and(|a| a.fog > 0.0);
-            let (film_mesh, film_glass) =
-                if hazy { (&p.mesh_film_haze, &p.glass_film_haze) } else { (&p.mesh_film, &p.glass_film) };
+            let (film_mesh, film_glass) = match (plan.fine, hazy) {
+                (true, _) => {
+                    let fine = self.fine[usize::from(hazy)].as_ref().expect("made above");
+                    (&fine.solid, &fine.glass)
+                }
+                (false, true) => (&p.mesh_film_haze, &p.glass_film_haze),
+                (false, false) => (&p.mesh_film, &p.glass_film),
+            };
             let (backdrop, mesh, grid) =
                 if linear { (&p.backdrop_film, film_mesh, &p.grid_film) } else { (&p.backdrop, &p.mesh, &p.grid) };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -621,6 +663,7 @@ fn shadow_group(
     sampler: &wgpu::Sampler,
     lamps: &wgpu::Texture,
     film: &wgpu::Buffer,
+    open: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
     let lamps = lamps.create_view(&wgpu::TextureViewDescriptor {
         dimension: Some(wgpu::TextureViewDimension::D2Array),
@@ -634,6 +677,7 @@ fn shadow_group(
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
             wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&lamps) },
             wgpu::BindGroupEntry { binding: 3, resource: film.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(open) },
         ],
     })
 }

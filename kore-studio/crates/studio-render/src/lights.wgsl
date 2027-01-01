@@ -39,6 +39,11 @@ struct Film {
     tone: vec4<f32>,
     /// Blur radius: scale in pixels, 1 / focus, largest needed, 1 with motion blur.
     blur: vec4<f32>,
+    /// Fine light: strength of the corner shadows, softness of the sun's shadow,
+    /// then temperature and saturation of the finished picture.
+    fine: vec4<f32>,
+    /// x grain, y number of the frame.
+    grain: vec4<f32>,
 };
 
 @group(1) @binding(2) var local_maps: texture_depth_2d_array;
@@ -185,11 +190,14 @@ fn cascade_shadow(world: vec3<f32>, normal: vec3<f32>, turn: f32, source: f32) -
     let texel_size = f.cascade_texel[c];
     let slack = (texel_size * 0.5 + 0.003) * f.counts.w;
     var width = 1.2;
+    let most = select(12.0, 48.0, FINE);
+    let looks = select(8u, 20u, FINE);
+    let samples = select(16u, 40u, FINE);
     if source > 0.0 {
         var near = 0.0;
         var found = 0.0;
-        for (var k = 0u; k < 8u; k++) {
-            let texel = clamp(floor(at + disc_point(k, 8.0, turn) * 12.0) + 0.5, vec2(0.5), vec2(TILE - 0.5));
+        for (var k = 0u; k < looks; k++) {
+            let texel = clamp(floor(at + disc_point(k, f32(looks), turn) * most) + 0.5, vec2(0.5), vec2(TILE - 0.5));
             let step = (texel - at) / (TILE * 0.5);
             let stored = textureLoad(shadow_map, vec2<i32>(corner + texel), 0);
             if stored < q.z + dot(slope, vec2(step.x, -step.y)) - slack {
@@ -198,17 +206,26 @@ fn cascade_shadow(world: vec3<f32>, normal: vec3<f32>, turn: f32, source: f32) -
             }
         }
         if found > 0.0 {
-            width = clamp((q.z - near / found) / f.counts.w * source / texel_size, 1.2, 12.0);
+            width = clamp((q.z - near / found) / f.counts.w * source / texel_size, 1.2, most);
         }
     }
     var lit = 0.0;
-    for (var k = 0u; k < 16u; k++) {
-        let texel = clamp(floor(at + disc_point(k, 16.0, turn) * width) + 0.5, vec2(0.5), vec2(TILE - 0.5));
+    for (var k = 0u; k < samples; k++) {
+        let texel = clamp(floor(at + disc_point(k, f32(samples), turn) * width) + 0.5, vec2(0.5), vec2(TILE - 0.5));
         let step = (texel - at) / (TILE * 0.5);
         let stored = textureLoad(shadow_map, vec2<i32>(corner + texel), 0);
         lit += select(1.0, 0.0, stored < q.z + dot(slope, vec2(step.x, -step.y)) - slack);
     }
-    return lit / 16.0;
+    return lit / f32(samples);
+}
+
+/// Shadow of the key light with fine light: sharp where things touch, soft
+/// further away.
+fn fine_shadow(world: vec3<f32>, normal: vec3<f32>, turn: f32) -> f32 {
+    if g.params.w < 0.5 {
+        return 1.0;
+    }
+    return cascade_shadow(world, normal, turn, 0.02 + f.fine.y * 0.16);
 }
 
 /// Light of a glowing rectangle on a surface facing `n`, for radiance 1: the

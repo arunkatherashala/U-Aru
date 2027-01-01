@@ -27,11 +27,22 @@ pub struct KillerScene {
     /// A film whose cast does more than play clips: it breathes, blinks, changes
     /// its face. Who stands how then comes from here.
     pub(crate) performance: Option<Box<clicknmix_vm::MoviePlan>>,
+    /// Look of the finished picture, if the film brings its own.
+    pub(crate) finish: Option<Finish>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Finish {
+    pub look: studio_core::FilmLook,
+    pub f_stop: f32,
+    pub vignette: f32,
+    /// Stops.
+    pub exposure: f32,
 }
 
 impl From<MoviePlan> for KillerScene {
     fn from(plan: MoviePlan) -> Self {
-        KillerScene { plan, sets: HashMap::new(), notes: Vec::new(), performance: None }
+        KillerScene { plan, sets: HashMap::new(), notes: Vec::new(), performance: None, finish: None }
     }
 }
 
@@ -276,10 +287,14 @@ impl KillerScene {
             b.skip(format!("{captions} captions as titles in the picture"));
         }
         let c = &p.composite;
-        if [c.bloom, c.glare, c.fog, c.grain, c.temperature].iter().any(|v| *v != 0.0) || c.saturation != 1.0 {
+        if self.finish.is_some() {
+            if c.fog != 0.0 {
+                b.skip("fog of studio.composite");
+            }
+        } else if [c.bloom, c.glare, c.fog, c.grain, c.temperature].iter().any(|v| *v != 0.0) || c.saturation != 1.0 {
             b.skip("compositor (bloom, glare, fog, grain, colour grade)");
         }
-        if p.aperture > 0.0 {
+        if p.aperture > 0.0 && self.finish.is_none() {
             b.skip("depth of field (aperture)");
         }
         if !p.posters.is_empty() || p.poster.is_some() {

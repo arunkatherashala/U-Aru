@@ -42,6 +42,7 @@ const SHADER: &str = concat!(
     include_str!("patterns.wgsl"),
     include_str!("lights.wgsl"),
     include_str!("film.wgsl"),
+    include_str!("occlusion.wgsl"),
     include_str!("atmosphere.wgsl")
 );
 
@@ -66,7 +67,12 @@ pub struct Pipelines {
     pub glass: wgpu::RenderPipeline,
     pub glass_film: wgpu::RenderPipeline,
     pub glass_film_haze: wgpu::RenderPipeline,
+    /// Distances only, before the corner shadows.
+    pub distances: wgpu::RenderPipeline,
 }
+
+/// Turns `FINE` of `occlusion.wgsl` on.
+pub const FINE: &[(&str, f64)] = &[("FINE", 1.0)];
 
 /// What differs between the pipelines.
 struct Spec<'a> {
@@ -79,6 +85,106 @@ struct Spec<'a> {
     depth: Option<(bool, wgpu::CompareFunction)>,
     bias: wgpu::DepthBiasState,
     samples: u32,
+    constants: &'a [(&'a str, f64)],
+}
+
+/// Surfaces with fine light. Their shaders take long to get ready, so they are
+/// made for the first film that needs them.
+pub struct Fine {
+    pub solid: wgpu::RenderPipeline,
+    pub glass: wgpu::RenderPipeline,
+}
+
+impl Fine {
+    pub fn new(device: &wgpu::Device, p: &Pipelines, haze: bool) -> Fine {
+        let make = |blend, write| {
+            build(
+                device,
+                &p.shader,
+                &p.globals,
+                Spec {
+                    label: "fine mesh",
+                    vertex: "vs_mesh",
+                    fragment: Some(if haze { "fs_mesh_film_haze" } else { "fs_mesh_film" }),
+                    second_group: Some(&p.shadow_input),
+                    has_mesh: true,
+                    color: Some((LINEAR, blend)),
+                    depth: Some((write, wgpu::CompareFunction::Greater)),
+                    samples: SAMPLES,
+                    constants: FINE,
+                    ..PLAIN
+                },
+            )
+        };
+        Fine { solid: make(None, true), glass: make(Some(wgpu::BlendState::ALPHA_BLENDING), false) }
+    }
+}
+
+const PLAIN: Spec<'static> = Spec {
+    label: "",
+    vertex: "vs_screen",
+    fragment: None,
+    second_group: None,
+    has_mesh: false,
+    color: None,
+    depth: None,
+    bias: wgpu::DepthBiasState { constant: 0, slope_scale: 0.0, clamp: 0.0 },
+    samples: 1,
+    constants: &[],
+};
+
+fn build(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    globals: &wgpu::BindGroupLayout,
+    s: Spec,
+) -> wgpu::RenderPipeline {
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(s.label),
+        bind_group_layouts: &[Some(globals), s.second_group],
+        ..Default::default()
+    });
+    let buffers = [
+        Some(wgpu::VertexBufferLayout {
+            array_stride: size_of::<Vertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &VERTEX_ATTRIBUTES,
+        }),
+        Some(wgpu::VertexBufferLayout {
+            array_stride: size_of::<Instance>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &INSTANCE_ATTRIBUTES,
+        }),
+    ];
+    let targets =
+        [s.color.map(|(format, blend)| wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })];
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(s.label),
+        layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some(s.vertex),
+            compilation_options: Default::default(),
+            buffers: if s.has_mesh { &buffers } else { &[] },
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: s.depth.map(|(write, compare)| wgpu::DepthStencilState {
+            format: DEPTH,
+            depth_write_enabled: Some(write),
+            depth_compare: Some(compare),
+            stencil: Default::default(),
+            bias: s.bias,
+        }),
+        multisample: wgpu::MultisampleState { count: s.samples, ..Default::default() },
+        fragment: s.fragment.map(|entry| wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(entry),
+            compilation_options: wgpu::PipelineCompilationOptions { constants: s.constants, ..Default::default() },
+            targets: &targets,
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 impl Pipelines {
@@ -124,74 +230,15 @@ impl Pipelines {
                     },
                 ),
                 entry(3, fragment, uniform()),
+                entry(9, fragment, texture(wgpu::TextureSampleType::Float { filterable: false })),
             ],
         );
         let mask_input =
             layout("mask input", &[entry(0, fragment, texture(wgpu::TextureSampleType::Float { filterable: false }))]);
 
-        let build = |s: Spec| {
-            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some(s.label),
-                bind_group_layouts: &[Some(&globals), s.second_group],
-                ..Default::default()
-            });
-            let buffers = [
-                Some(wgpu::VertexBufferLayout {
-                    array_stride: size_of::<Vertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &VERTEX_ATTRIBUTES,
-                }),
-                Some(wgpu::VertexBufferLayout {
-                    array_stride: size_of::<Instance>() as u64,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &INSTANCE_ATTRIBUTES,
-                }),
-            ];
-            let targets = [s.color.map(|(format, blend)| wgpu::ColorTargetState {
-                format,
-                blend,
-                write_mask: wgpu::ColorWrites::ALL,
-            })];
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(s.label),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some(s.vertex),
-                    compilation_options: Default::default(),
-                    buffers: if s.has_mesh { &buffers } else { &[] },
-                },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: s.depth.map(|(write, compare)| wgpu::DepthStencilState {
-                    format: DEPTH,
-                    depth_write_enabled: Some(write),
-                    depth_compare: Some(compare),
-                    stencil: Default::default(),
-                    bias: s.bias,
-                }),
-                multisample: wgpu::MultisampleState { count: s.samples, ..Default::default() },
-                fragment: s.fragment.map(|entry| wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(entry),
-                    compilation_options: Default::default(),
-                    targets: &targets,
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
+        let build = |s: Spec| build(device, &shader, &globals, s);
         let alpha = Some(wgpu::BlendState::ALPHA_BLENDING);
-        let base = Spec {
-            label: "",
-            vertex: "vs_screen",
-            fragment: None,
-            second_group: None,
-            has_mesh: false,
-            color: None,
-            depth: None,
-            bias: Default::default(),
-            samples: 1,
-        };
+        let base = PLAIN;
         let shadow = build(Spec {
             label: "shadow",
             vertex: "vs_shadow",
@@ -255,6 +302,13 @@ impl Pipelines {
             color: Some((COLOR, alpha)),
             ..base
         });
+        let distances = build(Spec {
+            label: "distances",
+            vertex: "vs_mask",
+            has_mesh: true,
+            depth: Some((true, wgpu::CompareFunction::Greater)),
+            ..base
+        });
         let film = |label, vertex, fragment, has_mesh, blend, depth| {
             build(Spec {
                 label,
@@ -293,6 +347,7 @@ impl Pipelines {
             glass,
             glass_film,
             glass_film_haze,
+            distances,
         }
     }
 }

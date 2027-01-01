@@ -6,16 +6,17 @@
 //! of such a film becomes a plan of this studio. What this studio cannot show
 //! yet is listed in `notes`.
 
-use crate::killer::KillerScene;
+use crate::killer::{Finish, KillerScene};
 use crate::{ImportError, Result};
 use clicknmix_vm as click;
 use killer_core::animation::{find_clip, Clip, Ease, Key, Track};
 use killer_core::carve::cut_carves;
 use killer_core::rig::bone_node_name;
-use killer_core::scene::{Material, Node};
+use killer_core::scene::{Material, Node, PATTERN_STUDIO_FLOOR};
 use killer_vm as here;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
+use studio_core::FilmLook;
 
 /// Straight pieces for an easing curve that the timeline has no name for.
 const CURVE_STEPS: u32 = 12;
@@ -90,6 +91,7 @@ pub(crate) fn run(source: &str, base: &Path) -> Result<KillerScene> {
         temperature: c.temperature,
         saturation: c.saturation,
     };
+    let finish = Some(finish(&plan));
     let performance = plan.has_performance().then(|| Box::new(plan.clone()));
     out.title = plan.title;
     out.environment = plan.environment;
@@ -100,7 +102,34 @@ pub(crate) fn run(source: &str, base: &Path) -> Result<KillerScene> {
     out.camera_path = plan.camera_path;
     out.lens_mm = plan.lens_mm;
     out.aperture = plan.aperture;
-    Ok(KillerScene { plan: out, sets, notes: notes.0.into_iter().collect(), performance })
+    Ok(KillerScene { plan: out, sets, notes: notes.0.into_iter().collect(), performance, finish })
+}
+
+/// The picture settings of `studio.composite`, `post`, `rich` and `aperture` in
+/// the terms of this studio.
+fn finish(plan: &click::MoviePlan) -> Finish {
+    let scene = plan.build_scene_on(plan.segments.first().map_or(&plan.environment, |s| &s.background));
+    let (c, post) = (&plan.composite, &scene.post);
+    // White studio backdrops stay white: no tint, no dark corners.
+    let exact = scene.backdrop_display_exact;
+    let bloom = if c.bloom > 0.001 { post.bloom_strength * (c.bloom / 0.22).sqrt().min(1.5) } else { 0.0 };
+    Finish {
+        look: FilmLook {
+            bloom: (bloom * 0.3).clamp(0.0, 1.0),
+            threshold: 1.5,
+            fine_light: true,
+            corners: (post.ao_strength * 1.6).clamp(0.0, 1.0),
+            softness: post.shadow_softness.clamp(0.0, 1.0),
+            temperature: if exact { 0.0 } else { c.temperature.clamp(-1.0, 1.0) },
+            saturation: c.saturation.clamp(0.0, 3.0),
+            grain: c.grain.clamp(0.0, 1.0),
+            ..FilmLook::default()
+        },
+        f_stop: if plan.aperture > 0.0 { (1.4 / plan.aperture).clamp(1.0, 64.0) } else { 0.0 },
+        vignette: if exact { 0.0 } else { 0.5 },
+        // Open sets are lit by all lights at once: a little less, or sand and grass burn out.
+        exposure: if scene.studio_backdrop { 0.0 } else { -0.45 },
+    }
 }
 
 /// Everything in the picture that is not a character or a particle: the set,
@@ -110,6 +139,13 @@ fn set(plan: &click::MoviePlan, background: &str) -> killer_core::scene::Scene {
     let cast = |n: &Node| plan.characters.iter().any(|c| c.name == n.name);
     scene.root.children.retain(|n| !cast(n) && !n.name.starts_with("VFX_"));
     cut_carves(&mut scene.root);
+    if scene.studio_backdrop {
+        let pool = scene.rich.map_or(0.0, |r| r.floor_pool);
+        for m in scene.root.children.iter_mut().filter(|n| n.name == "StudioFloor").filter_map(|n| n.material.as_mut())
+        {
+            (m.pattern, m.detail) = (PATTERN_STUDIO_FLOOR, pool);
+        }
+    }
     scene
 }
 
@@ -206,7 +242,7 @@ impl Notes {
             (p.segments.iter().any(|s| s.shot.is_some()), "camera moves of studio.shot"),
             (p.segments.iter().any(|s| s.transition != Default::default()), "transitions between shots"),
             (p.cinematic != Default::default(), "letterbox, grade and motion blur"),
-            (p.post.is_some() || p.rich.is_some(), "picture settings of studio.post and studio.rich"),
+            (p.rich.is_some(), "gloss and backdrop glow of studio.rich"),
             (p.hdri.is_some(), "HDRI light"),
             (p.sdf_pbr, "sculpted heroes of the sdf_pbr renderer"),
             (!p.voice_lines.is_empty(), "spoken lines"),

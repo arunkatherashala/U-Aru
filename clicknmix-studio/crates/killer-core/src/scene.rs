@@ -49,12 +49,15 @@ pub const PATTERN_PINEAPPLE_DIAMOND: u8 = 17;
 pub const PATTERN_CITRUS_SLICE: u8 = 18;
 pub const PATTERN_FIBER_FUZZ: u8 = 19;
 pub const PATTERN_MANGO_BLUSH: u8 = 20;
+/// A floor that is one with the painted backdrop, as a studio with a round wall:
+/// it only shows shadows and, by `detail`, a pool of light. Needs fine light.
+pub const PATTERN_STUDIO_FLOOR: u8 = 21;
 /// Names of the patterns, by number.
-pub const PATTERN_NAMES: [&str; 21] = [
+pub const PATTERN_NAMES: [&str; 22] = [
     "none", "apple_speckle", "grape_bloom", "dragon_scales", "orange_pores", "banana_ridges",
     "strawberry_seeds", "stone_blocks", "roof_tiles", "iris_rays", "melon_stripes", "skin_pores",
     "fabric_weave", "suit_seams", "plaid", "knit", "denim", "pineapple_diamond", "citrus_slice",
-    "fiber_fuzz", "mango_blush",
+    "fiber_fuzz", "mango_blush", "studio_floor",
 ];
 
 /// Procedural trim-band kinds (roadmap step 5 cloth): woven

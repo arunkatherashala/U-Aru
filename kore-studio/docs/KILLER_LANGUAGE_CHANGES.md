@@ -260,3 +260,17 @@ so a merge with other language branches touches `lib.rs` only at the points belo
   shot, so that everything can be edited on the timeline. Films that only play clips keep their clips as they were written.
 - **Tests:** `clicknmix_characters_are_alive`, `a_blink_closes_the_eye_and_a_fade_has_no_jump` (studio-import), `perform::tests`
   (ClickNMix `killer-vm`). 15 ClickNMix films were rendered before and after the move: all frames are the same bytes.
+
+## 19. Fine light
+
+- **What:** `studio.film_look(fine_light = true, corners = 0.8, softness = 0.6, temperature = 0, saturation = 1, grain = 0)`.
+  Corner shadows are ground truth ambient occlusion from the depth of the picture (`occlusion.wgsl`); the sun always gets 4 shadow
+  maps and an edge that grows with the distance; the last three change the finished colours. New surface pattern `studio_floor`:
+  the floor shows the painted backdrop, shadows and, by `detail`, a pool of light.
+- **ClickNMix films** bring `studio.composite`, `post`, `rich` and `aperture` along (`clicknmix.rs`, `finish`). The camera is in
+  focus where it looks. Open sets get 0.45 stops less light, because all their lights add up.
+- **Why:** things without contact shadows float, and light without shadows in the corners makes everything look like plastic.
+- **Tests:** `studio-render/tests/fine.rs` (corners, clean flat floors up to the border, shadow edges, studio floor, colours, grain),
+  `clicknmix_films_bring_their_picture_settings` (studio-import), `lamps_lenses_and_the_look_are_text`.
+- **Compatibility:** off unless a film asks for it. The shaders for it are separate (`FINE`), so the pictures of other films keep
+  their bits, and the new words are only written when they are used.
