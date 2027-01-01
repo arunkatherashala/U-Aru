@@ -340,7 +340,7 @@ pub fn add_biped(e: &mut Editor) {
     let made = killer_vm::content::text("rigs/biped.killer")
         .and_then(|text| killer_vm::run_killer_script(&text))
         .map_err(|e| e.0)
-        .and_then(|plan| KillerScene { plan }.import_movie(e.project()).map_err(|e| e.to_string()));
+        .and_then(|plan| KillerScene::from(plan).import_movie(e.project()).map_err(|e| e.to_string()));
     match made {
         Ok(i) => {
             if e.run("Add person", i.command) {

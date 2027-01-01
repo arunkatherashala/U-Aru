@@ -226,3 +226,14 @@ so a merge with other language branches touches `lib.rs` only at the points belo
 - **Tests:** `compat_examples.rs` and `content.rs`, with the digests recorded at the import. `tests/recorded` leaves out fields
   the engine has gained since, only while they hold the value that does nothing.
 - **Still two:** `killer-vm`. Each workspace has its own version of the language.
+
+## 16. Films in the ClickNMix language, and `opacity`
+
+- **What:** a file that KORE's language does not understand is read with the ClickNMix language (`clicknmix-vm` is that crate,
+  also called `killer-vm`) and turned into the same plan: `studio-import/src/clicknmix.rs`. What cannot be shown yet is listed.
+  If both fail, both messages are given. Surfaces have a twelfth setting, `opacity` (1 when left out), which can be animated.
+- **Why:** one studio for all films. The list of what is missing is in `K_STUDIOS.md`.
+- **Tests:** `clicknmix_films_move_like_their_script`, `clicknmix_glass_stays_see_through`,
+  `a_film_no_language_knows_names_the_problem` (studio-import), `see_through_*` (studio-render).
+- **Compatibility:** a script that KORE's language reads never reaches the other one. `opacity` is only written when it is not 1.
+- **Package names:** there are two crates called `killer-vm`; on the command line write `-p killer-vm@0.2.0` for KORE's.

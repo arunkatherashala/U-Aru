@@ -36,7 +36,8 @@ impl Muscle {
     }
     /// Belly profile: 0 at attachments, 1 mid-segment.
     pub fn profile(t: f32) -> f32 {
-        (std::f32::consts::PI * t.clamp(0.0, 1.0)).sin().powf(1.5)
+        // sin(PI) is a hair below zero in f32, and a negative base is NaN.
+        (std::f32::consts::PI * t.clamp(0.0, 1.0)).sin().max(0.0).powf(1.5)
     }
     /// Deform a mesh in place. Returns vertices moved.
     pub fn deform(&self, mesh: &mut Mesh) -> usize {
@@ -124,6 +125,18 @@ mod tests {
         let ends = mesh.positions.iter().filter(|p| p.y.abs() > 0.9)
             .map(|p| (p.x * p.x + p.z * p.z).sqrt()).fold(0.0, f32::max);
         assert!(belly > ends, "belly {belly} ends {ends}");
+    }
+    #[test]
+    fn a_vertex_on_the_attachment_stays_finite() {
+        assert_eq!(Muscle::profile(1.0), 0.0);
+        let mut mesh = Mesh::sphere(0.7, 20, 16);
+        let (lo, hi) = mesh.bounds();
+        let mut m = Muscle::new("arm", Vec3::new(0.0, lo.y, 0.0),
+                                Vec3::new(0.0, hi.y, 0.0), 1.4, 0.22);
+        m.activation = 1.0;
+        assert!(m.deform(&mut mesh) > 0);
+        assert!(mesh.positions.iter().chain(&mesh.normals)
+            .all(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite()));
     }
     #[test]
     fn activation_curve_and_system() {

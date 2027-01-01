@@ -3,6 +3,7 @@
 //! An importer never edits the project. It returns one undoable [`Command`]
 //! and a report that says what was *not* imported.
 
+mod clicknmix;
 mod gltf_file;
 pub mod killer;
 mod movie;

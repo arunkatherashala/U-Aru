@@ -11,5 +11,7 @@ studio-rig = { path = "../studio-rig" }
 studio-world = { path = "../studio-world" }
 killer-core = { path = "../../../clicknmix-studio/crates/killer-core" }
 killer-vm = { path = "../killer-vm" }
+# The language of ClickNMix Studio, for films that use its words.
+clicknmix-vm = { package = "killer-vm", version = "0.1.0", path = "../../../clicknmix-studio/crates/killer-vm" }
 gltf = { version = "1.4", features = ["KHR_lights_punctual"] }
 tobj = { version = "4", default-features = false }

@@ -372,6 +372,9 @@ fn open_script(path: &Path) -> Result<(Project, String), Error> {
     }
     let mut p = Project::new("play");
     let import = k.import_movie(&p)?;
+    for what in &import.report.skipped {
+        eprintln!("not shown: {what}");
+    }
     import.command.apply(&mut p)?;
     Ok((p, import.report.to_string()))
 }

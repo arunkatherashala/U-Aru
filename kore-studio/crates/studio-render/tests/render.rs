@@ -191,3 +191,52 @@ fn a_mirrored_node_is_lit_like_the_original() {
     let at = Vec3::new(0.7, 0.9, 0.5);
     assert!((brightness(&a, &view, at) - brightness(&b, &view, at)).abs() < 4.0);
 }
+
+/// A red, a blue and a pane sphere in line with the camera; `order` is their order in the scene.
+fn pane_picture(r: &mut Offscreen, opacity: f32, pane_shown: bool, order: [usize; 3]) -> Image {
+    let mut p = Project::new("pane");
+    let sphere = Primitive::Sphere { radius: 1.0, segments: 48, rings: 24 };
+    let mut c = vec![Command::PutMesh { id: AssetId(1), to: Some(Arc::new(MeshAsset::primitive(sphere))) }];
+    let pane = |color, opacity| Material { opacity, ..Material::colored("m", color) };
+    let surfaces = [pane([0.8, 0.0, 0.0], 1.0), pane([0.0, 0.0, 0.8], opacity), pane([0.0, 0.8, 0.0], opacity)];
+    for (k, m) in surfaces.into_iter().enumerate() {
+        c.push(Command::PutMaterial { id: AssetId(2 + k as u64), to: Some(m) });
+    }
+    let sun = Transform::looking_at(Vec3::new(1.0, 2.0, 5.0), Vec3::ZERO);
+    let add = |index, n| Command::Insert { parent: None, index, tree: Subtree::single(NodeId(index as u64 + 1), n) };
+    c.push(add(0, Node::new("sun", NodeKind::Light(Light::default())).with_transform(sun)));
+    for (at, k) in order.into_iter().enumerate() {
+        let mut n = Node::new(format!("s{k}"), NodeKind::Mesh { mesh: AssetId(1), material: AssetId(2 + k as u64) })
+            .with_transform(Transform::at(Vec3::new(0.0, 0.0, -3.0 + 3.0 * k as f32)));
+        n.visible = k == 0 || pane_shown;
+        c.push(add(at + 1, n));
+    }
+    Command::Batch(c).apply(&mut p).unwrap();
+    let c = OrbitCamera { target: Vec3::ZERO, yaw: 0.0, pitch: 0.0, distance: 9.0, fov_y_degrees: 40.0 };
+    r.render(&p, &c.view(1.0), (120, 120), &Overlay::default()).unwrap()
+}
+
+#[test]
+fn see_through_surfaces_show_what_is_behind_them() {
+    let mut r = offscreen();
+    let mid = |i: &Image| i.pixel(60, 60).map(i32::from);
+    let solid = mid(&pane_picture(&mut r, 1.0, true, [0, 1, 2]));
+    let glass = mid(&pane_picture(&mut r, 0.4, true, [0, 1, 2]));
+    let gone = pane_picture(&mut r, 0.0, true, [0, 1, 2]);
+    let without = pane_picture(&mut r, 0.4, false, [0, 1, 2]);
+    println!("solid {solid:?}, glass {glass:?}, without {:?}", mid(&without));
+    assert!(solid[1] > solid[0] + 60, "the front sphere hides the others: {solid:?}");
+    assert!(glass[0] > solid[0] + 30 && glass[1] > mid(&without)[1] + 30, "both show: {glass:?}");
+    // Nothing is left of a fully clear surface, not even its shadow.
+    let most = gone.rgb.iter().zip(&without.rgb).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+    assert!(most <= 1, "a clear surface changes the picture by {most}");
+}
+
+#[test]
+fn see_through_surfaces_do_not_depend_on_their_order_in_the_scene() {
+    let mut r = offscreen();
+    let first = pane_picture(&mut r, 0.4, true, [0, 1, 2]);
+    for order in [[2, 1, 0], [1, 2, 0], [2, 0, 1]] {
+        assert!(pane_picture(&mut r, 0.4, true, order).rgb == first.rgb, "{order:?}");
+    }
+}

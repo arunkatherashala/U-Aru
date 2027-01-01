@@ -270,7 +270,7 @@ impl Renderer {
     ) -> Stats {
         self.sync_meshes(device, project);
         self.skins.bend(device, queue, project);
-        let (instances, draws, balls, mut stats) = self.collect(project, overlay);
+        let (instances, draws, glass, balls, mut stats) = self.collect(project, overlay, view.eye);
         if instances.len() as u64 > self.instance_capacity {
             self.instance_capacity = (instances.len() as u64).next_power_of_two();
             self.instances = instance_buffer(device, self.instance_capacity);
@@ -347,7 +347,8 @@ impl Renderer {
             };
             let p = &self.pipelines;
             let hazy = project.settings().atmosphere.is_some_and(|a| a.fog > 0.0);
-            let film_mesh = if hazy { &p.mesh_film_haze } else { &p.mesh_film };
+            let (film_mesh, film_glass) =
+                if hazy { (&p.mesh_film_haze, &p.glass_film_haze) } else { (&p.mesh_film, &p.glass_film) };
             let (backdrop, mesh, grid) =
                 if linear { (&p.backdrop_film, film_mesh, &p.grid_film) } else { (&p.backdrop, &p.mesh, &p.grid) };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -366,13 +367,17 @@ impl Renderer {
                 pass.set_pipeline(grid);
                 pass.draw(0..6, 0..1);
             }
+            if !glass.is_empty() {
+                pass.set_pipeline(if linear { film_glass } else { &p.glass });
+                self.draw_meshes(&mut pass, &self.globals_group, &glass, |d| d.all.clone());
+            }
         }
         if linear {
             let shared = Pass { device, queue, globals: &self.globals_group, film: &self.film };
             let sprites = &project.shown.sprites;
             self.post.run(&shared, &mut encoder, &plan, sprites, view, &target.color_view);
         }
-        if draws.iter().any(|d| !d.selected.is_empty()) {
+        if draws.iter().chain(&glass).any(|d| !d.selected.is_empty()) {
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("selection"),
@@ -381,6 +386,7 @@ impl Renderer {
                 });
                 pass.set_pipeline(&self.pipelines.mask);
                 self.draw_meshes(&mut pass, &self.globals_group, &draws, |d| d.selected.clone());
+                self.draw_meshes(&mut pass, &self.globals_group, &glass, |d| d.selected.clone());
             }
             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("selection"),
@@ -506,10 +512,17 @@ impl Renderer {
         }
     }
 
-    fn collect(&self, project: &Project, overlay: &Overlay) -> (Vec<Instance>, Vec<Draw>, Vec<Ball>, Stats) {
+    /// Solid meshes, then see-through ones from far to near. The latter throw no shadow.
+    fn collect(
+        &self,
+        project: &Project,
+        overlay: &Overlay,
+        eye: Vec3,
+    ) -> (Vec<Instance>, Vec<Draw>, Vec<Draw>, Vec<Ball>, Stats) {
         let scene = project.scene();
         // Per mesh: selected instances, then the others.
         let mut by_mesh: BTreeMap<AssetId, [Vec<(Instance, Ball)>; 2]> = BTreeMap::new();
+        let mut clear: Vec<(AssetId, Instance, Ball, bool)> = Vec::new();
         // Depth of the selected node we are below, if any.
         let mut inside: Option<usize> = None;
         for v in scene.walk() {
@@ -523,7 +536,14 @@ impl Renderer {
             if v.visible && self.meshes.contains_key(&mesh) {
                 let b = project.meshes()[&mesh].aabb.transformed(&v.world);
                 let ball = if b.is_empty() { (Vec3::ZERO, 0.0) } else { (b.center(), b.radius()) };
-                let i = instance(&v.world, &project.materials()[&material]);
+                let look = &project.materials()[&material];
+                let i = instance(&v.world, look);
+                if look.opacity < 1.0 {
+                    if look.opacity > 0.0 {
+                        clear.push((mesh, i, ball, inside.is_some()));
+                    }
+                    continue;
+                }
                 by_mesh.entry(mesh).or_default()[usize::from(inside.is_none())].push((i, ball));
             }
         }
@@ -540,9 +560,18 @@ impl Renderer {
             stats.triangles += (end - start) as usize * self.meshes[&mesh].count as usize / 3;
             draws.push(Draw { mesh, all: start..end, selected: start..split });
         }
-        stats.draws = draws.len();
+        clear.sort_by(|a, b| eye.distance_squared(b.2 .0).total_cmp(&eye.distance_squared(a.2 .0)));
+        let mut glass = Vec::new();
+        for (mesh, i, ball, selected) in clear {
+            let at = instances.len() as u32;
+            instances.push(i);
+            balls.push(ball);
+            stats.triangles += self.meshes[&mesh].count as usize / 3;
+            glass.push(Draw { mesh, all: at..at + 1, selected: at..at + u32::from(selected) });
+        }
+        stats.draws = draws.len() + glass.len();
         stats.instances = instances.len();
-        (instances, draws, balls, stats)
+        (instances, draws, glass, balls, stats)
     }
 }
 
@@ -629,7 +658,7 @@ fn instance(world: &Mat4, m: &studio_core::Material) -> Instance {
         emissive_metallic: with(m.emissive, m.metallic),
         spec_coat_sss_ao: [m.specular, m.clearcoat, m.subsurface, m.ao],
         normal_height_var_noise: [m.normal_strength, m.height, m.variation, m.noise_scale],
-        seed: [m.seed, 0.0, 0.0, 0.0],
+        seed: [m.seed, m.opacity.clamp(0.0, 1.0), 0.0, 0.0],
     }
 }
 

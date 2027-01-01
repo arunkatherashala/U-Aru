@@ -711,7 +711,7 @@ mod tests {
                 )
             })
             .collect();
-        assert_eq!(ids.len(), 5 * 3 + 5 + 5 + 13);
+        assert_eq!(ids.len(), 5 * 3 + 5 + 5 + 14);
         for (id, v) in ids {
             // 30 is no temperature and no exposure.
             let v = match id.property {

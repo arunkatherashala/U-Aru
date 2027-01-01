@@ -166,7 +166,7 @@ fn random_mesh(r: &mut Rng) -> MeshAsset {
 }
 
 fn random_material(r: &mut Rng) -> Material {
-    let mut s = [0.0; 11];
+    let mut s = [0.0; 12];
     s.iter_mut().for_each(|v| *v = r.unit());
     Material::from_parts(NAMES[r.below(NAMES.len())].into(), r.color(), r.color(), s)
 }

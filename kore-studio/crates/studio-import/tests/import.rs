@@ -391,3 +391,48 @@ movie { card \"title\", \"FILM\"  shot \"One\" }";
     let text = studio_killer::to_killer(&p);
     assert_eq!(killer_vm::run_killer_stage(&text).unwrap().to_killer(), text);
 }
+
+fn clicknmix_example(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../clicknmix-studio/examples").join(format!("{name}.killer"))
+}
+
+/// Films in the ClickNMix language: the imported film stands where the language put it.
+#[test]
+fn clicknmix_films_move_like_their_script() {
+    for name in ["easing_demo", "rig_demo", "body_shape_demo", "face_demo"] {
+        let k = KillerScene::open(&clicknmix_example(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let i = k.import_movie(&Project::new("t")).unwrap();
+        let mut p = Project::new(name);
+        i.command.apply(&mut p).unwrap();
+        let frames = animation::film_frames(&p);
+        assert!(frames > 1, "{name}");
+        for f in (0..frames).step_by((frames as usize / 12).max(1)) {
+            let (far, camera, parts) = compare(&k, &p, f as f32 / 30.0);
+            assert!(
+                parts > 0 && far <= 1e-3 && camera[0] <= 1e-3 && camera[1] <= 1e-3 && camera[2] <= 0.01,
+                "{name} {f}: {parts} parts, {far} {camera:?}"
+            );
+        }
+        // Text, model and text again.
+        let text = studio_killer::to_killer(&p);
+        assert_eq!(killer_vm::run_killer_stage(&text).unwrap().to_killer(), text, "{name}");
+    }
+}
+
+#[test]
+fn clicknmix_glass_stays_see_through() {
+    let k = KillerScene::open(&clicknmix_example("crystal_demo")).unwrap();
+    let mut p = Project::new("t");
+    k.import_movie(&Project::new("t")).unwrap().command.apply(&mut p).unwrap();
+    let clear = p.materials().values().filter(|m| m.opacity < 0.9).count();
+    assert!(clear >= 3, "{clear} see-through materials");
+}
+
+#[test]
+fn a_film_no_language_knows_names_the_problem() {
+    let path = std::env::temp_dir().join(format!("kore_bad_{}.killer", std::process::id()));
+    std::fs::write(&path, "studio.no_such_command(1)\n").unwrap();
+    let error = KillerScene::open(&path).err().map(|e| e.to_string());
+    std::fs::remove_file(&path).unwrap();
+    assert!(error.as_deref().is_some_and(|e| e.contains("no_such_command")), "{error:?}");
+}

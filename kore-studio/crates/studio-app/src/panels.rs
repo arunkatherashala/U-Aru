@@ -316,6 +316,7 @@ fn material_section(ui: &mut egui::Ui, e: &mut Editor, id: AssetId) {
         slider(ui, "Bumps", &mut m.normal_strength, 0.0..=2.0);
         slider(ui, "Variation", &mut m.variation, 0.0..=1.0);
         slider(ui, "Grain size", &mut m.noise_scale, 0.5..=40.0);
+        slider(ui, "Opacity", &mut m.opacity, 0.0..=1.0);
     });
     if m.name != before.name {
         let Some(own) = e.project().materials().get(&id).cloned() else { return };

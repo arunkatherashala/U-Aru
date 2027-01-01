@@ -125,7 +125,7 @@ pub enum Property {
 }
 
 /// Number settings of a material.
-pub const SURFACE_NAMES: [&str; 11] = [
+pub const SURFACE_NAMES: [&str; 12] = [
     "roughness",
     "metallic",
     "specular",
@@ -137,6 +137,7 @@ pub const SURFACE_NAMES: [&str; 11] = [
     "variation",
     "noise_scale",
     "seed",
+    "opacity",
 ];
 
 const NODE_PROPERTIES: [(&str, Property); 15] = [

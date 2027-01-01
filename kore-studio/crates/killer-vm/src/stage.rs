@@ -133,11 +133,11 @@ pub struct StageMaterial {
     pub color: [f32; 3],
     pub emissive: [f32; 3],
     /// In the order of [`SURFACE`].
-    pub surface: [f32; 11],
+    pub surface: [f32; 12],
 }
 
 /// Surface settings and their defaults.
-pub const SURFACE: [(&str, f32); 11] = [
+pub const SURFACE: [(&str, f32); 12] = [
     ("roughness", 0.5),
     ("metallic", 0.0),
     ("specular", 0.5),
@@ -149,6 +149,7 @@ pub const SURFACE: [(&str, f32); 11] = [
     ("variation", 0.0),
     ("noise_scale", 6.0),
     ("seed", 0.0),
+    ("opacity", 1.0),
 ];
 const COLOR: [f32; 3] = [0.72, 0.72, 0.74];
 
@@ -766,7 +767,7 @@ fn shape(a: &mut Args) -> Result<Option<StageShape>> {
 
 fn surface(id: u64, name: String, a: &mut Args) -> Result<StageMaterial> {
     let (color, emissive) = (a.color("color", COLOR)?, a.color("emissive", [0.0; 3])?);
-    let mut surface = [0.0; 11];
+    let mut surface = [0.0; SURFACE.len()];
     for (v, (key, default)) in surface.iter_mut().zip(SURFACE) {
         *v = a.number(key, default)?;
     }

@@ -60,8 +60,8 @@ struct VertexOut {
     @location(4) @interpolate(flat) emissive_metallic: vec4<f32>,
     @location(5) @interpolate(flat) spec_coat_sss_ao: vec4<f32>,
     @location(6) @interpolate(flat) normal_height_var_noise: vec4<f32>,
-    /// x seed, y -1 for a mirrored node.
-    @location(7) @interpolate(flat) seed_side: vec2<f32>,
+    /// x seed, y -1 for a mirrored node, z opacity.
+    @location(7) @interpolate(flat) seed_side: vec3<f32>,
 };
 
 fn world_position(v: VertexIn) -> vec3<f32> {
@@ -85,7 +85,7 @@ fn vs_mesh(v: VertexIn) -> VertexOut {
     o.emissive_metallic = v.emissive_metallic;
     o.spec_coat_sss_ao = v.spec_coat_sss_ao;
     o.normal_height_var_noise = v.normal_height_var_noise;
-    o.seed_side = vec2(v.seed.x, side);
+    o.seed_side = vec3(v.seed.x, side, v.seed.y);
     return o;
 }
 
@@ -198,7 +198,7 @@ fn dither(pixel: vec2<f32>) -> f32 {
 
 @fragment
 fn fs_mesh(v: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    return vec4(haze(grade(surface(v, front)), v.world) + dither(v.clip.xy), 1.0);
+    return vec4(haze(grade(surface(v, front)), v.world) + dither(v.clip.xy), v.seed_side.z);
 }
 
 /// Linear light from a surface towards the eye.

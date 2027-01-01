@@ -317,6 +317,8 @@ pub struct Material {
     pub variation: f32,
     pub noise_scale: f32,
     pub seed: f32,
+    /// 1 is solid, 0 cannot be seen.
+    pub opacity: f32,
 }
 
 impl Default for Material {
@@ -336,6 +338,7 @@ impl Default for Material {
             variation: 0.0,
             noise_scale: 6.0,
             seed: 0.0,
+            opacity: 1.0,
         }
     }
 }
@@ -346,7 +349,7 @@ impl Material {
     }
 
     /// The scalar parameters in their storage order.
-    pub fn scalars(&self) -> [f32; 11] {
+    pub fn scalars(&self) -> [f32; 12] {
         [
             self.roughness,
             self.metallic,
@@ -359,10 +362,11 @@ impl Material {
             self.variation,
             self.noise_scale,
             self.seed,
+            self.opacity,
         ]
     }
 
-    pub fn from_parts(name: String, color: [f32; 3], emissive: [f32; 3], s: [f32; 11]) -> Self {
+    pub fn from_parts(name: String, color: [f32; 3], emissive: [f32; 3], s: [f32; 12]) -> Self {
         Material {
             name,
             color,
@@ -378,6 +382,7 @@ impl Material {
             variation: s[8],
             noise_scale: s[9],
             seed: s[10],
+            opacity: s[11],
         }
     }
 

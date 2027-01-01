@@ -43,5 +43,7 @@ pub fn painted(name: &str, m: &KMaterial) -> Material {
         variation: m.variation,
         noise_scale: m.noise_scale,
         seed: m.seed,
+        // What lies behind glass shows through, but is not bent.
+        opacity: m.alpha * (1.0 - 0.85 * m.transmission),
     }
 }

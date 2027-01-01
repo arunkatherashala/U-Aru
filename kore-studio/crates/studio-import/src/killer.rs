@@ -20,15 +20,33 @@ use studio_killer::film::{mesh_data, painted, placed, rgb, vec3};
 
 pub struct KillerScene {
     pub plan: MoviePlan,
+    /// Sets by name that are not in the content folder.
+    pub(crate) sets: HashMap<String, KScene>,
+    /// What the film asks for and this studio cannot show.
+    pub(crate) notes: Vec<String>,
+}
+
+impl From<MoviePlan> for KillerScene {
+    fn from(plan: MoviePlan) -> Self {
+        KillerScene { plan, sets: HashMap::new(), notes: Vec::new() }
+    }
 }
 
 impl KillerScene {
     pub fn open(path: &Path) -> Result<Self> {
         let source = std::fs::read_to_string(path).map_err(|e| ImportError::Io(path.to_path_buf(), e))?;
         let base = path.parent().unwrap_or(Path::new("."));
-        let plan = killer_vm::run_killer_script_in(&source, base)
-            .map_err(|e| ImportError::Parse(format!("{}: {e}", path.display())))?;
-        Ok(KillerScene { plan })
+        // The language of this studio first: its films never change meaning.
+        let error = match killer_vm::run_killer_script_in(&source, base) {
+            Ok(plan) => return Ok(plan.into()),
+            Err(e) => e,
+        };
+        crate::clicknmix::run(&source, base).map_err(|other| {
+            let other = other.to_string();
+            let also =
+                if other == error.to_string() { String::new() } else { format!("; as a ClickNMix film: {other}") };
+            ImportError::Parse(format!("{}: {error}{also}", path.display()))
+        })
     }
 
     pub fn duration(&self) -> f32 {
@@ -62,7 +80,14 @@ impl KillerScene {
         let plan = &self.plan;
         let Some((index, local)) = plan.locate(t) else { return plan.build_scene() };
         let segment = &plan.segments[index];
-        let mut scene = plan.build_scene_on(&segment.background);
+        let mut scene = match self.sets.get(&segment.background) {
+            Some(set) => {
+                let mut scene = set.clone();
+                scene.root.children.extend(self.cast_nodes());
+                scene
+            }
+            None => plan.build_scene_on(&segment.background),
+        };
         let cast: Vec<String> = if plan.characters.is_empty() {
             vec![plan.hero.clone()]
         } else {
@@ -89,6 +114,11 @@ impl KillerScene {
         scene.root.children.retain(|n| !n.name.starts_with("VFX_"));
         scene.camera = self.camera_at(index, t);
         scene
+    }
+
+    /// A set without characters.
+    pub(crate) fn set(&self, name: &str) -> KScene {
+        self.sets.get(name).cloned().unwrap_or_else(|| killer_vm::backdrop_scene(name))
     }
 
     fn hero_position(&self, hero: &str) -> KVec3 {
@@ -228,6 +258,7 @@ impl KillerScene {
     }
 
     pub(crate) fn list_skipped(&self, b: &mut Builder) {
+        self.notes.iter().for_each(|n| b.skip(n));
         let p = &self.plan;
         let rigs = p.characters.iter().filter(|c| !c.rig.bindings.is_empty()).count();
         if rigs > 0 {

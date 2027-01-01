@@ -90,7 +90,7 @@ impl KillerScene {
         let mut sets: Vec<(String, KScene, NodeId)> = Vec::new();
         for s in &plan.segments {
             if !sets.iter().any(|(name, ..)| *name == s.background) {
-                let scene = killer_vm::backdrop_scene(&s.background);
+                let scene = self.set(&s.background);
                 let group = b.node(root, &format!("Set {}", s.background), NodeKind::Group, Transform::default(), true);
                 for n in &scene.root.children {
                     add_tree(&mut b, group, n, &mut Parts::new())?;

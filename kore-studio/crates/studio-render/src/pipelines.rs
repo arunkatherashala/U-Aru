@@ -58,6 +58,10 @@ pub struct Pipelines {
     /// The same with distance haze: only for films that have fog, so that all others keep their bits.
     pub mesh_film_haze: wgpu::RenderPipeline,
     pub grid_film: wgpu::RenderPipeline,
+    /// See-through surfaces: mixed with what is behind them.
+    pub glass: wgpu::RenderPipeline,
+    pub glass_film: wgpu::RenderPipeline,
+    pub glass_film_haze: wgpu::RenderPipeline,
 }
 
 /// What differs between the pipelines.
@@ -212,6 +216,17 @@ impl Pipelines {
             samples: SAMPLES,
             ..base
         });
+        let glass = build(Spec {
+            label: "glass",
+            vertex: "vs_mesh",
+            fragment: Some("fs_mesh"),
+            second_group: Some(&shadow_input),
+            has_mesh: true,
+            color: Some((COLOR, alpha)),
+            depth: Some((false, wgpu::CompareFunction::Greater)),
+            samples: SAMPLES,
+            ..base
+        });
         let grid = build(Spec {
             label: "grid",
             vertex: "vs_grid",
@@ -253,6 +268,8 @@ impl Pipelines {
         let backdrop_film = film("backdrop film", "vs_screen", "fs_backdrop_film", false, None, (false, Always));
         let mesh_film = film("mesh film", "vs_mesh", "fs_mesh_film", true, None, (true, Greater));
         let mesh_film_haze = film("mesh film haze", "vs_mesh", "fs_mesh_film_haze", true, None, (true, Greater));
+        let glass_film = film("glass film", "vs_mesh", "fs_mesh_film", true, alpha, (false, Greater));
+        let glass_film_haze = film("glass film haze", "vs_mesh", "fs_mesh_film_haze", true, alpha, (false, Greater));
         let grid_film = film("grid film", "vs_grid", "fs_grid_film", false, alpha, (false, GreaterEqual));
         Pipelines {
             shader,
@@ -269,6 +286,9 @@ impl Pipelines {
             mesh_film,
             mesh_film_haze,
             grid_film,
+            glass,
+            glass_film,
+            glass_film_haze,
         }
     }
 }

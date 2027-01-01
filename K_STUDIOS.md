@@ -1,0 +1,62 @@
+# K-Studios: one studio
+
+K-Studios is one program for making films. This page says what works, what is still missing and what was tested.
+It is updated with every change that is pushed.
+
+## The plan
+
+There used to be two programs, KORE Studio and ClickNMix Studio, each with features the other did not have. They are becoming one:
+
+1. **One engine.** Done. Both use the same `killer-core`.
+2. **All ClickNMix films open in KORE Studio.** Done: 78 of 78 that are films and work.
+3. **They look the same there.** In progress: the table below is the list of what is missing.
+4. **One program.** When the table is empty, the ClickNMix program is removed. Its engine, films and tools stay.
+
+New features go into `kore-studio`, or into the shared engine. Nothing new is added to the ClickNMix program.
+
+## ClickNMix films in KORE Studio
+
+There are 81 script files in `clicknmix-studio/examples`. 78 open as films in KORE Studio. The others:
+
+| File | Why not |
+|---|---|
+| `quantum_bell`, `quantum_grover` | quantum programs, not films |
+| `k_studios_mansion` | has a mistake in its own text and does not open in ClickNMix Studio either |
+
+### What is not shown yet
+
+KORE Studio names everything it leaves out (`not shown: ...`) when it opens a film. Most common first:
+
+| Missing | Films that use it |
+|---|---|
+| captions, bloom, fog, grain, colour grade and depth of field that the film sets | 78 |
+| shading of cloth folds and curls | 56 |
+| picture settings of `studio.post` and `studio.rich` | 51 |
+| surface patterns: melon stripes, peel, knit, denim, stone, ... | 50 |
+| worn metal | 29 |
+| carved holes, such as open mouths | 29 |
+| skin that bends smoothly at joints | 22 |
+| breathing | 18 |
+| blinking | 17 |
+| soft change from one clip to the next | 6 |
+| posters | 5 |
+| sparks and trails on clips; letterbox and motion blur | 4 |
+| camera moves of `studio.shot`; light bending in glass; changing facial expressions; spoken lines | 3 |
+| transitions between shots; woven borders | 2 |
+| driving vehicles, foot locks, dance bounce, pinned capes, clips over other clips, heroes of the `sdf_pbr` renderer | 1 |
+
+## Tests
+
+| Part | Passed | Failed | Left out |
+|---|---|---|---|
+| ClickNMix Studio and the engine | 607 | 0 | 0 |
+| KORE Studio | 406 | 0 | 9 |
+
+The 9 left out are not missing checks: they measure speed, or are helpers that other tests start.
+Not tested by a person yet: the window of the desktop app.
+
+## Changes
+
+- **See-through surfaces.** Materials have an `opacity`. Glass, crystals and energy fields show what is behind them. They do not bend light yet.
+- **ClickNMix language in KORE Studio.** A script is read in KORE's language first, and in the ClickNMix language if that fails.
+- **Fixed:** `studio.muscle` could break a model that has a point exactly at the end of the muscle.

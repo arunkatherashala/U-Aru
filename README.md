@@ -3,6 +3,8 @@
 Movie-making software where the movie is written in **Killer**, a small language made for it: characters,
 moves, cameras, lights, worlds and sound are text files, and the studio turns them into pictures and video.
 
+The two programs below are becoming one. [K_STUDIOS.md](K_STUDIOS.md) says what works, what is missing and what was tested.
+
 | Folder | What it is |
 |---|---|
 | [`kore-studio`](kore-studio) | **KORE Studio**, the desktop app and its command line: GPU viewport, timeline, rigs, physics, worlds, sound, MP4 export |
