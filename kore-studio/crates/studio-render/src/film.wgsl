@@ -421,6 +421,83 @@ fn dimensional_breach(c: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
     return clamp(out, vec3(0.0), vec3(1.0));
 }
 
+/// One row of an ASCII character: nine characters from empty to full,
+/// ` .:-=+*#@`, each 3 wide and 5 tall, bit 2 the left column. The same
+/// patterns live in `optics.rs` (`ASCII_GLYPHS`), where tests reach them.
+fn ascii_row(glyph: i32, row: i32) -> u32 {
+    var rows = array<u32, 5>(0u, 0u, 0u, 0u, 0u);
+    if glyph == 1 {
+        rows = array<u32, 5>(0u, 0u, 0u, 0u, 2u);
+    } else if glyph == 2 {
+        rows = array<u32, 5>(0u, 2u, 0u, 2u, 0u);
+    } else if glyph == 3 {
+        rows = array<u32, 5>(0u, 0u, 7u, 0u, 0u);
+    } else if glyph == 4 {
+        rows = array<u32, 5>(0u, 7u, 0u, 7u, 0u);
+    } else if glyph == 5 {
+        rows = array<u32, 5>(2u, 2u, 7u, 2u, 2u);
+    } else if glyph == 6 {
+        rows = array<u32, 5>(5u, 2u, 5u, 2u, 5u);
+    } else if glyph == 7 {
+        rows = array<u32, 5>(5u, 7u, 5u, 7u, 5u);
+    } else if glyph >= 8 {
+        rows = array<u32, 5>(7u, 5u, 7u, 5u, 7u);
+    }
+    return rows[clamp(row, 0, 4)];
+}
+
+/// ASCII code art: the finished picture redrawn character by character.
+/// Each cell takes the colour at its middle; brighter cells earn denser
+/// characters, and a loud soundtrack (f.ascii.z) thickens them further.
+/// Films without it keep their bits.
+fn ascii_art(c: vec3<f32>, uv: vec2<f32>, pixel: vec2<f32>) -> vec3<f32> {
+    if f.ascii.x <= 0.0 {
+        return c;
+    }
+    let size = vec2<f32>(textureDimensions(source_a));
+    let cell = vec2(max(f.ascii.y, 4.0), max(f.ascii.y, 4.0) * 5.0 / 3.0);
+    let corner = floor(pixel / cell) * cell;
+    let middle = (corner + cell * 0.5) / size;
+    let cell_color = grade(textureSampleLevel(source_a, smooth_sampler, middle, 0.0).rgb * f.tone.x);
+    var luma = dot(cell_color, vec3(0.2126, 0.7152, 0.0722));
+    luma = clamp(luma + f.ascii.z * 0.25, 0.0, 1.0);
+    let glyph = min(i32(luma * 9.0), 8);
+    let local = (pixel - corner) / cell;
+    let gx = clamp(i32(local.x * 3.0), 0, 2);
+    let gy = clamp(i32(local.y * 5.0), 0, 4);
+    let ink = (ascii_row(glyph, gy) >> u32(2 - gx)) & 1u;
+    let drawn = select(cell_color * 0.07, f.ascii_color.rgb * (0.35 + 0.85 * luma), ink == 1u);
+    return clamp(mix(c, drawn, f.ascii.x), vec3(0.0), vec3(1.0));
+}
+
+/// Sound-reactive visuals: rings that run out from the middle, three
+/// bars along the bottom for bass, mid and high, and a glow, all driven
+/// by the film's own soundtrack at this frame. Silence rests them.
+/// Films without it keep their bits.
+fn sound_pulse(c: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    if f.pulse.x <= 0.0 || f.pulse.y <= 0.0 {
+        return c;
+    }
+    let aspect = f.ray_right.w / max(f.ray_up.w, 1.0);
+    let p = vec2((uv.x - 0.5) * aspect, 0.5 - uv.y) * 2.0;
+    let level = f.pulse.y;
+    // Rings: born at the middle, running out as frames pass, brighter
+    // and wider apart when the soundtrack is loud.
+    let wave = fract(length(p) * (2.0 + level * 2.0) - f.ascii.w * 0.03);
+    let ring = exp(-pow((wave - 0.5) * 6.0, 2.0)) * level;
+    // Bars: bass, mid and high along the bottom edge.
+    var bar = 0.0;
+    let bands = array<f32, 3>(f.pulse.z, f.pulse_color.w, f.pulse.w);
+    for (var i = 0; i < 3; i++) {
+        let x0 = 0.08 + f32(i) * 0.30;
+        let inside = step(x0, uv.x) * step(uv.x, x0 + 0.24);
+        let tall = step(1.0 - bands[i] * 0.22, uv.y);
+        bar = max(bar, inside * tall * bands[i]);
+    }
+    var out = c + f.pulse_color.rgb * (ring * 0.55 + bar * 0.8 + level * 0.12) * f.pulse.x;
+    return clamp(out, vec3(0.0), vec3(1.0));
+}
+
 @fragment
 fn fs_finish(s: Screen) -> @location(0) vec4<f32> {
     var c = textureLoad(source_a, vec2<i32>(s.clip.xy), 0).rgb * f.tone.x;
@@ -436,7 +513,9 @@ fn fs_finish(s: Screen) -> @location(0) vec4<f32> {
     if FINE {
         finished = fine_finish(finished, s.clip.xy);
     }
-    return vec4(dimensional_breach(finished, s.uv) + dither(s.clip.xy), 1.0);
+    let coded = ascii_art(finished, s.uv, s.clip.xy);
+    let torn = dimensional_breach(coded, s.uv);
+    return vec4(sound_pulse(torn, s.uv) + dither(s.clip.xy), 1.0);
 }
 
 /// Saturation, temperature and film grain, on the finished colours.

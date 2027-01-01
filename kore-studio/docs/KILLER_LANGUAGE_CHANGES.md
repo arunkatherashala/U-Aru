@@ -342,3 +342,24 @@ so a merge with other language branches touches `lib.rs` only at the points belo
   `lamps_lenses_and_the_look_are_text` (the words round-trip, 5D included).
 - **Compatibility:** off unless a film asks for it; a breach without `breach_dims` is the 4D tesseract, and
   `breach_dims` is only written when it is not 4.
+
+## 24. ASCII code art and sound-reactive visuals
+
+- **What:** `studio.film_look(ascii = 0.9, ascii_cell = 8, ascii_color = [0.5, 1, 0.75], pulse = 0.7,
+  pulse_color = [1, 0.5, 0.25])`. `ascii` redraws the finished picture character by character
+  (` .:-=+*#@`, nine 3-by-5 glyphs, each denser than the one before; brighter cells earn denser
+  characters). `pulse` draws rings running out from the middle, bass/mid/high bars along the bottom and
+  a glow, driven by the film's own soundtrack at that frame; silence rests them, and a loud moment also
+  thickens the ASCII characters when both are on.
+- **How:** glyphs in `killer-core/src/optics.rs` (`ASCII_GLYPHS`, `ascii_glyph`, `ascii_ink`), the same
+  patterns in `film.wgsl`. Soundtrack levels in `killer-core/src/audio.rs` (`Audio::levels_at`, reached
+  through `Timeline::audio_levels`): generated sounds count exactly from layer envelopes, pitches, gains
+  and shot binding; a played file counts by gains and fades alone, spread over the bands — an estimate,
+  labelled as one in the code. The renderer feeds level and bands through the film uniform
+  (`lights.rs`/`lights.wgsl`).
+- **Film settings:** "ASCII code art" (strength, character size, colour) and "Sound pulse" (strength,
+  colour) rows.
+- **Tests:** `ascii_glyphs_fill_up_with_brightness` (killer-core optics), `levels_follow_the_soundtrack`
+  (killer-core audio), `lamps_lenses_and_the_look_are_text` (the words round-trip).
+- **Compatibility:** off unless a film asks for it; the new words are only written when they differ from
+  the usual look.

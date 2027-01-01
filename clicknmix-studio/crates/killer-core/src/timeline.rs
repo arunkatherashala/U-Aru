@@ -673,6 +673,16 @@ impl Timeline {
         out
     }
 
+    /// How loud the soundtrack is at one movie moment, for pictures
+    /// that react to sound: `[level, bass, mid, high]`, each 0 to 1.
+    /// See `Audio::levels_at` for what is exact and what is estimated.
+    pub fn audio_levels(&self, seconds: f32) -> [f32; 4] {
+        let starts = self.starts();
+        self.audio.levels_at(seconds, |shot| {
+            self.cuts.iter().position(|c| c.shot == shot).map(|i| starts[i])
+        })
+    }
+
     /// Length of the movie.
     pub fn seconds(&self) -> f32 {
         self.starts().last().copied().unwrap_or(0.0)

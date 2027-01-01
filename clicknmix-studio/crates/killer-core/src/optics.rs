@@ -253,6 +253,17 @@ pub struct FilmLook {
     pub breach_color: [f32; 3],
     /// Dimensions of the breach cube: 3 (cube), 4 (tesseract) or 5 (penteract).
     pub breach_dims: u32,
+    /// ASCII code art: the finished picture is redrawn character by
+    /// character, 0 to 1; the size of one character cell in pixels, and
+    /// the colour of the characters in the picture.
+    pub ascii: f32,
+    pub ascii_cell: f32,
+    pub ascii_color: [f32; 3],
+    /// Sound-reactive visuals: rings, bars and a glow that follow the
+    /// film's own soundtrack, 0 to 1, and their colour in the picture.
+    /// With no sound playing they rest.
+    pub pulse: f32,
+    pub pulse_color: [f32; 3],
 }
 
 pub const LOOK: FilmLook = FilmLook {
@@ -273,6 +284,11 @@ pub const LOOK: FilmLook = FilmLook {
     breach_size: 0.42,
     breach_color: [0.45, 0.85, 1.0],
     breach_dims: 4,
+    ascii: 0.0,
+    ascii_cell: 10.0,
+    ascii_color: [0.6, 1.0, 0.8],
+    pulse: 0.0,
+    pulse_color: [0.4, 0.85, 1.0],
 };
 
 impl Default for FilmLook {
@@ -302,9 +318,45 @@ impl FilmLook {
             ((0.05..=1.5).contains(&self.breach_size), "breach_size must be 0.05 to 1.5"),
             (self.breach_color.iter().all(|c| unit(*c)), "the parts of breach_color must be 0 to 1"),
             ((3..=5).contains(&self.breach_dims), "breach_dims must be 3, 4 or 5"),
+            (unit(self.ascii), "ascii must be 0 to 1"),
+            ((4.0..=32.0).contains(&self.ascii_cell), "ascii_cell must be 4 to 32 (pixels)"),
+            (self.ascii_color.iter().all(|c| unit(*c)), "the parts of ascii_color must be 0 to 1"),
+            (unit(self.pulse), "pulse must be 0 to 1"),
+            (self.pulse_color.iter().all(|c| unit(*c)), "the parts of pulse_color must be 0 to 1"),
         ];
         rules.iter().find(|(ok, _)| !ok).map_or(Ok(()), |(_, m)| Err(m.to_string()))
     }
+}
+
+/// The ASCII code-art engine: nine characters from empty to full,
+/// ` .:-=+*#@`, each a 3 by 5 pattern of bits (rows top to bottom,
+/// bit 2 is the left column), each denser than the one before.
+/// `film.wgsl` holds the same patterns; these are where tests reach them.
+pub const ASCII_GLYPHS: [[u8; 5]; 9] = [
+    [0b000, 0b000, 0b000, 0b000, 0b000], // space
+    [0b000, 0b000, 0b000, 0b000, 0b010], // .
+    [0b000, 0b010, 0b000, 0b010, 0b000], // :
+    [0b000, 0b000, 0b111, 0b000, 0b000], // -
+    [0b000, 0b111, 0b000, 0b111, 0b000], // =
+    [0b010, 0b010, 0b111, 0b010, 0b010], // +
+    [0b101, 0b010, 0b101, 0b010, 0b101], // *
+    [0b101, 0b111, 0b101, 0b111, 0b101], // #
+    [0b111, 0b101, 0b111, 0b101, 0b111], // @
+];
+
+/// Which character a brightness earns: dark places stay empty, bright
+/// places fill up. Anything outside 0 to 1 is held at the ends.
+pub fn ascii_glyph(luma: f32) -> usize {
+    if !luma.is_finite() || luma <= 0.0 {
+        return 0;
+    }
+    ((luma * 9.0) as usize).min(8)
+}
+
+/// Whether one point of a character cell is ink. `x` is 0 to 2 from the
+/// left, `y` is 0 to 4 from the top; points outside are paper.
+pub fn ascii_ink(glyph: usize, x: usize, y: usize) -> bool {
+    ASCII_GLYPHS.get(glyph).and_then(|rows| rows.get(y)).is_some_and(|row| x < 3 && row >> (2 - x) & 1 == 1)
 }
 
 /// The dimension engine of the breach: a cube of 3, 4 or 5 dimensions,
@@ -443,6 +495,26 @@ mod tests {
         for dims in 3..=5 {
             assert!(FilmLook { breach_dims: dims, ..LOOK }.check().is_ok());
         }
+    }
+
+    #[test]
+    fn ascii_glyphs_fill_up_with_brightness() {
+        // The ramp only ever gets denser, and the ends are space and @.
+        let ink = |g: usize| (0..3).flat_map(|x| (0..5).map(move |y| (x, y))).filter(|&(x, y)| ascii_ink(g, x, y)).count();
+        assert_eq!(ink(0), 0);
+        for g in 1..9 {
+            assert!(ink(g) > ink(g - 1), "glyph {g} is not denser than {}", g - 1);
+        }
+        assert_eq!(ascii_glyph(-1.0), 0);
+        assert_eq!(ascii_glyph(0.0), 0);
+        assert_eq!(ascii_glyph(0.55), 4);
+        assert_eq!(ascii_glyph(1.0), 8);
+        assert_eq!(ascii_glyph(9.0), 8);
+        assert!(!ascii_ink(8, 3, 0) && !ascii_ink(8, 0, 5) && !ascii_ink(99, 0, 0));
+        // The look only takes the ranges it promises.
+        assert!(FilmLook { ascii: 2.0, ..LOOK }.check().is_err());
+        assert!(FilmLook { ascii_cell: 2.0, ..LOOK }.check().is_err());
+        assert!(FilmLook { pulse: 1.0, ascii: 1.0, ..LOOK }.check().is_ok());
     }
 
     #[test]

@@ -181,6 +181,11 @@ pub fn look(ui: &mut egui::Ui, s: &mut RenderSettings) {
         breach_size,
         breach_color,
         breach_dims,
+        ascii,
+        ascii_cell,
+        ascii_color,
+        pulse,
+        pulse_color,
     } = &mut s.look;
     slider(ui, "Glow", bloom, 0.0..=1.0);
     slider(ui, "Glow from", threshold, 0.0..=4.0);
@@ -201,6 +206,19 @@ pub fn look(ui: &mut egui::Ui, s: &mut RenderSettings) {
         ui.end_row();
         ui.label("Breach colour");
         ui.color_edit_button_rgb(breach_color);
+        ui.end_row();
+    }
+    slider(ui, "ASCII code art", ascii, 0.0..=1.0);
+    if *ascii > 0.0 {
+        slider(ui, "Character size", ascii_cell, 4.0..=32.0);
+        ui.label("Character colour");
+        ui.color_edit_button_rgb(ascii_color);
+        ui.end_row();
+    }
+    slider(ui, "Sound pulse", pulse, 0.0..=1.0);
+    if *pulse > 0.0 {
+        ui.label("Pulse colour");
+        ui.color_edit_button_rgb(pulse_color);
         ui.end_row();
     }
     ui.label("Light from sky");

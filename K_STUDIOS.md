@@ -69,6 +69,14 @@ Not tested by a person yet: the window of the desktop app.
   that set a breach without `breach_dims` keep the 4D tesseract. Inspired by the dimensional-breach
   math-art films; built from our own projection maths.
 
+- **ASCII code art and sound-reactive visuals.** A film can be redrawn character by character
+  (` .:-=+*#@`, brighter places earn denser characters) with
+  `studio.film_look(ascii = 0.9, ascii_cell = 8, ascii_color = [0.5, 1, 0.75])`, and rings, bass/mid/high
+  bars and a glow can follow the film's own soundtrack with `studio.film_look(pulse = 0.7)`. The pulse
+  reads the soundtrack itself: generated sounds count exactly from their envelopes and pitches, played
+  files by their gains and fades (an estimate, and the code says so). Together, a loud moment thickens
+  the characters. "ASCII code art" and "Sound pulse" rows are in the film settings. Films without them
+  keep their bits. Inspired by code-art and audiovisual films; built from our own glyphs and envelopes.
 - **Gloss and backdrop glow.** Films with `studio.rich` show glossy fruit and a glow behind the heroes.
 - **Fog and light streaks.** Things far away fade into coloured air, and very bright lights draw thin streaks as in a film lens. 78 ClickNMix
   films set them and now show them. Any film can use them: "Fog" and "Light streaks" in the film settings.

@@ -49,6 +49,14 @@ struct Film {
     /// Dimensional breach: x strength, y number of the frame, z size, w dimensions (3, 4 or 5).
     breach: vec4<f32>,
     breach_color: vec4<f32>,
+    /// ASCII code art: x strength, y character cell in pixels,
+    /// z soundtrack level 0 to 1, w number of the frame.
+    ascii: vec4<f32>,
+    ascii_color: vec4<f32>,
+    /// Sound pulse: x strength, y soundtrack level, z bass, w high;
+    /// the mid band rides in pulse_color.w.
+    pulse: vec4<f32>,
+    pulse_color: vec4<f32>,
 };
 
 @group(1) @binding(2) var local_maps: texture_depth_2d_array;
