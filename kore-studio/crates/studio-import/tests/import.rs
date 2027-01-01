@@ -548,3 +548,62 @@ studio.play(hero, "high", 1.5, "", 0.5)
         assert!((-1e-4..0.12).contains(&step), "frame {f} jumps by {step}");
     }
 }
+
+/// Arms, legs and trunk of `hero.human` bend as in ClickNMix. Where one bone has
+/// all the weight it is the same place; in the joint itself ClickNMix pushes the
+/// skin outwards and dual quaternions keep it round, so a little is allowed.
+#[test]
+fn clicknmix_skin_bends_at_the_joints() {
+    let text = r##"let studio = ClickNMixStudio()
+        let h = studio.character("Hero")
+        h.human(1.75, 0.8, "#B07A52", "#142B55", "#D6A52A", "#14100C", "hero", "calm", "beard")
+        h.clip("bend", 2.0)
+        h.key("bend", "RightForearm", 0, 0, 0, 0, 0, 0, 0)
+        h.key("bend", "LeftArm", 0, 0, 0, 0, 0, 0, 0)
+        h.key("bend", "RightShin", 0, 0, 0, 0, 0, 0, 0)
+        h.key("bend", "Chest", 0, 0, 0, 0, 0, 0, 0)
+        h.key("bend", "RightForearm", 1, 0, 0, 0, -1.6, 0, 0.4)
+        h.key("bend", "LeftArm", 1, 0, 0, 0, 0, 0, -0.9)
+        h.key("bend", "RightShin", 1, 0, 0, 0, 1.4, 0, 0)
+        h.key("bend", "Chest", 1, 0, 0, 0, 0.2, 0.3, 0)
+        studio.play(h, "bend", 2.0)"##;
+    let path = std::env::temp_dir().join(format!("kore_bend_{}.killer", std::process::id()));
+    std::fs::write(&path, text).unwrap();
+    let k = KillerScene::open(&path);
+    std::fs::remove_file(&path).unwrap();
+    let k = k.unwrap();
+    let i = k.import_movie(&Project::new("t")).unwrap();
+    assert!(!i.report.skipped.iter().any(|s| s.contains("skin")), "{:?}", i.report.skipped);
+    let mut p = Project::new("t");
+    i.command.apply(&mut p).unwrap();
+    assert_eq!((p.rigs().len(), p.rigs().values().next().unwrap().skins.len()), (1, 5), "trunk, arms and legs");
+
+    let v = |v: &killer_core::math::Vec3| Vec3::new(v.x, v.y, v.z);
+    for t in [0.0, 0.5, 1.0] {
+        let want = k.posed_at(t);
+        let hero = want.root.children.iter().find(|n| n.name == "Hero").unwrap();
+        let worlds = killer_core::rig::joint_world_matrices(&want.root);
+        let mut got = animation::frame_at(&p, t).first;
+        studio_rig::bend_meshes(&mut got);
+        let mut bent = 0.0f32;
+        for name in ["Torso", "LeftArmMesh", "RightArmMesh", "LeftLegMesh", "RightLegMesh"] {
+            let node = hero.find(name).unwrap();
+            let (mesh, skin) = (node.mesh.as_ref().unwrap(), node.skin.as_ref().unwrap());
+            let (points, _) = killer_core::rig::skin_deform(skin, mesh, worlds[name], &worlds);
+            let id = got.scene().find_by_name(name).unwrap();
+            let NodeKind::Mesh { mesh: asset, .. } = got.scene().get(id).unwrap().kind else { panic!("{name}") };
+            let have = &got.meshes()[&asset].data.positions;
+            assert_eq!(have.len(), points.len(), "{name}");
+            for (((a, b), rest), w) in have.iter().zip(&points).zip(&mesh.positions).zip(&skin.weights) {
+                let far = (Vec3::from_array(*a) - v(b)).length();
+                let most = if w.iter().any(|w| *w > 0.9999) { 1e-3 } else { 0.08 };
+                assert!(far <= most, "{name} at {t}: {far} with weights {w:?}");
+                bent = bent.max((v(b) - v(rest)).length());
+            }
+        }
+        assert!(if t == 0.0 { bent < 0.02 } else { bent > 0.1 }, "at {t} the skin moved {bent}");
+    }
+    // The bones are part of the text of the project.
+    let text = studio_killer::to_killer(&p);
+    assert_eq!(killer_vm::run_killer_stage(&text).unwrap().to_killer(), text);
+}

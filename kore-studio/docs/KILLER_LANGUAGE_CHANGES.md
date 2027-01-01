@@ -328,3 +328,13 @@ so a merge with other language branches touches `lib.rs` only at the points belo
 - **Different on purpose:** the stronger colours are for the cast only. On grass and sand they glared.
 - **How:** `enrich` in `studio-import/src/clicknmix.rs` changes the materials when the film is opened, so they can be edited.
 - **Tests:** `rich_makes_fruit_glossy_and_leaves_cloth_alone`.
+
+## 23. Bending skin of ClickNMix characters
+
+- **What:** `hero.skin` and the arms, legs and trunk of `hero.human` become a rig of the project, one per character, with the parts as
+  bones. It can be edited like any other rig.
+- **Different on purpose:** dual quaternions keep joints round. ClickNMix pushed the skin outwards instead, so the two differ a
+  little inside a joint and are equal everywhere else.
+- **Not missing:** parts tied with `hero.bind` follow one bone in ClickNMix as well, so this is no longer listed as left out.
+- **How:** `add_part_skins` in `studio-import/src/rigs.rs`.
+- **Tests:** `clicknmix_skin_bends_at_the_joints` compares every point of the skin with the ClickNMix engine.

@@ -112,6 +112,7 @@ impl KillerScene {
             let face = plan.character(&rest.name).map(|c| apply_face(c, &mut shown)).unwrap_or_default();
             let mut parts = Parts::new();
             add_tree(&mut b, root, &shown, &mut parts)?;
+            crate::rigs::add_part_skins(&mut b, project, &rest, &parts);
             cast.push((rest.name.clone(), rest, parts, face));
         }
         let performed = self.performed(fps, &cast);
@@ -473,7 +474,7 @@ impl KillerScene {
     }
 }
 
-fn add_tree(b: &mut Builder, parent: NodeId, top: &KNode, parts: &mut Parts) -> Result<()> {
+pub(crate) fn add_tree(b: &mut Builder, parent: NodeId, top: &KNode, parts: &mut Parts) -> Result<()> {
     let mut stack = vec![(top, parent)];
     while let Some((node, parent)) = stack.pop() {
         let kind = crate::killer::mesh_kind(b, node)?;

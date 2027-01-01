@@ -276,12 +276,12 @@ fn fs_streak(s: Screen) -> @location(0) vec4<f32> {
     // Bright and thin in the middle, and a long faint end that reaches zero.
     let long = size.x * 0.22;
     // A lamp is as high as its streak: only its middle counts, or a large one becomes a bar.
-    let up = vec2(0.0, 0.06);
+    let up = vec2(0.0, 0.045);
     var sum = vec3(0.0);
     var weights = 0.0;
     for (var i = -STREAK; i <= STREAK; i++) {
         let part = f32(i) / f32(STREAK);
-        let w = exp(-7.0 * abs(part)) * (1.0 - abs(part));
+        let w = exp(-5.0 * abs(part)) * (1.0 - abs(part));
         let at = s.uv + vec2(part * long / size.x, 0.0);
         let c = textureSampleLevel(source_a, smooth_sampler, at, 0.0).rgb;
         let over = textureSampleLevel(source_a, smooth_sampler, at - up, 0.0).rgb;
@@ -302,7 +302,7 @@ const STREAK: i32 = 64;
 @fragment
 fn fs_streak_add(s: Screen) -> @location(0) vec4<f32> {
     let c = textureSampleLevel(source_a, smooth_sampler, s.uv, 0.0).rgb;
-    return vec4(c * f.grain.z * 3.0 / f.tone.x, 0.0);
+    return vec4(c * f.grain.z * 1.5 / f.tone.x, 0.0);
 }
 
 @fragment

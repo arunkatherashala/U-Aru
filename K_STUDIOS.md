@@ -29,7 +29,6 @@ KORE Studio names everything it leaves out (`not shown: ...`) when it opens a fi
 
 | Missing | Films that use it |
 |---|---|
-| skin that bends smoothly at joints | 22 |
 | posters | 5 |
 | sparks and trails on clips; letterbox and motion blur | 4 |
 | camera moves of `studio.shot`; light bending in glass; spoken lines | 3 |
@@ -53,13 +52,15 @@ KORE Studio names everything it leaves out (`not shown: ...`) when it opens a fi
 | Part | Passed | Failed | Left out |
 |---|---|---|---|
 | ClickNMix Studio and the engine | 625 | 0 | 0 |
-| K-Studios | 427 | 0 | 9 |
+| K-Studios | 428 | 0 | 9 |
 
 The 9 left out are not missing checks: they measure speed, or are helpers that other tests start.
 Not tested by a person yet: the window of the desktop app.
 
 ## Changes
 
+- **Bending skin.** Elbows, knees and bodies of the human heroes bend in one smooth skin. 22 ClickNMix films use it. Before, sleeves and
+  trouser legs stayed straight. About 24 more films were listed as "solid parts" by mistake: they move as in ClickNMix.
 - **Gloss and backdrop glow.** Films with `studio.rich` show glossy fruit and a glow behind the heroes.
 - **Fog and light streaks.** Things far away fade into coloured air, and very bright lights draw thin streaks as in a film lens. 78 ClickNMix
   films set them and now show them. Any film can use them: "Fog" and "Light streaks" in the film settings.

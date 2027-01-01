@@ -330,11 +330,9 @@ impl Notes {
         if let Some(m) = &n.material {
             self.surface(m);
         }
-        for (lost, what) in [
-            (n.skin.is_some(), "skin that bends between two parts"),
-            (!n.carves.is_empty(), "carved holes in skin or glass"),
-            (n.texture.is_some(), "painted textures"),
-        ] {
+        for (lost, what) in
+            [(!n.carves.is_empty(), "carved holes in skin or glass"), (n.texture.is_some(), "painted textures")]
+        {
             if lost {
                 self.add(what);
             }
@@ -374,8 +372,7 @@ mod tests {
         let fruit = on(Material { subsurface: 0.5, ..base });
         assert!(fruit.clearcoat > 0.2 && fruit.roughness < 0.4 && fruit.subsurface > 0.5, "{fruit:?}");
         assert!(fruit.color.r > 0.8 && fruit.color.b < 0.2, "{:?}", fruit.color);
-        for plain in [Material { subsurface: 0.0, ..base }, Material { metallic: 1.0, subsurface: 0.5, ..base }]
-        {
+        for plain in [Material { subsurface: 0.0, ..base }, Material { metallic: 1.0, subsurface: 0.5, ..base }] {
             let m = on(plain);
             assert_eq!((m.clearcoat, m.roughness), (0.1, 0.5));
         }

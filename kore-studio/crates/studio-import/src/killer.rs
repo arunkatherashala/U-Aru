@@ -16,7 +16,7 @@ use killer_vm::{color_named, MoviePlan};
 use std::collections::HashMap;
 use std::path::Path;
 use studio_core::{AssetId, CameraData, MeshSource, NodeId, NodeKind, Project, RenderSettings, Transform};
-use studio_killer::film::{mesh_data, painted, placed, rgb, vec3};
+use studio_killer::film::{mesh_data, painted, rgb, vec3};
 
 pub struct KillerScene {
     pub plan: MoviePlan,
@@ -214,7 +214,7 @@ impl KillerScene {
         let mut b = Builder::new(project, self.plan.stage.title.as_deref().unwrap_or("Killer scene"));
         let mut settings = *project.settings();
         if !self.plan.segments.is_empty() {
-            settings = self.add_movie(&mut b, settings, t)?;
+            settings = self.add_movie(&mut b, project, settings, t)?;
         }
         let (made, ids) = add_stage(&mut b, &self.plan.stage, project, settings)?;
         settings = made;
@@ -236,14 +236,16 @@ impl KillerScene {
     }
 
     /// Set, cast, effects, lights and camera of the script's play segments.
-    fn add_movie(&self, b: &mut Builder, base: RenderSettings, t: f32) -> Result<RenderSettings> {
+    fn add_movie(&self, b: &mut Builder, project: &Project, base: RenderSettings, t: f32) -> Result<RenderSettings> {
         let scene = self.scene_at(t);
         let root = b.root;
-        let mut stack: Vec<_> = scene.root.children.iter().rev().map(|n| (n, root)).collect();
-        while let Some((node, parent)) = stack.pop() {
-            let kind = mesh_kind(b, node)?;
-            let id = b.node(parent, &node.name, kind, placed(&node.transform), node.visible);
-            stack.extend(node.children.iter().rev().map(|c| (c, id)));
+        let cast = self.cast_nodes();
+        for n in &scene.root.children {
+            let mut parts = HashMap::new();
+            crate::movie::add_tree(b, root, n, &mut parts)?;
+            if let Some(rest) = cast.iter().find(|c| c.name == n.name) {
+                crate::rigs::add_part_skins(b, project, rest, &parts);
+            }
         }
         add_lights(b, root, &scene);
         let c = &scene.camera;
@@ -279,7 +281,8 @@ impl KillerScene {
         self.notes.iter().for_each(|n| b.skip(n));
         let p = &self.plan;
         let rigs = p.characters.iter().filter(|c| !c.rig.bindings.is_empty()).count();
-        if rigs > 0 {
+        // In a ClickNMix film these parts are tied to one bone each, as they are here.
+        if rigs > 0 && self.finish.is_none() {
             b.skip(format!("skin weights of {rigs} characters: parts move with their bones as solid pieces"));
         }
         let captions = p.segments.iter().filter(|s| s.caption.is_some()).count();
