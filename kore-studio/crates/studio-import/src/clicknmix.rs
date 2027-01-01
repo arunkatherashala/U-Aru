@@ -7,12 +7,12 @@
 //! yet is listed in `notes`.
 
 use crate::killer::{Finish, KillerScene};
-use crate::{ImportError, Result};
+use crate::{linear_to_srgb, ImportError, Result};
 use clicknmix_vm as click;
 use killer_core::animation::{find_clip, Clip, Ease, Key, Track};
 use killer_core::carve::cut_carves;
 use killer_core::rig::bone_node_name;
-use killer_core::scene::{Material, Node, PATTERN_STUDIO_FLOOR};
+use killer_core::scene::{Color, Material, Node, RichSettings, PATTERN_STUDIO_FLOOR};
 use killer_vm as here;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -25,6 +25,9 @@ pub(crate) fn run(source: &str, base: &Path) -> Result<KillerScene> {
     let fail = |e: String| ImportError::Parse(e);
     let mut plan = click::run_killer_script_in(source, base).map_err(|e| fail(e.to_string()))?;
     plan.characters.iter_mut().for_each(|c| cut_carves(&mut c.node));
+    if let Some(r) = plan.rich {
+        plan.characters.iter_mut().for_each(|c| enrich(&mut c.node, &r));
+    }
     if plan.segments.is_empty() {
         return Err(fail("the film has no studio.play(...) lines".into()));
     }
@@ -152,6 +155,13 @@ fn set(plan: &click::MoviePlan, background: &str) -> killer_core::scene::Scene {
     let cast = |n: &Node| plan.characters.iter().any(|c| c.name == n.name);
     scene.root.children.retain(|n| !cast(n) && !n.name.starts_with("VFX_"));
     cut_carves(&mut scene.root);
+    if let Some(r) = scene.rich {
+        // Stronger colours are for the cast: grass and sand would glare.
+        enrich(&mut scene.root, &RichSettings { saturation: 1.0, ..r });
+        // Brighter behind the cast, in its own hue, and a little deeper at the border.
+        scene.backdrop_center = lift(scene.backdrop_center, r.backdrop_glow * 0.42);
+        scene.backdrop_edge = scene.backdrop_edge.scaled(1.0 - r.backdrop_glow * 0.10);
+    }
     if scene.studio_backdrop {
         let pool = scene.rich.map_or(0.0, |r| r.floor_pool);
         for m in scene.root.children.iter_mut().filter(|n| n.name == "StudioFloor").filter_map(|n| n.material.as_mut())
@@ -160,6 +170,42 @@ fn set(plan: &click::MoviePlan, background: &str) -> killer_core::scene::Scene {
         }
     }
     scene
+}
+
+fn srgb_to_linear(v: f32) -> f32 {
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn lift(c: Color, part: f32) -> Color {
+    let up = |v: f32| v + (1.0 - v) * part.clamp(0.0, 1.0);
+    Color::rgb(up(c.r), up(c.g), up(c.b))
+}
+
+/// `studio.rich` on the surfaces: stronger colours, a coat of lacquer on fruit,
+/// tighter highlights on what is coated, and more light through soft skin.
+fn enrich(node: &mut Node, r: &RichSettings) {
+    if let Some(m) = &mut node.material {
+        let [red, green, blue] = [m.color.r, m.color.g, m.color.b].map(srgb_to_linear);
+        let luma = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+        let strong = |c: f32| linear_to_srgb((luma + (c - luma) * r.saturation).clamp(0.0, 1.0));
+        if r.saturation != 1.0 {
+            m.color = Color::rgb(strong(red), strong(green), strong(blue));
+        }
+        if r.gloss > 1.001 {
+            if m.metallic <= 0.05 && m.subsurface >= 0.35 {
+                m.clearcoat = (m.clearcoat + (r.gloss - 1.0) * 0.35).clamp(0.0, 0.85);
+            }
+            if m.clearcoat > 0.15 {
+                m.roughness = (m.roughness / r.gloss).clamp(0.06, 1.0);
+            }
+        }
+        m.subsurface = (m.subsurface * r.sss).clamp(0.0, 1.0);
+    }
+    node.children.iter_mut().for_each(|n| enrich(n, r));
 }
 
 fn segment(s: &click::Segment) -> here::Segment {
@@ -255,7 +301,6 @@ impl Notes {
             (p.segments.iter().any(|s| s.shot.is_some()), "camera moves of studio.shot"),
             (p.segments.iter().any(|s| s.transition != Default::default()), "transitions between shots"),
             (p.cinematic != Default::default(), "letterbox, grade and motion blur"),
-            (p.rich.is_some(), "gloss and backdrop glow of studio.rich"),
             (p.hdri.is_some(), "HDRI light"),
             (p.sdf_pbr, "sculpted heroes of the sdf_pbr renderer"),
             (!p.voice_lines.is_empty(), "spoken lines"),
@@ -303,5 +348,39 @@ impl Notes {
                 self.add(what);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fruit gets a coat and stronger colours; metal and cloth keep their surface.
+    #[test]
+    fn rich_makes_fruit_glossy_and_leaves_cloth_alone() {
+        let r = RichSettings::preset("vinyl", None).unwrap();
+        let on = |m: Material| {
+            let mut n = Node { material: Some(m), ..Node::new("N") };
+            enrich(&mut n, &r);
+            n.material.unwrap()
+        };
+        let base = Material {
+            color: Color::rgb(0.8, 0.3, 0.2),
+            roughness: 0.5,
+            clearcoat: 0.1,
+            metallic: 0.0,
+            ..Material::matte(Color::rgb(1.0, 1.0, 1.0))
+        };
+        let fruit = on(Material { subsurface: 0.5, ..base });
+        assert!(fruit.clearcoat > 0.2 && fruit.roughness < 0.4 && fruit.subsurface > 0.5, "{fruit:?}");
+        assert!(fruit.color.r > 0.8 && fruit.color.b < 0.2, "{:?}", fruit.color);
+        for plain in [Material { subsurface: 0.0, ..base }, Material { metallic: 1.0, subsurface: 0.5, ..base }]
+        {
+            let m = on(plain);
+            assert_eq!((m.clearcoat, m.roughness), (0.1, 0.5));
+        }
+        let grey = on(Material::matte(Color::rgb(0.5, 0.5, 0.5))).color;
+        assert!((grey.r - 0.5).abs() < 1e-3 && (grey.b - 0.5).abs() < 1e-3, "{grey:?}");
+        assert!(RichSettings::preset("vinyl", Some(0.0)).unwrap().backdrop_glow == 0.0);
     }
 }

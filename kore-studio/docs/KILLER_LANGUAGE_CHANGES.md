@@ -320,3 +320,11 @@ so a merge with other language branches touches `lib.rs` only at the points belo
 - **Tests:** `fog_covers_what_is_far_away`, `bright_lamps_draw_streaks_to_the_sides` (studio-render),
   `clicknmix_films_bring_their_picture_settings` (studio-import), `lamps_lenses_and_the_look_are_text`.
 - **Compatibility:** off unless a film asks for it; the new words are only written when they are used.
+
+## 22. Gloss and backdrop glow of ClickNMix films
+
+- **What:** `studio.rich` of a ClickNMix film comes along completely: a coat of lacquer on fruit, tighter highlights, more light
+  through soft skin, stronger colours, and a brighter backdrop behind the cast. Its lights came along before.
+- **Different on purpose:** the stronger colours are for the cast only. On grass and sand they glared.
+- **How:** `enrich` in `studio-import/src/clicknmix.rs` changes the materials when the film is opened, so they can be edited.
+- **Tests:** `rich_makes_fruit_glossy_and_leaves_cloth_alone`.
