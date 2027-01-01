@@ -16,7 +16,7 @@ use killer_core::math::Vec3;
 use killer_core::particles::Layer;
 use killer_core::rig::Rig;
 use killer_core::scene::{Color, Material, Node, Scene};
-use killer_core::vfx::{build_vfx_node, Emitter};
+use killer_core::effects::{build_vfx_node, Emitter};
 use std::cell::Cell;
 use killer_core::timeline::{Caption, Effect, Shot};
 use std::collections::{BTreeMap, HashMap};
@@ -320,7 +320,7 @@ pub(crate) fn check_color(name: &str) -> Result<()> {
 
 /// A surface in the given colour. Unknown names have always been shiny.
 pub fn surface(preset: &str, color: Color) -> Result<Material> {
-    Ok(surfaces()?.get(preset).map_or(Material::shiny(color), |m| Material { color, ..*m }))
+    Ok(surfaces()?.get(preset).map_or(Material::glossy(color), |m| Material { color, ..*m }))
 }
 
 /// Names of all surfaces, sorted.
@@ -490,7 +490,7 @@ pub fn standard_rig() -> Result<Rig> {
 
 /// Builds a whole character from its settings (`hero.config(...)`).
 pub fn character(c: &CharacterConfig) -> Result<(Node, Rig)> {
-    c.validate().map_err(ScriptError)?;
+    c.validate_sizes().map_err(ScriptError)?;
     for (kind, name) in [("body", &c.body), ("crown", &c.crown), ("weapon", &c.weapon)] {
         parts::check_choice(kind, name)?;
     }

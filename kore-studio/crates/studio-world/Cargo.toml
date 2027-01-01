@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-killer-core = { path = "../killer-core" }
+killer-core = { path = "../../../clicknmix-studio/crates/killer-core" }
 killer-vm = { path = "../killer-vm" }
 studio-core = { path = "../studio-core" }
 studio-physics = { path = "../studio-physics" }

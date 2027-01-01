@@ -3,6 +3,8 @@
 //! The digests below were recorded from the unmodified crates. If one changes,
 //! an existing `.killer` file changed meaning: fix the VM, do not edit the digest.
 
+mod recorded;
+
 use killer_vm::{run_killer_script_in, MoviePlan};
 use std::fmt::Write;
 use std::path::PathBuf;
@@ -61,7 +63,7 @@ fn every_example_gives_the_recorded_plan() {
         assert!(found.iter().any(|f| f == name), "missing example {name}");
         let src = std::fs::read_to_string(examples_dir().join(name)).unwrap();
         let plan = run_killer_script_in(&src, &examples_dir()).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let got = fnv1a(&canonical(&plan));
+        let got = fnv1a(&recorded::text(&canonical(&plan)));
         if got != *want {
             wrong.push(format!("(\"{name}\", 0x{got:016x})"));
         }

@@ -146,7 +146,8 @@ Results are in `docs/P5_world_RESULTS.md`.
 
 | Crate | Job |
 |---|---|
-| `killer-core`, `killer-vm` | the Killer language and its kernels (imported, see `docs/PROVENANCE.md`; changes in `docs/KILLER_LANGUAGE_CHANGES.md`) |
+| `killer-core` | the engine, shared with ClickNMix Studio: `../clicknmix-studio/crates/killer-core` |
+| `killer-vm` | the Killer language (imported, see `docs/PROVENANCE.md`; changes in `docs/KILLER_LANGUAGE_CHANGES.md`) |
 | `studio-core` | scene graph, assets, undoable commands, animation, camera, picking and gizmo maths |
 | `studio-killer` | projects to and from Killer text; the starter scene; film frames with simulated effects |
 | `studio-world` | terrain, sky, props, scatter, weather from the world recipe; physics baked into keys |

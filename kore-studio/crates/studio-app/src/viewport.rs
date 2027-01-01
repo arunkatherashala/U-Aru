@@ -123,9 +123,7 @@ impl Viewport {
         } else {
             // For free viewport, compute captions at current playhead time
             let timeline = e.posed().timeline();
-            timeline
-                .locate(e.time())
-                .map_or(Vec::new(), |moment| studio_core::captions::at(timeline, &moment))
+            timeline.locate(e.time()).map_or(Vec::new(), |moment| studio_core::captions::at(timeline, &moment))
         };
         self.captions.paint(&painter, picture, &captions);
 

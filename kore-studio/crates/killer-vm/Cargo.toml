@@ -9,4 +9,4 @@ description = "Killer language integration for ClickNMix Studio"
 evaluation = []
 
 [dependencies]
-killer-core = { path = "../killer-core" }
+killer-core = { path = "../../../clicknmix-studio/crates/killer-core" }

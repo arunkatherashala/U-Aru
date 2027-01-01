@@ -59,6 +59,11 @@ impl CharacterConfig {
         if !["solar_blade","void_staff","none"].contains(&self.weapon.as_str()) {
             return Err(format!("unknown weapon '{}'", self.weapon));
         }
+        self.validate_sizes()
+    }
+    /// Only the sizes: a body, crown or weapon may be a `.killer` file this
+    /// crate does not know.
+    pub fn validate_sizes(&self) -> Result<(), String> {
         if !(0.6..=1.6).contains(&self.body_width) {
             return Err("body_width out of range 0.6..1.6".into());
         }
@@ -66,7 +71,8 @@ impl CharacterConfig {
     }
 }
 
-fn seg(size: f32) -> u32 {
+/// Segments for a round part of this size.
+pub fn seg(size: f32) -> u32 {
     if size >= 1.0 { 48 } else if size >= 0.65 { 40 } else if size >= 0.42 { 34 }
     else if size >= 0.28 { 28 } else if size >= 0.18 { 22 } else if size >= 0.10 { 16 } else { 12 }
 }
@@ -562,16 +568,33 @@ fn rot_keys(node: &str, keys: &[(f32, f32, f32, f32)]) -> Track {
     track(node, keys.iter().map(|(t,x,y,z)| Key::rot(*t,*x,*y,*z)).collect())
 }
 
+/// Measures of a walk cycle.
+#[derive(Clone, Copy, Debug)]
+pub struct Gait {
+    pub seconds: f32,
+    pub travel: f32,
+    /// 0: the left foot stands first.
+    pub phase: f32,
+    /// Height of hip and foot at rest.
+    pub hip: f32,
+    pub foot: f32,
+    pub foot_forward: f32,
+    pub thigh: f32,
+    pub shin: f32,
+    pub lift: f32,
+    /// Longest distance from hip to foot.
+    pub reach: f32,
+    /// Seconds between keys.
+    pub step: f32,
+}
+
 /// IK foot-plant keys: planted foot stays world-fixed while the
 /// pelvis travels at constant speed. Dense keys (every 0.025s) keep
 /// interpolation slide near zero. `phase` 0 = left stance first.
-fn ik_leg_keys(upper: &str, lower: &str, duration: f32, travel: f32, phase: f32)
-    -> (Track, Track)
-{
+pub fn ik_leg_keys(upper: &str, lower: &str, gait: &Gait) -> (Track, Track) {
+    let Gait { seconds: duration, travel, phase, hip: hip_y, foot: foot_y, foot_forward, thigh, shin, lift: height, reach: longest, step } = *gait;
     let (mut up, mut low) = (Vec::new(), Vec::new());
-    let hip_y = 1.00f32;           // pelvis 1.30 + key -0.12 + thigh -0.18
-    let foot_y = 0.28f32;          // foot bone rest height
-    let steps = (duration / 0.025).round() as i32;
+    let steps = (duration / step).round() as i32;
     for i in 0..=steps {
         let t = duration * i as f32 / steps as f32;
         let u = (t / duration + phase) % 1.0;      // gait cycle position
@@ -588,7 +611,7 @@ fn ik_leg_keys(upper: &str, lower: &str, duration: f32, travel: f32, phase: f32)
             // liftoff; fast-rising lift leaves ground contact quickly.
             let e = s * s * s * (10.0 - 15.0 * s + 6.0 * s * s);
             (plant0 + travel * e,
-             (s * std::f32::consts::PI).sin().powf(0.55) * 0.38)
+             (s * std::f32::consts::PI).sin().powf(0.55) * height)
         };
         let dz = foot_z - hip_z;
         let dy = hip_y - (foot_y + lift);
@@ -597,17 +620,29 @@ fn ik_leg_keys(upper: &str, lower: &str, duration: f32, travel: f32, phase: f32)
         let (mut urx, mut lrx) = (0.0f32, 0.0f32);
         for _ in 0..2 {
             let total = urx + lrx;
-            let dz2 = dz - 0.10 * total.cos();
-            let dy2 = dy - 0.10 * total.sin();
-            let reach = (dy2 * dy2 + dz2 * dz2).sqrt().min(0.835);
+            let dz2 = dz - foot_forward * total.cos();
+            let dy2 = dy - foot_forward * total.sin();
+            let reach = (dy2 * dy2 + dz2 * dz2).sqrt().min(longest);
             let dir = dz2.atan2(dy2);
-            let pose = ik_pose(0.46, 0.38, reach, dir);
+            let pose = ik_pose(thigh, shin, reach, dir);
             urx = pose.0; lrx = pose.1;
         }
         up.push(Key::rot(t, urx, 0.0, 0.0));
         low.push(Key::rot(t, lrx, 0.0, 0.0));
     }
-    (track(upper, up), track(lower, low))
+    (Track { node: upper.into(), keys: up }, Track { node: lower.into(), keys: low })
+}
+
+/// The walk of the standard rig: `ik_leg_keys` with its measures.
+fn standard_leg_keys(upper: &str, lower: &str, duration: f32, travel: f32, phase: f32)
+    -> (Track, Track)
+{
+    ik_leg_keys(upper, lower, &Gait {
+        seconds: duration, travel, phase,
+        hip: 1.00,            // pelvis 1.30 + key -0.12 + thigh -0.18
+        foot: 0.28,           // foot bone rest height
+        foot_forward: 0.10, thigh: 0.46, shin: 0.38, lift: 0.38, reach: 0.835, step: 0.025,
+    })
 }
 
 /// Shared standard clips for every framework character (retargeted
@@ -646,8 +681,8 @@ pub fn standard_clips() -> HashMap<String, Clip> {
             pelvis.push(Key::new(t, Vec3::new(0.0, -0.12, travel * t / duration),
                                  Vec3::new(lean, 0.0, 0.0)));
         }
-        let (lu, ll) = ik_leg_keys("LeftThigh", "LeftShin", duration, travel, 0.0);
-        let (ru, rl) = ik_leg_keys("RightThigh", "RightShin", duration, travel, 0.5);
+        let (lu, ll) = standard_leg_keys("LeftThigh", "LeftShin", duration, travel, 0.0);
+        let (ru, rl) = standard_leg_keys("RightThigh", "RightShin", duration, travel, 0.5);
         vec![track("Pelvis", pelvis), lu, ll, ru, rl,
             rot_keys("LeftUpperArm", &[(0.0,-0.55,0.0,0.12),(duration/2.0,0.55,0.0,0.12),(duration,-0.55,0.0,0.12)]),
             rot_keys("RightUpperArm", &[(0.0,0.55,0.0,-0.12),(duration/2.0,-0.55,0.0,-0.12),(duration,0.55,0.0,-0.12)]),

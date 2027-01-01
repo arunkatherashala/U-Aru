@@ -1,11 +1,11 @@
 //! Tests that moved here from killer-core together with the content they check
 //! (sets, bodies, clips, effects). Names and assertions are the same.
 
-use killer_core::animation::*;
+use killer_core::animation::{capture_rest, foot_slide_metric, AnimState, Clip, Key, StateMachine, Track};
 use killer_core::framework::CharacterConfig;
 use killer_core::math::Vec3;
 use killer_core::validate::validate_scene;
-use killer_core::vfx::{simulate, Particle};
+use killer_core::effects::{simulate, Particle};
 use killer_vm::backdrop_scene;
 use killer_vm::content::*;
 

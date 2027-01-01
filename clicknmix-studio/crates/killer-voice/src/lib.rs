@@ -931,12 +931,13 @@ mod tests {
         assert_eq!(out.engine, "formant");
         assert!(out.fallback_reason.is_none());
         // Working backend (cat a real WAV): neural, no reason.
+        // Quoted: a Windows path has backslashes, which sh eats.
         let pcm = synthesize_pcm("hello neural", v, 44100);
         let path = std::env::temp_dir()
             .join(format!("killer_voice_test_{}.wav", std::process::id()));
         std::fs::write(&path, wav_bytes(&pcm, 44100)).unwrap();
         let working = NeuralTts {
-            command: Some(format!("cat {}", path.display())) };
+            command: Some(format!("cat '{}'", path.display())) };
         let out = synthesize_best_with(&working, "hello neural", v, 44100);
         let _ = std::fs::remove_file(&path);
         assert_eq!(out.engine, "neural");

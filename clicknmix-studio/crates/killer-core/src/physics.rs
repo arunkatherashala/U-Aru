@@ -545,8 +545,13 @@ impl Cloth {
         worst
     }
 
-    /// Renderable cape mesh (double-sided via two windings).
+    /// Renderable cape mesh in plain cloth of this colour.
     pub fn to_node(&self, name: &str, color: Color) -> Node {
+        self.to_node_of(name, Material::preset("cloth", color))
+    }
+
+    /// Renderable cape mesh (double-sided via two windings).
+    pub fn to_node_of(&self, name: &str, surface: Material) -> Node {
         let mut mesh = Mesh::default();
         for r in 0..self.rows {
             for c in 0..self.cols {
@@ -570,7 +575,7 @@ impl Cloth {
             }
         }
         mesh.recompute_smooth_normals();
-        Node::new(name).with_mesh(mesh, Material::preset("cloth", color))
+        Node::new(name).with_mesh(mesh, surface)
     }
 }
 

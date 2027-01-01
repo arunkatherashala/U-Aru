@@ -38,7 +38,7 @@ use killer_core::facial::FacialController;
 use killer_core::rig::{ik_pose, Rig};
 use killer_core::framework::CharacterConfig;
 use killer_core::scene::{Color, Material, Mesh, Node, Scene};
-use killer_core::vfx::Emitter;
+use killer_core::effects::Emitter;
 use killer_core::camera::{CameraKey, CameraPath};
 pub use content::backdrop_scene;
 pub use host::{run_hosted, Host};
@@ -1204,7 +1204,7 @@ impl StudioApi for PlanBuilder {
                 let material = if color == "gold" {
                     Material::glowing(color_named(&color), Color::rgb(0.18, 0.10, 0.0))
                 } else {
-                    Material::shiny(color_named(&color))
+                    Material::glossy(color_named(&color))
                 };
                 let node = Node::new(&name).with_mesh(mesh_named_lod(&shape, size, self.lod), material).at(pos);
                 let cname = hero_name(obj);
@@ -1330,7 +1330,7 @@ impl StudioApi for PlanBuilder {
                     if node.name == name || node.name.starts_with(name) {
                         if let Some(m) = &mut node.material {
                             let color = m.color;
-                            *m = content::surface(preset, color).unwrap_or(Material::shiny(color));
+                            *m = content::surface(preset, color).unwrap_or(Material::glossy(color));
                             m.seed = seed + *count as f32 * 1.37;
                             *count += 1;
                         }
@@ -1380,7 +1380,10 @@ impl StudioApi for PlanBuilder {
                 let weight = args.get(2).map(|v| v.as_f32()).transpose()?.unwrap_or(1.0);
                 let cname = hero_name(obj);
                 let c = self.plan.character_mut(&cname).ok_or_else(|| ScriptError("no character".into()))?;
-                c.rig.bind(&part, &bone, weight).map_err(ScriptError)?;
+                // Films may give a weight past 1 or say a binding twice.
+                if !c.rig.bindings.iter().any(|b| b.part == part && b.bone == bone) {
+                    c.rig.bind(&part, &bone, weight.clamp(0.0, 1.0)).map_err(ScriptError)?;
+                }
                 Ok(Value::None)
             }
             (obj, "expression") if obj.starts_with("hero:") => {
@@ -1591,7 +1594,7 @@ impl StudioApi for PlanBuilder {
                     "body_width" => cfg.body_width = args[1].as_f32()?,
                     other => return Err(ScriptError(format!("unknown config key '{other}'"))),
                 }
-                cfg.validate().map_err(ScriptError)?;
+                cfg.validate_sizes().map_err(ScriptError)?;
                 if ["body", "crown", "weapon"].contains(&key.as_str()) {
                     parts::check_choice(&key, &args[1].as_str()?)?;
                 }
@@ -2012,6 +2015,23 @@ mod tests {
         studio.play(hero, "dance", 2.0, "Yummy yummy!")
         studio.render_movie("output", 90)
     "#;
+
+    #[test]
+    fn a_binding_may_be_repeated_or_heavier_than_one() {
+        let plan = run_killer_script(r#"
+            let studio = ClickNMixStudio()
+            let hero = studio.character("Hero")
+            hero.part("Hero", "Body", "sphere", 1.0, "green", 0, 1, 0)
+            hero.bone("root", "Hero", 0, 0, 0)
+            hero.bind("Body", "root", 1.5)
+            hero.bind("Body", "root", 1.5)
+            hero.clip("idle", 1.0)
+            studio.play(hero, "idle", 1.0)
+        "#).unwrap();
+        let bindings = &plan.characters[0].rig.bindings;
+        assert_eq!(bindings.len(), 1);
+        assert_eq!(bindings[0].weight, 1.0);
+    }
 
     #[test]
     fn parses_and_builds_plan() {

@@ -17,7 +17,7 @@ use killer_core::animation::{Clip, Key, Track};
 use killer_core::framework::{ik_leg_keys, seg, Gait};
 use killer_core::math::{Quat, Vec3};
 use killer_core::scene::{Color, Light, Material, Mesh, Node, Scene};
-use killer_core::vfx::{Emitter, Look, Motion, Start};
+use killer_core::effects::{Emitter, Look, Motion, Start};
 use std::sync::Arc;
 
 /// Functions a script can call without an object.
@@ -121,7 +121,7 @@ fn material(name: &str, args: &[Value]) -> Result<Value> {
     let first = a.positional.next();
     let mut m = match (name, first) {
         ("matte", c) => Material::matte(color(c)?),
-        ("shiny", c) => Material::shiny(color(c)?),
+        ("shiny", c) => Material::glossy(color(c)?),
         ("glowing", c) => Material::glowing(color(c)?, color(a.positional.next())?),
         (_, Some(Value::Str(preset))) => content::surface(preset, color(a.positional.next())?)?,
         _ => return fail("surface(\"preset\", colour)"),

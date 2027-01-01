@@ -324,7 +324,7 @@ impl Editor {
         order.sort_by_key(|n| w.simulations[*n].follow.as_ref().is_some());
 
         for name in order {
-            let b = bake(&mut self.project, name).map_err(|e| e.to_string())?;
+            let b = bake(&self.project, name).map_err(|e| e.to_string())?;
             b.command().apply(&mut self.project).map_err(|e| e.to_string())?;
             report.push_str(&format!("✓ {}: {} keys\n", name, b.keys));
         }

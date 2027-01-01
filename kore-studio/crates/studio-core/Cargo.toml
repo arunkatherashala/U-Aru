@@ -6,5 +6,5 @@ license.workspace = true
 
 [dependencies]
 glam = "0.34"
-killer-core = { path = "../killer-core" }
+killer-core = { path = "../../../clicknmix-studio/crates/killer-core" }
 studio-physics = { path = "../studio-physics" }

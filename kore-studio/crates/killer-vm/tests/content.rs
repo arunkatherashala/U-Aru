@@ -2,6 +2,8 @@
 //! were Rust code. The digests were recorded before the move to `.killer`
 //! files. A deliberate change of content changes its digest here.
 
+mod recorded;
+
 use killer_core::framework::CharacterConfig;
 use killer_core::math::Vec3;
 use killer_core::scene::Color;
@@ -83,7 +85,7 @@ const GOLDEN: &[(&str, u64)] = &[
 
 fn digests() -> Vec<(String, u64)> {
     let mut out = Vec::new();
-    let mut add = |name: String, text: String| out.push((name, fnv1a(&text)));
+    let mut add = |name: String, text: String| out.push((name, fnv1a(&recorded::text(&text))));
     let sets = ["purple", "green", "yellow", "red", "team", "apple_king", "dark_king", "dark_castle", "magic_forest"];
     for name in sets {
         add(format!("set {name}"), format!("{:?}", backdrop_scene(name)));

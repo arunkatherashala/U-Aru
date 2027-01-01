@@ -95,7 +95,7 @@ fn simulate(e: &Effect, local: f32, at: KVec3) -> Option<KNode> {
             State::Cape(_) => None,
         },
         EffectKind::Cape { color, .. } => match state_at(e, at, (local.max(0.0) / FIXED_DT).round() as u32) {
-            State::Cape(cloth) => Some(cloth.to_node("Cloth", cloth_surface(killer_color(*color)))),
+            State::Cape(cloth) => Some(cloth.to_node_of("Cloth", cloth_surface(killer_color(*color)))),
             State::Debris(_) => None,
         },
     }
@@ -304,7 +304,7 @@ studio.effect(\"Cloak\", cape = [1.7, 2.3], wind = [1, 0, -2], of = hero, hides 
                         let mut cloth = Cloth::cape(at, size[0], size[1], grid[0] as usize, grid[1] as usize);
                         cloth.wind = KVec3::new(wind[0], wind[1], wind[2]);
                         cloth.simulate_to(local, |_| at);
-                        cloth.to_node("Cloth", cloth_surface(killer_color(*color)))
+                        cloth.to_node_of("Cloth", cloth_surface(killer_color(*color)))
                     }
                 };
                 assert_eq!(format!("{got:?}"), format!("{fresh:?}"), "{} at {local}", e.name);

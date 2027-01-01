@@ -58,7 +58,7 @@ pub const TRIM_MEANDER: u8 = 1; // Greek-key border
 pub const TRIM_STRIPE: u8 = 2;  // double woven stripe
 pub const TRIM_CHECKER: u8 = 3; // checker band
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Material {
     pub color: Color,
     /// 0 = matte, 1 = shiny highlight.
@@ -167,6 +167,11 @@ impl Material {
         // Visual Quality 2.0: was roughness 0.30 / clearcoat 0.9
         // (glossy plastic toy look, blown highlights).
         Self { color, shininess: 0.6, clearcoat: 0.45, subsurface: 0.45, emissive: Color::rgb(0.0, 0.0, 0.0), roughness: 0.42, metallic: 0.0, specular: 0.42, normal_strength: 0.22, height: 0.14, ao: 0.30, variation: 0.16, noise_scale: 7.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.35, pore: 0.20, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0, curl_shade: 0.0, internal: 0.0, layer: 0.0 }
+    }
+    /// The high-gloss toy finish `shiny` had before Visual Quality 2.0.
+    /// KORE Studio films are made with it, so it keeps those numbers.
+    pub fn glossy(color: Color) -> Self {
+        Self { shininess: 0.85, clearcoat: 0.9, roughness: 0.30, specular: 0.55, ..Self::shiny(color) }
     }
     pub fn glowing(color: Color, glow: Color) -> Self {
         Self { color, shininess: 0.4, clearcoat: 0.35, subsurface: 0.3, emissive: glow, roughness: 0.45, metallic: 0.0, specular: 0.4, normal_strength: 0.1, height: 0.05, ao: 0.2, variation: 0.08, noise_scale: 5.0, seed: 0.0, pattern: PATTERN_NONE, detail: 0.15, pore: 0.08, sss_color: color, alpha: 1.0, transmission: 0.0, ior: 1.5, iridescence: 0.0, flat_shading: false, wear: 0.0, trim: TRIM_NONE, trim_color: color, trim_repeats: 8.0, sheen: 0.0, fold_shade: 0.0, fold_freq: 6.0, curl_shade: 0.0, internal: 0.0, layer: 0.0 }
@@ -351,7 +356,7 @@ impl Material {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Mesh {
     pub positions: Vec<Vec3>,
     pub normals: Vec<Vec3>,

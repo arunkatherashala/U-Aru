@@ -55,6 +55,15 @@ pub mod ik;
 pub mod gltf;
 pub mod procedure;
 
+// Engine side of KORE Studio: films, rigs, sound and worlds that `.killer` files describe.
+pub mod audio;
+pub mod effects;
+pub mod optics;
+pub mod particles;
+pub mod skeleton;
+pub mod timeline;
+pub mod world;
+
 pub use animation::{capture_rest, clip_library, find_clip, foot_slide_metric, world_position, AnimState, Clip, StateMachine};
 pub use character::watermelon_superhero;
 pub use framework::{build_character, standard_clips, standard_rig, CharacterConfig};

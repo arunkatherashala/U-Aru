@@ -213,3 +213,16 @@ so a merge with other language branches touches `lib.rs` only at the points belo
 - **Why:** a wall that falls is text, not stored triangles.
 - **Tests:** `w14_the_film_is_saved_and_loaded_without_a_change` (studio-cli), `w11_pieces_fill_the_box...` (studio-physics).
 - **Compatibility:** a new value of `shape`; it was an error before.
+
+## 15. One `killer-core`
+
+- **What:** the copy in `kore-studio/crates/killer-core` is gone; all crates use `clicknmix-studio/crates/killer-core`. Its own
+  modules moved there: `audio`, `optics`, `particles`, `skeleton`, `timeline`, `world`, and the file-driven effects as `effects`
+  (`vfx` there are fixed presets). `ik_leg_keys` takes a `Gait` in both.
+- **Why:** two engines meant every improvement was made once and missed once.
+- **Kept for existing films:** `Material::glossy` has the numbers `shiny` had; `CharacterConfig::validate_sizes` accepts bodies
+  that are files; `hero.bind` may be repeated or heavier than 1; `Cloth::to_node_of` takes a surface.
+- **Different on purpose:** faces. Blinks close the eye, teeth and lips follow the smile, and movement follows the size of the face.
+- **Tests:** `compat_examples.rs` and `content.rs`, with the digests recorded at the import. `tests/recorded` leaves out fields
+  the engine has gained since, only while they hold the value that does nothing.
+- **Still two:** `killer-vm`. Each workspace has its own version of the language.
