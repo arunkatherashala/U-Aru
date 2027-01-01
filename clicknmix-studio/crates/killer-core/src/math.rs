@@ -1,7 +1,7 @@
 //! Minimal, dependency-free 3D math for ClickNMix Studio.
 //! (A future version may swap this for `glam`; the public API mirrors it.)
 
-use std::ops::{Add, Mul, Sub};
+use std::ops::{Add, Mul, Neg, Sub};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Vec3 {
@@ -15,12 +15,17 @@ impl Vec3 {
     pub const ONE: Vec3 = Vec3::new(1.0, 1.0, 1.0);
     pub const Y: Vec3 = Vec3::new(0.0, 1.0, 0.0);
 
+    #[inline]
     pub const fn new(x: f32, y: f32, z: f32) -> Self {
         Self { x, y, z }
     }
+
+    #[inline]
     pub fn dot(self, o: Vec3) -> f32 {
         self.x * o.x + self.y * o.y + self.z * o.z
     }
+
+    #[inline]
     pub fn cross(self, o: Vec3) -> Vec3 {
         Vec3::new(
             self.y * o.z - self.z * o.y,
@@ -28,17 +33,28 @@ impl Vec3 {
             self.x * o.y - self.y * o.x,
         )
     }
-    pub fn length(self) -> f32 {
-        self.dot(self).sqrt()
+
+    #[inline]
+    pub fn length_squared(self) -> f32 {
+        self.dot(self)
     }
+
+    #[inline]
+    pub fn length(self) -> f32 {
+        self.length_squared().sqrt()
+    }
+
+    #[inline]
     pub fn normalize(self) -> Vec3 {
-        let l = self.length();
-        if l < 1e-8 {
+        let l_sq = self.length_squared();
+        if l_sq < 1e-16 {
             Vec3::ZERO
         } else {
-            self * (1.0 / l)
+            self * (1.0 / l_sq.sqrt())
         }
     }
+
+    #[inline]
     pub fn lerp(self, o: Vec3, t: f32) -> Vec3 {
         self + (o - self) * t
     }
@@ -63,6 +79,13 @@ impl Mul<f32> for Vec3 {
     }
 }
 
+impl Neg for Vec3 {
+    type Output = Vec3;
+    fn neg(self) -> Vec3 {
+        Vec3::new(-self.x, -self.y, -self.z)
+    }
+}
+
 /// Quaternion (x, y, z, w). Used for node rotations.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Quat {
@@ -75,11 +98,14 @@ pub struct Quat {
 impl Quat {
     pub const IDENTITY: Quat = Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
 
+    #[inline]
     pub fn from_axis_angle(axis: Vec3, radians: f32) -> Quat {
         let a = axis.normalize();
-        let s = (radians * 0.5).sin();
-        Quat { x: a.x * s, y: a.y * s, z: a.z * s, w: (radians * 0.5).cos() }
+        let half_angle = radians * 0.5;
+        let s = half_angle.sin();
+        Quat { x: a.x * s, y: a.y * s, z: a.z * s, w: half_angle.cos() }
     }
+
     /// Euler angles in radians, applied Z then Y then X (intuitive for posing).
     pub fn from_euler(x: f32, y: f32, z: f32) -> Quat {
         let qx = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), x);
@@ -87,14 +113,23 @@ impl Quat {
         let qz = Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), z);
         qx * qy * qz
     }
+
+    #[inline]
+    pub fn length_squared(self) -> f32 {
+        self.x * self.x + self.y * self.y + self.z * self.z + self.w * self.w
+    }
+
+    #[inline]
     pub fn normalize(self) -> Quat {
-        let l = (self.x * self.x + self.y * self.y + self.z * self.z + self.w * self.w).sqrt();
-        if l < 1e-8 {
+        let l_sq = self.length_squared();
+        if l_sq < 1e-16 {
             Quat::IDENTITY
         } else {
+            let l = l_sq.sqrt();
             Quat { x: self.x / l, y: self.y / l, z: self.z / l, w: self.w / l }
         }
     }
+
     pub fn slerp(self, o: Quat, t: f32) -> Quat {
         let mut dot = self.x * o.x + self.y * o.y + self.z * o.z + self.w * o.w;
         let mut o = o;
@@ -122,14 +157,19 @@ impl Quat {
             w: a * self.w + b * o.w,
         }
     }
+
+    #[inline]
     pub fn rotate(self, v: Vec3) -> Vec3 {
         let qv = Vec3::new(self.x, self.y, self.z);
-        v + qv.cross(qv.cross(v) + v * self.w) * 2.0
+        let cross1 = qv.cross(v);
+        v + (qv.cross(cross1 + v * self.w)) * 2.0
     }
 }
 
 impl Mul for Quat {
     type Output = Quat;
+
+    #[inline]
     fn mul(self, o: Quat) -> Quat {
         Quat {
             w: self.w * o.w - self.x * o.x - self.y * o.y - self.z * o.z,
@@ -173,6 +213,7 @@ impl Mat4 {
         }
     }
 
+    #[inline]
     pub fn transform_point(&self, p: Vec3) -> Vec3 {
         let c = &self.cols;
         Vec3::new(
@@ -183,6 +224,7 @@ impl Mat4 {
     }
     /// Normal transform (inverse-transpose via cofactors) so scaled
     /// spheres/capsules shade smoothly without stretched highlights.
+    #[inline]
     pub fn transform_normal(&self, n: Vec3) -> Vec3 {
         let c = &self.cols;
         // Rows of the 3x3 part.
@@ -227,6 +269,7 @@ impl Mat4 {
             ],
         }
     }
+    #[inline]
     pub fn transform_dir(&self, d: Vec3) -> Vec3 {
         let c = &self.cols;
         Vec3::new(

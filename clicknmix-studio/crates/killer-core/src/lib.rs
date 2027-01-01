@@ -53,6 +53,7 @@ pub mod planning;
 pub mod hero_detail;
 pub mod ik;
 pub mod gltf;
+pub mod procedure;
 
 pub use animation::{capture_rest, clip_library, find_clip, foot_slide_metric, world_position, AnimState, Clip, StateMachine};
 pub use character::watermelon_superhero;
