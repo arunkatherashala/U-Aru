@@ -9,6 +9,16 @@ banana.part("BananaNinja", "Body", "curved", 2.45, "#F5B81E", -0.10, 2.20, 0)
 // tip angle 0.45 engine curved() lo (potti mogga).
 banana.part_scale("Body", 0.80, 1.30, 0.88) // silhouette 2027-01-02: narrower+taller step (x-0.04,y+0.05,z-0.04, clamp [0.80,1.30])
 banana.part_finish("Body", "vinyl", 0.92)
+// Tip fix 2027-01-02: brown stem end on the curved tip seat
+// (original cut-stem oval, brown rim + tan centre).
+banana.part("Body", "StemEnd", "cylinder", 0.26, "#5A3410", 0.72, 0.86, 0.24)
+banana.part_scale("StemEnd", 1.0, 0.38, 1.0)
+banana.part_rot("StemEnd", 1.05, 0, -0.35)
+banana.part("Body", "StemCore", "cylinder", 0.17, "#A97A3F", 0.74, 0.88, 0.28)
+banana.part_scale("StemCore", 1.0, 0.38, 1.0)
+banana.part_rot("StemCore", 1.05, 0, -0.35)
+banana.part_finish("StemEnd", "cloth")
+banana.part_finish("StemCore", "cloth")
 // 1 V STRAP DELETE: flow 0 = v_strap.visible false.
 // Gi panels ye V isthayi, kattulu levu.
 // 2 GI: scale_y 0.70, y-0.04, angle 0.12 + round hem engine lo.

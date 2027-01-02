@@ -1521,21 +1521,31 @@ impl Mesh {
         // to belly=1.0, t bottom->top; bend 0.18.
         let mut mesh = Self::profile_lathe(size, size * 0.36, size * 0.31,
             &[(0.0, 0.51), (0.12, 0.91), (0.35, 1.0),
-              (0.65, 0.87), (0.89, 0.58), (1.0, 0.28)],
+              (0.65, 0.87), (0.89, 0.66), (1.0, 0.42)],
             0.18, 0.003);
-        // Tip: scale_y 0.38, scale_x 0.70, angle 0.55 pakkaki,
-        // y-0.18 band daggara. Above band (y=size*0.17) compress
-        // so tip is ~20% of body, not 45% flame.
+        // Tip shape 2027-01-02 (user-approved tip fix): the old
+        // compression left a squat blob above the headband. The
+        // original tip is a tall curved taper leaning +X, ending
+        // in a small flat stem seat. Above the band, taper the
+        // radius hard toward the end, keep more height, and bend
+        // the spine sideways so the tip reads as banana, not blob.
+        // Reusable: any curved fruit body gets the same tip.
         let band_y = size * 0.17;
         for pos in mesh.positions.iter_mut() {
             if pos.y > band_y {
                 let dy = pos.y - band_y;
                 let u = (dy / (size * 0.33)).clamp(0.0, 1.0);
                 let spine = 0.18 * size * ((pos.y / size) + 0.5).powf(2.4);
-                pos.x = spine + (pos.x - spine) * (1.0 - 0.30 * u)
-                    + dy * 0.45 * 0.62; // step1 tip.angle 0.55->0.45 clamp, target 0.35
-                pos.z *= 1.0 - 0.30 * u;
-                pos.y = band_y - size * 0.01 + dy * 0.62; // iter1 0.38 tip daagindi, visual 20% ki
+                // Taper stops near the end and the last stretch
+                // compresses vertically: a blunt flat stem seat,
+                // not a flame point (original end is cut flat).
+                let taper = 1.0 - 0.58 * u.min(0.85).powf(0.9);
+                pos.x = spine + (pos.x - spine) * taper
+                    + dy * (0.12 + 0.16 * u);
+                pos.z *= taper;
+                let dy_eff = if u <= 0.8 { dy }
+                    else { size * 0.33 * (0.8 + 0.35 * (u - 0.8)) };
+                pos.y = band_y - size * 0.01 + dy_eff * 0.80;
             }
         }
         mesh
@@ -6967,6 +6977,20 @@ mod tests {
             .filter(|p| p.y > 0.78)
             .map(|p| p.x).fold(f32::MAX, f32::min);
         assert!(tip_w < 0.78, "match13 blunt tip width {tip_w}");
+        // Tip shape 2027-01-02: curved tapered tip, blunt stem
+        // seat, leaning +X — not the old squat blob, not a flame.
+        let banana_tip = Mesh::curved(2.45);
+        let (tlo, thi) = banana_tip.bounds();
+        assert!(thi.y > 0.88, "tip tall above band {thi:?}");
+        let seat: Vec<f32> = banana_tip.positions.iter()
+            .filter(|p| p.y > thi.y - 0.06).map(|p| p.x).collect();
+        let seat_w = seat.iter().fold(f32::MIN, |a, &b| a.max(b))
+            - seat.iter().fold(f32::MAX, |a, &b| a.min(b));
+        let seat_cx = seat.iter().sum::<f32>() / seat.len() as f32;
+        assert!(seat_w > 0.10 && seat_w < 0.65,
+            "blunt stem seat width {seat_w}");
+        assert!(seat_cx > 0.35, "tip leans +X seat cx {seat_cx}");
+        let _ = tlo;
     }
 
     #[test]

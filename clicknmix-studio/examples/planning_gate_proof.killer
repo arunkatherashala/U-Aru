@@ -41,6 +41,9 @@ studio.hero_poster("planning_gate_banana.png", banana, "poster", "#FFC400")
 // Silhouette fix 2027-01-02: body 0.84,1.25,0.92 ->
 // 0.80,1.30,0.88, gi narrower+lower, grin clears panels:
 // silhouette 60% -> 64%.
-let card = studio.score_render(banana, "silhouette", 0.64, "face", 0.68, "costume", 0.72, "limbs_finish", 0.68)
+// Tip fix 2027-01-02: curved tapered tip + brown stem end
+// (engine curved() tip shape, Killer stem parts):
+// silhouette 64% -> 67%.
+let card = studio.score_render(banana, "silhouette", 0.67, "face", 0.68, "costume", 0.72, "limbs_finish", 0.68)
 studio.focus(banana)
 studio.play(banana, "poster", 0.1, "planning gate proof")
