@@ -33,6 +33,15 @@ pub struct KillerScene {
     pub(crate) posters: Vec<Poster>,
     /// A moment of the film that is also a picture.
     pub(crate) poster: Option<f32>,
+    /// Camera move and fades of each segment; empty for films that have none.
+    pub(crate) moves: Vec<Move>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Move {
+    pub shot: Option<killer_core::camera::ShotSpec>,
+    /// Seconds out of black and into it.
+    pub fades: [f32; 2],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -42,6 +51,8 @@ pub(crate) struct Finish {
     pub vignette: f32,
     /// Stops.
     pub exposure: f32,
+    /// Degrees; 0 = no motion blur.
+    pub shutter: f32,
 }
 
 impl From<MoviePlan> for KillerScene {
@@ -54,6 +65,7 @@ impl From<MoviePlan> for KillerScene {
             notes: Vec::new(),
             performance: None,
             finish: None,
+            moves: Vec::new(),
         }
     }
 }
@@ -204,8 +216,17 @@ impl KillerScene {
         let mut camera = Camera::default();
         camera.target.x = segment.camera_target.0;
         camera.target.y = segment.camera_target.1;
-        camera.orbit(angle, segment.camera_radius, 0.55);
-        camera.set_lens(plan.lens_mm);
+        let Some(s) = self.moves.get(index).and_then(|m| m.shot) else {
+            camera.orbit(angle, segment.camera_radius, 0.55);
+            camera.set_lens(plan.lens_mm);
+            return camera;
+        };
+        let s = s.sample(u, angle, segment.camera_radius, 0.55, camera.target.y);
+        camera.target.y = s.target_y;
+        camera.orbit(s.angle, s.radius, s.height);
+        camera.set_lens((plan.lens_mm * s.lens_scale).clamp(8.0, 300.0));
+        // Only what the move adds: a close-up softens what is behind.
+        camera.aperture = s.aperture_boost;
         camera
     }
 

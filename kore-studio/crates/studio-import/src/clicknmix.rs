@@ -6,11 +6,12 @@
 //! of such a film becomes a plan of this studio. What this studio cannot show
 //! yet is listed in `notes`.
 
-use crate::killer::{Finish, KillerScene};
+use crate::killer::{Finish, KillerScene, Move};
 use crate::posters::Poster;
 use crate::{linear_to_srgb, ImportError, Result};
 use clicknmix_vm as click;
 use killer_core::animation::{find_clip, Clip, Ease, Key, Track};
+use killer_core::camera::TransitionKind;
 use killer_core::carve::cut_carves;
 use killer_core::rig::bone_node_name;
 use killer_core::scene::{Color, Material, Node, RichSettings, PATTERN_STUDIO_FLOOR};
@@ -99,6 +100,13 @@ pub(crate) fn run(source: &str, base: &Path) -> Result<KillerScene> {
     let finish = Some(finish(&plan));
     let performance = plan.has_performance().then(|| Box::new(plan.clone()));
     let posters = plan.posters.iter().map(|p| poster(&plan, p)).collect();
+    let fades = |i: usize| {
+        let black = |s: &click::Segment| s.transition.seconds;
+        let next = plan.segments.get(i + 1).filter(|n| n.transition.kind == TransitionKind::Dip);
+        let (now, long) = (black(&plan.segments[i]), plan.segments[i].seconds);
+        [now.min(long), next.map_or(0.0, black).min(long)]
+    };
+    let moves = plan.segments.iter().enumerate().map(|(i, s)| Move { shot: s.shot, fades: fades(i) }).collect();
     let moment = plan.poster.as_ref().map(|(_, t)| *t);
     out.title = plan.title;
     out.environment = plan.environment;
@@ -117,6 +125,7 @@ pub(crate) fn run(source: &str, base: &Path) -> Result<KillerScene> {
         finish,
         posters,
         poster: moment,
+        moves,
     })
 }
 
@@ -137,6 +146,13 @@ fn finish(plan: &click::MoviePlan) -> Finish {
     } else {
         (c.fog, [90.0, 70.0, 130.0].map(|v| v / 255.0))
     };
+    let cine = &plan.cinematic;
+    let (tint, rich, contrast, dark, grain) = cine.grade.map_or((0.0, 1.0, 1.0, 0.0, 0.0), |g| {
+        let to = |v: f32| 1.0 + (v - 1.0) * g.strength;
+        (g.temperature * g.strength, to(g.saturation), to(g.contrast), g.vignette * g.strength, g.grain * g.strength)
+    });
+    let blurred = cine.motion_blur_samples > 1 && cine.motion_blur_shutter > 0.0;
+    let aperture = cine.dof.unwrap_or(plan.aperture);
     let bloom = if c.bloom > 0.001 { post.bloom_strength * (c.bloom / 0.22).sqrt().min(1.5) } else { 0.0 };
     Finish {
         look: FilmLook {
@@ -145,18 +161,22 @@ fn finish(plan: &click::MoviePlan) -> Finish {
             fine_light: true,
             corners: (post.ao_strength * 1.6).clamp(0.0, 1.0),
             softness: post.shadow_softness.clamp(0.0, 1.0),
-            temperature: if exact { 0.0 } else { c.temperature.clamp(-1.0, 1.0) },
-            saturation: c.saturation.clamp(0.0, 3.0),
-            grain: c.grain.clamp(0.0, 1.0),
+            temperature: if exact { tint } else { c.temperature + tint }.clamp(-1.0, 1.0),
+            saturation: (c.saturation * rich).clamp(0.0, 3.0),
+            grain: (c.grain + grain).clamp(0.0, 1.0),
+            contrast: contrast.clamp(0.0, 3.0),
+            letterbox: cine.letterbox_aspect,
+            blur_steps: if blurred { cine.motion_blur_samples.clamp(2, 16) } else { 1 },
             glare: c.glare.clamp(0.0, 1.0),
             fog: (fog * 0.055).clamp(0.0, 1.0),
             fog_start: 6.0,
             fog_color: fog_color.map(|v: f32| v.clamp(0.0, 1.0)),
             ..FilmLook::default()
         },
-        f_stop: if plan.aperture > 0.0 { (1.4 / plan.aperture).clamp(1.0, 64.0) } else { 0.0 },
-        vignette,
+        f_stop: if aperture > 0.0 { (1.4 / aperture).clamp(1.0, 64.0) } else { 0.0 },
+        vignette: (vignette + dark * 0.5).min(1.0),
         exposure,
+        shutter: if blurred { cine.motion_blur_shutter * 360.0 } else { 0.0 },
     }
 }
 
@@ -339,9 +359,6 @@ impl Notes {
 
     fn film(&mut self, p: &click::MoviePlan) {
         for (lost, what) in [
-            (p.segments.iter().any(|s| s.shot.is_some()), "camera moves of studio.shot"),
-            (p.segments.iter().any(|s| s.transition != Default::default()), "transitions between shots"),
-            (p.cinematic != Default::default(), "letterbox, grade and motion blur"),
             (p.hdri.is_some(), "HDRI light"),
             (p.sdf_pbr, "sculpted heroes of the sdf_pbr renderer"),
             (!p.voice_lines.is_empty(), "spoken lines"),

@@ -30,6 +30,37 @@ impl Image {
         self
     }
 
+    /// Pictures of one size joined as light: all count the same. None of none.
+    pub fn joined(pictures: impl IntoIterator<Item = Result<Image>>) -> Result<Option<Image>> {
+        let light: Vec<f32> = (0..256)
+            .map(|v| v as f32 / 255.0)
+            .map(|v| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) })
+            .collect();
+        let mut first: Option<Image> = None;
+        let (mut sum, mut count) = (Vec::new(), 0u32);
+        for picture in pictures {
+            let p = picture?;
+            count += 1;
+            if first.is_none() {
+                first = Some(p);
+                continue;
+            }
+            let first = first.as_ref().expect("it is set");
+            if sum.is_empty() {
+                sum = first.rgb.iter().map(|v| light[usize::from(*v)]).collect();
+            }
+            sum.iter_mut().zip(&p.rgb).for_each(|(s, v)| *s += light[usize::from(*v)]);
+        }
+        if let (Some(p), true) = (&mut first, count > 1) {
+            for (to, s) in p.rgb.iter_mut().zip(&sum) {
+                let v = s / count as f32;
+                let v = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+                *to = (v * 255.0).round() as u8;
+            }
+        }
+        Ok(first)
+    }
+
     /// PNG bytes. No dates or other varying chunks: equal pictures give equal
     /// files.
     pub fn to_png(&self) -> Result<Vec<u8>> {

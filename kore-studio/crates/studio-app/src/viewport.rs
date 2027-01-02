@@ -225,7 +225,7 @@ impl Viewport {
             if !busy {
                 self.small_frame = Some(frame);
                 let shown = match poster {
-                    Some(name) => studio_killer::film::still(e.project(), name)?.0.first,
+                    Some(name) => studio_killer::film::still(e.project(), name)?.0.swap_remove(0).first,
                     None => studio_killer::film::frame_at(e.project(), time).first,
                 };
                 let mut picture = match gpu.small[slot].take() {

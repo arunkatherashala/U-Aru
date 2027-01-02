@@ -286,3 +286,73 @@ fn breach_characters_and_pulse_are_drawn_and_move() {
 fn shot_pair(shot: &mut dyn FnMut(&str, f32) -> Image, t: f32) -> [Image; 2] {
     ["pulse = 0", "pulse = 1"].map(|look| shot(look, t))
 }
+
+/// Bars are black and exact, contrast leaves the middle grey alone.
+#[test]
+fn bars_and_contrast_are_in_the_finished_picture() {
+    let mut r = offscreen();
+    let mut shot = |look: &str, c: f32, size: (u32, u32)| {
+        let p = film(&format!(
+            "studio.backdrop(\"vertical\", top = [{c}, {c}, {c}], bottom = [{c}, {c}, {c}])
+            studio.stage_camera(\"C\", at = [0, 0, 5], look_at = [0, 0, 0])
+            studio.film_look({look})"
+        ));
+        r.render_frame(&studio_killer::film::frame_at(&p, 0.0), size).unwrap()
+    };
+    let wide = shot("letterbox = 2", 0.8, (200, 200));
+    let dark = |i: &Image, x, y| i.pixel(x, y) == [0, 0, 0];
+    assert!(dark(&wide, 100, 49) && !dark(&wide, 100, 50) && !dark(&wide, 100, 149) && dark(&wide, 100, 150));
+    let tall = shot("letterbox = 0.5", 0.8, (200, 200));
+    assert!(dark(&tall, 49, 100) && !dark(&tall, 50, 100) && !dark(&tall, 149, 100) && dark(&tall, 150, 100));
+    let mut at = |look: &str, c: f32| luma(shot(look, c, (64, 64)).pixel(32, 32));
+    assert!((at("contrast = 2", 0.5) - at("contrast = 1, letterbox = 1", 0.5)).abs() < 3.0);
+    assert!(at("contrast = 1.5", 0.8) > at("contrast = 1, letterbox = 1", 0.8) + 15.0);
+    assert!(at("contrast = 1.5", 0.2) < at("contrast = 1, letterbox = 1", 0.2) - 15.0);
+}
+
+/// With `blur_steps` a thing that moves gets a soft edge though the camera stands still.
+#[test]
+fn what_moves_is_blurred_when_the_film_asks_for_steps() {
+    let mut r = offscreen();
+    let mut shot = |steps: u32| {
+        let p = film(&format!(
+            "studio.backdrop(\"vertical\", top = \"black\", bottom = \"black\")
+            studio.world_light(ambient = 1, intensity = 0)
+            let box = studio.object(\"Box\", shape = \"cube\", color = [1, 1, 1])
+            let eye = studio.stage_camera(\"C\", at = [0, 0, 5], look_at = [0, 0, 0], shutter = 180)
+            studio.film_look(blur_steps = {steps})
+            clip \"go\" {{ duration 2  track position of box {{ key 0, [-30, 0, 0]  key 2, [30, 0, 0] }} }}
+            movie {{ shot \"a\" {{ duration 2  camera eye  play \"go\" }} }}"
+        ));
+        let frames = studio_killer::film::frames_at(&p, 1.0);
+        assert_eq!(frames.len(), steps as usize);
+        let i = r.render_frames(&frames, SIZE).unwrap();
+        // How many pixels of the middle row are neither black nor white.
+        let row: Vec<f32> = (0..SIZE.0).map(|x| luma(i.pixel(x, SIZE.1 / 2))).collect();
+        let most = row.iter().copied().fold(0.0, f32::max);
+        row.iter().filter(|v| **v > most * 0.1 && **v < most * 0.9).count()
+    };
+    let (sharp, soft) = (shot(1), shot(12));
+    assert!(soft > sharp + 10, "{sharp} {soft}");
+}
+
+/// A shot comes out of black and goes back into it, with its captions.
+#[test]
+fn shots_fade_from_and_to_black() {
+    let p = film(
+        "studio.backdrop(\"vertical\", top = \"white\", bottom = \"white\")
+        let eye = studio.stage_camera(\"C\", at = [0, 0, 5], look_at = [0, 0, 0])
+        movie { shot \"a\" { duration 4  camera eye  fade_in 1  fade_out 2  caption \"Hi\" } }",
+    );
+    let mut r = offscreen();
+    let mut at = |t: f32| {
+        let f = studio_killer::film::frame_at(&p, t);
+        let shown = f.captions.first().map_or(0.0, |c| c.opacity);
+        (luma(r.render_frame(&f, SIZE).unwrap().pixel(SIZE.0 / 2, 4)), shown)
+    };
+    let (start, half, full, late) = (at(0.0), at(0.5), at(1.5), at(3.0));
+    assert!(start.0 < 2.0 && start.1 == 0.0, "{start:?}");
+    assert!((half.0 - full.0 * 0.5).abs() < 3.0 && (half.1 - 0.5).abs() < 0.01, "{half:?} {full:?}");
+    assert!(full.0 > 200.0 && full.1 == 1.0, "{full:?}");
+    assert!((late.0 - half.0).abs() < 2.0, "{late:?}");
+}

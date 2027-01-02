@@ -96,6 +96,18 @@ impl ShotPanel {
             open("Effects").show(ui, |ui| effects(ui, e, &shot));
             open("Captions").show(ui, |ui| captions(ui, e, &shot));
             open("Backdrop").show(ui, |ui| backdrop(ui, e, &shot));
+            open("Fades").show(ui, |ui| {
+                fields(ui, "shot fades", |ui| {
+                    for (i, name) in ["From black", "To black"].into_iter().enumerate() {
+                        let mut v = [shot.fade_in, shot.fade_out][i];
+                        if seconds(ui, name, &mut v, 0.0) {
+                            let mut s = shot.clone();
+                            *[&mut s.fade_in, &mut s.fade_out][i] = v.min(s.seconds);
+                            e.put_shot("Fade", &here.name, s, key("shot fade", i as u64));
+                        }
+                    }
+                });
+            });
             egui::CollapsingHeader::new("Poster")
                 .default_open(shot.picture.is_some())
                 .show(ui, |ui| poster(ui, e, &shot, here.local));

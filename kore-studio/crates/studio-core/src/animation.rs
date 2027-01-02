@@ -209,6 +209,7 @@ pub fn pose(project: &Project, shot: &Shot, local: f32) -> Project {
         (s.env_top, s.env_horizon, s.env_bottom) = (w.top, w.horizon, w.bottom);
         s.env_intensity = w.intensity;
     }
+    p.shown.black = 1.0 - shot.light(local);
     p
 }
 

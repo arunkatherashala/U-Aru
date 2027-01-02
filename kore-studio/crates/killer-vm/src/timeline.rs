@@ -97,7 +97,7 @@ impl Open {
             Open::Track(..) => ("a track", &["key"]),
             Open::Shot(_) => (
                 "a shot",
-                &["camera", "duration", "play", "backdrop", "world_light", "effect", "caption", "empty", "picture"],
+                &["camera", "duration", "play", "backdrop", "world_light", "effect", "caption", "empty", "picture", "fade_in", "fade_out"],
             ),
             Open::Caption { .. } => ("a caption", &CAPTION),
             Open::Movie { .. } => ("a movie", &["frame_rate", "duration", "shot", "cut", "dissolve", "card"]),
@@ -126,8 +126,10 @@ const CAPTION: [&str; 13] = [
 ];
 
 /// Every word, for hints.
-pub(crate) const WORDS: [&str; 36] = [
+pub(crate) const WORDS: [&str; 38] = [
     "picture",
+    "fade_in",
+    "fade_out",
     "effect",
     "caption",
     "card",
@@ -223,6 +225,8 @@ pub(crate) fn run(i: &mut Interpreter, w: &Word) -> Result<()> {
         (Some(Open::Clip(c)), "duration") => c.seconds = positive(word, single("seconds")?)?,
         (Some(Open::Sound(s)), "duration") => s.seconds = positive(word, single("seconds")?)?,
         (Some(Open::Shot(s)), "duration") => s.seconds = positive(word, single("seconds")?)?,
+        (Some(Open::Shot(s)), "fade_in") => s.fade_in = positive(word, single("seconds")?)?,
+        (Some(Open::Shot(s)), "fade_out") => s.fade_out = positive(word, single("seconds")?)?,
         (Some(Open::Shot(s)), "camera") => {
             let id = single("a camera made before")?;
             if !is_camera {
@@ -796,6 +800,11 @@ pub(crate) fn write(o: &mut String, t: &Timeline) {
         if let Some(w) = &s.world_light {
             let _ = writeln!(o, "  world_light {}", crate::stage::world_light_text(w));
         }
+        for (name, v) in [("fade_in", s.fade_in), ("fade_out", s.fade_out)] {
+            if v != 0.0 {
+                let _ = writeln!(o, "  {name} {}", number(v));
+            }
+        }
         if let Some(p) = &s.picture {
             let at = if p.at == 0.0 { String::new() } else { format!(", at = {}", number(p.at)) };
             let _ = writeln!(o, "  picture {}, {}{at}", p.width, p.height);
@@ -873,6 +882,8 @@ shot "One" {
   backdrop "radial", center = "red", edge = [0, 0, 0.1]
   world_light ambient = 0.1
   picture 900, height = 1200, at = 0.25
+  fade_in 0.5
+  fade_out 1
 }
 shot "Poster" { duration 1  camera eye  picture }
 movie {
@@ -900,6 +911,7 @@ movie {
         );
         assert_eq!(one.world_light.unwrap().ambient, 0.1);
         assert_eq!(one.picture, Some(Still { width: 900, height: 1200, at: 0.25 }));
+        assert_eq!((one.fade_in, one.fade_out), (0.5, 1.0));
         assert_eq!(t.shots["Poster"].picture, Some(Still { width: 1080, height: 1350, at: 0.0 }));
         assert_eq!(t.cuts, vec![Cut { shot: "One".into(), dissolve: 0.0 }, Cut { shot: "Two".into(), dissolve: 0.5 }]);
         assert_eq!(s.picture.map(|p| (p.fps, p.frames)), Some((24, 132)));

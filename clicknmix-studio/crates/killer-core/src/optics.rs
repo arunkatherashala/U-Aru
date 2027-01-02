@@ -264,6 +264,14 @@ pub struct FilmLook {
     /// With no sound playing they rest.
     pub pulse: f32,
     pub pulse_color: [f32; 3],
+    /// Contrast of the finished picture around the middle grey; 1 as it is.
+    pub contrast: f32,
+    /// Width by height of the part of the picture between black bars, as
+    /// 2.39 for cinema; 0 = no bars.
+    pub letterbox: f32,
+    /// Pictures joined into one while the camera's shutter is open. With 1
+    /// only the movement of the camera blurs, with more everything that moves.
+    pub blur_steps: u32,
 }
 
 pub const LOOK: FilmLook = FilmLook {
@@ -289,6 +297,9 @@ pub const LOOK: FilmLook = FilmLook {
     ascii_color: [0.6, 1.0, 0.8],
     pulse: 0.0,
     pulse_color: [0.4, 0.85, 1.0],
+    contrast: 1.0,
+    letterbox: 0.0,
+    blur_steps: 1,
 };
 
 impl Default for FilmLook {
@@ -323,6 +334,12 @@ impl FilmLook {
             (self.ascii_color.iter().all(|c| unit(*c)), "the parts of ascii_color must be 0 to 1"),
             (unit(self.pulse), "pulse must be 0 to 1"),
             (self.pulse_color.iter().all(|c| unit(*c)), "the parts of pulse_color must be 0 to 1"),
+            ((0.0..=3.0).contains(&self.contrast), "contrast must be 0 to 3"),
+            (
+                self.letterbox == 0.0 || (0.25..=4.0).contains(&self.letterbox),
+                "letterbox must be 0 (no bars) or width by height, 0.25 to 4",
+            ),
+            ((1..=16).contains(&self.blur_steps), "blur_steps must be 1 to 16"),
         ];
         rules.iter().find(|(ok, _)| !ok).map_or(Ok(()), |(_, m)| Err(m.to_string()))
     }

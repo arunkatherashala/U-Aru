@@ -234,6 +234,9 @@ pub fn random_command(p: &Project, r: &mut Rng) -> Command {
                     ascii_color: r.color(),
                     pulse: r.unit(),
                     pulse_color: r.color(),
+                    contrast: r.range(0.0, 3.0),
+                    letterbox: r.range(0.25, 4.0) * r.below(2) as f32,
+                    blur_steps: 1 + r.below(16) as u32,
                 };
             }
             s.background = Background::Radial { center: r.color(), edge: r.color() };
@@ -433,6 +436,7 @@ fn random_timeline_command(p: &Project, r: &mut Rng) -> Command {
                 });
             }
             s.empty = r.below(8) == 0;
+            (s.fade_in, s.fade_out) = (r.unit() * r.below(2) as f32, r.unit() * r.below(2) as f32);
             s.picture = (r.below(4) == 0).then(|| Still {
                 width: 16 + r.below(2000) as u32,
                 height: 16 + r.below(2000) as u32,

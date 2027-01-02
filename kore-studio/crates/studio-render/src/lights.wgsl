@@ -57,6 +57,8 @@ struct Film {
     /// the mid band rides in pulse_color.w.
     pulse: vec4<f32>,
     pulse_color: vec4<f32>,
+    /// x contrast, y width by height between black bars (0: none), z part that is faded to black.
+    shape: vec4<f32>,
 };
 
 @group(1) @binding(2) var local_maps: texture_depth_2d_array;

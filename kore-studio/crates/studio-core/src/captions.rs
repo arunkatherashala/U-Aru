@@ -23,7 +23,7 @@ pub fn at(t: &Timeline, m: &Moment) -> Vec<Shown> {
     let mut add = |cut: usize, local: f32, amount: f32| {
         let shot = t.cuts.get(cut).and_then(|c| t.shots.get(&c.shot));
         if let Some(s) = shot {
-            out.extend(s.captions.iter().filter_map(|c| shown(c, s, local, amount)));
+            out.extend(s.captions.iter().filter_map(|c| shown(c, s, local, amount * s.light(local))));
         }
     };
     match m.next {

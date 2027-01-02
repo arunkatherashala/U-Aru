@@ -389,3 +389,22 @@ so a merge with other language branches touches `lib.rs` only at the points belo
   `a_moment_becomes_a_poster_beside_the_film`, `blocks_become_a_timeline`.
 - **Compatibility:** `picture` is a new word; a film without it is written and drawn as before. Importing an old film with posters
   adds shots, cameras and sometimes a hidden set to the project.
+
+## 27. Black bars, contrast and full motion blur
+
+- **What:** `studio.film_look(contrast = 1.1, letterbox = 2.39, blur_steps = 8)`. `contrast` is 1 when left out. `letterbox` is the
+  width of the picture by its height between the black bars, 0 for none. With `blur_steps` of 2 or more, that many moments while the shutter is open are drawn and
+  averaged as light, so arms and legs blur and not only the camera. The camera needs a `shutter` angle.
+- **In the window:** "Contrast", "Black bars" and "Motion blur steps" in the film settings.
+- **Cost:** a picture with 8 steps takes about 8 times as long. The preview in the window draws one step.
+- **How:** `frames_at` in `studio-killer/src/film.rs`, `Offscreen::render_frames` and `Image::joined` in `studio-render`.
+- **Tests:** `bars_and_contrast_are_in_the_finished_picture`, `what_moves_is_blurred_when_the_film_asks_for_steps`.
+- **Compatibility:** off unless asked for.
+
+## 28. Fades of a shot, and camera moves of ClickNMix films
+
+- **What:** `fade_in 0.5` and `fade_out 1` in a shot, in seconds. The picture comes out of black and goes into it, captions with it.
+- **In the window:** "From black" and "To black" on the Shot panel.
+- **Old films:** moves and transitions of `studio.shot` become camera keys and fades.
+- **Tests:** `shots_fade_from_and_to_black`, `clicknmix_camera_moves_and_fades_come_along`.
+- **Compatibility:** two new words; a film without them is written and drawn as before.

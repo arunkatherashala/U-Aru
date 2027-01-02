@@ -45,9 +45,9 @@ KORE Studio names everything it leaves out (`not shown: ...`) when it opens a fi
 
 | Missing | Films that use it |
 |---|---|
-| sparks and trails on clips; letterbox and motion blur | 4 |
-| camera moves of `studio.shot`; light bending in glass; spoken lines | 3 |
-| transitions between shots; woven borders | 2 |
+| sparks and trails on clips | 4 |
+| light bending in glass; spoken lines | 3 |
+| woven borders | 2 |
 | driving vehicles, foot locks, shadow spots and camera beat of a dance, pinned capes, heroes of the `sdf_pbr` renderer | 1 |
 
 ## The target pictures
@@ -67,13 +67,17 @@ KORE Studio names everything it leaves out (`not shown: ...`) when it opens a fi
 | Part | Passed | Failed | Left out |
 |---|---|---|---|
 | ClickNMix Studio and the engine | 631 | 0 | 0 |
-| K-Studios | 433 | 0 | 9 |
+| K-Studios | 437 | 0 | 9 |
 
 The 9 left out are not missing checks: they measure speed, or are helpers that other tests start.
 Not tested by a person yet: the window of the desktop app.
 
 ## Changes
 
+- **Cinema finish for everybody.** Black bars (`letterbox`), contrast and full motion blur (`blur_steps`) are film settings now. Every
+  shot can come out of black and go into it (`fade_in`, `fade_out`; "From black" and "To black" on the Shot panel).
+- **Camera moves of the old films.** Push in, orbit, low angle, close-up and crane come along as keys of the camera, and so do colour
+  grade, bars, motion blur, sharpness and fades. 4 more lines are gone from the list of missing things.
 - **Posters for everybody.** Any moment of any film can be saved as a picture, in any size up to 8192 x 8192: in the window
   (File menu, "Poster" on the Shot panel, a row of posters on the Shots tab), on the command line (`posters`, `picture`) and in a
   script (`picture 1080, 1350` in a shot). The posters of the old films open as such shots and can be changed. Of a breakdown sheet

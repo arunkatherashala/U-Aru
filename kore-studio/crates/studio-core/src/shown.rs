@@ -13,4 +13,6 @@ pub struct Shown {
     pub camera_before: Option<(Mat4, CameraData)>,
     /// Number of the picture, if it gets film grain.
     pub frame: u32,
+    /// How much the shot is faded to black, 0 to 1.
+    pub black: f32,
 }

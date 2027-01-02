@@ -670,17 +670,49 @@ studio.team_poster("all.png", "team")
 
     let (one, size) = film::still(&p, "red one").unwrap();
     assert_eq!(size, (900, 600));
-    assert!(seen(&one.first, "Body") && !seen(&one.first, "Ball"));
-    assert!(!seen(&one.first, "Set team") && seen(&one.first, "Set dark_castle"));
+    assert!(seen(&one[0].first, "Body") && !seen(&one[0].first, "Ball"));
+    assert!(!seen(&one[0].first, "Set team") && seen(&one[0].first, "Set dark_castle"));
     // In the middle, a little larger, in the pose of the clip.
-    assert!((world_of(&one.first, "Body") - Vec3::new(0.0, 2.5 * 1.06, 0.0)).length() < 1e-3);
-    let (id, camera) = one.first.render_camera().unwrap();
-    let eye = one.first.scene().world(id).w_axis.truncate();
+    assert!((world_of(&one[0].first, "Body") - Vec3::new(0.0, 2.5 * 1.06, 0.0)).length() < 1e-3);
+    let (id, camera) = one[0].first.render_camera().unwrap();
+    let eye = one[0].first.scene().world(id).w_axis.truncate();
     assert!((eye - Vec3::new(0.0, 1.5, 8.0)).length() < 1e-3 && camera.fov_y_degrees == 30.0, "{eye}");
 
     let (all, size) = film::still(&p, "all").unwrap();
-    assert!(size == (1440, 1080) && seen(&all.first, "Body") && seen(&all.first, "Ball"), "{size:?}");
-    assert!((world_of(&all.first, "Blue").x - 1.68).abs() < 1e-3);
+    assert!(size == (1440, 1080) && seen(&all[0].first, "Body") && seen(&all[0].first, "Ball"), "{size:?}");
+    assert!((world_of(&all[0].first, "Blue").x - 1.68).abs() < 1e-3);
     let text = studio_killer::to_killer(&p);
     assert_eq!(killer_vm::run_killer_stage(&text).unwrap().to_killer(), text);
+}
+
+/// Camera moves, fades, bars, grade and motion blur of a ClickNMix film come along.
+#[test]
+fn clicknmix_camera_moves_and_fades_come_along() {
+    let k = KillerScene::open(&clicknmix_example("cinematic_demo")).unwrap();
+    let i = k.import_movie(&Project::new("t")).unwrap();
+    for gone in ["camera moves", "transitions", "letterbox"] {
+        assert!(!i.report.skipped.iter().any(|s| s.contains(gone)), "{:?}", i.report.skipped);
+    }
+    let mut p = Project::new("t");
+    i.command.apply(&mut p).unwrap();
+    let look = p.settings().look;
+    assert_eq!((look.letterbox, look.blur_steps), (2.39, 4));
+    assert!(look.contrast > 1.05 && look.saturation > 1.1, "{look:?}");
+    let (starts, t) = (p.timeline().starts(), p.timeline());
+    let shot = |i: usize| &t.shots[&t.cuts[i].shot];
+    // fade 0.6; dip 0.4 before the second; cut; dip 0.5 before the last.
+    assert_eq!((shot(0).fade_in, shot(0).fade_out, shot(1).fade_in), (0.6, 0.4, 0.4));
+    assert_eq!((shot(2).fade_out, shot(3).fade_in, shot(3).fade_out), (0.0, 0.0, 0.5));
+    let eye = |i: usize, part: f32| {
+        let f = film::frame_at(&p, starts[i] + shot(i).seconds * part).first;
+        let (id, c) = f.render_camera().unwrap();
+        let at = f.scene().world(id).w_axis.truncate();
+        (Vec3::new(at.x, 0.0, at.z).length(), at.y, c.fov_y_degrees, c.lens.f_stop)
+    };
+    let (far, near) = (eye(0, 0.0), eye(0, 0.99));
+    assert!(near.0 < far.0 * 0.75, "the dolly moves in: {far:?} {near:?}");
+    assert!(eye(2, 0.99).1 < eye(2, 0.0).1 - 1.0, "the low angle sinks");
+    let (start, close) = (eye(3, 0.0), eye(3, 0.99));
+    assert!(close.0 < start.0 * 0.6 && close.2 < start.2 - 5.0 && close.3 < start.3, "{start:?} {close:?}");
+    assert!(eye(4, 0.99).1 > eye(4, 0.0).1 + 2.0, "the crane rises");
 }

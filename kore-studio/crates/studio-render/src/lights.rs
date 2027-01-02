@@ -46,6 +46,7 @@ pub struct Film {
     ascii_color: [f32; 4],
     pulse: [f32; 4],
     pulse_color: [f32; 4],
+    shape: [f32; 4],
 }
 
 /// A visible light of the scene.
@@ -230,6 +231,7 @@ pub fn plan(project: &Project, view: &View, (width, height): (u32, u32), chosen:
     film.pulse = [look.pulse, levels[0], levels[1], levels[3]];
     let [r, g, b] = look.pulse_color;
     film.pulse_color = [r, g, b, levels[2]];
+    film.shape = [look.contrast, look.letterbox, project.shown.black, 0.0];
 
     // Radius in pixels; 3% of the height at most.
     let scale = lens.blur_scale(view.fov_y_degrees) * height as f32 * 0.5;
@@ -248,7 +250,10 @@ pub fn plan(project: &Project, view: &View, (width, height): (u32, u32), chosen:
     }
     let focus = scale > 0.0 && reach >= 0.5;
     let glow = look.bloom > 0.0;
+    // The same way for the whole film, or its look would jump where a fade starts.
+    let fades = project.timeline().shots.values().any(|s| s.fade_in > 0.0 || s.fade_out > 0.0);
     let linear = focus
+        || fades
         || motion
         || glow
         || lamps > 0
@@ -257,6 +262,8 @@ pub fn plan(project: &Project, view: &View, (width, height): (u32, u32), chosen:
         || look.breach > 0.0
         || look.ascii > 0.0
         || look.pulse > 0.0
+        || look.contrast != 1.0
+        || look.letterbox > 0.0
         || look.sky_light
         || look.fine_light
         || lens.exposure != 0.0

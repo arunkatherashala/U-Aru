@@ -503,6 +503,17 @@ fn sound_pulse(c: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
     return clamp(out, vec3(0.0), vec3(1.0));
 }
 
+/// Black bars beside or above the part that is seen.
+fn behind_bars(pixel: vec2<f32>) -> bool {
+    if f.shape.y <= 0.0 {
+        return false;
+    }
+    let size = vec2(f.ray_right.w, f.ray_up.w);
+    let seen = min(size, vec2(size.y * f.shape.y, size.x / f.shape.y));
+    let bar = floor((size - round(seen)) * 0.5);
+    return any(pixel < bar) || any(pixel > size - bar);
+}
+
 @fragment
 fn fs_finish(s: Screen) -> @location(0) vec4<f32> {
     var c = textureLoad(source_a, vec2<i32>(s.clip.xy), 0).rgb * f.tone.x;
@@ -518,9 +529,19 @@ fn fs_finish(s: Screen) -> @location(0) vec4<f32> {
     if FINE {
         finished = fine_finish(finished, s.clip.xy);
     }
+    if f.shape.x != 1.0 {
+        finished = clamp((finished - 0.5) * f.shape.x + 0.5, vec3(0.0), vec3(1.0));
+    }
     let coded = ascii_art(finished, s.uv, s.clip.xy);
     let torn = dimensional_breach(coded, s.uv);
-    return vec4(sound_pulse(torn, s.uv) + dither(s.clip.xy), 1.0);
+    if behind_bars(s.clip.xy) {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    let whole = sound_pulse(torn, s.uv);
+    if f.shape.z > 0.0 {
+        return vec4(whole * (1.0 - f.shape.z) + dither(s.clip.xy), 1.0);
+    }
+    return vec4(whole + dither(s.clip.xy), 1.0);
 }
 
 /// Saturation, temperature and film grain, on the finished colours.

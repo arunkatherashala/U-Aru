@@ -129,6 +129,11 @@ impl Offscreen {
         Ok(image)
     }
 
+    /// Renders what was seen while the shutter was open, as one picture.
+    pub fn render_frames(&mut self, frames: &[Frame], size: (u32, u32)) -> Result<Image> {
+        Image::joined(frames.iter().map(|f| self.render_frame(f, size)))?.ok_or(RenderError::NoCamera)
+    }
+
     /// Renders the project's own camera at the given size.
     pub fn render_camera(&mut self, project: &Project, size: (u32, u32)) -> Result<Image> {
         let (id, camera) = project.render_camera().ok_or(RenderError::NoCamera)?;

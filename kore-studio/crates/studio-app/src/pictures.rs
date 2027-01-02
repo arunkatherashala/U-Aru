@@ -6,8 +6,8 @@ use studio_core::Project;
 use studio_killer::film;
 use studio_render::{AdapterChoice, Offscreen};
 
-fn write(r: &mut Offscreen, frame: &Frame, size: (u32, u32), to: &Path) -> Result<(), String> {
-    let png = r.render_frame(frame, size).and_then(|i| i.to_png()).map_err(|e| e.to_string())?;
+fn write(r: &mut Offscreen, frames: &[Frame], size: (u32, u32), to: &Path) -> Result<(), String> {
+    let png = r.render_frames(frames, size).and_then(|i| i.to_png()).map_err(|e| e.to_string())?;
     std::fs::write(to, png).map_err(|e| format!("{}: {e}", to.display()))
 }
 
@@ -18,7 +18,7 @@ fn renderer() -> Result<Offscreen, String> {
 /// The film at `time`, in the picture size of the project.
 pub fn save_moment(p: &Project, time: f32, to: &Path) -> Result<(), String> {
     let s = p.settings();
-    write(&mut renderer()?, &film::frame_at(p, time), (s.width, s.height), to)
+    write(&mut renderer()?, &film::frames_at(p, time), (s.width, s.height), to)
 }
 
 /// The poster of one shot.

@@ -186,6 +186,9 @@ pub fn look(ui: &mut egui::Ui, s: &mut RenderSettings) {
         ascii_color,
         pulse,
         pulse_color,
+        contrast,
+        letterbox,
+        blur_steps,
     } = &mut s.look;
     slider(ui, "Glow", bloom, 0.0..=1.0);
     slider(ui, "Glow from", threshold, 0.0..=4.0);
@@ -197,6 +200,24 @@ pub fn look(ui: &mut egui::Ui, s: &mut RenderSettings) {
         ui.color_edit_button_rgb(fog_color);
         ui.end_row();
     }
+    slider(ui, "Contrast", contrast, 0.5..=2.0);
+    ui.label("Black bars");
+    ui.horizontal(|ui| {
+        let mut on = *letterbox > 0.0;
+        if ui.checkbox(&mut on, "").on_hover_text("2.39 is the shape of wide cinema films").changed() {
+            *letterbox = if on { 2.39 } else { 0.0 };
+        }
+        if on {
+            ui.add(egui::DragValue::new(letterbox).range(0.25..=4.0).speed(0.01));
+        }
+    });
+    ui.end_row();
+    ui.label("Motion blur steps");
+    ui.add(egui::Slider::new(blur_steps, 1..=16)).on_hover_text(
+        "1: only the camera blurs. More: everything that moves, in the finished film. \
+         Each step draws the picture once more. Needs a shutter angle on the camera",
+    );
+    ui.end_row();
     slider(ui, "Dimensional breach", breach, 0.0..=1.0);
     if *breach > 0.0 {
         slider(ui, "Breach size", breach_size, 0.05..=1.5);

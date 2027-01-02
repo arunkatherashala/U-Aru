@@ -143,6 +143,7 @@ impl KillerScene {
         if let Some(f) = &self.finish {
             data.lens.focus = first.focus_distance().max(0.1);
             (data.lens.f_stop, data.lens.vignette, data.lens.exposure) = (f.f_stop, f.vignette, f.exposure);
+            data.lens.shutter = f.shutter;
         }
         let place = Transform::looking_at(vec3(first.position), vec3(first.target));
         let camera = b.node(root, "Killer camera", NodeKind::Camera(data), place, true);
@@ -182,6 +183,9 @@ impl KillerScene {
         for (i, s) in plan.segments.iter().enumerate() {
             let mut shot = Shot::new(s.seconds);
             shot.camera = Some(camera.0);
+            if let Some(m) = self.moves.get(i) {
+                [shot.fade_in, shot.fade_out] = m.fades;
+            }
             let scene = &sets.iter().find(|p| p.name == s.background).expect("made above").scene;
             if own_look {
                 shot.backdrop = Some(backdrop(scene).into());
@@ -415,7 +419,6 @@ impl KillerScene {
             .map(|f| (f as f32 / fps as f32).min(seconds))
             .map(|t| (t, self.camera_base(index, start + t)))
             .collect();
-        let lens = Key { time: 0.0, value: number(self.plan.lens_mm), ease: Ease::Linear };
         let mut tracks = BTreeMap::from([
             (
                 on_node(camera, Property::Position),
@@ -425,11 +428,19 @@ impl KillerScene {
                 on_node(camera, Property::LookAt),
                 thin(Property::LookAt, steps.iter().map(|(t, c)| (*t, vector(vec3(c.target).to_array())))),
             ),
-            (on_node(camera, Property::Lens), vec![lens]),
+            (on_node(camera, Property::Lens), thin(Property::Lens, steps.iter().map(|(t, c)| (*t, number(c.lens_mm))))),
         ]);
         if self.finish.is_some() {
             let focus = steps.iter().map(|(t, c)| (*t, number(c.focus_distance().max(0.1))));
             tracks.insert(on_node(camera, Property::Focus), thin(Property::Focus, focus));
+            // A close-up opens the lens wider.
+            let moved = self.moves.get(index).is_some_and(|m| m.shot.is_some());
+            if let Some(f) = self.finish.filter(|_| moved && steps.iter().any(|(_, c)| c.aperture > 0.0)) {
+                let usual = if f.f_stop > 0.0 { 1.4 / f.f_stop } else { 0.0 };
+                let stop = |c: &Camera| (1.4 / (usual + c.aperture).max(0.001)).clamp(1.0, 64.0);
+                let stops = steps.iter().map(|(t, c)| (*t, number(stop(c))));
+                tracks.insert(on_node(camera, Property::FStop), thin(Property::FStop, stops));
+            }
         }
         Clip { seconds, tracks }
     }

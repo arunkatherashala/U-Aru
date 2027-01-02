@@ -413,6 +413,9 @@ pub struct Shot {
     pub captions: Vec<Caption>,
     /// The shot is also, or only (when the film does not use it), a picture.
     pub picture: Option<Still>,
+    /// Seconds in which the shot comes out of black and goes into it.
+    pub fade_in: f32,
+    pub fade_out: f32,
 }
 
 impl Shot {
@@ -427,7 +430,16 @@ impl Shot {
             effects: Vec::new(),
             captions: Vec::new(),
             picture: None,
+            fade_in: 0.0,
+            fade_out: 0.0,
         }
+    }
+
+    /// How much of the picture is seen `local` seconds into the shot: 0 is black.
+    pub fn light(&self, local: f32) -> f32 {
+        let part = |past: f32, all: f32| if all > 0.0 { (past / all).clamp(0.0, 1.0) } else { 1.0 };
+        let u = part(local, self.fade_in).min(part(self.seconds - local, self.fade_out));
+        u * u * u * (u * (u * 6.0 - 15.0) + 10.0)
     }
 
     /// The shot at another speed: everything in it keeps its place relative to
@@ -453,6 +465,8 @@ impl Shot {
         if let Some(p) = &mut s.picture {
             p.at *= f;
         }
+        s.fade_in *= f;
+        s.fade_out *= f;
         s
     }
 }
@@ -757,6 +771,9 @@ impl Timeline {
             });
         if !look {
             return Err("a colour is not finite".into());
+        }
+        if ![s.fade_in, s.fade_out].iter().all(|v| v.is_finite() && *v >= 0.0) {
+            return Err("fade_in and fade_out must be 0 or more seconds".into());
         }
         if let Some(p) = &s.picture {
             let (lo, hi) = Still::SIDES;

@@ -166,8 +166,8 @@ pub fn export(p: &Project, to: &Path, s: &Settings, renderer: impl FnOnce() -> R
         let at = |frame: u64| rate.map_or(0, |r| sample_of_frame(frame, s.fps, r) as usize);
         for i in 0..frames {
             let start = Instant::now();
-            let frame = film::frame_at(p, (s.first + i) as f32 / s.fps as f32);
-            let image = renderer.render_frame(&frame, s.size)?;
+            let frame = film::frames_at(p, (s.first + i) as f32 / s.fps as f32);
+            let image = renderer.render_frames(&frame, s.size)?;
             let drawn = Instant::now();
             writer.push(&image, &pcm[at(i)..at(i + 1)])?;
             out.render += drawn - start;

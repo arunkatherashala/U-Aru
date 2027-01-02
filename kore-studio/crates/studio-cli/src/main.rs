@@ -238,8 +238,8 @@ fn run(args: &[String]) -> Result<(), Error> {
             let whole = ((animation::film_seconds(&p) - from) * fps as f32).round().max(1.0) as u32;
             let mut out = Output::new(&a, &p, fps)?;
             for i in 0..a.number("--frames")?.unwrap_or(whole) {
-                let frame = film::frame_at(&p, from + i as f32 / fps as f32);
-                let image = out.renderer.render_frame(&frame, out.size)?;
+                let frame = film::frames_at(&p, from + i as f32 / fps as f32);
+                let image = out.renderer.render_frames(&frame, out.size)?;
                 out.frame(&image)?;
             }
             out.finish()?;
@@ -265,7 +265,7 @@ fn run(args: &[String]) -> Result<(), Error> {
             let source = a.path(0, "project-dir or script.killer")?;
             let to = a.path(1, "out.png")?;
             let p = if is_script(&source) { open_script(&source)?.0 } else { open()?.1 };
-            let frame = film::frame_at(&p, a.number("--at")?.unwrap_or(0.0));
+            let frame = film::frames_at(&p, a.number("--at")?.unwrap_or(0.0));
             let mut renderer = Offscreen::new(adapter(&a))?;
             save_picture(&a, &mut renderer, &frame, picture_size(&a, &p)?, &to)?;
         }
@@ -432,8 +432,8 @@ fn copy_sounds(files: Vec<(PathBuf, PathBuf)>) -> Result<(), Error> {
     Ok(())
 }
 
-fn save_picture(a: &Args, r: &mut Offscreen, frame: &Frame, size: (u32, u32), to: &Path) -> Result<(), Error> {
-    let png = r.render_frame(frame, size)?.to_png()?;
+fn save_picture(a: &Args, r: &mut Offscreen, frame: &[Frame], size: (u32, u32), to: &Path) -> Result<(), Error> {
+    let png = r.render_frames(frame, size)?.to_png()?;
     std::fs::write(to, &png).map_err(|e| format!("{}: {e}", to.display()))?;
     if a.has("--hash") {
         say!("{}  {}", sha256_hex(&png), to.display());

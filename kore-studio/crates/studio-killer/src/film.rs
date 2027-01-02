@@ -25,6 +25,33 @@ pub fn frame_at(project: &Project, t: f32) -> Frame {
     f
 }
 
+/// What is seen while the shutter is open: the film at `t` first, then the
+/// moments before it that are joined with it. One frame unless the film asks for
+/// more (`blur_steps`).
+pub fn frames_at(project: &Project, t: f32) -> Vec<Frame> {
+    let now = frame_at(project, t);
+    let steps = project.settings().look.blur_steps;
+    let shutter = now.first.render_camera().map_or(0.0, |(_, c)| c.lens.shutter);
+    if steps < 2 || shutter <= 0.0 {
+        return vec![now];
+    }
+    let open = shutter / 360.0 / project.settings().fps as f32;
+    // Never back into the shot before.
+    let start = project.timeline().locate(t).map_or(0.0, |m| project.timeline().starts()[m.cut]);
+    let number = now.first.shown.frame;
+    let times = (1..steps).map(|i| (t - open * i as f32 / (steps - 1) as f32).max(start));
+    let mut all = vec![now.clone()];
+    all.extend(times.map(|t| frame_at(project, t)));
+    for f in &mut all {
+        for p in [Some(&mut f.first), f.second.as_mut().map(|s| &mut s.0)].into_iter().flatten() {
+            // The camera moves from picture to picture already.
+            p.shown.camera_before = None;
+            p.shown.frame = number;
+        }
+    }
+    all
+}
+
 /// Like [`frame_at`], but skins are still at rest: for the window, where the
 /// graphics card bends them.
 pub fn posed_at(project: &Project, t: f32) -> Frame {
@@ -52,7 +79,7 @@ pub fn posed_at(project: &Project, t: f32) -> Frame {
 
 /// The picture that a shot asks for, and its size. A shot that the film uses
 /// looks as in the film; others stand alone, without effects of the film.
-pub fn still(project: &Project, name: &str) -> Option<(Frame, (u32, u32))> {
+pub fn still(project: &Project, name: &str) -> Option<(Vec<Frame>, (u32, u32))> {
     let t = project.timeline();
     let shot = t.shots.get(name)?;
     let p = shot.picture?;
@@ -60,13 +87,13 @@ pub fn still(project: &Project, name: &str) -> Option<(Frame, (u32, u32))> {
     let at = p.at.min(shot.seconds * 0.999);
     let size = (p.width, p.height);
     if let Some(cut) = t.cuts.iter().position(|c| c.shot == name) {
-        return Some((frame_at(project, t.starts()[cut] + at), size));
+        return Some((frames_at(project, t.starts()[cut] + at), size));
     }
     let mut alone = project.clone();
     for c in [Command::SetEffects(Vec::new()), Command::SetCuts(vec![Cut { shot: name.into(), dissolve: 0.0 }])] {
         c.apply(&mut alone).ok()?;
     }
-    Some((frame_at(&alone, at), size))
+    Some((frames_at(&alone, at), size))
 }
 
 /// Every shot that is a picture, and a file name for it.
