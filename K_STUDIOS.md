@@ -3,6 +3,22 @@
 K-Studios is one program for making films. This page says what works, what is still missing and what was tested.
 It is updated with every change that is pushed.
 
+## The goal
+
+K-Studios is a studio for everybody in the world: story, characters, movement, light, effects, sound and the finished film in one
+program, with the best quality we can reach. The fruit heroes are the first show made with it, not what it is for. So a feature counts
+as done when any user can use it with any character, in the window and in a script.
+
+What a new user still misses:
+
+| Missing | Why it matters |
+|---|---|
+| a test of the app window by a person | everything else is tested by programs |
+| an installer and an app icon | today the program has to be built from its source |
+| a first start that helps: ready films to open, a short guide | a new user sees an empty stage |
+| ready characters, sets and moves for any kind of story | most of what is there is fruit heroes |
+| a licence and terms of use | nobody knows what they may do with it |
+
 ## The plan
 
 There used to be two programs, KORE Studio and ClickNMix Studio, each with features the other did not have. They are becoming one:
@@ -10,7 +26,7 @@ There used to be two programs, KORE Studio and ClickNMix Studio, each with featu
 1. **One engine.** Done. Both use the same `killer-core`.
 2. **All ClickNMix films open in KORE Studio.** Done: 78 of 78 that are films and work.
 3. **They look the same there.** In progress: the table below is the list of what is missing.
-4. **One program.** When the table is empty, the ClickNMix program is removed. Its engine, films and tools stay.
+4. **One program.** When the table is empty, the ClickNMix program is removed. Its engine, films and tools stay. The folder `kore-studio` is never removed: it is K-Studios.
 
 The program is called K-Studios now; its folder is still `kore-studio`. New features go there, or into the shared engine. Nothing new is added to the ClickNMix program.
 

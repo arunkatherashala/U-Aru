@@ -2,7 +2,14 @@
 
 Updated: 2027-01-02 · Base head when created: `0db8d40` (verified live before push)
 
+## One studio
+
+**Decided by Sai:** there is one final studio, K-Studios. It is the folder `kore-studio`, and it stays. New features go there or into
+the shared `killer-core`, not into the old ClickNMix program. See `K_STUDIOS.md`.
+
 ## Working rule (every fix)
+0. **Build and draw:** before every push, build K-Studios, run the tests of what changed and draw one film
+   (`kore-studio-cli movie examples/watermelon_cape.killer --out DIR --frames 1`). On 2027-01-01 two pushes did not build or could not draw.
 1. **Pull first:** verify live `main` head and read remote file versions before editing. Local tree may be behind — never snapshot-push stale files over external work.
 2. **One fix:** one character / one variable per pass, scale clamp [0.80, 1.30], change ≤ 0.10 per step, locks untouched.
 3. **Proof:** clean rebuild, before/after identical framing, pixel-diff heatmap. Near-zero diff = fix did not apply, do not present.
@@ -22,7 +29,7 @@ Updated: 2027-01-02 · Base head when created: `0db8d40` (verified live before p
 | P1 | Fruit heroes below 100% match (Watermelon / Grapes / Strawberry; Banana 69%) | OPEN | One character at a time, plan + scorecard each |
 | P2 | 17 warriors ~66–73% of references | OPEN | Sculpted torso integration, per-warrior mouths |
 | P3 | JS zip at repo root (`clicknmix-project_0_g3bs.zip`, `e328b23`) breaks Killer-only | DECISION PENDING (Sai) | Delete (recommended) or port named behavior |
-| P4 | `kore-studio/` (318 files) merged into `main` (`478efa3`) against branch rule | DECISION PENDING (Sai) | Keep or remove |
+| P4 | `kore-studio/` merged into `main` | DECIDED (Sai): it stays, it is K-Studios | None |
 | P5 | `benchmark_report.json` contains `NaN` (invalid JSON) | OPEN | Fix writer, regenerate |
 | P6 | 3 debug overflow bugs: carve, crystal refraction, trim/cloth (release wraps silently) | OPEN — release blocker | `saturating_add` fixes + debug tests |
 | P7 | No native MP4/audio mux; Episode 1 voice unresolved | OPEN | Native export + voice tool choice |
