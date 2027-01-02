@@ -52,15 +52,34 @@ KORE Studio names everything it leaves out (`not shown: ...`) when it opens a fi
 | Part | Passed | Failed | Left out |
 |---|---|---|---|
 | ClickNMix Studio and the engine | 625 | 0 | 0 |
-| K-Studios | 428 | 0 | 9 |
+| K-Studios | 429 | 0 | 9 |
 
 The 9 left out are not missing checks: they measure speed, or are helpers that other tests start.
 Not tested by a person yet: the window of the desktop app.
 
 ## Changes
 
+- **Fixed:** the breach, ASCII and sound effects stopped the picture code, so no film could be drawn; and they stood still unless film
+  grain was on. A test now draws all of them.
 - **Bending skin.** Elbows, knees and bodies of the human heroes bend in one smooth skin. 22 ClickNMix films use it. Before, sleeves and
   trouser legs stayed straight. About 24 more films were listed as "solid parts" by mistake: they move as in ClickNMix.
+- **Dimensional breach, in 3D, 4D and 5D.** A glowing cube tears into the picture and turns through itself
+  frame by frame, with a rippling torn ring and colour split at the tear. `breach_dims` picks the engine:
+  3 is a cube (8 corners, 12 edges), 4 a tesseract (16 corners, 32 edges), 5 a penteract (32 corners,
+  80 edges), each turned in its own planes and projected down dimension by dimension. Any film can set it
+  with `studio.film_look(breach = 0.8, breach_dims = 5, breach_size = 0.5, breach_color = [0.2, 0.9, 1])`,
+  or with the "Dimensional breach" rows in the film settings. Films without it keep their bits, and films
+  that set a breach without `breach_dims` keep the 4D tesseract. Inspired by the dimensional-breach
+  math-art films; built from our own projection maths.
+
+- **ASCII code art and sound-reactive visuals.** A film can be redrawn character by character
+  (` .:-=+*#@`, brighter places earn denser characters) with
+  `studio.film_look(ascii = 0.9, ascii_cell = 8, ascii_color = [0.5, 1, 0.75])`, and rings, bass/mid/high
+  bars and a glow can follow the film's own soundtrack with `studio.film_look(pulse = 0.7)`. The pulse
+  reads the soundtrack itself: generated sounds count exactly from their envelopes and pitches, played
+  files by their gains and fades (an estimate, and the code says so). Together, a loud moment thickens
+  the characters. "ASCII code art" and "Sound pulse" rows are in the film settings. Films without them
+  keep their bits. Inspired by code-art and audiovisual films; built from our own glyphs and envelopes.
 - **Gloss and backdrop glow.** Films with `studio.rich` show glossy fruit and a glow behind the heroes.
 - **Fog and light streaks.** Things far away fade into coloured air, and very bright lights draw thin streaks as in a film lens. 78 ClickNMix
   films set them and now show them. Any film can use them: "Fog" and "Light streaks" in the film settings.

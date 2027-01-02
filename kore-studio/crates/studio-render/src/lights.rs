@@ -40,6 +40,12 @@ pub struct Film {
     fine: [f32; 4],
     grain: [f32; 4],
     fog: [f32; 4],
+    breach: [f32; 4],
+    breach_color: [f32; 4],
+    ascii: [f32; 4],
+    ascii_color: [f32; 4],
+    pulse: [f32; 4],
+    pulse_color: [f32; 4],
 }
 
 /// A visible light of the scene.
@@ -211,6 +217,19 @@ pub fn plan(project: &Project, view: &View, (width, height): (u32, u32), chosen:
     film.grain = [look.grain, project.shown.frame as f32, look.glare, look.fog_start];
     let [r, g, b] = look.fog_color;
     film.fog = [r, g, b, look.fog];
+    film.breach = [look.breach, project.shown.frame as f32, look.breach_size, look.breach_dims as f32];
+    let [r, g, b] = look.breach_color;
+    film.breach_color = [r, g, b, 1.0];
+    // The soundtrack at this frame drives the pulse, and thickens the
+    // ASCII characters when both are on.
+    let fps = project.settings().fps.max(1) as f32;
+    let levels = project.timeline().audio_levels(project.shown.frame as f32 / fps);
+    film.ascii = [look.ascii, look.ascii_cell, levels[0], project.shown.frame as f32];
+    let [r, g, b] = look.ascii_color;
+    film.ascii_color = [r, g, b, 1.0];
+    film.pulse = [look.pulse, levels[0], levels[1], levels[3]];
+    let [r, g, b] = look.pulse_color;
+    film.pulse_color = [r, g, b, levels[2]];
 
     // Radius in pixels; 3% of the height at most.
     let scale = lens.blur_scale(view.fov_y_degrees) * height as f32 * 0.5;
@@ -235,6 +254,9 @@ pub fn plan(project: &Project, view: &View, (width, height): (u32, u32), chosen:
         || lamps > 0
         || look.glare > 0.0
         || look.fog > 0.0
+        || look.breach > 0.0
+        || look.ascii > 0.0
+        || look.pulse > 0.0
         || look.sky_light
         || look.fine_light
         || lens.exposure != 0.0

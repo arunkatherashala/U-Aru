@@ -453,6 +453,15 @@ impl Builder {
                     fog: a.number("fog", LOOK.fog)?,
                     fog_start: a.number("fog_start", LOOK.fog_start)?,
                     fog_color: a.color("fog_color", LOOK.fog_color)?,
+                    breach: a.number("breach", LOOK.breach)?,
+                    breach_size: a.number("breach_size", LOOK.breach_size)?,
+                    breach_color: a.color("breach_color", LOOK.breach_color)?,
+                    breach_dims: a.count("breach_dims", LOOK.breach_dims)?,
+                    ascii: a.number("ascii", LOOK.ascii)?,
+                    ascii_cell: a.number("ascii_cell", LOOK.ascii_cell)?,
+                    ascii_color: a.color("ascii_color", LOOK.ascii_color)?,
+                    pulse: a.number("pulse", LOOK.pulse)?,
+                    pulse_color: a.color("pulse_color", LOOK.pulse_color)?,
                 };
                 look.check().map_err(|m| ScriptError(format!("film_look: {m}")))?;
                 self.stage.look = Some(look);
@@ -901,6 +910,11 @@ impl StageDef {
                 ("glare", l.glare, LOOK.glare),
                 ("fog", l.fog, LOOK.fog),
                 ("fog_start", l.fog_start, LOOK.fog_start),
+                ("breach", l.breach, LOOK.breach),
+                ("breach_size", l.breach_size, LOOK.breach_size),
+                ("ascii", l.ascii, LOOK.ascii),
+                ("ascii_cell", l.ascii_cell, LOOK.ascii_cell),
+                ("pulse", l.pulse, LOOK.pulse),
             ] {
                 if v != usual {
                     let _ = write!(o, ", {name} = {}", number(v));
@@ -908,6 +922,18 @@ impl StageDef {
             }
             if l.fog_color != LOOK.fog_color {
                 let _ = write!(o, ", fog_color = {}", list(&l.fog_color));
+            }
+            if l.breach_color != LOOK.breach_color {
+                let _ = write!(o, ", breach_color = {}", list(&l.breach_color));
+            }
+            if l.breach_dims != LOOK.breach_dims {
+                let _ = write!(o, ", breach_dims = {}", l.breach_dims);
+            }
+            if l.ascii_color != LOOK.ascii_color {
+                let _ = write!(o, ", ascii_color = {}", list(&l.ascii_color));
+            }
+            if l.pulse_color != LOOK.pulse_color {
+                let _ = write!(o, ", pulse_color = {}", list(&l.pulse_color));
             }
             o.push_str(")\n");
         }
@@ -1266,7 +1292,9 @@ mod tests {
     fn lamps_lenses_and_the_look_are_text() {
         let src = r#"
             studio.film_look(bloom = 0.2, sky_light = true, fine_light = true, corners = 0.5, temperature = -0.25, grain = 0.1,
-                glare = 0.3, fog = 0.02, fog_start = 4, fog_color = [0.5, 0.25, 0.75])
+                glare = 0.3, fog = 0.02, fog_start = 4, fog_color = [0.5, 0.25, 0.75],
+                breach = 0.8, breach_size = 0.5, breach_color = [0.2, 0.9, 1], breach_dims = 5,
+                ascii = 0.9, ascii_cell = 8, ascii_color = [0.5, 1, 0.75], pulse = 0.7, pulse_color = [1, 0.5, 0.25])
             studio.light("Spot", kind = "spot", lumens = 900, kelvin = 3200, cone = 30, soft = 0.5, at = [0, 4, 0])
             studio.light("Window", kind = "area", lumens = 4000, size = [2, 1.5])
             studio.light("Fire", kind = "point", lumens = 1200, kelvin = 1900, range = 12, radius = 0.2)
@@ -1283,6 +1311,10 @@ mod tests {
         assert!(look.sky_light && look.fine_light);
         assert_eq!((look.corners, look.temperature, look.saturation, look.grain), (0.5, -0.25, 1.0, 0.1));
         assert_eq!((look.glare, look.fog, look.fog_start, look.fog_color), (0.3, 0.02, 4.0, [0.5, 0.25, 0.75]));
+        assert_eq!((look.breach, look.breach_size, look.breach_color), (0.8, 0.5, [0.2, 0.9, 1.0]));
+        assert_eq!(look.breach_dims, 5);
+        assert_eq!((look.ascii, look.ascii_cell, look.ascii_color), (0.9, 8.0, [0.5, 1.0, 0.75]));
+        assert_eq!((look.pulse, look.pulse_color), (0.7, [1.0, 0.5, 0.25]));
         let text = s.to_killer();
         let back = run_killer_stage(&text).unwrap();
         assert_eq!((&back, back.to_killer()), (&s, text));
@@ -1309,6 +1341,12 @@ mod tests {
             ("studio.stage_camera(\"a\", exposure = 40)", "exposure must be"),
             ("studio.film_look(bloom = 2)", "bloom must be"),
             ("studio.film_look(corners = 2)", "corners must be"),
+            ("studio.film_look(breach = 2)", "breach must be"),
+            ("studio.film_look(breach_dims = 6)", "breach_dims must be 3, 4 or 5"),
+            ("studio.film_look(breach_dims = 3.5)", "a whole number"),
+            ("studio.film_look(ascii = 2)", "ascii must be"),
+            ("studio.film_look(ascii_cell = 2)", "ascii_cell must be"),
+            ("studio.film_look(pulse = 2)", "pulse must be"),
             ("studio.film_look(temperature = 2)", "temperature must be"),
             ("studio.film_look(blom = 1)", "did you mean 'bloom'?"),
         ] {

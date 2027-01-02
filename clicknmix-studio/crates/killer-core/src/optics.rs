@@ -245,6 +245,25 @@ pub struct FilmLook {
     pub fog: f32,
     pub fog_start: f32,
     pub fog_color: [f32; 3],
+    /// Dimensional breach: a glowing cube of `breach_dims` dimensions tearing
+    /// into the picture, 0 to 1; its size as a part of the picture height,
+    /// and its colour in the picture. It turns as frames pass.
+    pub breach: f32,
+    pub breach_size: f32,
+    pub breach_color: [f32; 3],
+    /// Dimensions of the breach cube: 3 (cube), 4 (tesseract) or 5 (penteract).
+    pub breach_dims: u32,
+    /// ASCII code art: the finished picture is redrawn character by
+    /// character, 0 to 1; the size of one character cell in pixels, and
+    /// the colour of the characters in the picture.
+    pub ascii: f32,
+    pub ascii_cell: f32,
+    pub ascii_color: [f32; 3],
+    /// Sound-reactive visuals: rings, bars and a glow that follow the
+    /// film's own soundtrack, 0 to 1, and their colour in the picture.
+    /// With no sound playing they rest.
+    pub pulse: f32,
+    pub pulse_color: [f32; 3],
 }
 
 pub const LOOK: FilmLook = FilmLook {
@@ -261,6 +280,15 @@ pub const LOOK: FilmLook = FilmLook {
     fog: 0.0,
     fog_start: 0.0,
     fog_color: [0.62, 0.68, 0.76],
+    breach: 0.0,
+    breach_size: 0.42,
+    breach_color: [0.45, 0.85, 1.0],
+    breach_dims: 4,
+    ascii: 0.0,
+    ascii_cell: 10.0,
+    ascii_color: [0.6, 1.0, 0.8],
+    pulse: 0.0,
+    pulse_color: [0.4, 0.85, 1.0],
 };
 
 impl Default for FilmLook {
@@ -286,9 +314,128 @@ impl FilmLook {
             (unit(self.fog), "fog must be 0 to 1 (per metre)"),
             ((0.0..=100_000.0).contains(&self.fog_start), "fog_start must be a distance, 0 or more"),
             (self.fog_color.iter().all(|c| unit(*c)), "the parts of fog_color must be 0 to 1"),
+            (unit(self.breach), "breach must be 0 to 1"),
+            ((0.05..=1.5).contains(&self.breach_size), "breach_size must be 0.05 to 1.5"),
+            (self.breach_color.iter().all(|c| unit(*c)), "the parts of breach_color must be 0 to 1"),
+            ((3..=5).contains(&self.breach_dims), "breach_dims must be 3, 4 or 5"),
+            (unit(self.ascii), "ascii must be 0 to 1"),
+            ((4.0..=32.0).contains(&self.ascii_cell), "ascii_cell must be 4 to 32 (pixels)"),
+            (self.ascii_color.iter().all(|c| unit(*c)), "the parts of ascii_color must be 0 to 1"),
+            (unit(self.pulse), "pulse must be 0 to 1"),
+            (self.pulse_color.iter().all(|c| unit(*c)), "the parts of pulse_color must be 0 to 1"),
         ];
         rules.iter().find(|(ok, _)| !ok).map_or(Ok(()), |(_, m)| Err(m.to_string()))
     }
+}
+
+/// The ASCII code-art engine: nine characters from empty to full,
+/// ` .:-=+*#@`, each a 3 by 5 pattern of bits (rows top to bottom,
+/// bit 2 is the left column), each denser than the one before.
+/// `film.wgsl` holds the same patterns; these are where tests reach them.
+pub const ASCII_GLYPHS: [[u8; 5]; 9] = [
+    [0b000, 0b000, 0b000, 0b000, 0b000], // space
+    [0b000, 0b000, 0b000, 0b000, 0b010], // .
+    [0b000, 0b010, 0b000, 0b010, 0b000], // :
+    [0b000, 0b000, 0b111, 0b000, 0b000], // -
+    [0b000, 0b111, 0b000, 0b111, 0b000], // =
+    [0b010, 0b010, 0b111, 0b010, 0b010], // +
+    [0b101, 0b010, 0b101, 0b010, 0b101], // *
+    [0b101, 0b111, 0b101, 0b111, 0b101], // #
+    [0b111, 0b101, 0b111, 0b101, 0b111], // @
+];
+
+/// Which character a brightness earns: dark places stay empty, bright
+/// places fill up. Anything outside 0 to 1 is held at the ends.
+pub fn ascii_glyph(luma: f32) -> usize {
+    if !luma.is_finite() || luma <= 0.0 {
+        return 0;
+    }
+    ((luma * 9.0) as usize).min(8)
+}
+
+/// Whether one point of a character cell is ink. `x` is 0 to 2 from the
+/// left, `y` is 0 to 4 from the top; points outside are paper.
+pub fn ascii_ink(glyph: usize, x: usize, y: usize) -> bool {
+    ASCII_GLYPHS.get(glyph).and_then(|rows| rows.get(y)).is_some_and(|row| x < 3 && row >> (2 - x) & 1 == 1)
+}
+
+/// The dimension engine of the breach: a cube of 3, 4 or 5 dimensions,
+/// turned in planes that mix its highest direction in, then projected down
+/// one dimension at a time to the picture. `film.wgsl` does the same sums
+/// per pixel; these are the same formulas where tests can reach them.
+/// Other dimension counts have no cube here and give nothing.
+pub fn hypercube_corners(dims: u32) -> Vec<[f32; 5]> {
+    if !(3..=5).contains(&dims) {
+        return Vec::new();
+    }
+    (0..1u32 << dims)
+        .map(|i| std::array::from_fn(|b| if i >> b & 1 == 1 { 1.0 } else { -1.0 }))
+        .collect()
+}
+
+/// Edges of the cube: corners that differ in exactly one sign.
+/// 3D has 12, 4D has 32, 5D has 80.
+pub fn hypercube_edges(dims: u32) -> Vec<(usize, usize)> {
+    if !(3..=5).contains(&dims) {
+        return Vec::new();
+    }
+    let mut edges = Vec::new();
+    for i in 0..1usize << dims {
+        for bit in 0..dims {
+            let j = i ^ (1usize << bit);
+            if j > i {
+                edges.push((i, j));
+            }
+        }
+    }
+    edges
+}
+
+/// Where each corner lands in the picture at `turn` radians of turning,
+/// in units where the tear ring sits near 1.28. Bounded for every turn:
+/// the projection distances stay clear of every corner.
+pub fn hypercube_projected(dims: u32, turn: f32) -> Vec<[f32; 2]> {
+    fn turn_plane(p: &mut [f32; 5], a: usize, b: usize, angle: f32) {
+        let (sin, cos) = angle.sin_cos();
+        let (x, y) = (p[a], p[b]);
+        p[a] = x * cos - y * sin;
+        p[b] = x * sin + y * cos;
+    }
+    hypercube_corners(dims)
+        .into_iter()
+        .map(|mut p| {
+            let a = turn;
+            match dims {
+                3 => {
+                    turn_plane(&mut p, 0, 2, a);
+                    turn_plane(&mut p, 1, 2, a * 0.63);
+                    turn_plane(&mut p, 0, 1, a * 0.41);
+                    let near = 4.5 / (4.5 - p[2]);
+                    [p[0] * near * 0.55, p[1] * near * 0.55]
+                }
+                5 => {
+                    turn_plane(&mut p, 0, 4, a);
+                    turn_plane(&mut p, 1, 4, a * 0.63);
+                    turn_plane(&mut p, 2, 4, a * 0.41);
+                    turn_plane(&mut p, 3, 4, a * 0.29);
+                    turn_plane(&mut p, 0, 3, a * 0.53);
+                    let near5 = 4.5 / (4.5 - p[4]);
+                    let near4 = 4.0 / (4.0 - p[3] * near5);
+                    let near3 = 4.5 / (4.5 - p[2] * near5 * near4);
+                    let s = near5 * near4 * near3 * 0.28;
+                    [p[0] * s, p[1] * s]
+                }
+                _ => {
+                    turn_plane(&mut p, 0, 3, a);
+                    turn_plane(&mut p, 1, 3, a * 0.63);
+                    turn_plane(&mut p, 2, 3, a * 0.41);
+                    let near4 = 4.0 / (4.0 - p[3]);
+                    let near3 = 4.5 / (4.5 - p[2] * near4);
+                    [p[0] * near4 * near3 * 0.55, p[1] * near4 * near3 * 0.55]
+                }
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -307,6 +454,67 @@ mod tests {
             last = ratio;
         }
         assert!(kelvin_rgb(6500.0).iter().all(|v| (v - 1.0).abs() < 0.05), "{:?}", kelvin_rgb(6500.0));
+    }
+
+    #[test]
+    fn breach_cubes_have_their_corners_and_edges() {
+        for (dims, corners, edges) in [(3, 8, 12), (4, 16, 32), (5, 32, 80)] {
+            assert_eq!(hypercube_corners(dims).len(), corners);
+            let e = hypercube_edges(dims);
+            assert_eq!(e.len(), edges);
+            // Every edge joins corners one sign apart, nothing else.
+            let c = hypercube_corners(dims);
+            for (i, j) in e {
+                let apart = (0..dims as usize).filter(|&b| c[i][b] != c[j][b]).count();
+                assert_eq!(apart, 1, "{dims}D edge {i}-{j}");
+            }
+        }
+        assert!(hypercube_corners(2).is_empty() && hypercube_edges(6).is_empty());
+        assert!(hypercube_projected(6, 1.0).is_empty());
+    }
+
+    #[test]
+    fn breach_projection_stays_bounded_and_moves() {
+        for dims in 3..=5 {
+            let mut most = 0.0f32;
+            for frame in 0..20_000 {
+                for [x, y] in hypercube_projected(dims, frame as f32 * 0.021) {
+                    assert!(x.is_finite() && y.is_finite(), "{dims}D frame {frame}");
+                    most = most.max(x.abs()).max(y.abs());
+                }
+            }
+            assert!(most < 1.6, "{dims}D corner reached {most}");
+            // It really turns: a corner is somewhere else a little later.
+            let (now, later) = (hypercube_projected(dims, 0.0), hypercube_projected(dims, 0.5));
+            assert!(now.iter().zip(&later).any(|(a, b)| (a[0] - b[0]).abs() > 0.05), "{dims}D still");
+        }
+        // The look only takes 3, 4 or 5.
+        for dims in [0, 2, 6] {
+            assert!(FilmLook { breach_dims: dims, ..LOOK }.check().is_err());
+        }
+        for dims in 3..=5 {
+            assert!(FilmLook { breach_dims: dims, ..LOOK }.check().is_ok());
+        }
+    }
+
+    #[test]
+    fn ascii_glyphs_fill_up_with_brightness() {
+        // The ramp only ever gets denser, and the ends are space and @.
+        let ink = |g: usize| (0..3).flat_map(|x| (0..5).map(move |y| (x, y))).filter(|&(x, y)| ascii_ink(g, x, y)).count();
+        assert_eq!(ink(0), 0);
+        for g in 1..9 {
+            assert!(ink(g) > ink(g - 1), "glyph {g} is not denser than {}", g - 1);
+        }
+        assert_eq!(ascii_glyph(-1.0), 0);
+        assert_eq!(ascii_glyph(0.0), 0);
+        assert_eq!(ascii_glyph(0.55), 4);
+        assert_eq!(ascii_glyph(1.0), 8);
+        assert_eq!(ascii_glyph(9.0), 8);
+        assert!(!ascii_ink(8, 3, 0) && !ascii_ink(8, 0, 5) && !ascii_ink(99, 0, 0));
+        // The look only takes the ranges it promises.
+        assert!(FilmLook { ascii: 2.0, ..LOOK }.check().is_err());
+        assert!(FilmLook { ascii_cell: 2.0, ..LOOK }.check().is_err());
+        assert!(FilmLook { pulse: 1.0, ascii: 1.0, ..LOOK }.check().is_ok());
     }
 
     #[test]

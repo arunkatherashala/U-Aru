@@ -154,6 +154,104 @@ impl Audio {
         *self == Audio::default()
     }
 
+    /// How loud the soundtrack is at one moment, for pictures that
+    /// react to sound: `[level, bass, mid, high]`, each 0 to 1.
+    /// Generated sounds count exactly, from their layers' envelopes
+    /// and pitches. A played file cannot be heard from its description,
+    /// so it counts by its gains and fades alone, spread over the
+    /// three bands; that part is an estimate and says so.
+    /// `shot_start` gives the movie time a shot begins, for clips
+    /// bound to a shot; a clip whose shot never plays is silent.
+    pub fn levels_at(&self, seconds: f32, shot_start: impl Fn(&str) -> Option<f32>) -> [f32; 4] {
+        let linear = |db: f32| if db <= -119.0 { 0.0 } else { 10f32.powf(db / 20.0) };
+        let mut bands = [0.0f32; 3];
+        for track in self.tracks.values() {
+            for clip in &track.clips {
+                let start = match &clip.shot {
+                    Some(shot) => match shot_start(shot) {
+                        Some(at) => at + clip.at,
+                        None => continue,
+                    },
+                    None => clip.at,
+                };
+                let mut local = seconds - start;
+                if local < 0.0 {
+                    continue;
+                }
+                if let Some(longest) = clip.seconds {
+                    if local >= longest {
+                        continue;
+                    }
+                }
+                let gain = linear(self.mix.master + self.mix.bus(track.bus) + track.gain + clip.gain);
+                let fade = |t: f32, span: f32| if span > 0.0 { (t / span).clamp(0.0, 1.0) } else { 1.0 };
+                let mut heard = gain * fade(local, clip.fade_in);
+                if let Some(longest) = clip.seconds {
+                    heard *= fade(longest - local, clip.fade_out);
+                }
+                if heard <= 0.0 {
+                    continue;
+                }
+                match self.sounds.get(&clip.source) {
+                    Some(sound) => {
+                        local += clip.from;
+                        if clip.looped && sound.seconds > 0.0 {
+                            local %= sound.seconds;
+                        }
+                        if local >= sound.seconds {
+                            continue;
+                        }
+                        for layer in &sound.layers {
+                            let span = layer.seconds.unwrap_or(sound.seconds - layer.at);
+                            let t = local - layer.at;
+                            if t < 0.0 || t >= span {
+                                continue;
+                            }
+                            // Attack, decay to sustain, release at the end.
+                            let mut env = layer.sustain;
+                            if t < layer.attack {
+                                env = if layer.attack > 0.0 { t / layer.attack } else { 1.0 };
+                            } else if t < layer.attack + layer.decay {
+                                let k = if layer.decay > 0.0 { (t - layer.attack) / layer.decay } else { 1.0 };
+                                env = 1.0 + (layer.sustain - 1.0) * k;
+                            }
+                            if layer.release > 0.0 {
+                                env *= ((span - t) / layer.release).clamp(0.0, 1.0);
+                            }
+                            let pitch = match layer.source {
+                                Source::Tone { from, to, .. } => {
+                                    let k = if span > 0.0 { t / span } else { 0.0 };
+                                    from + (to - from) * k
+                                }
+                                Source::Noise { above, below, below_to, .. } => {
+                                    let top = match (below, below_to) {
+                                        (Some(b), Some(b2)) => b + (b2 - b) * if span > 0.0 { t / span } else { 0.0 },
+                                        (Some(b), None) => b,
+                                        _ => 12_000.0,
+                                    };
+                                    ((above.unwrap_or(20.0).max(1.0)) * top.max(1.0)).sqrt()
+                                }
+                            };
+                            let band = if pitch < 250.0 { 0 } else if pitch < 4_000.0 { 1 } else { 2 };
+                            bands[band] += heard * linear(layer.gain) * env;
+                        }
+                    }
+                    None => {
+                        // A file (or a name nothing defines): gains and
+                        // fades only, spread evenly. An estimate.
+                        if is_file(&clip.source) {
+                            for band in &mut bands {
+                                *band += heard / 3.0;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let level = bands.iter().sum::<f32>().clamp(0.0, 1.0);
+        [level, bands[0].clamp(0.0, 1.0), bands[1].clamp(0.0, 1.0), bands[2].clamp(0.0, 1.0)]
+    }
+
     pub fn clips(&self) -> impl Iterator<Item = &AudioClip> {
         self.tracks.values().flat_map(|t| &t.clips)
     }
@@ -267,4 +365,54 @@ pub fn check_layer(l: &Layer) -> Result<(), String> {
     }
     check_level(l.gain, 0.0)?;
     times(&[l.at, l.attack, l.decay, l.release, l.seconds.unwrap_or(0.0)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn film() -> Audio {
+        let layer = |hz: f32| Layer {
+            source: Source::Tone { wave: Wave::Sine, from: hz, to: hz },
+            at: 0.0,
+            seconds: None,
+            gain: 0.0,
+            attack: 0.1,
+            decay: 0.0,
+            sustain: 1.0,
+            release: 0.1,
+        };
+        let mut a = Audio::default();
+        a.sounds.insert("bass".into(), Sound { seconds: 1.0, layers: vec![layer(60.0)] });
+        a.sounds.insert("bell".into(), Sound { seconds: 1.0, layers: vec![layer(6_000.0)] });
+        let mut track = AudioTrack::default();
+        track.clips.push(AudioClip { at: 2.0, ..AudioClip::new("bass") });
+        track.clips.push(AudioClip { at: 2.0, shot: Some("B".into()), ..AudioClip::new("bell") });
+        a.tracks.insert("main".into(), track);
+        a
+    }
+
+    #[test]
+    fn levels_follow_the_soundtrack() {
+        let a = film();
+        let shot = |s: &str| if s == "B" { Some(5.0) } else { None };
+        // Silence before anything plays, and after it ends.
+        assert_eq!(a.levels_at(1.0, shot), [0.0; 4]);
+        assert_eq!(a.levels_at(3.5, shot), [0.0; 4]);
+        // The bass note attacks, then holds: bass band only.
+        let early = a.levels_at(2.05, shot);
+        let held = a.levels_at(2.5, shot);
+        assert!(early[0] > 0.0 && early[0] < held[0], "{early:?} {held:?}");
+        assert!(held[1] > 0.9 && held[2] == 0.0 && held[3] == 0.0, "{held:?}");
+        // The bell is bound to shot B, so it sounds at 5 + 2 seconds,
+        // in the high band; without the shot it never sounds.
+        let bell = a.levels_at(7.5, shot);
+        assert!(bell[3] > 0.9 && bell[1] == 0.0, "{bell:?}");
+        assert_eq!(a.levels_at(7.5, |_| None), [0.0; 4]);
+        // Turning the master down turns the picture down with it.
+        let mut quiet = film();
+        quiet.mix.master = -20.0;
+        let low = quiet.levels_at(2.5, shot);
+        assert!(low[0] > 0.0 && low[0] < 0.2, "{low:?}");
+    }
 }

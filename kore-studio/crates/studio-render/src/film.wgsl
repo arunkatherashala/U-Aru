@@ -305,6 +305,204 @@ fn fs_streak_add(s: Screen) -> @location(0) vec4<f32> {
     return vec4(c * f.grain.z * 1.5 / f.tone.x, 0.0);
 }
 
+/// One corner of a cube of `dims` dimensions (3, 4 or 5), turned in planes
+/// that mix its highest direction in and projected down to the picture, one
+/// dimension at a time. `i` counts the corners by their signs. The same sums
+/// live in `optics.rs` (`hypercube_projected`), where tests can reach them.
+fn breach_corner(i: i32, dims: i32, turn: f32) -> vec2<f32> {
+    var p = array<f32, 5>(
+        select(-1.0, 1.0, (i & 1) != 0),
+        select(-1.0, 1.0, (i & 2) != 0),
+        select(-1.0, 1.0, (i & 4) != 0),
+        select(-1.0, 1.0, (i & 8) != 0),
+        select(-1.0, 1.0, (i & 16) != 0));
+    let a = turn;
+    if dims == 3 {
+        // A plain cube, turning in space.
+        var q02 = breach_pair(p[0], p[2], a);
+        p[0] = q02.x;
+        p[2] = q02.y;
+        var q12 = breach_pair(p[1], p[2], a * 0.63);
+        p[1] = q12.x;
+        p[2] = q12.y;
+        var q01 = breach_pair(p[0], p[1], a * 0.41);
+        p[0] = q01.x;
+        p[1] = q01.y;
+        let near = 4.5 / (4.5 - p[2]);
+        return vec2(p[0], p[1]) * near * 0.55;
+    }
+    if dims == 5 {
+        // A penteract: the inner tesseract breathes through the outer one.
+        var q04 = breach_pair(p[0], p[4], a);
+        p[0] = q04.x;
+        p[4] = q04.y;
+        var q14 = breach_pair(p[1], p[4], a * 0.63);
+        p[1] = q14.x;
+        p[4] = q14.y;
+        var q24 = breach_pair(p[2], p[4], a * 0.41);
+        p[2] = q24.x;
+        p[4] = q24.y;
+        var q34 = breach_pair(p[3], p[4], a * 0.29);
+        p[3] = q34.x;
+        p[4] = q34.y;
+        var q03 = breach_pair(p[0], p[3], a * 0.53);
+        p[0] = q03.x;
+        p[3] = q03.y;
+        let near5 = 4.5 / (4.5 - p[4]);
+        let near4 = 4.0 / (4.0 - p[3] * near5);
+        let near3 = 4.5 / (4.5 - p[2] * near5 * near4);
+        return vec2(p[0], p[1]) * near5 * near4 * near3 * 0.28;
+    }
+    // A tesseract: the inner cube breathes through the outer one, as in the
+    // dimensional-breach films.
+    var q03 = breach_pair(p[0], p[3], a);
+    p[0] = q03.x;
+    p[3] = q03.y;
+    var q13 = breach_pair(p[1], p[3], a * 0.63);
+    p[1] = q13.x;
+    p[3] = q13.y;
+    var q23 = breach_pair(p[2], p[3], a * 0.41);
+    p[2] = q23.x;
+    p[3] = q23.y;
+    let near4 = 4.0 / (4.0 - p[3]);
+    let near3 = 4.5 / (4.5 - p[2] * near4);
+    return vec2(p[0], p[1]) * near4 * near3 * 0.55;
+}
+
+/// Turn one pair of directions by `angle`.
+fn breach_pair(x: f32, y: f32, angle: f32) -> vec2<f32> {
+    return vec2(x * cos(angle) - y * sin(angle), x * sin(angle) + y * cos(angle));
+}
+
+fn breach_segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    let ab = b - a;
+    let t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0);
+    return length(p - a - ab * t);
+}
+
+/// The breach itself, drawn on the finished picture: the turning cube,
+/// a torn glowing ring where it pushes through, and colour split at the tear.
+/// Films without a breach keep their bits.
+fn dimensional_breach(c: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    if f.breach.x <= 0.0 {
+        return c;
+    }
+    let aspect = f.ray_right.w / max(f.ray_up.w, 1.0);
+    var p = vec2((uv.x - 0.5) * aspect, 0.5 - uv.y) * 2.0;
+    let size = max(f.breach.z, 0.01);
+    p = p / size;
+    let turn = f.breach.y * 0.021;
+    var d = 1e9;
+    // Edges: corners that differ in exactly one sign. 12 in 3D, 32 in 4D,
+    // 80 in 5D. Anything but 3 or 5 is the tesseract films already have.
+    let dims = select(4, i32(f.breach.w), f.breach.w == 3.0 || f.breach.w == 5.0);
+    let corners = 1 << u32(dims);
+    // Each corner once: a penteract has 160 ends of edges, but only 32 corners.
+    var at: array<vec2<f32>, 32>;
+    for (var i = 0; i < corners; i++) {
+        at[i] = breach_corner(i, dims, turn);
+    }
+    for (var i = 0; i < corners; i++) {
+        for (var bit = 0; bit < dims; bit++) {
+            let j = i ^ (1 << u32(bit));
+            if j > i {
+                d = min(d, breach_segment(p, at[i], at[j]));
+            }
+        }
+    }
+    let core = exp(-d * d * 2600.0);
+    let glow = exp(-d * 9.0) * 0.55;
+    // The tear: a ring that ripples as the cube turns through it.
+    let r = length(p);
+    let ripple = 1.28 + 0.05 * sin(atan2(p.y, p.x) * 7.0 + turn * 6.0);
+    let tear = exp(-pow((r - ripple) * 14.0, 2.0));
+    let strength = f.breach.x;
+    var out = c;
+    // Colour split inside the tear, as if the picture itself is pulled apart.
+    let split = tear * 0.35 * strength;
+    out = mix(out, out * vec3(1.0 + split, 1.0 - split * 0.5, 1.0 + split * 0.8), 0.8);
+    out += f.breach_color.rgb * (core * 1.6 + glow + tear * 0.8) * strength;
+    out += vec3(1.0) * core * core * strength;
+    return clamp(out, vec3(0.0), vec3(1.0));
+}
+
+/// One row of an ASCII character: nine characters from empty to full,
+/// ` .:-=+*#@`, each 3 wide and 5 tall, bit 2 the left column. The same
+/// patterns live in `optics.rs` (`ASCII_GLYPHS`), where tests reach them.
+fn ascii_row(glyph: i32, row: i32) -> u32 {
+    var rows = array<u32, 5>(0u, 0u, 0u, 0u, 0u);
+    if glyph == 1 {
+        rows = array<u32, 5>(0u, 0u, 0u, 0u, 2u);
+    } else if glyph == 2 {
+        rows = array<u32, 5>(0u, 2u, 0u, 2u, 0u);
+    } else if glyph == 3 {
+        rows = array<u32, 5>(0u, 0u, 7u, 0u, 0u);
+    } else if glyph == 4 {
+        rows = array<u32, 5>(0u, 7u, 0u, 7u, 0u);
+    } else if glyph == 5 {
+        rows = array<u32, 5>(2u, 2u, 7u, 2u, 2u);
+    } else if glyph == 6 {
+        rows = array<u32, 5>(5u, 2u, 5u, 2u, 5u);
+    } else if glyph == 7 {
+        rows = array<u32, 5>(5u, 7u, 5u, 7u, 5u);
+    } else if glyph >= 8 {
+        rows = array<u32, 5>(7u, 5u, 7u, 5u, 7u);
+    }
+    return rows[clamp(row, 0, 4)];
+}
+
+/// ASCII code art: the finished picture redrawn character by character.
+/// Each cell takes the colour at its middle; brighter cells earn denser
+/// characters, and a loud soundtrack (f.ascii.z) thickens them further.
+/// Films without it keep their bits.
+fn ascii_art(c: vec3<f32>, uv: vec2<f32>, pixel: vec2<f32>) -> vec3<f32> {
+    if f.ascii.x <= 0.0 {
+        return c;
+    }
+    let size = vec2<f32>(textureDimensions(source_a));
+    let cell = vec2(max(f.ascii.y, 4.0), max(f.ascii.y, 4.0) * 5.0 / 3.0);
+    let corner = floor(pixel / cell) * cell;
+    let middle = (corner + cell * 0.5) / size;
+    let cell_color = grade(textureSampleLevel(source_a, smooth_sampler, middle, 0.0).rgb * f.tone.x);
+    var luma = dot(cell_color, vec3(0.2126, 0.7152, 0.0722));
+    luma = clamp(luma + f.ascii.z * 0.25, 0.0, 1.0);
+    let glyph = min(i32(luma * 9.0), 8);
+    let local = (pixel - corner) / cell;
+    let gx = clamp(i32(local.x * 3.0), 0, 2);
+    let gy = clamp(i32(local.y * 5.0), 0, 4);
+    let ink = (ascii_row(glyph, gy) >> u32(2 - gx)) & 1u;
+    let drawn = select(cell_color * 0.07, f.ascii_color.rgb * (0.35 + 0.85 * luma), ink == 1u);
+    return clamp(mix(c, drawn, f.ascii.x), vec3(0.0), vec3(1.0));
+}
+
+/// Sound-reactive visuals: rings that run out from the middle, three
+/// bars along the bottom for bass, mid and high, and a glow, all driven
+/// by the film's own soundtrack at this frame. Silence rests them.
+/// Films without it keep their bits.
+fn sound_pulse(c: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    if f.pulse.x <= 0.0 || f.pulse.y <= 0.0 {
+        return c;
+    }
+    let aspect = f.ray_right.w / max(f.ray_up.w, 1.0);
+    let p = vec2((uv.x - 0.5) * aspect, 0.5 - uv.y) * 2.0;
+    let level = f.pulse.y;
+    // Rings: born at the middle, running out as frames pass, brighter
+    // and wider apart when the soundtrack is loud.
+    let wave = fract(length(p) * (2.0 + level * 2.0) - f.ascii.w * 0.03);
+    let ring = exp(-pow((wave - 0.5) * 6.0, 2.0)) * level;
+    // Bars: bass, mid and high along the bottom edge.
+    var bar = 0.0;
+    let bands = array<f32, 3>(f.pulse.z, f.pulse_color.w, f.pulse.w);
+    for (var i = 0; i < 3; i++) {
+        let x0 = 0.08 + f32(i) * 0.30;
+        let inside = step(x0, uv.x) * step(uv.x, x0 + 0.24);
+        let tall = step(1.0 - bands[i] * 0.22, uv.y);
+        bar = max(bar, inside * tall * bands[i]);
+    }
+    var out = c + f.pulse_color.rgb * (ring * 0.55 + bar * 0.8 + level * 0.12) * f.pulse.x;
+    return clamp(out, vec3(0.0), vec3(1.0));
+}
+
 @fragment
 fn fs_finish(s: Screen) -> @location(0) vec4<f32> {
     var c = textureLoad(source_a, vec2<i32>(s.clip.xy), 0).rgb * f.tone.x;
@@ -316,10 +514,13 @@ fn fs_finish(s: Screen) -> @location(0) vec4<f32> {
     let side = f.ray_right.xyz * ndc.x + f.ray_up.xyz * ndc.y;
     let cos2 = 1.0 / (1.0 + dot(side, side));
     c *= mix(1.0, cos2 * cos2, f.tone.w);
+    var finished = grade(c);
     if FINE {
-        return vec4(fine_finish(grade(c), s.clip.xy) + dither(s.clip.xy), 1.0);
+        finished = fine_finish(finished, s.clip.xy);
     }
-    return vec4(grade(c) + dither(s.clip.xy), 1.0);
+    let coded = ascii_art(finished, s.uv, s.clip.xy);
+    let torn = dimensional_breach(coded, s.uv);
+    return vec4(sound_pulse(torn, s.uv) + dither(s.clip.xy), 1.0);
 }
 
 /// Saturation, temperature and film grain, on the finished colours.

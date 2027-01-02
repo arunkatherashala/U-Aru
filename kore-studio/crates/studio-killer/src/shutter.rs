@@ -5,15 +5,18 @@ use studio_core::{NodeKind, Project};
 
 pub(crate) fn open(project: &Project, t: f32, frame: &mut Frame) {
     let timeline = project.timeline();
-    let Some(moment) = timeline.locate(t) else { return };
-    let settings = project.settings();
-    if settings.look.grain > 0.0 {
+    let (found, settings) = (timeline.locate(t), project.settings());
+    let look = &settings.look;
+    // Effects that move by the number of the picture also do so without shots.
+    let moving = [look.breach, look.ascii, look.pulse].iter().any(|v| *v > 0.0);
+    if moving || (look.grain > 0.0 && found.is_some()) {
         let number = (t * settings.fps as f32).round().max(0.0) as u32;
         frame.first.shown.frame = number;
         if let Some((p, _)) = &mut frame.second {
             p.shown.frame = number;
         }
     }
+    let Some(moment) = found else { return };
     let before = |p: &mut Project, cut: usize, local: f32| {
         let Some((id, camera)) = p.render_camera() else { return };
         if camera.lens.shutter <= 0.0 {

@@ -238,3 +238,51 @@ fn bright_lamps_draw_streaks_to_the_sides() {
         assert!(on[2] < off[2] + 3.0 && on[3] < off[3] + 3.0, "{size}, up and down: {off:?} {on:?}");
     }
 }
+
+/// Mean difference of two pictures, 0 to 255.
+fn apart(a: &Image, b: &Image) -> f32 {
+    let all = (0..SIZE.1).flat_map(|y| (0..SIZE.0).map(move |x| (x, y)));
+    let one = |(x, y)| (0..3).map(|i| a.pixel(x, y)[i].abs_diff(b.pixel(x, y)[i]) as f32).sum::<f32>() / 3.0;
+    all.map(one).sum::<f32>() / (SIZE.0 * SIZE.1) as f32
+}
+
+/// The cubes of 3, 4 and 5 dimensions, the characters and the sound rings are in
+/// the finished picture, and move with the film (with film grain off).
+#[test]
+fn breach_characters_and_pulse_are_drawn_and_move() {
+    let mut r = offscreen();
+    let mut shot = |look: &str, t: f32| {
+        let p = film(&format!(
+            "studio.backdrop(\"vertical\", top = [0.2, 0.2, 0.3], bottom = [0.3, 0.3, 0.4])
+            studio.object(\"Ball\", shape = \"sphere\", size = 0.6, color = [0.8, 0.3, 0.2])
+            studio.light(\"Sun\", at = [-4, 6, 6], look_at = [0, 0, 0], intensity = 1)
+            studio.stage_camera(\"C\", at = [0, 0, 5], look_at = [0, 0, 0])
+            sound \"note\" {{
+              duration 3
+              tone 80, for = 3, attack = 1, release = 0.5
+            }}
+            audio \"Music\" {{ play \"note\", at = 0 }}
+            studio.film_look({look})"
+        ));
+        r.render_frame(&studio_killer::film::frame_at(&p, t), SIZE).unwrap()
+    };
+    let plain = shot("fine_light = true", 1.0);
+    let mut cubes = Vec::new();
+    for dims in 3..=5 {
+        let look = format!("fine_light = true, breach = 0.9, breach_dims = {dims}, breach_size = 0.5");
+        let (a, b) = (shot(&look, 1.0), shot(&look, 2.0));
+        assert!(apart(&plain, &a) > 5.0, "{dims} is not in the picture: {}", apart(&plain, &a));
+        assert!(apart(&a, &b) > 2.0, "{dims} does not turn: {}", apart(&a, &b));
+        cubes.push(a);
+    }
+    assert!(apart(&cubes[0], &cubes[1]) > 2.0 && apart(&cubes[1], &cubes[2]) > 2.0, "all dimensions look the same");
+    assert!(apart(&plain, &shot("fine_light = true, ascii = 1", 1.0)) > 10.0, "no characters");
+    let mut pulse = |t| shot_pair(&mut shot, t);
+    let ([quiet_off, quiet_on], [loud_off, loud_on]) = (pulse(0.0), pulse(1.5));
+    let (quiet, loud) = (apart(&quiet_off, &quiet_on), apart(&loud_off, &loud_on));
+    assert!(loud > 2.0 && loud > quiet * 2.0, "the sound does not move the picture: {quiet} {loud}");
+}
+
+fn shot_pair(shot: &mut dyn FnMut(&str, f32) -> Image, t: f32) -> [Image; 2] {
+    ["pulse = 0", "pulse = 1"].map(|look| shot(look, t))
+}
