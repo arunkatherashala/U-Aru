@@ -359,6 +359,182 @@ impl Ledger {
     }
 }
 
+
+/// P3: one visual check written BEFORE the build starts.
+/// `weight` is its share of the scorecard (relative, need not
+/// sum to 1); `target` is what the reference demands.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VisualCheck {
+    pub name: String,
+    pub target: String,
+    pub weight: f32,
+}
+
+/// P3 pre-build character plan: reference target, proportions
+/// and visual checks are written before any part is built, so
+/// the render is judged against a plan made in advance — not
+/// against excuses invented after seeing it. Content is
+/// authored in `.killer` (studio.character_plan); this is only
+/// the mechanism that validates and scores it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CharacterPlan {
+    pub character: String,
+    pub reference: String,
+    pub proportions: Vec<(String, String)>,
+    pub checks: Vec<VisualCheck>,
+    pub locked: Vec<String>,
+}
+
+impl CharacterPlan {
+    pub fn new(character: &str, reference: &str) -> Self {
+        Self { character: character.into(), reference: reference.into(),
+               ..Default::default() }
+    }
+    /// One proportion target (re-declaring replaces, one source).
+    pub fn proportion(&mut self, name: &str, target: &str) {
+        if let Some(old) = self.proportions.iter_mut().find(|(n, _)| n == name) {
+            old.1 = target.into();
+        } else {
+            self.proportions.push((name.into(), target.into()));
+        }
+    }
+    /// One visual check. Duplicate names replace; weight must
+    /// be positive so no check can silently count for nothing.
+    pub fn check(&mut self, name: &str, target: &str, weight: f32)
+        -> Result<(), String>
+    {
+        if weight <= 0.0 {
+            return Err(format!(
+                "character plan '{}': check '{name}' weight {weight} must be > 0",
+                self.character));
+        }
+        let c = VisualCheck { name: name.into(), target: target.into(), weight };
+        if let Some(old) = self.checks.iter_mut().find(|c| c.name == name) {
+            *old = c;
+        } else {
+            self.checks.push(c);
+        }
+        Ok(())
+    }
+    pub fn lock(&mut self, item: &str) {
+        if !self.locked.iter().any(|l| l == item) {
+            self.locked.push(item.into());
+        }
+    }
+    /// A plan is buildable only when it names its reference,
+    /// at least one proportion and at least three visual
+    /// checks — a one-check plan is a rubber stamp.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.reference.trim().is_empty() {
+            return Err(format!(
+                "character plan '{}': no reference target written", self.character));
+        }
+        if self.proportions.is_empty() {
+            return Err(format!(
+                "character plan '{}': no proportions written", self.character));
+        }
+        if self.checks.len() < 3 {
+            return Err(format!(
+                "character plan '{}': {} visual checks, need at least 3",
+                self.character, self.checks.len()));
+        }
+        Ok(())
+    }
+    /// The written plan, diff-friendly markdown.
+    pub fn to_text(&self) -> String {
+        let mut out = format!("# Character Plan: {}\n\nReference: {}\n\n## Proportions\n",
+            self.character, self.reference);
+        for (n, t) in &self.proportions {
+            out.push_str(&format!("- {n}: {t}\n"));
+        }
+        out.push_str("\n## Visual checks (scored after render)\n");
+        for c in &self.checks {
+            out.push_str(&format!("- {} (weight {:.2}): {}\n", c.name, c.weight, c.target));
+        }
+        if !self.locked.is_empty() {
+            out.push_str(&format!("\nLocked (do not touch): {}\n", self.locked.join(", ")));
+        }
+        out
+    }
+    /// Score a render against this plan. Every check must be
+    /// scored 0..=1; unknown or missing checks are an error,
+    /// never silently dropped (that would inflate the score).
+    pub fn score(&self, scores: &[(&str, f32)]) -> Result<Scorecard, String> {
+        self.validate()?;
+        for (name, _) in scores {
+            if !self.checks.iter().any(|c| c.name == *name) {
+                return Err(format!(
+                    "scorecard '{}': unknown check '{name}' (not in plan)",
+                    self.character));
+            }
+        }
+        let mut rows = Vec::new();
+        let (mut weighted, mut total_w) = (0.0f32, 0.0f32);
+        for c in &self.checks {
+            let s = scores.iter().find(|(n, _)| *n == c.name)
+                .map(|(_, s)| *s)
+                .ok_or_else(|| format!(
+                    "scorecard '{}': check '{}' not scored", self.character, c.name))?;
+            if !(0.0..=1.0).contains(&s) {
+                return Err(format!(
+                    "scorecard '{}': check '{}' score {s} outside 0..=1",
+                    self.character, c.name));
+            }
+            weighted += s * c.weight;
+            total_w += c.weight;
+            rows.push(ScoreRow { name: c.name.clone(), target: c.target.clone(),
+                                 score: s, weight: c.weight });
+        }
+        let overall = if total_w > 0.0 { weighted / total_w } else { 0.0 };
+        // Exactly one biggest next fix: largest weighted gap.
+        let biggest = rows.iter()
+            .max_by(|a, b| (a.weight * (1.0 - a.score))
+                .partial_cmp(&(b.weight * (1.0 - b.score)))
+                .unwrap_or(std::cmp::Ordering::Equal))
+            .map(|r| r.name.clone()).unwrap_or_default();
+        Ok(Scorecard { character: self.character.clone(),
+                       reference: self.reference.clone(),
+                       rows, overall, biggest_fix: biggest })
+    }
+}
+
+/// One scored check on a scorecard.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScoreRow {
+    pub name: String,
+    pub target: String,
+    pub score: f32,
+    pub weight: f32,
+}
+
+/// P3 scorecard: honest per-check scores, weighted overall,
+/// remaining gap, and exactly ONE biggest next fix queued.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scorecard {
+    pub character: String,
+    pub reference: String,
+    pub rows: Vec<ScoreRow>,
+    pub overall: f32,
+    pub biggest_fix: String,
+}
+
+impl Scorecard {
+    pub fn gap(&self) -> f32 { 1.0 - self.overall }
+    pub fn to_text(&self) -> String {
+        let mut out = format!(
+            "# Scorecard: {}\n\nReference: {}\n\n| Check | Target | Score |\n|---|---|---|\n",
+            self.character, self.reference);
+        for r in &self.rows {
+            out.push_str(&format!("| {} | {} | {:.0}% |\n",
+                r.name, r.target, r.score * 100.0));
+        }
+        out.push_str(&format!(
+            "\nOverall: {:.0}% of reference. Remaining gap: {:.0}%.\n\nNEXT FIX (one only): {}\n",
+            self.overall * 100.0, self.gap() * 100.0, self.biggest_fix));
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -511,5 +687,36 @@ mod tests {
             &["ninja_gi","black_pant","headband_tails"],
             &drifted, 0.80, 0.78, 0.90);
         assert!(!drift.passed && drift.pin_drift_max > PIN_TOLERANCE);
+    }
+
+    #[test]
+    fn p3_character_plan_validates_and_scores_one_fix() {
+        let mut p = CharacterPlan::new("BananaNinja", "original banana reference");
+        // Not buildable until reference+proportions+3 checks exist.
+        assert!(p.validate().is_err());
+        p.proportion("body_scale", "0.84,1.25,0.92 taller narrower");
+        p.check("silhouette", "tall curved banana, tip bent", 0.30).unwrap();
+        p.check("face", "angry brows, grin, eyes not half the face", 0.30).unwrap();
+        assert!(p.validate().is_err());
+        p.check("costume", "black gi + black pants + headband tails", 0.40).unwrap();
+        assert!(p.check("bad", "x", 0.0).is_err());
+        p.lock("headband_tails");
+        assert!(p.validate().is_ok());
+        assert!(p.to_text().contains("Visual checks"));
+        // Missing / unknown / out-of-range scores never inflate.
+        assert!(p.score(&[("silhouette", 0.7), ("face", 0.6)]).is_err());
+        assert!(p.score(&[("silhouette", 0.7), ("face", 0.6),
+                          ("costume", 0.8), ("extra", 1.0)]).is_err());
+        assert!(p.score(&[("silhouette", 1.2), ("face", 0.6),
+                          ("costume", 0.8)]).is_err());
+        let card = p.score(&[("silhouette", 0.70), ("face", 0.60),
+                             ("costume", 0.80)]).unwrap();
+        assert!((card.overall - 0.71).abs() < 1e-6, "{}", card.to_text());
+        assert!((card.gap() - 0.29).abs() < 1e-6);
+        // Largest weighted gap: face 0.30*0.40=0.12 > silhouette 0.09.
+        assert_eq!(card.biggest_fix, "face");
+        let text = card.to_text();
+        assert_eq!(text.matches("NEXT FIX").count(), 1);
+        assert!(text.contains("Remaining gap: 29%"));
     }
 }

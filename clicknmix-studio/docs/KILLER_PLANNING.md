@@ -71,3 +71,27 @@ pineapple.finish(0.45)
 ```
 Demo: `examples/heroes_p2_demo.killer` (7 warriors, all
 measured gates pass). Next: P3 planner decomposition.
+
+## P3 (2027-01-02): pre-build character plan + scorecard
+The plan is written BEFORE the character is built: reference
+target, proportions, weighted visual checks and locked parts.
+A plan without a reference, proportions or at least 3 checks
+is not buildable (`plan_text` errors). After the render,
+every check must be scored — missing/unknown checks error
+instead of inflating the score — and the scorecard queues
+exactly ONE biggest next fix (largest weighted gap).
+```killer
+let cp = studio.character_plan("BananaNinja", "original banana reference")
+cp.proportion("body_scale", "0.84,1.25,0.92 taller narrower")
+cp.check("face", "angry brows, confident grin", 0.30)
+cp.lock("headband_tails")
+let plan_text = studio.plan_text("BananaNinja")   // before include/build
+include("../killer/characters/banana_ninja.killer")
+// ... render ...
+let card = studio.score_render(banana, "face", 0.58, "silhouette", 0.60,
+                               "costume", 0.72, "limbs_finish", 0.68)
+```
+Proof: `examples/planning_gate_proof.killer` — Banana Ninja
+plan written before include, poster rendered, scorecard
+64% overall, one next fix: face. Scores stay at/below the
+user's verdict; the gate never raises them.
