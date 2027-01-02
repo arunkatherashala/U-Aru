@@ -42,7 +42,7 @@ use killer_core::vfx::{build_vfx_node_tinted, fx_duration, FxSpec};
 use killer_core::camera::{CameraKey, CameraPath, CinematicSettings,
     GradeSpec, ShotSpec, TransitionSpec};
 use killer_core::watermelon_superhero;
-use killer_core::planning::{apply_step, compare_gate, evaluate_gate, present_terms, rollback_decision, IdentityCard, Ledger, LedgerEntry, Pin, Plan};
+use killer_core::planning::{apply_step, compare_gate, evaluate_gate, present_terms, rollback_decision, CharacterPlan, IdentityCard, Ledger, LedgerEntry, Pin, Plan, Scorecard};
 use killer_core::production::Episode;
 use killer_core::compositing::CompGraph;
 use killer_core::hair::HairSystem;
@@ -384,6 +384,10 @@ pub struct MoviePlan {
     pub identity_cards: Vec<IdentityCard>,
     /// Ordered plans (studio.plan + plan.step), one lever/step.
     pub plans: Vec<Plan>,
+    /// P3 pre-build character plans (studio.character_plan).
+    pub character_plans: Vec<CharacterPlan>,
+    /// P3 scorecards (studio.score_render), one next fix each.
+    pub scorecards: Vec<Scorecard>,
     /// Step ledger: values, verdicts, scores (studio.ledger).
     pub ledger: Ledger,
     /// Episode pipeline (studio.episode/scene/voice).
@@ -521,6 +525,8 @@ impl Default for MoviePlan {
             cinematic: CinematicSettings::default(),
             identity_cards: Vec::new(),
             plans: Vec::new(),
+            character_plans: Vec::new(),
+            scorecards: Vec::new(),
             ledger: Ledger::default(),
             episode: None,
             editor_preview: None,
@@ -3222,14 +3228,15 @@ impl StudioApi for PlanBuilder {
                     let tuck = 0.0;
                     add("Mouth".to_string(),
                         Mesh::sphere(rx, 30, 22),
-                        Color::rgb(0.290, 0.078, 0.078),
+                        Color::rgb(0.160, 0.030, 0.050), // dark D-cavity, red blob kaadhu
                         Vec3::new(0.0, mouth_y,
                                   z - size * 0.75 + mouth_z - tuck),
                         Vec3::new(0.90, ry / rx * 0.34,
                                   size * 0.28 / rx),
                         0.0);
                     if teeth_scale > 0.0 { add("Teeth".to_string(),
-                        Mesh::sphere(rx * 0.62, 30, 20),
+                        // Teeth band following the grin top arc (sphere read as a white oval).
+                        Mesh::teeth_band(rx * 0.62, rx * 0.62),
                         white,
                         Vec3::new(0.0, mouth_y + ry * 0.48,
                                   z - size * 0.02 + mouth_z - tuck),
@@ -7125,6 +7132,121 @@ impl StudioApi for PlanBuilder {
                 plan.step(&name, &lever, &gate, max_delta).map_err(ScriptError)?;
                 Ok(Value::None)
             }
+            ("studio", "character_plan") => {
+                // P3 pre-build plan, written BEFORE the character
+                // is built: let cp = studio.character_plan(
+                //   "BananaNinja", "original banana reference")
+                // cp.proportion("body_scale", "0.84,1.25,0.92")
+                // cp.check("face", "angry brows, grin", 0.30)
+                // cp.lock("headband_tails")
+                let hero = match args.first() {
+                    Some(Value::Object(o)) => hero_name(o),
+                    Some(v) => v.as_str()?,
+                    None => return Err(ScriptError(
+                        "character_plan(hero,reference)".into())),
+                };
+                let reference = args.get(1)
+                    .ok_or_else(|| ScriptError(
+                        "character_plan(hero,reference)".into()))?.as_str()?;
+                if let Some(old) = self.plan.character_plans.iter_mut()
+                    .find(|p| p.character == hero) {
+                    old.reference = reference;
+                } else {
+                    self.plan.character_plans
+                        .push(CharacterPlan::new(&hero, &reference));
+                }
+                Ok(Value::Object(format!("charplan:{hero}")))
+            }
+            (obj, "proportion") if obj.starts_with("charplan:") => {
+                let hero = obj.trim_start_matches("charplan:").to_string();
+                let g = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError("proportion(name,target)".into()))?
+                    .as_str();
+                let (name, target) = (g(0)?, g(1)?);
+                let cp = self.plan.character_plans.iter_mut()
+                    .find(|p| p.character == hero)
+                    .ok_or_else(|| ScriptError(
+                        format!("unknown character plan '{hero}'")))?;
+                cp.proportion(&name, &target);
+                Ok(Value::None)
+            }
+            (obj, "check") if obj.starts_with("charplan:") => {
+                let hero = obj.trim_start_matches("charplan:").to_string();
+                let g = |i: usize| args.get(i)
+                    .ok_or_else(|| ScriptError("check(name,target,weight)".into()))?
+                    .as_str();
+                let (name, target) = (g(0)?, g(1)?);
+                let weight = args.get(2).map(|v| v.as_f32()).transpose()?
+                    .unwrap_or(1.0);
+                let cp = self.plan.character_plans.iter_mut()
+                    .find(|p| p.character == hero)
+                    .ok_or_else(|| ScriptError(
+                        format!("unknown character plan '{hero}'")))?;
+                cp.check(&name, &target, weight).map_err(ScriptError)?;
+                Ok(Value::None)
+            }
+            (obj, "lock") if obj.starts_with("charplan:") => {
+                let hero = obj.trim_start_matches("charplan:").to_string();
+                let item = args.first()
+                    .ok_or_else(|| ScriptError("lock(item)".into()))?.as_str()?;
+                let cp = self.plan.character_plans.iter_mut()
+                    .find(|p| p.character == hero)
+                    .ok_or_else(|| ScriptError(
+                        format!("unknown character plan '{hero}'")))?;
+                cp.lock(&item);
+                Ok(Value::None)
+            }
+            ("studio", "plan_text") => {
+                // studio.plan_text(hero) -> written plan markdown;
+                // errors if the plan is not buildable yet.
+                let hero = match args.first() {
+                    Some(Value::Object(o)) => hero_name(o),
+                    Some(v) => v.as_str()?,
+                    None => return Err(ScriptError("plan_text(hero)".into())),
+                };
+                let cp = self.plan.character_plans.iter()
+                    .find(|p| p.character == hero)
+                    .ok_or_else(|| ScriptError(
+                        format!("plan_text: {hero} has no character plan")))?;
+                cp.validate().map_err(ScriptError)?;
+                Ok(Value::Str(cp.to_text()))
+            }
+            ("studio", "score_render") => {
+                // studio.score_render(hero, "face", 0.62, ...)
+                // -> scorecard markdown, exactly one NEXT FIX.
+                // Every planned check must be scored.
+                let hero = match args.first() {
+                    Some(Value::Object(o)) => hero_name(o),
+                    Some(v) => v.as_str()?,
+                    None => return Err(ScriptError(
+                        "score_render(hero,check,score,...)".into())),
+                };
+                if args.len() < 3 || (args.len() - 1) % 2 != 0 {
+                    return Err(ScriptError(
+                        "score_render(hero,check,score,...) pairs".into()));
+                }
+                let mut scores: Vec<(String, f32)> = Vec::new();
+                let mut i = 1;
+                while i + 1 < args.len() {
+                    scores.push((args[i].as_str()?, args[i + 1].as_f32()?));
+                    i += 2;
+                }
+                let cp = self.plan.character_plans.iter()
+                    .find(|p| p.character == hero).cloned()
+                    .ok_or_else(|| ScriptError(
+                        format!("score_render: {hero} has no character plan")))?;
+                let refs: Vec<(&str, f32)> = scores.iter()
+                    .map(|(n, s)| (n.as_str(), *s)).collect();
+                let card = cp.score(&refs).map_err(ScriptError)?;
+                let text = card.to_text();
+                if let Some(old) = self.plan.scorecards.iter_mut()
+                    .find(|c| c.character == hero) {
+                    *old = card;
+                } else {
+                    self.plan.scorecards.push(card);
+                }
+                Ok(Value::Str(text))
+            }
             ("studio", "plan_step") => {
                 // studio.plan_step(old, target) -> clamped next value
                 // (<=0.10 move, inside [0.80, 1.30]).
@@ -9626,6 +9748,42 @@ studio.play(hero, "idle", 1.0)
                 let h = studio.character(\"Hero\")\n\
                 h.human(1.75, 0.8, \"#B07A52\", \"#142B55\", \"#D6A52A\", \"#14100C\", \"hero\", \"calm\", \"beard\")\n\
                 h.clip(\"bend\", 2.0)\n{bad}");
+            assert!(run_killer_script(&bad_script).is_err(), "{bad}");
+        }
+    }
+    #[test]
+    fn planning_p3_character_plan_scorecard_api() {
+        // Plan is written before the character exists.
+        let script = "let studio = ClickNMixStudio()\n\
+            let cp = studio.character_plan(\"BananaNinja\", \"original banana reference\")\n\
+            cp.proportion(\"body_scale\", \"0.84,1.25,0.92 taller narrower\")\n\
+            cp.check(\"silhouette\", \"tall curved banana\", 0.30)\n\
+            cp.check(\"face\", \"angry brows, grin\", 0.30)\n\
+            cp.check(\"costume\", \"black gi, black pants\", 0.40)\n\
+            cp.lock(\"headband_tails\")\n\
+            let plan_text = studio.plan_text(\"BananaNinja\")\n\
+            let banana = studio.character(\"BananaNinja\")\n\
+            let card = studio.score_render(banana, \"silhouette\", 0.70, \"face\", 0.60, \"costume\", 0.80)\n\
+            banana.clip(\"idle\", 1.0)\n\
+            studio.play(banana, \"idle\", 1.0)";
+        let plan = run_killer_script(script).unwrap();
+        assert_eq!(plan.character_plans.len(), 1);
+        assert!(plan.character_plans[0].validate().is_ok());
+        assert_eq!(plan.scorecards.len(), 1);
+        assert_eq!(plan.scorecards[0].biggest_fix, "face");
+        assert!((plan.scorecards[0].overall - 0.71).abs() < 1e-6);
+        // Unscored check / plan-less hero are errors, not zeroes.
+        for bad in [
+            "let c = studio.score_render(\"BananaNinja\", \"face\", 0.6)",
+            "let c = studio.score_render(\"Nope\", \"face\", 0.6, \"x\", 0.5, \"y\", 0.5)",
+            "let t = studio.plan_text(\"Nope\")",
+        ] {
+            let bad_script = format!("let studio = ClickNMixStudio()\n\
+                let cp = studio.character_plan(\"BananaNinja\", \"ref\")\n\
+                cp.proportion(\"body\", \"tall\")\n\
+                cp.check(\"silhouette\", \"tall\", 0.3)\n\
+                cp.check(\"face\", \"grin\", 0.3)\n\
+                cp.check(\"costume\", \"gi\", 0.4)\n{bad}");
             assert!(run_killer_script(&bad_script).is_err(), "{bad}");
         }
     }

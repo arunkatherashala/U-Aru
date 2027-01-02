@@ -1,24 +1,30 @@
 //! glTF 2.0 (`.gltf` and `.glb`): meshes, hierarchy, materials (factors),
-//! cameras and punctual lights.
+//! cameras, punctual lights, skins and animations. A rigged character (a
+//! realistic human, say) comes in with its clips: every animation becomes an
+//! editable clip on the timeline, and a shot after the project's film plays
+//! the walk clip (or the first clip) looped, so the character moves at once.
 
 use crate::rigs::{add_gltf_skin, GltfSkin};
 use crate::{linear_to_srgb, stem, Builder, Import, ImportError, Result};
+use gltf::animation::util::ReadOutputs;
+use gltf::animation::Interpolation;
 use gltf::khr_lights_punctual::Kind;
 use gltf::mesh::Mode;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
+use studio_core::animation::free_name;
 use studio_core::glam::{Mat4, Quat, Vec3};
 use studio_core::skeleton::Influence;
-use studio_core::{AssetId, CameraData, Light, LightKind, Material, MeshData, NodeId, NodeKind, Project, Transform};
+use studio_core::timeline::{Clip, Cut, Ease, Key, Play, Property, Shot, Target, TrackId};
+use studio_core::{
+    AssetId, CameraData, Command, Light, LightKind, Material, MeshData, NodeId, NodeKind, Project, Transform,
+};
 
 pub fn import(project: &Project, path: &Path) -> Result<Import> {
     let fail = |e: gltf::Error| ImportError::Parse(format!("{}: {e}", path.display()));
     let file = gltf::Gltf::open(path).map_err(fail)?;
     let buffers = gltf::import_buffers(&file.document, path.parent(), file.blob.clone()).map_err(fail)?;
     let mut b = Builder::new(project, &stem(path));
-    if file.animations().len() > 0 {
-        b.skip(format!("{} animations", file.animations().len()));
-    }
     if file.textures().len() > 0 {
         b.skip(format!("{} textures (material factors are used)", file.textures().len()));
     }
@@ -104,7 +110,178 @@ pub fn import(project: &Project, path: &Path) -> Result<Import> {
             add_gltf_skin(&mut b, project, GltfSkin { name, joints: all, objects }, &parents);
         }
     }
+    add_animations(&mut b, project, &file, &buffers, &made, &stem(path));
     Ok(b.finish(None))
+}
+
+/// Every animation of the file as a clip of position, rotation and scale
+/// tracks on the nodes it moves, plus one shot (after the project's film)
+/// that plays the walk clip — the first whose name says walk, else the
+/// first clip — looped for one round of it. Morph-target weights have no
+/// track to land on and are named in the report, never dropped silently.
+fn add_animations(
+    b: &mut Builder,
+    project: &Project,
+    file: &gltf::Gltf,
+    buffers: &[gltf::buffer::Data],
+    made: &HashMap<usize, NodeId>,
+    stem: &str,
+) {
+    let mut added: Vec<String> = Vec::new();
+    // The clip the shot plays: a walk wins over whatever came first.
+    let mut play: Option<(String, f32, bool)> = None;
+    for animation in file.animations() {
+        let base = match animation.name() {
+            Some(name) if !name.trim().is_empty() => name.to_string(),
+            _ => format!("Animation {}", animation.index() + 1),
+        };
+        let mut tracks: BTreeMap<TrackId, Vec<Key>> = BTreeMap::new();
+        let mut seconds = 0.0f32;
+        for channel in animation.channels() {
+            let Some(node) = made.get(&channel.target().node().index()) else {
+                b.skip(format!("animation {base:?}: a channel moves a node that is not in the scene"));
+                continue;
+            };
+            let reader = channel.reader(|buffer| buffers.get(buffer.index()).map(|d| &d.0[..]));
+            let Some(times) = reader.read_inputs().map(|t| t.collect::<Vec<f32>>()) else {
+                b.skip(format!("animation {base:?}: a channel has no times"));
+                continue;
+            };
+            let three = |v: [f32; 3]| [v[0], v[1], v[2], 0.0];
+            let (property, values): (Property, Vec<[f32; 4]>) = match reader.read_outputs() {
+                Some(ReadOutputs::Translations(v)) => (Property::Position, v.map(three).collect()),
+                Some(ReadOutputs::Rotations(v)) => (Property::Rotation, v.into_f32().collect()),
+                Some(ReadOutputs::Scales(v)) => (Property::Scale, v.map(three).collect()),
+                Some(ReadOutputs::MorphTargetWeights(_)) => {
+                    b.skip(format!("animation {base:?}: morph target weights"));
+                    continue;
+                }
+                None => {
+                    b.skip(format!("animation {base:?}: a channel has no values"));
+                    continue;
+                }
+            };
+            let Some(keys) = keys(&times, &values, channel.sampler().interpolation(), property) else {
+                b.skip(format!("animation {base:?}: a {} channel holds unusable keys", property.name()));
+                continue;
+            };
+            let id = TrackId { target: Target::Node(node.0), property };
+            if tracks.contains_key(&id) {
+                b.skip(format!(
+                    "animation {base:?}: two {} channels move one node (the first is used)",
+                    property.name()
+                ));
+                continue;
+            }
+            seconds = seconds.max(keys.last().map_or(0.0, |k| k.time));
+            tracks.insert(id, keys);
+        }
+        if tracks.is_empty() {
+            if animation.channels().count() > 0 {
+                b.skip(format!("animation {base:?}: no channel could be imported"));
+            }
+            continue;
+        }
+        // A clip of one key at 0 still needs a length the timeline accepts.
+        let seconds = if seconds > 0.0 { seconds } else { 1.0 };
+        let name = free_name(|n| project.timeline().clips.contains_key(n) || added.iter().any(|a| a == n), &base);
+        b.report.clips += 1;
+        b.report.tracks += tracks.len();
+        b.report.keys += tracks.values().map(Vec::len).sum::<usize>();
+        b.after.push(Command::PutClip { name: name.clone(), to: Some(Box::new(Clip { seconds, tracks })) });
+        let walk = base.to_ascii_lowercase().contains("walk");
+        if play.as_ref().is_none_or(|(_, _, was_walk)| walk && !was_walk) {
+            play = Some((name.clone(), seconds, walk));
+        }
+        added.push(name);
+    }
+    let Some((clip, seconds, _)) = play else { return };
+    let shot_name = free_name(|n| project.timeline().shots.contains_key(n), &format!("{stem} {clip}"));
+    let mut shot = Shot::new(seconds);
+    shot.plays.push(Play { looped: true, ..Play::new(&clip) });
+    let mut cuts = project.timeline().cuts.clone();
+    cuts.push(Cut { shot: shot_name.clone(), dissolve: 0.0 });
+    b.report.shots += 1;
+    b.after.push(Command::PutShot { name: shot_name, to: Some(Box::new(shot)) });
+    b.after.push(Command::SetCuts(cuts));
+}
+
+/// The keys of one channel, or `None` when its times or values cannot be
+/// trusted (not finite, going backwards, the wrong count). Linear and step
+/// keys land as they are; a cubic spline is baked to linear keys at about
+/// 30 a second, because a studio key holds no tangents. Rotation keys are
+/// normalised and kept on one side, so the turn between them is the short
+/// way round.
+fn keys(times: &[f32], values: &[[f32; 4]], interpolation: Interpolation, property: Property) -> Option<Vec<Key>> {
+    let cubic = matches!(interpolation, Interpolation::CubicSpline);
+    if times.is_empty() || values.len() != times.len() * if cubic { 3 } else { 1 } {
+        return None;
+    }
+    if !times.iter().chain(values.iter().flatten()).all(|v| v.is_finite()) || times.iter().any(|t| *t < 0.0) {
+        return None;
+    }
+    // One moment, one value: of two keys at a time the later stays.
+    let mut at: Vec<(f32, usize)> = Vec::new();
+    for (i, t) in times.iter().enumerate() {
+        match at.last_mut() {
+            Some((last, slot)) if *t == *last => *slot = i,
+            Some((last, _)) if *t < *last => return None,
+            _ => at.push((*t, i)),
+        }
+    }
+    let value = |i: usize| -> Option<[f32; 4]> {
+        let v = values[if cubic { 3 * i + 1 } else { i }];
+        if property != Property::Rotation {
+            return Some(v);
+        }
+        let q = Quat::from_array(v);
+        (q.length_squared() > 1e-12).then(|| q.normalize().to_array())
+    };
+    let mut out: Vec<Key> = Vec::new();
+    let push = |out: &mut Vec<Key>, time: f32, mut v: [f32; 4]| {
+        if property == Property::Rotation {
+            if let Some(before) = out.last() {
+                if before.value.iter().zip(v).map(|(a, b)| a * b).sum::<f32>() < 0.0 {
+                    v = v.map(|x| -x);
+                }
+            }
+        }
+        out.push(Key { time, value: v, ease: Ease::Linear });
+    };
+    if !cubic {
+        let ease = if matches!(interpolation, Interpolation::Step) { Ease::Step } else { Ease::Linear };
+        for (time, i) in at {
+            push(&mut out, time, value(i)?);
+            out.last_mut().expect("just pushed").ease = ease;
+        }
+        return Some(out);
+    }
+    for pair in at.windows(2) {
+        let ((t0, i0), (t1, i1)) = (pair[0], pair[1]);
+        let (p0, p1) = (value(i0)?, value(i1)?);
+        // Tangents are not values: the out tangent of the first key and the
+        // in tangent of the next, in seconds, as the format stores them.
+        let (m0, m1) = (values[3 * i0 + 2], values[3 * i1]);
+        let dt = t1 - t0;
+        let steps = ((dt * 30.0).ceil() as usize).clamp(1, 240);
+        for s in 0..steps {
+            let u = s as f32 / steps as f32;
+            let (u2, u3) = (u * u, u * u * u);
+            let h = [2.0 * u3 - 3.0 * u2 + 1.0, u3 - 2.0 * u2 + u, -2.0 * u3 + 3.0 * u2, u3 - u2];
+            let mut v = std::array::from_fn(|k| h[0] * p0[k] + h[1] * dt * m0[k] + h[2] * p1[k] + h[3] * dt * m1[k]);
+            if property == Property::Rotation {
+                let q = Quat::from_array(v);
+                if q.length_squared() <= 1e-12 {
+                    return None;
+                }
+                v = q.normalize().to_array();
+            }
+            push(&mut out, t0 + dt * u, v);
+        }
+    }
+    let (time, i) = *at.last()?;
+    push(&mut out, time, value(i)?);
+    Some(out)
 }
 
 fn transform(node: &gltf::Node) -> Transform {

@@ -1,0 +1,49 @@
+// Planning Gate P3 proof — plan BEFORE build, score AFTER render.
+// Banana Ninja against his original reference. The plan is
+// written before the character file is even included; the
+// scorecard rates the render against that plan and queues
+// exactly one biggest next fix. Content in Killer, mechanism
+// in Rust (killer-core::planning CharacterPlan/Scorecard).
+// Run: cargo run --release -- examples/planning_gate_proof.killer --posters-only
+let studio = ClickNMixStudio()
+studio.title("Planning Gate Proof - Banana Ninja")
+
+// 1. PLAN FIRST: reference, proportions, visual checks, locks.
+let cp = studio.character_plan("BananaNinja", "original Banana Ninja reference (black gi, headband tails, angry grin)")
+cp.proportion("body_scale", "0.80,1.30,0.88 taller and narrower, not squashed")
+cp.proportion("shoes", "oversized sneakers x0.72 of old, shoes on ground, legs visible")
+cp.proportion("eyes", "eye scale x0.82, face not half eyes")
+cp.check("silhouette", "tall curved banana body, bent tip, narrow waist", 0.25)
+cp.check("face", "angry brows, confident grin, inset eyes, no tongue out", 0.30)
+cp.check("costume", "black gi cover, black pants, belt knot, long headband tails", 0.25)
+cp.check("limbs_finish", "big hands and shoes, wide stance, glossy vinyl finish", 0.20)
+cp.lock("headband_tails")
+cp.lock("brow_angle")
+cp.lock("shoes")
+let plan_text = studio.plan_text("BananaNinja")
+
+// 2. BUILD: only now the character is included and rendered.
+include("../killer/characters/banana_ninja.killer")
+banana.identity("ninja_gi_cover", "black_pant", "headband_tails", "angry_brows")
+banana.forbid("yellow_legs", "tongue_out")
+studio.rich("vinyl", 1.25)
+studio.poster_size(720, 900)
+studio.poster_camera(0, 2.1, 8.2, 34)
+studio.poster_target(0, 1.90, 0)
+studio.hero_poster("planning_gate_banana.png", banana, "poster", "#FFC400")
+
+// 3. SCORECARD: honest scores vs the plan above (user's last
+// banana verdict 65-70% caps this; never score above him).
+// Face fix 2027-01-02: brown iris, angry brows forward,
+// teeth band + tongue inside grin: face 58% -> 65%.
+// Mouth grin fix 2027-01-02: teeth band arc mesh, dark
+// D-cavity, wider tongue: face 65% -> 68%.
+// Silhouette fix 2027-01-02: body 0.84,1.25,0.92 ->
+// 0.80,1.30,0.88, gi narrower+lower, grin clears panels:
+// silhouette 60% -> 64%.
+// Tip fix 2027-01-02: curved tapered tip + brown stem end
+// (engine curved() tip shape, Killer stem parts):
+// silhouette 64% -> 67%.
+let card = studio.score_render(banana, "silhouette", 0.67, "face", 0.68, "costume", 0.72, "limbs_finish", 0.68)
+studio.focus(banana)
+studio.play(banana, "poster", 0.1, "planning gate proof")
