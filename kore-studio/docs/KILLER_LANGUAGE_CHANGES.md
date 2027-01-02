@@ -373,3 +373,19 @@ so a merge with other language branches touches `lib.rs` only at the points belo
 - **Not missing:** parts tied with `hero.bind` follow one bone in ClickNMix as well, so this is no longer listed as left out.
 - **How:** `add_part_skins` in `studio-import/src/rigs.rs`.
 - **Tests:** `clicknmix_skin_bends_at_the_joints` compares every point of the skin with the ClickNMix engine.
+
+## 26. Posters: a shot as a picture
+
+- **What:** `picture 1080, 1350, at = 0.5` in a shot says that it is also a picture of that size, taken 0.5 s into the shot.
+  Defaults: 1080 x 1350, `at = 0`. Sides go from 16 to 8192. A shot that the movie does not use is a poster only.
+- **Command line:** `posters <project | script> --out DIR` writes every such shot as a PNG file, `picture <project | script> out.png --at SEC`
+  one moment of the film.
+- **In the window:** "Poster" on the Shot panel, a row of posters on the Shots tab, "Save this moment as a picture" and "Save all
+  posters" in the File menu.
+- **Old films:** `hero_poster`, `team_poster`, `faceoff_poster`, `carousel` with `poster_camera`, `poster_target`, `poster_shift`,
+  `frame_all` and `poster_size` become such shots, each with its own camera. Of `breakdown` only the final picture is made.
+- **How:** `Still` in `killer-core/src/timeline.rs`, `studio-import/src/posters.rs`, `still` and `stills` in `studio-killer/src/film.rs`.
+- **Tests:** `posters_become_shots_that_the_film_does_not_use`, `every_script_can_have_posters_and_pictures`,
+  `a_moment_becomes_a_poster_beside_the_film`, `blocks_become_a_timeline`.
+- **Compatibility:** `picture` is a new word; a film without it is written and drawn as before. Importing an old film with posters
+  adds shots, cameras and sometimes a hidden set to the project.

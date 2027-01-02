@@ -416,3 +416,34 @@ fn d2_shift_stretches_a_shot_with_everything_in_it() {
     assert!((s.effects[0].start / s.seconds - 0.2).abs() < 1e-3, "{}", s.effects[0].start);
     assert_eq!(w.app.editor.history().undo_len(), steps + 1);
 }
+
+#[test]
+fn a_moment_becomes_a_poster_beside_the_film() {
+    let mut w = Window::new("posters");
+    w.app.editor.need_a_shot();
+    w.app.editor.scrub(1.0);
+    let film = w.app.editor.project().clone();
+    w.app.editor.make_poster();
+    let name = "Shot 1 poster";
+    let made = w.app.editor.shot(name).unwrap().picture.unwrap();
+    assert!((made.at - 1.0).abs() < 1e-3);
+    assert_eq!(w.app.editor.project().timeline().cuts, film.timeline().cuts);
+    text_is_stable(&w.app.editor);
+    w.app.tab = Tab::Shots;
+    (0..3).for_each(|_| w.frame(Vec::new()));
+    assert_eq!((w.app.overview.cards.len(), w.app.overview.posters.len()), (1, 1));
+
+    // Into the film to change it, and out again.
+    w.app.editor.put_in(name);
+    assert_eq!(w.app.editor.here().unwrap().name, name);
+    (0..3).for_each(|_| w.frame(Vec::new()));
+    assert_eq!((w.app.overview.cards.len(), w.app.overview.posters.len()), (2, 0));
+    assert!(w.find("Take out").is_some());
+    w.app.editor.take_out(1);
+    assert_eq!(w.app.editor.project().timeline().cuts, film.timeline().cuts);
+    assert!(w.app.editor.shot(name).is_some());
+    w.app.editor.delete_poster(name);
+    assert_eq!(w.app.editor.project(), &film);
+    (0..4).for_each(|_| w.app.editor.undo());
+    assert_eq!(w.app.editor.project(), &film);
+}

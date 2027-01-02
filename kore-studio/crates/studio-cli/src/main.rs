@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 use studio_cli::export::{export, Format, Settings, Sound};
 use studio_cli::{bench, bench_light};
-use studio_core::{animation, view::View, Command, Project, Transform};
+use studio_core::{animation, animation::Frame, view::View, Command, Project, Transform};
 use studio_import::killer::KillerScene;
 use studio_killer::film;
 use studio_media::avi::AviWriter;
@@ -25,6 +25,10 @@ kore-studio-cli: K-Studios without a window
   movie <project-dir | script.killer>    render the film, all shots in order, silent
   render <project-dir> --out DIR         render one moment to PNG files
   play <script.killer> --out DIR         the same as movie
+  posters <project-dir | script.killer> --out DIR
+                                         every shot with a picture line as a PNG file
+  picture <project-dir | script.killer> <out.png> [--at SEC]
+                                         one moment of the film as a PNG file
   world <project-dir | script.killer>    show terrain and props, run the physics again
                                          (a project keeps the new keys); --hash for digests
   avi <png-dir> <out.avi> [--fps N]      join PNG files into a video
@@ -240,6 +244,31 @@ fn run(args: &[String]) -> Result<(), Error> {
             }
             out.finish()?;
         }
+        "posters" => {
+            let source = a.path(0, "project-dir or script.killer")?;
+            let p = if is_script(&source) { open_script(&source)?.0 } else { open()?.1 };
+            let dir = PathBuf::from(a.text("--out").ok_or("--out DIR is missing")?);
+            let all = film::stills(&p);
+            if all.is_empty() {
+                return Err("the film has no posters: write 'picture' into a shot".into());
+            }
+            std::fs::create_dir_all(&dir)?;
+            let mut renderer = Offscreen::new(adapter(&a))?;
+            say!("adapter: {}", renderer.gpu.description);
+            for (shot, file) in all {
+                let (frame, size) = film::still(&p, &shot).ok_or("the shot is gone")?;
+                let size = if a.text("--size").is_some() { picture_size(&a, &p)? } else { size };
+                save_picture(&a, &mut renderer, &frame, size, &dir.join(file))?;
+            }
+        }
+        "picture" => {
+            let source = a.path(0, "project-dir or script.killer")?;
+            let to = a.path(1, "out.png")?;
+            let p = if is_script(&source) { open_script(&source)?.0 } else { open()?.1 };
+            let frame = film::frame_at(&p, a.number("--at")?.unwrap_or(0.0));
+            let mut renderer = Offscreen::new(adapter(&a))?;
+            save_picture(&a, &mut renderer, &frame, picture_size(&a, &p)?, &to)?;
+        }
         "export" => {
             let source = a.path(0, "project-dir or script.killer")?;
             let to = a.path(1, "out.mp4, out.avi or out.wav")?;
@@ -399,6 +428,17 @@ fn copy_sounds(files: Vec<(PathBuf, PathBuf)>) -> Result<(), Error> {
     for (from, to) in files {
         std::fs::create_dir_all(to.parent().ok_or("bad sound path")?)?;
         std::fs::copy(from, to)?;
+    }
+    Ok(())
+}
+
+fn save_picture(a: &Args, r: &mut Offscreen, frame: &Frame, size: (u32, u32), to: &Path) -> Result<(), Error> {
+    let png = r.render_frame(frame, size)?.to_png()?;
+    std::fs::write(to, &png).map_err(|e| format!("{}: {e}", to.display()))?;
+    if a.has("--hash") {
+        say!("{}  {}", sha256_hex(&png), to.display());
+    } else {
+        say!("{}: {} x {}", to.display(), size.0, size.1);
     }
     Ok(())
 }

@@ -7,6 +7,7 @@ use studio_core::{animation, NodeId};
 use studio_core::{History, NodeKind, Project};
 use studio_import::killer::KillerScene;
 use studio_import::{import_file, Import, ImportError};
+use studio_killer::film;
 
 fn data(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data").join(name)
@@ -231,7 +232,7 @@ fn c7_the_battle_movie_moves_like_the_original_at_every_frame() {
     let k = battle();
     let i = k.import_movie(&Project::new("t")).unwrap();
     println!("{}", i.report);
-    assert_eq!((i.report.shots, i.report.cameras), (6, 1));
+    assert_eq!((i.report.shots, i.report.cameras), (9, 4), "with three posters");
     assert!(i.report.tracks > 60 && i.report.keys > 300);
     assert!(!i.report.skipped.iter().any(|s| s.contains("movement") || s.contains("camera path")));
     let mut p = Project::new("battle");
@@ -604,6 +605,82 @@ fn clicknmix_skin_bends_at_the_joints() {
         assert!(if t == 0.0 { bent < 0.02 } else { bent > 0.1 }, "at {t} the skin moved {bent}");
     }
     // The bones are part of the text of the project.
+    let text = studio_killer::to_killer(&p);
+    assert_eq!(killer_vm::run_killer_stage(&text).unwrap().to_killer(), text);
+}
+
+/// Posters are shots beside the film: own camera, one pose, only who belongs in
+/// the picture; the film stays as it is without them.
+#[test]
+fn posters_become_shots_that_the_film_does_not_use() {
+    let film = r#"
+let studio = ClickNMixStudio()
+studio.environment("team")
+let red = studio.character("Red")
+red.place(-2, 0, 0)
+red.part("Red", "Body", "sphere", 1.0, "red", 0, 1.5, 0)
+red.part("Body", "Hat", "sphere", 0.3, "white", 0, 1.2, 0)
+red.clip("up", 1.0)
+red.key("up", "Body", 0.0, 0, 0, 0, 0, 0, 0)
+red.key("up", "Body", 0.62, 0, 1, 0, 0, 0, 0)
+red.key("up", "Body", 1.0, 0, 1, 0, 0, 0, 0)
+let blue = studio.character("Blue")
+blue.place(2, 0, 0)
+blue.part("Blue", "Ball", "sphere", 1.0, "blue", 0, 1.5, 0)
+studio.play(red, "idle", 2.0)
+"#;
+    let posters = r#"
+studio.poster_size(900, 600)
+studio.poster_camera(0, 0, 8, 30)
+studio.poster_target(0, 1.5, 0)
+studio.hero_poster("out/red one.png", red, "up", "dark_castle")
+studio.team_poster("all.png", "team")
+"#;
+    let dir = std::env::temp_dir().join(format!("kore-posters-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let import = |text: &str| {
+        let file = dir.join("film.killer");
+        std::fs::write(&file, text).unwrap();
+        let i = KillerScene::open(&file).unwrap().import_movie(&Project::new("t")).unwrap();
+        let mut p = Project::new("t");
+        i.command.apply(&mut p).unwrap();
+        (p, i.report.skipped)
+    };
+    let (plain, _) = import(film);
+    let (p, skipped) = import(&format!("{film}{posters}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!skipped.iter().any(|s| s.contains("poster")), "{skipped:?}");
+
+    let t = p.timeline();
+    assert_eq!(t.cuts, plain.timeline().cuts);
+    assert_eq!(film::stills(&p).into_iter().map(|s| s.1).collect::<Vec<_>>(), ["all.png", "red one.png"]);
+    let seen = |p: &Project, name: &str| {
+        let mut at = p.scene().find_by_name(name);
+        while let Some(n) = at.and_then(|id| p.scene().get(id)) {
+            if !n.visible {
+                return false;
+            }
+            at = n.parent;
+        }
+        true
+    };
+    // In the film nothing of the poster's set is seen.
+    let moment = film::frame_at(&p, 1.0).first;
+    assert!(seen(&moment, "Set team") && !seen(&moment, "Set dark_castle"));
+
+    let (one, size) = film::still(&p, "red one").unwrap();
+    assert_eq!(size, (900, 600));
+    assert!(seen(&one.first, "Body") && !seen(&one.first, "Ball"));
+    assert!(!seen(&one.first, "Set team") && seen(&one.first, "Set dark_castle"));
+    // In the middle, a little larger, in the pose of the clip.
+    assert!((world_of(&one.first, "Body") - Vec3::new(0.0, 2.5 * 1.06, 0.0)).length() < 1e-3);
+    let (id, camera) = one.first.render_camera().unwrap();
+    let eye = one.first.scene().world(id).w_axis.truncate();
+    assert!((eye - Vec3::new(0.0, 1.5, 8.0)).length() < 1e-3 && camera.fov_y_degrees == 30.0, "{eye}");
+
+    let (all, size) = film::still(&p, "all").unwrap();
+    assert!(size == (1440, 1080) && seen(&all.first, "Body") && seen(&all.first, "Ball"), "{size:?}");
+    assert!((world_of(&all.first, "Blue").x - 1.68).abs() < 1e-3);
     let text = studio_killer::to_killer(&p);
     assert_eq!(killer_vm::run_killer_stage(&text).unwrap().to_killer(), text);
 }

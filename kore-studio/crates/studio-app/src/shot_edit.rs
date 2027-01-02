@@ -6,7 +6,7 @@ use killer_vm::content;
 use std::sync::Arc;
 use studio_core::animation::{self, KeyClipboard};
 use studio_core::gizmo::top_level;
-use studio_core::timeline::{self, Backdrop, Caption, Clip, Cut, Effect, Key, Play, Shot, Target, Timeline};
+use studio_core::timeline::{self, Backdrop, Caption, Clip, Cut, Effect, Key, Play, Shot, Still, Target, Timeline};
 use studio_core::{AssetId, Command, Material, NodeId, NodeKind};
 
 /// Something in the current shot that has a bar on the timeline.
@@ -351,6 +351,50 @@ impl Editor {
             return;
         };
         self.insert_shot("Duplicate shot", &format!("{name} copy"), shot, cut + 1);
+    }
+
+    /// Takes a shot out of the film but keeps it: a poster.
+    pub fn take_out(&mut self, cut: usize) {
+        let mut cuts = self.project().timeline().cuts.clone();
+        if cut < cuts.len() {
+            cuts.remove(cut);
+            if let Some(first) = cuts.first_mut() {
+                first.dissolve = 0.0;
+            }
+            self.run("Take out of the film", Command::SetCuts(cuts));
+        }
+    }
+
+    /// Puts a kept shot into the film, after the one at the playhead.
+    pub fn put_in(&mut self, name: &str) {
+        let mut cuts = self.project().timeline().cuts.clone();
+        let cut = self.here().map_or(0, |h| h.cut + 1).min(cuts.len());
+        cuts.insert(cut, Cut { shot: name.into(), dissolve: 0.0 });
+        if self.run("Put into the film", Command::SetCuts(cuts)) {
+            self.go_to_shot(cut);
+        }
+    }
+
+    pub fn delete_poster(&mut self, name: &str) {
+        let audio = self.project().timeline().audio.with_shot(name, None);
+        let all = vec![Command::SetAudio(Box::new(audio)), Command::PutShot { name: name.into(), to: None }];
+        self.run("Remove poster", Command::Batch(all));
+    }
+
+    /// The moment at the playhead as a poster of its own: a copy of the shot
+    /// that the film does not use.
+    pub fn make_poster(&mut self) {
+        let Some((here, mut shot)) = self.need_here() else { return };
+        let (width, height) = {
+            let s = self.project().settings();
+            (s.width, s.height)
+        };
+        shot.picture = Some(Still { width, height, at: here.local });
+        let t = self.project().timeline();
+        let name = animation::free_name(|n| t.shots.contains_key(n), &format!("{} poster", here.name));
+        if self.run("Make poster", Command::PutShot { name: name.clone(), to: Some(Box::new(shot)) }) {
+            self.say(format!("Poster {name:?} is on the Shots tab"));
+        }
     }
 
     pub fn move_shot(&mut self, from: usize, to: usize) {

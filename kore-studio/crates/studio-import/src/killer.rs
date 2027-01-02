@@ -6,6 +6,7 @@
 //! movement.
 
 use crate::movie::{add_lights, backdrop};
+use crate::posters::Poster;
 use crate::{Builder, Import, ImportError, Result};
 use killer_core::animation::capture_rest;
 use killer_core::math::Vec3 as KVec3;
@@ -29,6 +30,9 @@ pub struct KillerScene {
     pub(crate) performance: Option<Box<clicknmix_vm::MoviePlan>>,
     /// Look of the finished picture, if the film brings its own.
     pub(crate) finish: Option<Finish>,
+    pub(crate) posters: Vec<Poster>,
+    /// A moment of the film that is also a picture.
+    pub(crate) poster: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -42,7 +46,15 @@ pub(crate) struct Finish {
 
 impl From<MoviePlan> for KillerScene {
     fn from(plan: MoviePlan) -> Self {
-        KillerScene { plan, sets: HashMap::new(), notes: Vec::new(), performance: None, finish: None }
+        KillerScene {
+            posters: Poster::of_plan(&plan),
+            poster: plan.poster.as_ref().map(|(_, t)| *t),
+            plan,
+            sets: HashMap::new(),
+            notes: Vec::new(),
+            performance: None,
+            finish: None,
+        }
     }
 }
 
@@ -263,6 +275,9 @@ impl KillerScene {
         if let Some(path) = &self.plan.camera_path {
             b.skip(format!("camera path ({} keys): only the camera at that moment", path.keys.len()));
         }
+        if !self.posters.is_empty() {
+            b.skip(format!("{} posters: import the whole film to have them", self.posters.len()));
+        }
         self.list_skipped(b);
         Ok(RenderSettings {
             background: backdrop(&scene),
@@ -297,9 +312,6 @@ impl KillerScene {
         }
         if p.aperture > 0.0 && self.finish.is_none() {
             b.skip("depth of field (aperture)");
-        }
-        if !p.posters.is_empty() || p.poster.is_some() {
-            b.skip(format!("{} posters", p.posters.len() + usize::from(p.poster.is_some())));
         }
     }
 }

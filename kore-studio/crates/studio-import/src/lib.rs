@@ -8,6 +8,7 @@ mod gltf_file;
 pub mod killer;
 mod movie;
 mod obj_file;
+mod posters;
 mod rigs;
 mod stage_film;
 mod stage_timeline;

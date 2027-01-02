@@ -97,7 +97,7 @@ impl Open {
             Open::Track(..) => ("a track", &["key"]),
             Open::Shot(_) => (
                 "a shot",
-                &["camera", "duration", "play", "backdrop", "world_light", "effect", "caption", "empty"],
+                &["camera", "duration", "play", "backdrop", "world_light", "effect", "caption", "empty", "picture"],
             ),
             Open::Caption { .. } => ("a caption", &CAPTION),
             Open::Movie { .. } => ("a movie", &["frame_rate", "duration", "shot", "cut", "dissolve", "card"]),
@@ -126,7 +126,8 @@ const CAPTION: [&str; 13] = [
 ];
 
 /// Every word, for hints.
-pub(crate) const WORDS: [&str; 35] = [
+pub(crate) const WORDS: [&str; 36] = [
+    "picture",
     "effect",
     "caption",
     "card",
@@ -239,6 +240,17 @@ pub(crate) fn run(i: &mut Interpreter, w: &Word) -> Result<()> {
         }
         (Some(Open::Shot(s)), "world_light") => {
             s.world_light = Some(crate::stage::world_light(&mut a)?);
+            a.finish()?;
+        }
+        (Some(Open::Shot(s)), "picture") => {
+            // The size is clear without names.
+            let mut side = |name: &'static str, usual: u32| match a.positional.next() {
+                Some(Value::Num(n)) if n.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(n) => Ok(*n as u32),
+                Some(v) => a.fail(name, "a whole number", v),
+                None => a.count(name, usual),
+            };
+            let (width, height) = (side("width", 1080)?, side("height", 1350)?);
+            s.picture = Some(Still { width, height, at: a.number("at", 0.0)? });
             a.finish()?;
         }
         (Some(Open::Movie { frame_rate, .. }), "frame_rate") => match single("frames per second")? {
@@ -784,6 +796,10 @@ pub(crate) fn write(o: &mut String, t: &Timeline) {
         if let Some(w) = &s.world_light {
             let _ = writeln!(o, "  world_light {}", crate::stage::world_light_text(w));
         }
+        if let Some(p) = &s.picture {
+            let at = if p.at == 0.0 { String::new() } else { format!(", at = {}", number(p.at)) };
+            let _ = writeln!(o, "  picture {}, {}{at}", p.width, p.height);
+        }
         for p in &s.plays {
             let mut line = format!("  play {}", quoted(&p.clip));
             let mut set = |name: &str, v: f32, default: f32| {
@@ -856,7 +872,9 @@ shot "One" {
   play "Hop", at = 1, from = 0.25, for = 2, speed = 1.5, weight = 0.5, fade_in = 0.25, fade_out = 0.5, add
   backdrop "radial", center = "red", edge = [0, 0, 0.1]
   world_light ambient = 0.1
+  picture 900, height = 1200, at = 0.25
 }
+shot "Poster" { duration 1  camera eye  picture }
 movie {
   frame_rate 24
   duration 5.5
@@ -881,6 +899,8 @@ movie {
             (Some(4), 2, true, Some(2.0))
         );
         assert_eq!(one.world_light.unwrap().ambient, 0.1);
+        assert_eq!(one.picture, Some(Still { width: 900, height: 1200, at: 0.25 }));
+        assert_eq!(t.shots["Poster"].picture, Some(Still { width: 1080, height: 1350, at: 0.0 }));
         assert_eq!(t.cuts, vec![Cut { shot: "One".into(), dissolve: 0.0 }, Cut { shot: "Two".into(), dissolve: 0.5 }]);
         assert_eq!(s.picture.map(|p| (p.fps, p.frames)), Some((24, 132)));
     }

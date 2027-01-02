@@ -7,7 +7,9 @@ use crate::theme::{ACCENT, ERROR, MUTED};
 use eframe::egui::{self, Color32, DragValue, RichText};
 use killer_vm::content;
 use studio_core::glam::Vec3;
-use studio_core::timeline::{Backdrop, Caption, EffectKind, Entrance, Motion, Play, Shot, WorldLight, ALIGNS, MOTIONS};
+use studio_core::timeline::{
+    Backdrop, Caption, EffectKind, Entrance, Motion, Play, Shot, Still, WorldLight, ALIGNS, MOTIONS,
+};
 use studio_core::{NodeId, NodeKind};
 
 /// Text that is typed for a new card.
@@ -94,6 +96,9 @@ impl ShotPanel {
             open("Effects").show(ui, |ui| effects(ui, e, &shot));
             open("Captions").show(ui, |ui| captions(ui, e, &shot));
             open("Backdrop").show(ui, |ui| backdrop(ui, e, &shot));
+            egui::CollapsingHeader::new("Poster")
+                .default_open(shot.picture.is_some())
+                .show(ui, |ui| poster(ui, e, &shot, here.local));
             self.cards(ui, e);
         });
     }
@@ -529,6 +534,55 @@ fn backdrop(ui: &mut egui::Ui, e: &mut Editor, shot: &Shot) {
         e.change_shot("Edit backdrop", Some(key("backdrop", 0)), |s| {
             (s.backdrop, s.world_light, s.empty) = (b, light, empty);
         });
+    }
+}
+
+// -------------------------------------------------------------- poster
+
+const SIZES: [(&str, u32, u32); 6] = [
+    ("Poster 4:5", 1080, 1350),
+    ("Poster 2:3", 2000, 3000),
+    ("Square", 1080, 1080),
+    ("Phone", 1080, 1920),
+    ("Screen", 1920, 1080),
+    ("Big screen", 3840, 2160),
+];
+
+fn poster(ui: &mut egui::Ui, e: &mut Editor, shot: &Shot, now: f32) {
+    if ui.button("Make a poster of this moment").on_hover_text("A copy beside the film, on the Shots tab").clicked() {
+        e.make_poster();
+        return;
+    }
+    let mut on = shot.picture.is_some();
+    let mut p = shot.picture.unwrap_or(Still { width: 1080, height: 1350, at: now });
+    ui.checkbox(&mut on, "This shot is a poster");
+    if on {
+        fields(ui, "poster", |ui| {
+            ui.label("Size");
+            ui.horizontal(|ui| {
+                let (lo, hi) = Still::SIDES;
+                ui.add(DragValue::new(&mut p.width).range(lo..=hi));
+                ui.label("x");
+                ui.add(DragValue::new(&mut p.height).range(lo..=hi));
+                ui.menu_button("Sizes", |ui| {
+                    for (name, w, h) in SIZES {
+                        if ui.button(format!("{name}  {w} x {h}")).clicked() {
+                            (p.width, p.height) = (w, h);
+                            ui.close();
+                        }
+                    }
+                });
+            });
+            ui.end_row();
+            seconds(ui, "Moment", &mut p.at, 0.0);
+        });
+        if ui.button("Moment at the playhead").clicked() {
+            p.at = now;
+        }
+    }
+    let new = on.then_some(p);
+    if new != shot.picture {
+        e.change_shot("Poster", Some(key("poster", 0)), |s| s.picture = new);
     }
 }
 

@@ -12,6 +12,7 @@ pub mod light_panel;
 pub mod log_file;
 mod overview;
 mod panels;
+pub mod pictures;
 mod rig_panel;
 pub mod shot_edit;
 mod shot_panel;

@@ -146,7 +146,8 @@ fn c12_c4_the_movie_plays_all_shots_and_its_frames_decode() {
     let d = Temp::new("movie");
     let project = d.path("battle");
     let text = ok(&["new", &project, "--from", battle().to_str().unwrap()]);
-    assert!(text.contains("6 shots, 9 clips"), "{text}");
+    // Three of each are posters, which the film itself does not use.
+    assert!(text.contains("9 shots, 12 clips"), "{text}");
     assert!(ok(&["info", &project]).contains("film: 6 shots, 10.00 s"));
     let render = |name: &str| {
         let video = d.path(name);
@@ -256,4 +257,33 @@ fn c13_content_files_are_read_when_the_program_runs() {
     std::fs::remove_dir_all(d.path("beach-true")).unwrap();
     let (good, error) = nodes("beach", Some(&own));
     assert!(!good && error.contains("sets/beach.killer, line 2:") && error.contains("did you mean 'part'?"), "{error}");
+}
+
+#[test]
+fn every_script_can_have_posters_and_pictures() {
+    let d = Temp::new("posters");
+    let script = d.path("film.killer");
+    let text = r#"
+let box = studio.object("Box", shape = "cube")
+let eye = studio.stage_camera("Eye", at = [0, 0, 5])
+clip "Move" { duration 2  track position of box { key 0, [-9, 0, 0]  key 2, [9, 0, 0] } }
+shot "Film" { duration 2  camera eye  play "Move"  picture 96, 64, at = 1 }
+shot "What: a/poster?" { duration 1  camera eye  backdrop "vertical", top = "white", bottom = "white"  picture 40, 80 }
+movie { shot "Film" }
+"#;
+    std::fs::write(&script, text).unwrap();
+    let out = d.path("out");
+    ok(&["posters", &script, "--out", &out]);
+    let load = |name: &str| Image::load_png(&Path::new(&out).join(name)).unwrap();
+    let (film, alone) = (load("Film.png"), load("What_ a_poster_.png"));
+    assert_eq!((film.width, film.height, alone.width, alone.height), (96, 64, 40, 80));
+    // The same picture as the film at that moment.
+    let one = d.path("one.png");
+    ok(&["picture", &script, &one, "--at", "1", "--size", "96x64"]);
+    assert_eq!(Image::load_png(Path::new(&one)).unwrap().rgb, film.rgb);
+    let (fine, said) = cli(&["posters", battle().to_str().unwrap()]);
+    assert!(!fine && said.contains("--out"), "{said}");
+    std::fs::write(&script, text.replace("picture 40, 80", "picture 4, 80")).unwrap();
+    let (fine, said) = cli(&["posters", &script, "--out", &out]);
+    assert!(!fine && said.contains("width and height must be 16 to 8192"), "{said}");
 }

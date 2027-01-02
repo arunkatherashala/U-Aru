@@ -37,8 +37,13 @@ const WITH_EFFECTS: usize = 1_677_071;
 #[test]
 fn d9_posing_a_frame_allocates_no_more_than_before() {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/fruit_wars_battle10s.killer");
+    // The film as it was recorded: its posters were not in the project then.
+    let text = std::fs::read_to_string(&file).unwrap();
+    let film: Vec<&str> = text.lines().filter(|l| !l.contains("_poster(")).collect();
+    assert_eq!(film.len() + 3, text.lines().count());
+    let plan = killer_vm::run_killer_script_in(&film.join("\n"), file.parent().unwrap()).unwrap();
     let mut p = Project::new("battle");
-    KillerScene::open(&file).unwrap().import_movie(&p).unwrap().command.apply(&mut p).unwrap();
+    KillerScene::from(plan).import_movie(&p).unwrap().command.apply(&mut p).unwrap();
     let count = |frame: &dyn Fn(f32)| {
         let all = || (0..300).for_each(|i| frame(i as f32 / 30.0));
         all(); // fills the stores of simulations

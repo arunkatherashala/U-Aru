@@ -7,6 +7,7 @@
 //! * particles, debris and capes become effects.
 
 use crate::killer::KillerScene;
+use crate::posters::Place;
 use crate::{Builder, Import, ImportError, Result};
 use killer_core::animation::{capture_rest, Clip as KClip};
 use killer_core::audio::Audio;
@@ -16,7 +17,7 @@ use killer_vm::{color_named, CharacterDef};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use studio_core::animation::{free_name, on_node};
 use studio_core::timeline::{
-    number, sample, vector, Caption, Clip, Cut, Ease, Effect, EffectKind, Key, Play, Property, Shot, TrackId,
+    number, sample, vector, Caption, Clip, Cut, Ease, Effect, EffectKind, Key, Play, Property, Shot, Still, TrackId,
     WorldLight,
 };
 use studio_core::{
@@ -25,7 +26,21 @@ use studio_core::{
 use studio_killer::film::{placed, rgb, vec3};
 
 /// Nodes of one character by part name (the first one, as clips use them).
-type Parts = HashMap<String, NodeId>;
+pub(crate) type Parts = HashMap<String, NodeId>;
+
+/// A character of the film in the project.
+pub(crate) struct Member {
+    pub name: String,
+    /// Without its facial expression, as clips expect it.
+    pub rest: KNode,
+    /// As it stands in the project.
+    pub shown: KNode,
+    pub parts: Parts,
+    /// Every part, from the top, also those that share a name.
+    pub ids: Vec<NodeId>,
+    /// Parts that the facial expression moves.
+    pub face: HashSet<String>,
+}
 
 /// Values of tracks at moments.
 type Samples = BTreeMap<TrackId, Vec<(f32, [f32; 4])>>;
@@ -34,13 +49,13 @@ const PATH: &str = "Camera path";
 const WANDER: &str = "Camera hand-held";
 
 /// Clips made so far, under names the project does not use yet.
-struct Clips<'a> {
+pub(crate) struct Clips<'a> {
     project: &'a Project,
     made: BTreeMap<String, Clip>,
 }
 
 impl Clips<'_> {
-    fn add(&mut self, name: &str, clip: Clip) -> String {
+    pub(crate) fn add(&mut self, name: &str, clip: Clip) -> String {
         let taken = |n: &str| self.project.timeline().clips.contains_key(n) || self.made.contains_key(n);
         let name = free_name(taken, name);
         self.made.insert(name.clone(), clip);
@@ -91,38 +106,32 @@ impl KillerScene {
         let begin = project.timeline().seconds();
 
         // Sets. With more than one, each shot shows its own.
-        let mut sets: Vec<(String, KScene, NodeId)> = Vec::new();
+        let mut sets: Vec<Place> = Vec::new();
         for s in &plan.segments {
-            if !sets.iter().any(|(name, ..)| *name == s.background) {
-                let scene = self.set(&s.background);
-                let group = b.node(root, &format!("Set {}", s.background), NodeKind::Group, Transform::default(), true);
-                for n in &scene.root.children {
-                    add_tree(&mut b, group, n, &mut Parts::new())?;
-                }
-                add_lights(&mut b, group, &scene);
-                sets.push((s.background.clone(), scene, group));
+            if !sets.iter().any(|p| p.name == s.background) {
+                sets.push(Place::add(&mut b, root, &s.background, self.set(&s.background), true)?);
             }
         }
 
         // Cast, in the rest pose with its facial expression.
         let mut clips = Clips { project, made: BTreeMap::new() };
-        let mut cast: Vec<(String, KNode, Parts, HashSet<String>)> = Vec::new();
+        let mut cast: Vec<Member> = Vec::new();
         for rest in self.cast_nodes() {
             let mut shown = rest.clone();
             let face = plan.character(&rest.name).map(|c| apply_face(c, &mut shown)).unwrap_or_default();
             let mut parts = Parts::new();
-            add_tree(&mut b, root, &shown, &mut parts)?;
+            let ids = add_tree(&mut b, root, &shown, &mut parts)?;
             crate::rigs::add_part_skins(&mut b, project, &rest, &parts);
-            cast.push((rest.name.clone(), rest, parts, face));
+            cast.push(Member { name: rest.name.clone(), rest, shown, parts, ids, face });
         }
         let performed = self.performed(fps, &cast);
         let mut names: HashMap<(String, String), Option<(String, f32)>> = HashMap::new();
         let mut clip_of = |clips: &mut Clips, hero: &str, clip: &str| -> Option<(String, f32)> {
             let made = names.entry((hero.into(), clip.into())).or_insert_with(|| {
                 let source = plan.clip_for(hero, clip)?;
-                let (_, rest, parts, face) = cast.iter().find(|(n, ..)| n == hero)?;
+                let m = cast.iter().find(|m| m.name == hero)?;
                 let seconds = source.duration.max(0.01);
-                let made = convert_clip(&source, rest, parts, face);
+                let made = convert_clip(&source, &m.rest, &m.parts, &m.face);
                 Some((clips.add(&format!("{hero} {clip}"), made), seconds))
             });
             made.clone()
@@ -173,7 +182,7 @@ impl KillerScene {
         for (i, s) in plan.segments.iter().enumerate() {
             let mut shot = Shot::new(s.seconds);
             shot.camera = Some(camera.0);
-            let (_, scene, _) = sets.iter().find(|(n, ..)| *n == s.background).expect("made above");
+            let scene = &sets.iter().find(|p| p.name == s.background).expect("made above").scene;
             if own_look {
                 shot.backdrop = Some(backdrop(scene).into());
                 shot.world_light = Some(world_light(scene));
@@ -184,12 +193,12 @@ impl KillerScene {
                     (on_node(*g, Property::Visible), keys)
                 };
                 let name = set_clips.entry(&s.background).or_insert_with(|| {
-                    let tracks = sets.iter().map(|(n, _, g)| show(g, *n == s.background)).collect();
+                    let tracks = sets.iter().map(|p| show(&p.group, p.name == s.background)).collect();
                     clips.add(&format!("Set {}", s.background), Clip { seconds: 1.0, tracks })
                 });
                 shot.plays.push(Play::new(name.clone()));
             }
-            for (hero, ..) in &cast {
+            for hero in cast.iter().map(|m| &m.name) {
                 if let Some(acts) = &performed {
                     let Some(clip) = acts.get(&(i, hero.clone())).filter(|c| !c.tracks.is_empty()) else { continue };
                     let name = clips.add(&format!("{hero} {}", i + 1), clip.clone());
@@ -276,6 +285,15 @@ impl KillerScene {
                 .for_each(|p| p.clip = name.clone());
         }
 
+        // A picture of one moment of the film.
+        if let Some((i, t)) = self.poster.and_then(|t| Some((plan.locate(t)?.0, t))) {
+            let s = project.settings();
+            let before: f32 = plan.segments[..i].iter().map(|s| s.seconds).sum();
+            if let Some(shot) = shots.get_mut(&cuts[cuts.len() - plan.segments.len() + i].shot) {
+                shot.picture = Some(Still { width: s.width, height: s.height, at: (t - before).max(0.0) });
+            }
+        }
+        self.add_posters(&mut b, project, &mut clips, &cast, &mut sets, &mut shots)?;
         b.report.shots = shots.len();
         b.report.clips = clips.made.len();
         b.report.tracks = clips.made.values().map(|c| c.tracks.len()).sum();
@@ -299,8 +317,8 @@ impl KillerScene {
         settings.frames = (((begin + self.duration()) * fps as f32).round() as u32).max(1);
         settings.active_camera = Some(camera);
         if project.timeline().cuts.is_empty() {
-            let w = world_light(&sets[0].1);
-            settings.background = backdrop(&sets[0].1);
+            let w = world_light(&sets[0].scene);
+            settings.background = backdrop(&sets[0].scene);
             settings.ambient = w.ambient;
             (settings.env_top, settings.env_horizon, settings.env_bottom) = (w.top, w.horizon, w.bottom);
             settings.env_intensity = w.intensity;
@@ -320,14 +338,10 @@ impl KillerScene {
 
     /// What each character does in each segment, looked at once per frame of the
     /// project. None if the clips alone say it all.
-    fn performed(
-        &self,
-        fps: u32,
-        cast: &[(String, KNode, Parts, HashSet<String>)],
-    ) -> Option<HashMap<(usize, String), Clip>> {
+    fn performed(&self, fps: u32, cast: &[Member]) -> Option<HashMap<(usize, String), Clip>> {
         let p = self.performance.as_deref()?;
         let mut still = KNode::new("cast");
-        still.children = cast.iter().map(|(_, n, ..)| bare(n)).collect();
+        still.children = cast.iter().map(|m| bare(&m.rest)).collect();
         let rest = p.rest_poses(&still);
         let mut seen: HashMap<(usize, String), Samples> = HashMap::new();
         let mut start = 0.0f32;
@@ -341,11 +355,11 @@ impl KillerScene {
             for t in times {
                 let mut posed = still.clone();
                 p.pose_cast(&mut posed, &rest, t);
-                for ((hero, _, parts, _), node) in cast.iter().zip(&posed.children) {
-                    let tracks = seen.entry((i, hero.clone())).or_default();
+                for (m, node) in cast.iter().zip(&posed.children) {
+                    let tracks = seen.entry((i, m.name.clone())).or_default();
                     let mut done = HashSet::new();
                     each(node, &mut |n| {
-                        let Some(id) = parts.get(&n.name).filter(|_| done.insert(n.name.clone())) else { return };
+                        let Some(id) = m.parts.get(&n.name).filter(|_| done.insert(n.name.clone())) else { return };
                         let (at, r, size) = (n.transform.position, n.transform.rotation, n.transform.scale);
                         for (property, v) in [
                             (Property::Position, vector(vec3(at).to_array())),
@@ -361,7 +375,8 @@ impl KillerScene {
         }
         let base: HashMap<TrackId, [f32; 4]> = cast
             .iter()
-            .flat_map(|(_, rest, parts, _)| {
+            .flat_map(|m| {
+                let (rest, parts) = (&m.rest, &m.parts);
                 let mut shown = bare(rest);
                 if let Some(c) = self.plan.character(&rest.name) {
                     apply_face(c, &mut shown);
@@ -419,9 +434,9 @@ impl KillerScene {
         Clip { seconds, tracks }
     }
 
-    fn effects(&self, begin: f32, cast: &[(String, KNode, Parts, HashSet<String>)]) -> Vec<Effect> {
+    fn effects(&self, begin: f32, cast: &[Member]) -> Vec<Effect> {
         let plan = &self.plan;
-        let parts = |hero: &str| cast.iter().find(|(n, ..)| n == hero).map(|(.., p, _)| p);
+        let parts = |hero: &str| cast.iter().find(|m| m.name == hero).map(|m| &m.parts);
         let color = |name: &str| rgb(color_named(name));
         let mut out = Vec::new();
         for c in &plan.cloths {
@@ -474,15 +489,18 @@ impl KillerScene {
     }
 }
 
-pub(crate) fn add_tree(b: &mut Builder, parent: NodeId, top: &KNode, parts: &mut Parts) -> Result<()> {
+/// The ids of all nodes, from the top.
+pub(crate) fn add_tree(b: &mut Builder, parent: NodeId, top: &KNode, parts: &mut Parts) -> Result<Vec<NodeId>> {
+    let mut ids = Vec::new();
     let mut stack = vec![(top, parent)];
     while let Some((node, parent)) = stack.pop() {
         let kind = crate::killer::mesh_kind(b, node)?;
         let id = b.node(parent, &node.name, kind, placed(&node.transform), node.visible);
         parts.entry(node.name.clone()).or_insert(id);
+        ids.push(id);
         stack.extend(node.children.iter().rev().map(|c| (c, id)));
     }
-    Ok(())
+    Ok(ids)
 }
 
 pub(crate) fn add_lights(b: &mut Builder, parent: NodeId, scene: &KScene) {
@@ -548,7 +566,7 @@ fn bare(n: &KNode) -> KNode {
     out
 }
 
-fn each(n: &KNode, f: &mut impl FnMut(&KNode)) {
+pub(crate) fn each(n: &KNode, f: &mut impl FnMut(&KNode)) {
     f(n);
     n.children.iter().for_each(|c| each(c, f));
 }

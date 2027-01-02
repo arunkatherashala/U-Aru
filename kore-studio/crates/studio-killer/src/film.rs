@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use studio_core::animation::{self, on_node, Frame};
 use studio_core::glam::Vec3;
-use studio_core::timeline::{number, Effect, EffectKind, Property};
-use studio_core::{Material, MeshAsset, MeshData, Node, NodeId, NodeKind, Project};
+use studio_core::timeline::{number, Cut, Effect, EffectKind, Property};
+use studio_core::{Command, Material, MeshAsset, MeshData, Node, NodeId, NodeKind, Project};
 
 pub use studio_world::convert::{mesh_data, painted, placed, rgb, vec3};
 
@@ -48,6 +48,43 @@ pub fn posed_at(project: &Project, t: f32) -> Frame {
         finish(p, moment.and_then(|m| m.next).map(|(cut, local, _)| (cut, local)));
     }
     f
+}
+
+/// The picture that a shot asks for, and its size. A shot that the film uses
+/// looks as in the film; others stand alone, without effects of the film.
+pub fn still(project: &Project, name: &str) -> Option<(Frame, (u32, u32))> {
+    let t = project.timeline();
+    let shot = t.shots.get(name)?;
+    let p = shot.picture?;
+    // The end already belongs to the next shot.
+    let at = p.at.min(shot.seconds * 0.999);
+    let size = (p.width, p.height);
+    if let Some(cut) = t.cuts.iter().position(|c| c.shot == name) {
+        return Some((frame_at(project, t.starts()[cut] + at), size));
+    }
+    let mut alone = project.clone();
+    for c in [Command::SetEffects(Vec::new()), Command::SetCuts(vec![Cut { shot: name.into(), dissolve: 0.0 }])] {
+        c.apply(&mut alone).ok()?;
+    }
+    Some((frame_at(&alone, at), size))
+}
+
+/// Every shot that is a picture, and a file name for it.
+pub fn stills(project: &Project) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (name, _) in project.timeline().shots.iter().filter(|(_, s)| s.picture.is_some()) {
+        let plain = |c: char| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c };
+        let wanted: String = name.chars().map(plain).collect();
+        let wanted = match wanted.trim_matches([' ', '.']) {
+            "" => "picture",
+            w => w,
+        };
+        // Windows does not tell capital letters apart.
+        let taken = |n: &str| out.iter().any(|(_, f)| f.to_lowercase() == format!("{n}.png").to_lowercase());
+        let file = format!("{}.png", animation::free_name(taken, wanted));
+        out.push((name.clone(), file));
+    }
+    out
 }
 
 /// Puts the effects running at `t` into a posed copy.

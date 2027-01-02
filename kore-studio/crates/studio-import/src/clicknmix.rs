@@ -7,6 +7,7 @@
 //! yet is listed in `notes`.
 
 use crate::killer::{Finish, KillerScene};
+use crate::posters::Poster;
 use crate::{linear_to_srgb, ImportError, Result};
 use clicknmix_vm as click;
 use killer_core::animation::{find_clip, Clip, Ease, Key, Track};
@@ -35,9 +36,10 @@ pub(crate) fn run(source: &str, base: &Path) -> Result<KillerScene> {
     notes.film(&plan);
 
     let mut sets = HashMap::new();
-    for s in &plan.segments {
-        if !sets.contains_key(&s.background) {
-            sets.insert(s.background.clone(), set(&plan, &s.background));
+    let places = plan.segments.iter().map(|s| &s.background).chain(plan.posters.iter().map(|p| &p.background));
+    for name in places {
+        if !sets.contains_key(name) {
+            sets.insert(name.clone(), set(&plan, name));
         }
     }
     sets.values().for_each(|s| notes.surfaces(&s.root));
@@ -96,6 +98,8 @@ pub(crate) fn run(source: &str, base: &Path) -> Result<KillerScene> {
     };
     let finish = Some(finish(&plan));
     let performance = plan.has_performance().then(|| Box::new(plan.clone()));
+    let posters = plan.posters.iter().map(|p| poster(&plan, p)).collect();
+    let moment = plan.poster.as_ref().map(|(_, t)| *t);
     out.title = plan.title;
     out.environment = plan.environment;
     out.hero = plan.hero;
@@ -105,7 +109,15 @@ pub(crate) fn run(source: &str, base: &Path) -> Result<KillerScene> {
     out.camera_path = plan.camera_path;
     out.lens_mm = plan.lens_mm;
     out.aperture = plan.aperture;
-    Ok(KillerScene { plan: out, sets, notes: notes.0.into_iter().collect(), performance, finish })
+    Ok(KillerScene {
+        plan: out,
+        sets,
+        notes: notes.0.into_iter().collect(),
+        performance,
+        finish,
+        posters,
+        poster: moment,
+    })
 }
 
 /// The picture settings of `studio.composite`, `post`, `rich` and `aperture` in
@@ -113,6 +125,7 @@ pub(crate) fn run(source: &str, base: &Path) -> Result<KillerScene> {
 fn finish(plan: &click::MoviePlan) -> Finish {
     let scene = plan.build_scene_on(plan.segments.first().map_or(&plan.environment, |s| &s.background));
     let (c, post) = (&plan.composite, &scene.post);
+    let (vignette, exposure) = lens_for(&scene);
     // White studio backdrops stay white: no tint, no dark corners.
     let exact = scene.backdrop_display_exact;
     // The set brings its own fog, unless the film asks for more. A studio wall has none.
@@ -142,9 +155,33 @@ fn finish(plan: &click::MoviePlan) -> Finish {
             ..FilmLook::default()
         },
         f_stop: if plan.aperture > 0.0 { (1.4 / plan.aperture).clamp(1.0, 64.0) } else { 0.0 },
-        vignette: if exact { 0.0 } else { 0.5 },
-        // Open sets are lit by all lights at once: a little less, or sand and grass burn out.
-        exposure: if scene.studio_backdrop { 0.0 } else { -0.45 },
+        vignette,
+        exposure,
+    }
+}
+
+/// Dark corners and stops of a camera in this set.
+pub(crate) fn lens_for(set: &killer_core::scene::Scene) -> (f32, f32) {
+    let vignette = if set.backdrop_display_exact { 0.0 } else { 0.5 };
+    // Open sets are lit by all lights at once: a little less, or sand and grass burn out.
+    (vignette, if set.studio_backdrop { 0.0 } else { -0.45 })
+}
+
+fn poster(plan: &click::MoviePlan, p: &click::PosterDef) -> Poster {
+    let mut modes: HashMap<String, String> = plan.characters.iter().map(|c| (c.name.clone(), c.mode.clone())).collect();
+    if let (Some(hero), Some(mode)) = (&p.hero, &p.mode) {
+        modes.insert(hero.clone(), mode.clone());
+    }
+    Poster {
+        file: p.file.clone(),
+        hero: p.hero.clone(),
+        clip: p.clip.clone(),
+        rival: p.also.first().cloned(),
+        background: p.background.clone(),
+        hidden: p.hidden.clone(),
+        size: (p.width, p.height),
+        camera: p.camera,
+        modes,
     }
 }
 
@@ -230,7 +267,11 @@ fn character(plan: &click::MoviePlan, c: &click::CharacterDef) -> here::Characte
         let also = s.also.iter().filter(|(h, _)| *h == c.name).map(|(_, clip)| clip);
         also.chain((s.hero == c.name).then_some(&s.clip))
     });
-    for name in played.map(String::as_str).chain(["idle"]) {
+    let posters = plan.posters.iter().flat_map(|p| {
+        let also = p.also.iter().filter(|(h, _)| *h == c.name).map(|(_, clip)| clip);
+        also.chain((p.hero.as_ref() == Some(&c.name)).then_some(&p.clip))
+    });
+    for name in played.chain(posters).map(String::as_str).chain(["idle", "poster"]) {
         let key = name.to_lowercase().replace([' ', '-'], "_");
         if let (false, Some(clip)) = (clips.contains_key(&key), find_clip(&key)) {
             clips.insert(key, clip);
@@ -305,6 +346,7 @@ impl Notes {
             (p.sdf_pbr, "sculpted heroes of the sdf_pbr renderer"),
             (!p.voice_lines.is_empty(), "spoken lines"),
             (!p.vehicles.is_empty(), "vehicles that drive"),
+            (p.posters.iter().any(|p| p.breakdown), "steps of a breakdown sheet: only its final picture"),
         ] {
             if lost {
                 self.add(what);

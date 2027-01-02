@@ -382,6 +382,20 @@ pub struct WorldLight {
     pub intensity: f32,
 }
 
+/// A picture of one moment of a shot: a poster, a thumbnail.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Still {
+    pub width: u32,
+    pub height: u32,
+    /// Seconds into the shot.
+    pub at: f32,
+}
+
+impl Still {
+    /// Longest and shortest side in pixels.
+    pub const SIDES: (u32, u32) = (16, 8192);
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shot {
     pub seconds: f32,
@@ -397,6 +411,8 @@ pub struct Shot {
     pub effects: Vec<Effect>,
     /// Text on the picture; later ones lie on top.
     pub captions: Vec<Caption>,
+    /// The shot is also, or only (when the film does not use it), a picture.
+    pub picture: Option<Still>,
 }
 
 impl Shot {
@@ -410,6 +426,7 @@ impl Shot {
             plays: Vec::new(),
             effects: Vec::new(),
             captions: Vec::new(),
+            picture: None,
         }
     }
 
@@ -432,6 +449,9 @@ impl Shot {
             for t in [&mut c.at, &mut c.enter.seconds, &mut c.leave.seconds].into_iter().chain(&mut c.seconds) {
                 *t *= f;
             }
+        }
+        if let Some(p) = &mut s.picture {
+            p.at *= f;
         }
         s
     }
@@ -737,6 +757,15 @@ impl Timeline {
             });
         if !look {
             return Err("a colour is not finite".into());
+        }
+        if let Some(p) = &s.picture {
+            let (lo, hi) = Still::SIDES;
+            if ![p.width, p.height].iter().all(|v| (lo..=hi).contains(v)) {
+                return Err(format!("picture: width and height must be {lo} to {hi}, got {} x {}", p.width, p.height));
+            }
+            if !(p.at.is_finite() && p.at >= 0.0) {
+                return Err("picture: the moment must be 0 or more seconds".into());
+            }
         }
         for p in &s.plays {
             if !self.clips.contains_key(&p.clip) {

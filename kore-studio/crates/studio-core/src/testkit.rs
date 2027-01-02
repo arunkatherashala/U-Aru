@@ -4,7 +4,7 @@ use crate::*;
 use glam::{Quat, Vec3};
 use killer_core::audio::*;
 use killer_core::timeline::{
-    Caption, Clip, Cut, Ease, Effect, EffectKind, Entrance, Key, Motion, Play, Property, Shot, Target, Timeline,
+    Caption, Clip, Cut, Ease, Effect, EffectKind, Entrance, Key, Motion, Play, Property, Shot, Still, Target, Timeline,
     TrackId, ALIGNS, EASES, MOTIONS,
 };
 use killer_core::world::*;
@@ -433,6 +433,11 @@ fn random_timeline_command(p: &Project, r: &mut Rng) -> Command {
                 });
             }
             s.empty = r.below(8) == 0;
+            s.picture = (r.below(4) == 0).then(|| Still {
+                width: 16 + r.below(2000) as u32,
+                height: 16 + r.below(2000) as u32,
+                at: r.unit(),
+            });
             s.effects = (0..r.below(3)).map(|_| random_effect(p, r)).collect();
             s.captions = (0..r.below(3)).map(|_| random_caption(r)).collect();
             Ok(Command::PutShot { name: SHOTS[r.below(3)].into(), to: Some(Box::new(s)) })

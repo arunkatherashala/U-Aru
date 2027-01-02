@@ -45,7 +45,6 @@ KORE Studio names everything it leaves out (`not shown: ...`) when it opens a fi
 
 | Missing | Films that use it |
 |---|---|
-| posters | 5 |
 | sparks and trails on clips; letterbox and motion blur | 4 |
 | camera moves of `studio.shot`; light bending in glass; spoken lines | 3 |
 | transitions between shots; woven borders | 2 |
@@ -68,13 +67,17 @@ KORE Studio names everything it leaves out (`not shown: ...`) when it opens a fi
 | Part | Passed | Failed | Left out |
 |---|---|---|---|
 | ClickNMix Studio and the engine | 631 | 0 | 0 |
-| K-Studios | 430 | 0 | 9 |
+| K-Studios | 433 | 0 | 9 |
 
 The 9 left out are not missing checks: they measure speed, or are helpers that other tests start.
 Not tested by a person yet: the window of the desktop app.
 
 ## Changes
 
+- **Posters for everybody.** Any moment of any film can be saved as a picture, in any size up to 8192 x 8192: in the window
+  (File menu, "Poster" on the Shot panel, a row of posters on the Shots tab), on the command line (`posters`, `picture`) and in a
+  script (`picture 1080, 1350` in a shot). The posters of the old films open as such shots and can be changed. Of a breakdown sheet
+  only the final picture is made.
 - **Fixed:** the breach, ASCII and sound effects stopped the picture code, so no film could be drawn; and they stood still unless film
   grain was on. A test now draws all of them.
 - **Bending skin.** Elbows, knees and bodies of the human heroes bend in one smooth skin. 22 ClickNMix films use it. Before, sleeves and

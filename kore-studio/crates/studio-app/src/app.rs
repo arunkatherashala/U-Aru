@@ -197,6 +197,26 @@ impl StudioApp {
         }
     }
 
+    fn save_moment(&mut self) {
+        let dialog = rfd::FileDialog::new().add_filter("Picture", &["png"]).set_file_name("picture.png");
+        if let Some(p) = dialog.save_file() {
+            match crate::pictures::save_moment(self.editor.project(), self.editor.time(), &p) {
+                Ok(()) => self.editor.say(format!("Picture written to {}", p.display())),
+                Err(e) => self.editor.fail(e),
+            }
+        }
+    }
+
+    fn save_posters(&mut self) {
+        let folder = rfd::FileDialog::new().set_title("Folder for the posters").pick_folder();
+        if let Some(d) = folder {
+            match crate::pictures::save_posters(self.editor.project(), &d) {
+                Ok(n) => self.editor.say(format!("{n} posters written to {}", d.display())),
+                Err(e) => self.editor.fail(e),
+            }
+        }
+    }
+
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let pressed = |s: &KeyboardShortcut| ctx.input_mut(|i| i.consume_shortcut(s));
         // The longer shortcuts first: Ctrl+S also matches Ctrl+Shift+S.
@@ -324,6 +344,13 @@ impl StudioApp {
                 }
                 if item(ui, true, "Export Killer script...", None) {
                     self.export_script();
+                }
+                ui.separator();
+                if item(ui, true, "Save this moment as a picture...", None) {
+                    self.save_moment();
+                }
+                if item(ui, true, "Save all posters...", None) {
+                    self.save_posters();
                 }
                 ui.separator();
                 if item(ui, true, "Quit", None) {
