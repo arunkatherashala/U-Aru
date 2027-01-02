@@ -289,7 +289,7 @@ mod tests {
     #[test]
     fn only_painted_meshes_need_version_2() {
         let (mut plain, mut painted) = (0, 0);
-        for seed in 0..100 {
+        for seed in 0..200 {
             let p = random_project(seed);
             let paint = p.meshes().values().any(|m| m.source == MeshSource::Imported && !m.data.paint.is_empty());
             let b = encode(&p);

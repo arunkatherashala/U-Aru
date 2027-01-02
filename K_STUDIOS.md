@@ -51,7 +51,7 @@ KORE Studio names everything it leaves out (`not shown: ...`) when it opens a fi
 
 | Part | Passed | Failed | Left out |
 |---|---|---|---|
-| ClickNMix Studio and the engine | 625 | 0 | 0 |
+| ClickNMix Studio and the engine | 631 | 0 | 0 |
 | K-Studios | 430 | 0 | 9 |
 
 The 9 left out are not missing checks: they measure speed, or are helpers that other tests start.
