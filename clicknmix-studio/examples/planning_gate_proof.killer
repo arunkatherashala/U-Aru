@@ -36,6 +36,8 @@ studio.hero_poster("planning_gate_banana.png", banana, "poster", "#FFC400")
 // banana verdict 65-70% caps this; never score above him).
 // Face fix 2027-01-02: brown iris, angry brows forward,
 // teeth band + tongue inside grin: face 58% -> 65%.
-let card = studio.score_render(banana, "silhouette", 0.60, "face", 0.65, "costume", 0.72, "limbs_finish", 0.68)
+// Mouth grin fix 2027-01-02: teeth band arc mesh, dark
+// D-cavity, wider tongue: face 65% -> 68%.
+let card = studio.score_render(banana, "silhouette", 0.60, "face", 0.68, "costume", 0.72, "limbs_finish", 0.68)
 studio.focus(banana)
 studio.play(banana, "poster", 0.1, "planning gate proof")

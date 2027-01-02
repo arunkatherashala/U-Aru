@@ -41,7 +41,7 @@ banana.part_rot("HeadbandTail1", 0, 0, -0.52)
 // brow thicker + forward (angle LOCKED, touch cheyale),
 // teeth band visible, mouth D-grin with tongue inside.
 // Every scale change <= 0.10 from previous/generated.
-banana.face("Body", "angry", 0.16, 0.06, 0.80, 0.125, "#5A2E0E", "#F5B81E", 1.0, "#17121E", 2.35, 1.10) // brown iris, teeth +0.10
+banana.face("Body", "angry", 0.16, 0.06, 0.80, 0.125, "#5A2E0E", "#F5B81E", 1.10, "#17121E", 2.35, 1.10) // brown iris; mouth_scale +0.10 grin
 banana.part_scale("LeftEye", 1.16, 0.94, 0.48)
 banana.part_scale("RightEye", 1.16, 0.94, 0.48)
 banana.part_scale("LeftEyeRim", 1.20, 0.94, 0.48)
@@ -59,12 +59,12 @@ banana.part_pos("LeftBrow", -0.15, 0.19, 0.90) // brow forward, angle lock
 banana.part_scale("RightBrow", 0.90, 0.90, 0.90)
 banana.part_pos("RightBrow", 0.15, 0.19, 0.90)
 banana.part_scale("Nose", 0.65, 0.52, 0.52)
-banana.part_scale("Mouth", 1.30, 0.46, 0.30) // D-grin, red block kaadhu
-banana.part_pos("Mouth", 0, -0.18, 0.76)
-banana.part_scale("Teeth", 1.00, 0.25, 0.30) // white teeth band
-banana.part_pos("Teeth", 0, -0.11, 0.90)
-banana.part_pos("Tongue", 0, -0.22, 0.90) // mouth lopala, bayata kaadhu
-banana.part_scale("Tongue", 0.66, 0.30, 0.12)
+banana.part_scale("Mouth", 1.20, 0.52, 0.30) // D-cavity narrower+taller
+banana.part_pos("Mouth", 0, -0.14, 0.76) // grin raise half-back
+banana.part_scale("Teeth", 1.30, 0.22, 0.30) // teeth band +0.10 clamp max
+banana.part_pos("Teeth", 0, -0.07, 0.90)
+banana.part_pos("Tongue", 0, -0.20, 0.90) // mouth lopala, bayata kaadhu
+banana.part_scale("Tongue", 1.16, 0.56, 0.12) // tongue next step, grin bottom
 banana.part_finish("Mouth", "cloth") // lipstick gloss kaadhu
 banana.part_finish("Tongue", "cloth")
 // FORM SYSTEM limbs: smooth arm tubes, open palm + fist

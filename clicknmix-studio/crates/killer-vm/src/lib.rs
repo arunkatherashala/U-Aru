@@ -3228,14 +3228,15 @@ impl StudioApi for PlanBuilder {
                     let tuck = 0.0;
                     add("Mouth".to_string(),
                         Mesh::sphere(rx, 30, 22),
-                        Color::rgb(0.290, 0.078, 0.078),
+                        Color::rgb(0.160, 0.030, 0.050), // dark D-cavity, red blob kaadhu
                         Vec3::new(0.0, mouth_y,
                                   z - size * 0.75 + mouth_z - tuck),
                         Vec3::new(0.90, ry / rx * 0.34,
                                   size * 0.28 / rx),
                         0.0);
                     if teeth_scale > 0.0 { add("Teeth".to_string(),
-                        Mesh::sphere(rx * 0.62, 30, 20),
+                        // Teeth band following the grin top arc (sphere read as a white oval).
+                        Mesh::teeth_band(rx * 0.62, rx * 0.62),
                         white,
                         Vec3::new(0.0, mouth_y + ry * 0.48,
                                   z - size * 0.02 + mouth_z - tuck),

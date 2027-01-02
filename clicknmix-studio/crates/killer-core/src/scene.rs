@@ -2783,6 +2783,37 @@ impl Mesh {
         mesh
     }
 
+    /// FACE SYSTEM teeth band: white band following the
+    /// grin top arc, not a sphere oval. Top edge stays
+    /// near-flat (teeth line), bottom edge dips at the
+    /// centre, corners taper back around the face curve.
+    /// Bounds match the sphere it replaces (half-width
+    /// `rx`, half-height `ry`) so existing Killer
+    /// part_scale values keep their meaning.
+    pub fn teeth_band(rx: f32, ry: f32) -> Mesh {
+        let (rows, cols) = (7usize, 25usize);
+        let mut grid: Vec<Vec<Vec3>> = Vec::new();
+        for r in 0..rows {
+            let v = r as f32 / (rows - 1) as f32; // 0 top
+            let mut row = Vec::new();
+            for c in 0..cols {
+                let u = c as f32 / (cols - 1) as f32 * 2.0 - 1.0;
+                // Corners pinch in slightly (grin corners).
+                let x = u * rx * (1.0 - 0.06 * v * u.abs());
+                let top = ry * (1.0 - 0.30 * u * u);
+                let bot = -ry * (0.45 + 0.55 * (1.0 - u * u));
+                let y = top + (bot - top) * v;
+                // Dome forward at centre, wrap back at the
+                // corners so the band hugs the cavity.
+                let z = ry * 0.30 * (1.0 - u * u)
+                    - ry * 0.35 * u * u;
+                row.push(Vec3::new(x, y, z));
+            }
+            grid.push(row);
+        }
+        Self::cloth_sheet(&grid, ry * 0.22)
+    }
+
     /// Append another mesh transformed by offset + per-axis
     /// scale (curl cores, curl-row instancing in one part).
     /// HUMAN GENERATOR torso: lofted V-taper trunk (pelvis ->
@@ -6819,6 +6850,27 @@ mod tests {
         assert!(bhi.x - blo.x > 0.52 && bhi.y - blo.y > 0.27
             && blo.z < -0.30 && bhi.z < 0.06 && finite(&bowl),
             "mouth bowl {blo:?} {bhi:?}");
+        // Teeth band: full-width band (corners keep most
+        // of the height, unlike a sphere oval), bottom
+        // edge dips at centre, corners wrap back.
+        let band = Mesh::teeth_band(0.16, 0.16);
+        let (tlo, thi) = band.bounds();
+        let corner_h = band.positions.iter()
+            .filter(|p| p.x.abs() > 0.13)
+            .map(|p| p.y).fold(f32::MIN, f32::max)
+            - band.positions.iter()
+            .filter(|p| p.x.abs() > 0.13)
+            .map(|p| p.y).fold(f32::MAX, f32::min);
+        let centre_bot = band.positions.iter()
+            .filter(|p| p.x.abs() < 0.02)
+            .map(|p| p.y).fold(f32::MAX, f32::min);
+        let corner_bot = band.positions.iter()
+            .filter(|p| p.x.abs() > 0.13)
+            .map(|p| p.y).fold(f32::MAX, f32::min);
+        assert!(thi.x - tlo.x > 0.30 && corner_h > 0.14
+            && centre_bot < corner_bot - 0.03
+            && finite(&band),
+            "teeth band {tlo:?} {thi:?} corner_h {corner_h}");
         // Match6: thin headband, flat short tails, big thumb,
         // smooth subdivided round bodies.
         let thin = Mesh::costume_headband_wrap(0.53, 0.46, 0.10, 0.04);
