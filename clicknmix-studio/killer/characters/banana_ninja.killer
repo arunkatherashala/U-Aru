@@ -7,14 +7,14 @@ let banana = studio.character("BananaNinja")
 banana.part("BananaNinja", "Body", "curved", 2.45, "#F5B81E", -0.10, 2.20, 0)
 // Body last: scale (0.84,1.25,0.92), tip scale_y 0.55 +
 // tip angle 0.45 engine curved() lo (potti mogga).
-banana.part_scale("Body", 0.84, 1.25, 0.92) // identity pins // match14 body profile
+banana.part_scale("Body", 0.80, 1.30, 0.88) // silhouette 2027-01-02: narrower+taller step (x-0.04,y+0.05,z-0.04, clamp [0.80,1.30])
 banana.part_finish("Body", "vinyl", 0.92)
 // 1 V STRAP DELETE: flow 0 = v_strap.visible false.
 // Gi panels ye V isthayi, kattulu levu.
 // 2 GI: scale_y 0.70, y-0.04, angle 0.12 + round hem engine lo.
 banana.costume("Body", "Ninja", "gi", "#26262E", 0, -0.38, 0.06, 1.06, "#3D3D4A", 0)
-banana.part_pos("Ninja", 0, -0.42, 0.09)
-banana.part_scale("Ninja", 0.98, 0.88, 1.12) // match17 gi_panel x ±0.18 close, cover
+banana.part_pos("Ninja", 0, -0.56, 0.09) // silhouette: gi lower 0.10, grin clears panels
+banana.part_scale("Ninja", 0.84, 0.82, 1.12) // silhouette: gi narrower x-0.10, shorter y-0.06
 // 3 BELT: y+0.12, z+0.08, scale_y 0.65, knot belt meede
 // 0.85, ribbon length 0.22.
 banana.part_pos("NinjaBelt", 0, -0.74, 0.12) // belt z+0.04

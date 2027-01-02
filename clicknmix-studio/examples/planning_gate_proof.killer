@@ -10,7 +10,7 @@ studio.title("Planning Gate Proof - Banana Ninja")
 
 // 1. PLAN FIRST: reference, proportions, visual checks, locks.
 let cp = studio.character_plan("BananaNinja", "original Banana Ninja reference (black gi, headband tails, angry grin)")
-cp.proportion("body_scale", "0.84,1.25,0.92 taller and narrower, not squashed")
+cp.proportion("body_scale", "0.80,1.30,0.88 taller and narrower, not squashed")
 cp.proportion("shoes", "oversized sneakers x0.72 of old, shoes on ground, legs visible")
 cp.proportion("eyes", "eye scale x0.82, face not half eyes")
 cp.check("silhouette", "tall curved banana body, bent tip, narrow waist", 0.25)
@@ -38,6 +38,9 @@ studio.hero_poster("planning_gate_banana.png", banana, "poster", "#FFC400")
 // teeth band + tongue inside grin: face 58% -> 65%.
 // Mouth grin fix 2027-01-02: teeth band arc mesh, dark
 // D-cavity, wider tongue: face 65% -> 68%.
-let card = studio.score_render(banana, "silhouette", 0.60, "face", 0.68, "costume", 0.72, "limbs_finish", 0.68)
+// Silhouette fix 2027-01-02: body 0.84,1.25,0.92 ->
+// 0.80,1.30,0.88, gi narrower+lower, grin clears panels:
+// silhouette 60% -> 64%.
+let card = studio.score_render(banana, "silhouette", 0.64, "face", 0.68, "costume", 0.72, "limbs_finish", 0.68)
 studio.focus(banana)
 studio.play(banana, "poster", 0.1, "planning gate proof")
